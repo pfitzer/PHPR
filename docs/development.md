@@ -22,7 +22,18 @@ cargo deny check        # requires: cargo install cargo-deny --locked
 ```
 
 The license allowlist and source rules live in `deny.toml`. A new license must be reviewed by the
-maintainer before it is added.
+maintainer before it is added. MPL-2.0 (file-level copyleft) is not generally allowed; the three
+crates of the GPUI stack that use it (`dwrote`, `option-ext`, `cbindgen`) are listed as exceptions.
+
+## System libraries
+
+The UI (GPUI) needs system packages on Linux. CI installs them; locally on Debian/Ubuntu:
+
+```
+sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \n  libxcb1-dev libfontconfig-dev libvulkan-dev libasound2-dev libssl-dev
+```
+
+Windows needs only the MSVC build tools. macOS is not supported by CI yet (see below).
 
 macOS is not part of the CI matrix for now: the hosted macOS runners queued for a long time. Add
 `macos-latest` back to the `clippy` and `test` matrices (and to the branch protection checks) once
