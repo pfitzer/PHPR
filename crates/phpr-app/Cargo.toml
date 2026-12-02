@@ -13,9 +13,8 @@ name = "phpr"
 path = "src/main.rs"
 
 [dependencies]
-phpr-editor.workspace = true
 phpr-syntax.workspace = true
-phpr-project.workspace = true
+phpr-ui.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

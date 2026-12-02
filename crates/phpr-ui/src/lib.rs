@@ -1,0 +1,26 @@
+//! Windowing, theming, widgets and tool windows with PhpStorm look and feel, built on GPUI.
+//!
+//! Only this crate (and the binary) depend on the UI toolkit; the editor model and the syntax
+//! layer stay UI-independent (see ADR 0001).
+
+mod app;
+pub mod metrics;
+mod theme;
+mod window;
+
+/// Name of this crate, used in diagnostics and log targets.
+pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+
+pub use app::{AppOptions, run};
+pub use theme::{Color, EditorColors, Theme, ThemeError, ThemeKind, UiColors};
+pub use window::{EDITOR_FONT, MainWindow};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crate_name_matches_package() {
+        assert_eq!(CRATE_NAME, "phpr-ui");
+    }
+}
