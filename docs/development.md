@@ -9,7 +9,7 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull r
 | Format | `cargo fmt --all --check` |
 | Clippy | `cargo clippy --workspace --all-targets --all-features -- -D warnings` on Linux and Windows |
 | Test | `cargo test --workspace --all-features` on Linux and Windows |
-| MSRV | `cargo check` with Rust 1.92 (the `rust-version` of the workspace) |
+| MSRV | `cargo check` with Rust 1.93 (the `rust-version` of the workspace) |
 | Dependencies | `cargo deny check advisories bans licenses sources` (RustSec advisories, licenses, sources) |
 
 Run the same checks locally before committing (see the `rust-quality-gate` skill):
@@ -45,7 +45,7 @@ Recommended settings (to be applied by the maintainer; not applied automatically
 
 - Require a pull request before merging.
 - Require status checks to pass: `Format`, `Clippy (ubuntu-latest)`, `Clippy (windows-latest)`,
-  `Test (ubuntu-latest)`, `Test (windows-latest)`, `MSRV (1.92)`, `Dependencies (cargo-deny)`.
+  `Test (ubuntu-latest)`, `Test (windows-latest)`, `MSRV (1.93)`, `Dependencies (cargo-deny)`.
 - Require branches to be up to date before merging.
 - Block force pushes and deletions.
 
@@ -61,7 +61,7 @@ gh api -X PUT repos/pfitzer/PHPR/branches/main/protection --input - <<'JSON'
       "Format",
       "Clippy (ubuntu-latest)", "Clippy (windows-latest)",
       "Test (ubuntu-latest)", "Test (windows-latest)",
-      "MSRV (1.92)", "Dependencies (cargo-deny)"
+      "MSRV (1.93)", "Dependencies (cargo-deny)"
     ]
   },
   "enforce_admins": false,

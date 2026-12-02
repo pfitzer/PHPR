@@ -100,7 +100,7 @@ accessibility. These must be covered by follow-up tickets before the editor view
   state "up to about 50K lines" and "not a full-featured code editor". PhpStorm handles far larger
   files; PHPR will likely need its own editor view (rope buffer from #4, own rendering) on top of GPUI
   primitives rather than relying on the built-in editor component.
-- The toolkit requires a recent stable Rust: >= 1.91 on Windows, >= 1.92 on Linux (`oo7`, found by CI in #5); the workspace MSRV is 1.92.
+- The toolkit requires a recent stable Rust: `notify` 9 needs 1.91, `oo7` (Linux) 1.92 and `gpui-pre-util` uses `slice::as_array` (stable since 1.93), none of which is declared by `gpui-kit`; the workspace MSRV is 1.93 (found by CI in #5).
 - iced's `text_editor` is a basic widget: no gutter, no tabs, ~5x the memory for the same file.
   Reaching PhpStorm's feature set means building most of the editor chrome ourselves.
 - Both toolkits start in under a second.
