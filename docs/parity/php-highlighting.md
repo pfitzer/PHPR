@@ -76,9 +76,8 @@ PHPR, then add the values:
 - Inline HTML (outside `<?php ... ?>`) is parsed but not highlighted; HTML/CSS/JS injection is a
   separate ticket.
 - PhpStorm 2026.3 uses the *New UI* schemes (`Dark`, `Light`, files `expUI_darkScheme.xml` and
-  `expUI_lightScheme.xml`) by default. This ticket follows the classic `Darcula` / `Default`
-  schemes named in tickets #5 and #7; whether to base the default themes on the New UI schemes is
-  an open decision for #5.
+  `expUI_lightScheme.xml`) by default. Decision (maintainer, 2026-12-02, ticket #5): PHPR keeps the
+  classic `Darcula` and `Default` (Light) schemes documented here.
 
 ## Behavior
 

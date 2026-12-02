@@ -453,6 +453,7 @@ version = "0.1.0"
 name = "phpr-syntax"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "streaming-iterator",
  "thiserror",
  "tracing",

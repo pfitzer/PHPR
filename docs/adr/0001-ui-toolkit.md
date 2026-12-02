@@ -1,6 +1,6 @@
 # ADR 0001: UI toolkit and rendering approach
 
-- Status: **Proposed** (spikes done, awaiting maintainer decision)
+- Status: **Proposed** (spikes and performance benchmarks done, awaiting maintainer decision)
 - Ticket: #1
 - Date: 2026-12-02
 
@@ -105,8 +105,41 @@ accessibility. These must be covered by follow-up tickets before the editor view
   Reaching PhpStorm's feature set means building most of the editor chrome ourselves.
 - Both toolkits start in under a second.
 
+### Performance spike (#11)
+
+Full method, environment and tables: [docs/benchmarks/editor-performance.md](../benchmarks/editor-performance.md).
+Summary (Windows 11, i7-10700F, RTX 3070, 60 Hz, scale 1.0; 1 / 10 / 50 MB PHP and one 1 MB line):
+
+| | builtin `Editor` | builtin + its highlighter | custom view (`phpr-editor` + `phpr-syntax`) |
+|---|---|---|---|
+| Scroll frame p99 at 50 MB | 17.5 ms | 17.5 ms (but **no colors at 50 MB**) | 19.3 ms |
+| Typing, UI-thread cost per key | 0.1 ms | 0.1 ms | 0.0 ms edit + **358 ms** syntax reparse at 50 MB (6.5 ms at 1 MB, 68 ms at 10 MB) |
+| First frame | 744 ms (50 MB) | 772 ms | **9.7 s** (full parse on the UI thread) |
+| RSS at 50 MB | 406 MB | 1.8 GB | 2.2 GB |
+| 1 MB single line | scrolls, 4.3 ms per key | scrolls | **hangs** (no result in 90 s) |
+| Accessibility (UIA probe) | one unnamed `Edit` node | same | no nodes |
+| Model | own text model and undo | same | `phpr_editor::Document` (multi-caret, column selection, line endings, undo coalescing) |
+
+- GPUI renders and scrolls a 50 MB document at the vsync rate, also through a custom
+  `uniform_list` view; the rendering path is not the limiting factor.
+- The built-in highlighter silently stops coloring somewhere between 10 and 50 MB.
+- tree-sitter parsing is the expensive part: full parse 15 s and a 360 ms reparse per keystroke at
+  50 MB (flat 112k-node file); a size limit and a worker thread are required.
+- `gpui-component`'s highlighter needs tree-sitter 0.26, `phpr-syntax` uses 0.27: both cannot be
+  in one build.
+
 ### Decision
 
-Pending maintainer approval. The spike results support the recommendation (GPUI + gpui-kit behind
-`phpr-ui`), with the caveat that the built-in editor component is not sufficient for large files and
-the editor view will be PHPR's own.
+Pending maintainer approval. Recommendation after the performance spike:
+
+- **Go: GPUI + `gpui-kit` behind `phpr-ui`** (unchanged). Rendering performance is sufficient.
+- **Go: a custom editor view** built on `phpr-editor` (model) and `phpr-syntax` (highlighting) with
+  GPUI primitives (`uniform_list`, `StyledText`).
+- **No-go: the built-in `gpui-component` `Editor` as PHPR's code editor.** It performs well, but it
+  has its own text model (PHPR's multi-caret/column-selection/line-ending/undo model from
+  `phpr-editor` cannot drive it), its highlighter cannot coexist with `phpr-syntax` and fails
+  silently on large files. It remains usable for small inputs (dialogs, search fields).
+- Conditions for the custom view (to be covered by the #6 ticket and follow-ups): parse and highlight
+  off the UI thread via `SyntaxWorker` and show plain text first; a size limit for the syntax tree
+  (proposal 2.5 MB); clipping/virtualization of very long lines; own accessibility nodes; verify IME
+  and HiDPI (manual checks open, see the benchmark doc). Thresholds are listed in the benchmark doc.

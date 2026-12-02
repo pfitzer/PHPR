@@ -1,0 +1,27 @@
+# Throwaway benchmark spike for ticket #11. It is NOT part of the PHPR workspace (own
+# `[workspace]` root), is not built by CI and must not be depended on.
+
+[workspace]
+
+[package]
+name = "gpui-editor-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["custom"]
+# Custom editor view on phpr-editor + phpr-syntax (tree-sitter 0.27). The sibling package
+# `gpui-editor-bench-hl` builds the same source without this feature and with gpui-component's own
+# tree-sitter highlighting (tree-sitter 0.26), because the two cannot share one dependency graph.
+custom = ["dep:phpr-editor", "dep:phpr-syntax"]
+builtin-highlight = []
+
+[dependencies]
+gpui-kit = { version = "0.12.0" }
+phpr-editor = { path = "../../crates/phpr-editor", optional = true }
+phpr-syntax = { path = "../../crates/phpr-syntax", optional = true }
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+
+[profile.release]
+debug = false
