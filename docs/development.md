@@ -9,7 +9,6 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull r
 | Format | `cargo fmt --all --check` |
 | Clippy | `cargo clippy --workspace --all-targets --all-features -- -D warnings` on Linux and Windows |
 | Test | `cargo test --workspace --all-features` on Linux and Windows |
-| MSRV | `cargo check` with Rust 1.91 (the `rust-version` of the workspace) |
 | Dependencies | `cargo deny check advisories bans licenses sources` (RustSec advisories, licenses, sources) |
 
 Run the same checks locally before committing (see the `rust-quality-gate` skill):
@@ -22,7 +21,18 @@ cargo deny check        # requires: cargo install cargo-deny --locked
 ```
 
 The license allowlist and source rules live in `deny.toml`. A new license must be reviewed by the
-maintainer before it is added.
+maintainer before it is added. MPL-2.0 (file-level copyleft) is allowed, as PHPR is open source
+(maintainer decision, ticket #5); GPL/LGPL/AGPL are not.
+
+## System libraries
+
+The UI (GPUI) needs system packages on Linux. CI installs them; locally on Debian/Ubuntu:
+
+```
+sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \n  libxcb1-dev libfontconfig-dev libvulkan-dev libasound2-dev libssl-dev
+```
+
+Windows needs only the MSVC build tools. macOS is not supported by CI yet (see below).
 
 macOS is not part of the CI matrix for now: the hosted macOS runners queued for a long time. Add
 `macos-latest` back to the `clippy` and `test` matrices (and to the branch protection checks) once
@@ -34,7 +44,7 @@ Recommended settings (to be applied by the maintainer; not applied automatically
 
 - Require a pull request before merging.
 - Require status checks to pass: `Format`, `Clippy (ubuntu-latest)`, `Clippy (windows-latest)`,
-  `Test (ubuntu-latest)`, `Test (windows-latest)`, `MSRV (1.91)`, `Dependencies (cargo-deny)`.
+  `Test (ubuntu-latest)`, `Test (windows-latest)`, `Dependencies (cargo-deny)`.
 - Require branches to be up to date before merging.
 - Block force pushes and deletions.
 
@@ -50,7 +60,7 @@ gh api -X PUT repos/pfitzer/PHPR/branches/main/protection --input - <<'JSON'
       "Format",
       "Clippy (ubuntu-latest)", "Clippy (windows-latest)",
       "Test (ubuntu-latest)", "Test (windows-latest)",
-      "MSRV (1.91)", "Dependencies (cargo-deny)"
+      "Dependencies (cargo-deny)"
     ]
   },
   "enforce_admins": false,

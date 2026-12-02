@@ -31,7 +31,9 @@ features must match PhpStorm (default "IntelliJ Light"/"Darcula" themes, default
 
 ## Engineering standards (enterprise grade)
 
-- Stable Rust only; MSRV is 1.91 (`rust-version` in the workspace `Cargo.toml`, required by the GPUI stack, see ADR 0001).
+- Stable Rust only; `rust-version` is 1.100 (the current stable). The GPUI stack uses recent std APIs
+  without declaring a `rust-version` (`slice::as_array`, `str::trim_prefix`, `oo7` needs 1.92), so there
+  is no older supported compiler; raise it when a dependency needs it (see ADR 0001).
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
   `cargo test --workspace --all-features` must pass before every commit.
 - No `unwrap()`/`expect()`/`panic!` in non-test code; use typed errors (`thiserror` in libraries,
@@ -49,7 +51,7 @@ features must match PhpStorm (default "IntelliJ Light"/"Darcula" themes, default
 
 ## Target architecture (Cargo workspace, to be introduced incrementally)
 
-The repo is a Cargo workspace (`crates/*`). Existing crates: `phpr-app` (binary `phpr`), `phpr-editor`,
+The repo is a Cargo workspace (`crates/*`). Existing crates: `phpr-app` (binary `phpr`), `phpr-ui`, `phpr-editor`,
 `phpr-syntax`, `phpr-project`. Add the other crates when a ticket requires them; do not create empty
 crates speculatively. Shared metadata, dependencies and lints live in the root `Cargo.toml`
 (`workspace.package`, `workspace.dependencies`, `workspace.lints`); crates inherit them with
@@ -70,7 +72,9 @@ crates speculatively. Shared metadata, dependencies and lints live in the root `
 | `phpr-keymap`    | Action system and PhpStorm default keymap                              |
 
 Key architectural decisions (UI toolkit, parser strategy, LSP vs. native analysis) are recorded as
-ADRs in `docs/adr/NNNN-title.md` (copy `docs/adr/0000-template.md`) and must have a ticket. **Open decision:** UI toolkit.
+ADRs in `docs/adr/NNNN-title.md` (copy `docs/adr/0000-template.md`) and must have a ticket. UI toolkit: GPUI via `gpui-kit` behind `phpr-ui` with a custom editor view on `phpr-editor`
+(ADR 0001, accepted). Do not enable `gpui-kit`'s `tree-sitter` features (version conflict with
+`phpr-syntax`).
 
 ## PhpStorm parity
 
@@ -83,7 +87,8 @@ Use action IDs and shortcut names exactly as in PhpStorm's default keymap.
 
 ```
 cargo build --workspace
-cargo run                      # runs phpr-app; log filter via PHPR_LOG (default: info)
+cargo run                      # opens the main window; log filter via PHPR_LOG (default: info)
+cargo run -- --theme light     # darcula (default) or light; also PHPR_THEME
 cargo fmt --all
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features

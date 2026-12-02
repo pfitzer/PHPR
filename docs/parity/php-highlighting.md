@@ -8,8 +8,10 @@ Parity reference for ticket #7. Implementation: `crates/phpr-syntax` (`PhpSyntax
 - Product: PhpStorm 2026.3 (build 263.7307.352), Windows.
 - Where: Settings | Editor | Color Scheme | PHP (and *Language Defaults*).
 - Source of the values: the color scheme resources shipped with the product, read locally:
-  - `DefaultColorSchemesManager.xml` (platform): schemes `Default` (the classic light scheme,
-    "IntelliJ Light" editor colors) and `Darcula`; language defaults `DEFAULT_*`.
+  - `DefaultColorSchemesManager.xml` (platform): schemes `Default` (classic light) and `Darcula`;
+    language defaults `DEFAULT_*`.
+  - `themes/Light.xml` (platform): scheme `IntelliJ Light` (parent `Default`), the editor scheme of
+    the *IntelliJ Light* UI theme. **PHPR's Light theme uses this scheme.**
   - `colorScheme/PhpDefault.xml` and `colorScheme/PhpDarcula.xml` (PHP plugin): `PHP_*` entries.
 - Only color/font facts were taken; no JetBrains code, icons or fonts are copied.
 
@@ -18,19 +20,25 @@ though `Default` keywords are).
 
 ## Verified styles
 
-| PHPR group | PhpStorm entry | Darcula | Light (`Default`) |
+| PHPR group | PhpStorm entry | Darcula | Light (`IntelliJ Light`) |
 |---|---|---|---|
-| `Keyword` | `DEFAULT_KEYWORD` | `#CC7832` | `#000080` bold |
-| `String` | `DEFAULT_STRING` | `#6A8759` | `#008000` bold |
-| `Number` | `DEFAULT_NUMBER` | `#6897BB` | `#0000FF` |
-| `Comment` | `DEFAULT_LINE_COMMENT` / `DEFAULT_BLOCK_COMMENT` | `#808080` | `#808080` italic |
-| `DocComment` | `DEFAULT_DOC_COMMENT` | `#629755` italic | `#808080` italic |
+| `Keyword` | `DEFAULT_KEYWORD` | `#CC7832` | `#0033B3` |
+| `String` | `DEFAULT_STRING` | `#6A8759` | `#067D17` |
+| `Number` | `DEFAULT_NUMBER` | `#6897BB` | `#1750EB` |
+| `Comment` | `DEFAULT_LINE_COMMENT` / `DEFAULT_BLOCK_COMMENT` | `#808080` | `#8C8C8C` italic |
+| `DocComment` | `DEFAULT_DOC_COMMENT` | `#629755` italic | `#8C8C8C` italic |
 | `Variable` | `PHP_VAR` | `#9876AA` | `#660000` |
-| `Constant` | `PHP_CONSTANT` (Darcula) / `DEFAULT_CONSTANT` (Light) | `#9876AA` italic | `#660E7A` bold italic |
-| default text | `TEXT` / `DEFAULT_IDENTIFIER` | `#A9B7C6` | `#000000` |
+| `Constant` | `PHP_CONSTANT` (Darcula) / `DEFAULT_CONSTANT` (Light) | `#9876AA` italic | `#871094` italic |
+| default text | `TEXT` | `#A9B7C6` | `#080808` |
 
 `Constant` in the Light scheme: `PhpDefault.xml` has no `PHP_CONSTANT` entry; the value is the
-language default `DEFAULT_CONSTANT`, assuming `PHP_CONSTANT` falls back to it.
+`DEFAULT_CONSTANT` of `IntelliJ Light`, assuming `PHP_CONSTANT` falls back to it. `Variable` (`PHP_VAR`,
+`#660000`) comes from `PhpDefault.xml`, which `IntelliJ Light` inherits through its parent `Default`.
+
+Note: hex values in the scheme XML omit leading zeros (`33b3` is `#0033B3`).
+
+Correction (ticket #5): the first version of this table used the classic `Default` scheme
+(keyword `#000080` bold, string `#008000` bold, ...) for Light; it was replaced by `IntelliJ Light`.
 
 ## Token mapping
 
@@ -77,7 +85,7 @@ PHPR, then add the values:
   separate ticket.
 - PhpStorm 2026.3 uses the *New UI* schemes (`Dark`, `Light`, files `expUI_darkScheme.xml` and
   `expUI_lightScheme.xml`) by default. Decision (maintainer, 2026-12-02, ticket #5): PHPR keeps the
-  classic `Darcula` and `Default` (Light) schemes documented here.
+  classic `Darcula` and `Darcula` and `IntelliJ Light` schemes documented here.
 
 ## Behavior
 
