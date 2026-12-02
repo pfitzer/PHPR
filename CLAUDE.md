@@ -31,7 +31,9 @@ features must match PhpStorm (default "IntelliJ Light"/"Darcula" themes, default
 
 ## Engineering standards (enterprise grade)
 
-- Stable Rust only; MSRV is 1.93 (`rust-version` in the workspace `Cargo.toml`; the GPUI stack needs it: `gpui-pre-util` uses `slice::as_array`, `oo7` needs 1.92, see ADR 0001).
+- Stable Rust only; `rust-version` is 1.100 (the current stable). The GPUI stack uses recent std APIs
+  without declaring a `rust-version` (`slice::as_array`, `str::trim_prefix`, `oo7` needs 1.92), so there
+  is no older supported compiler; raise it when a dependency needs it (see ADR 0001).
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
   `cargo test --workspace --all-features` must pass before every commit.
 - No `unwrap()`/`expect()`/`panic!` in non-test code; use typed errors (`thiserror` in libraries,
