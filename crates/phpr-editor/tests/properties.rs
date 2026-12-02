@@ -1,0 +1,181 @@
+//! Property-based tests for the buffer and the document.
+
+use phpr_editor::{Buffer, Document, EditError, Selection, Selections};
+use proptest::prelude::*;
+
+/// Text over a small alphabet that exercises multi-byte chars and all line break kinds.
+fn text() -> impl Strategy<Value = String> {
+    proptest::collection::vec(
+        prop_oneof![
+            Just('a'),
+            Just('b'),
+            Just(' '),
+            Just('\n'),
+            Just('\r'),
+            Just('ä'),
+            Just('😀'),
+        ],
+        0..60,
+    )
+    .prop_map(|chars| chars.into_iter().collect())
+}
+
+/// A replacement expressed as relative positions, so it is valid for any buffer length.
+#[derive(Debug, Clone)]
+struct Replacement {
+    start: usize,
+    len: usize,
+    text: String,
+}
+
+fn replacement() -> impl Strategy<Value = Replacement> {
+    (0usize..100, 0usize..20, text()).prop_map(|(start, len, text)| Replacement {
+        start,
+        len,
+        text,
+    })
+}
+
+proptest! {
+    /// The rope-backed buffer behaves like a `Vec<char>` model under arbitrary replacements.
+    #[test]
+    fn buffer_matches_char_vector_model(initial in text(), ops in proptest::collection::vec(replacement(), 0..20)) {
+        let mut buffer = Buffer::from_text(&initial);
+        let mut model: Vec<char> = initial.chars().collect();
+        for op in ops {
+            let start = op.start.min(model.len());
+            let end = (start + op.len).min(model.len());
+            buffer.replace(start..end, &op.text).unwrap();
+            model.splice(start..end, op.text.chars());
+            prop_assert_eq!(buffer.text(), model.iter().collect::<String>());
+            prop_assert_eq!(buffer.len_chars(), model.len());
+        }
+    }
+
+    /// Line ranges tile the text: every line starts after the previous line's break, and no
+    /// range contains a line break.
+    #[test]
+    fn line_ranges_never_contain_breaks(initial in text()) {
+        let buffer = Buffer::from_text(&initial);
+        let mut previous_end = 0;
+        for line in 0..buffer.len_lines() {
+            let range = buffer.line_range(line).unwrap();
+            prop_assert!(range.start >= previous_end);
+            let content = buffer.slice(range.clone()).unwrap();
+            prop_assert!(!content.contains(['\n', '\r']));
+            previous_end = range.end;
+        }
+    }
+
+    /// Offsets and positions round-trip for offsets that are not inside a `\r\n` pair.
+    #[test]
+    fn position_round_trip(initial in text()) {
+        let buffer = Buffer::from_text(&initial);
+        let chars: Vec<char> = initial.chars().collect();
+        for offset in 0..=buffer.len_chars() {
+            let inside_crlf = offset > 0 && offset < chars.len() && chars[offset - 1] == '\r' && chars[offset] == '\n';
+            if inside_crlf {
+                continue;
+            }
+            let position = buffer.offset_to_position(offset).unwrap();
+            prop_assert_eq!(buffer.position_to_offset(position).unwrap(), offset);
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Op {
+    Insert(String),
+    Newline,
+    Backspace,
+    Delete,
+    Caret(Vec<usize>),
+    Select(usize, usize),
+    Replace(Vec<Replacement>),
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        text().prop_map(Op::Insert),
+        Just(Op::Newline),
+        Just(Op::Backspace),
+        Just(Op::Delete),
+        proptest::collection::vec(0usize..80, 1..4).prop_map(Op::Caret),
+        (0usize..80, 0usize..80).prop_map(|(a, b)| Op::Select(a, b)),
+        proptest::collection::vec(replacement(), 1..3).prop_map(Op::Replace),
+    ]
+}
+
+fn apply(doc: &mut Document, op: &Op) -> Result<(), EditError> {
+    match op {
+        Op::Insert(text) => doc.insert_text(text),
+        Op::Newline => doc.insert_newline(),
+        Op::Backspace => doc.delete_backward(),
+        Op::Delete => doc.delete_forward(),
+        Op::Caret(offsets) => {
+            doc.set_selections(Selections::carets(offsets.iter().copied()));
+            Ok(())
+        }
+        Op::Select(a, b) => {
+            doc.set_selections(Selections::single(Selection::new(*a, *b)));
+            Ok(())
+        }
+        Op::Replace(replacements) => {
+            // Build non-overlapping ranges by walking forward through the text.
+            let len = doc.buffer().len_chars();
+            let mut cursor = 0;
+            let mut edits = Vec::new();
+            for r in replacements {
+                let start = (cursor + r.start % 8).min(len);
+                let end = (start + r.len % 4).min(len);
+                edits.push((start..end, r.text.clone()));
+                cursor = end;
+            }
+            doc.replace_ranges(edits)
+        }
+    }
+}
+
+proptest! {
+    /// Undoing every step restores the initial text, redoing every step restores the final text,
+    /// and the selections always stay valid.
+    #[test]
+    fn undo_redo_round_trip(initial in text(), ops in proptest::collection::vec(op(), 0..25)) {
+        let mut doc = Document::from_text(&initial);
+        let mut states = vec![doc.buffer().text()];
+        for op in &ops {
+            apply(&mut doc, op).unwrap();
+            let len = doc.buffer().len_chars();
+            for s in doc.selections().iter() {
+                prop_assert!(s.anchor <= len && s.head <= len);
+            }
+            let sels = doc.selections().as_slice();
+            for pair in sels.windows(2) {
+                prop_assert!(pair[0].end() <= pair[1].start(), "selections sorted and disjoint");
+            }
+            if states.last() != Some(&doc.buffer().text()) {
+                states.push(doc.buffer().text());
+            }
+        }
+        let final_text = doc.buffer().text();
+
+        while doc.undo().unwrap() {}
+        prop_assert_eq!(doc.buffer().text(), initial);
+        while doc.redo().unwrap() {}
+        prop_assert_eq!(doc.buffer().text(), final_text);
+    }
+
+    /// Every single undo step moves to an earlier text state that actually occurred.
+    #[test]
+    fn each_undo_step_returns_to_a_previous_state(initial in text(), ops in proptest::collection::vec(op(), 0..25)) {
+        let mut doc = Document::from_text(&initial);
+        let mut seen = vec![doc.buffer().text()];
+        for op in &ops {
+            apply(&mut doc, op).unwrap();
+            seen.push(doc.buffer().text());
+        }
+        while doc.undo().unwrap() {
+            prop_assert!(seen.contains(&doc.buffer().text()));
+        }
+    }
+}

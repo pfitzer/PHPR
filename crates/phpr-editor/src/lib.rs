@@ -1,7 +1,28 @@
-//! Text buffer, selections, undo/redo and the editor model. UI-independent.
+//! Text buffer, selections, undo/redo and the editor model.
+//!
+//! This crate is UI-independent. All offsets are measured in Unicode scalar values (`char`s),
+//! never bytes, and columns are `char` columns. Grapheme-cluster aware caret movement and visual
+//! (tab-expanded) columns are the responsibility of the layers above.
+//!
+//! The main entry point is [`Document`], which combines a [`Buffer`], a set of [`Selections`]
+//! (multiple carets, column selection) and an undo/redo [`History`] with transaction grouping.
+
+mod buffer;
+mod document;
+mod error;
+mod history;
+mod line_ending;
+mod selection;
 
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+
+pub use buffer::{Buffer, Position};
+pub use document::Document;
+pub use error::EditError;
+pub use history::History;
+pub use line_ending::{LineEnding, normalize_line_endings};
+pub use selection::{Selection, Selections};
 
 #[cfg(test)]
 mod tests {
