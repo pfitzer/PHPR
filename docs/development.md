@@ -7,8 +7,8 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull r
 | Job | What it checks |
 |---|---|
 | Format | `cargo fmt --all --check` |
-| Clippy | `cargo clippy --workspace --all-targets --all-features -- -D warnings` on Linux, Windows, macOS |
-| Test | `cargo test --workspace --all-features` on Linux, Windows, macOS |
+| Clippy | `cargo clippy --workspace --all-targets --all-features -- -D warnings` on Linux and Windows |
+| Test | `cargo test --workspace --all-features` on Linux and Windows |
 | MSRV | `cargo check` with Rust 1.91 (the `rust-version` of the workspace) |
 | Dependencies | `cargo deny check advisories bans licenses sources` (RustSec advisories, licenses, sources) |
 
@@ -24,14 +24,17 @@ cargo deny check        # requires: cargo install cargo-deny --locked
 The license allowlist and source rules live in `deny.toml`. A new license must be reviewed by the
 maintainer before it is added.
 
+macOS is not part of the CI matrix for now: the hosted macOS runners queued for a long time. Add
+`macos-latest` back to the `clippy` and `test` matrices (and to the branch protection checks) once
+macOS support becomes a goal.
+
 ## Branch protection for `main`
 
 Recommended settings (to be applied by the maintainer; not applied automatically):
 
 - Require a pull request before merging.
 - Require status checks to pass: `Format`, `Clippy (ubuntu-latest)`, `Clippy (windows-latest)`,
-  `Clippy (macos-latest)`, `Test (ubuntu-latest)`, `Test (windows-latest)`,
-  `Test (macos-latest)`, `MSRV (1.91)`, `Dependencies (cargo-deny)`.
+  `Test (ubuntu-latest)`, `Test (windows-latest)`, `MSRV (1.91)`, `Dependencies (cargo-deny)`.
 - Require branches to be up to date before merging.
 - Block force pushes and deletions.
 
@@ -45,8 +48,8 @@ gh api -X PUT repos/pfitzer/PHPR/branches/main/protection --input - <<'JSON'
     "strict": true,
     "contexts": [
       "Format",
-      "Clippy (ubuntu-latest)", "Clippy (windows-latest)", "Clippy (macos-latest)",
-      "Test (ubuntu-latest)", "Test (windows-latest)", "Test (macos-latest)",
+      "Clippy (ubuntu-latest)", "Clippy (windows-latest)",
+      "Test (ubuntu-latest)", "Test (windows-latest)",
       "MSRV (1.91)", "Dependencies (cargo-deny)"
     ]
   },
