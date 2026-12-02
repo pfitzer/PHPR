@@ -1,6 +1,6 @@
 ---
 name: rust-quality-gate
-description: Run and fix the PHPR Rust quality gate (cargo fmt, clippy with -D warnings, tests, optional audit/deny). Use before every commit and PR, or when asked to check code quality.
+description: Run and fix the PHPR Rust quality gate (cargo fmt, clippy with -D warnings, tests, cargo-deny). Use before every commit and PR, or when asked to check code quality.
 ---
 
 # rust-quality-gate
@@ -17,7 +17,6 @@ cargo test --workspace --all-features
 Optional, when installed or when dependencies changed:
 
 ```
-cargo audit
 cargo deny check
 ```
 
