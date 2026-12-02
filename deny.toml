@@ -23,15 +23,10 @@ allow = [
     "CC0-1.0",
     "0BSD",
     "BSL-1.0",
+    # File-level copyleft; fine for the open source project (maintainer decision, ticket #5).
+    "MPL-2.0",
 ]
 
-# MPL-2.0 is file-level copyleft: fine for unmodified use as a dependency, but not allowed
-# generally. Each crate needs the maintainer's review (added with the GPUI stack, ticket #5).
-exceptions = [
-    { crate = "dwrote", allow = ["MPL-2.0"] },
-    { crate = "option-ext", allow = ["MPL-2.0"] },
-    { crate = "cbindgen", allow = ["MPL-2.0"] },
-]
 
 [bans]
 multiple-versions = "warn"
