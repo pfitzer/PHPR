@@ -1,0 +1,657 @@
+//! The editable document: buffer + selections + undo/redo.
+
+use std::ops::Range;
+
+use crate::history::{Change, EditKind, Transaction};
+use crate::{
+    Buffer, EditError, History, LineEnding, Selection, Selections, normalize_line_endings,
+};
+
+/// One replacement of an edit operation; ranges of one operation must not overlap.
+#[derive(Debug, Clone)]
+struct Edit {
+    range: Range<usize>,
+    text: String,
+    /// Whether the caret produced by this edit becomes the primary one.
+    primary: bool,
+}
+
+impl Edit {
+    fn is_noop(&self) -> bool {
+        self.range.is_empty() && self.text.is_empty()
+    }
+}
+
+/// A text document with multiple carets, selections and undo/redo.
+///
+/// Editing methods apply to every selection at once (multi-caret editing) and are recorded in the
+/// [`History`]. Consecutive typing and deletion is merged into one undo step; use
+/// [`Document::transaction`] to group several operations into one step.
+#[derive(Debug, Clone, Default)]
+pub struct Document {
+    buffer: Buffer,
+    selections: Selections,
+    history: History,
+    depth: usize,
+    pending: Option<Transaction>,
+}
+
+impl Document {
+    /// Creates an empty document.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a document from text with the caret at the start. The undo history is empty.
+    #[must_use]
+    pub fn from_text(text: &str) -> Self {
+        Self {
+            buffer: Buffer::from_text(text),
+            ..Self::default()
+        }
+    }
+
+    /// The underlying buffer (read-only; all edits go through the document).
+    #[must_use]
+    pub fn buffer(&self) -> &Buffer {
+        &self.buffer
+    }
+
+    /// The current selections.
+    #[must_use]
+    pub fn selections(&self) -> &Selections {
+        &self.selections
+    }
+
+    /// The undo/redo history.
+    #[must_use]
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// Replaces the selections (e.g. after caret movement or a mouse click). Offsets are clamped
+    /// to the text. This ends the current typing run, so the next edit starts a new undo step.
+    pub fn set_selections(&mut self, selections: Selections) {
+        self.selections = selections.clamped(self.buffer.len_chars());
+        self.history.break_coalescing();
+    }
+
+    /// Inserts `text` at every caret, replacing any selected text. Line breaks in `text` are
+    /// converted to the document's line ending. The carets end up after the inserted text.
+    ///
+    /// A single typed character is recorded as typing (merged with adjacent typing into one undo
+    /// step); a lone line break as a newline; anything longer (e.g. a paste) as its own step.
+    ///
+    /// # Errors
+    /// Returns an error only if an internal invariant is violated.
+    pub fn insert_text(&mut self, text: &str) -> Result<(), EditError> {
+        let text = normalize_line_endings(text, self.buffer.line_ending()).into_owned();
+        let kind = classify(&text);
+        let primary = self.selections.primary_index();
+        let edits = self
+            .selections
+            .iter()
+            .enumerate()
+            .map(|(i, s)| Edit {
+                range: s.range(),
+                text: text.clone(),
+                primary: i == primary,
+            })
+            .collect();
+        self.apply_edits(edits, kind)
+    }
+
+    /// Inserts a line break (in the document's line ending) at every caret.
+    ///
+    /// # Errors
+    /// Returns an error only if an internal invariant is violated.
+    pub fn insert_newline(&mut self) -> Result<(), EditError> {
+        let ending = self.buffer.line_ending().as_str();
+        self.insert_text(ending)
+    }
+
+    /// Backspace: deletes the selection, or the char before each caret (a `\r\n` pair counts as
+    /// one char).
+    ///
+    /// # Errors
+    /// Returns an error only if an internal invariant is violated.
+    pub fn delete_backward(&mut self) -> Result<(), EditError> {
+        let primary = self.selections.primary_index();
+        let edits = self
+            .selections
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let range = if !s.is_empty() {
+                    s.range()
+                } else {
+                    let before = self.crlf_len_before(s.head);
+                    s.head - before.min(s.head)..s.head
+                };
+                Edit {
+                    range,
+                    text: String::new(),
+                    primary: i == primary,
+                }
+            })
+            .collect();
+        self.apply_edits(edits, EditKind::DeleteBackward)
+    }
+
+    /// Delete key: deletes the selection, or the char after each caret (a `\r\n` pair counts as
+    /// one char).
+    ///
+    /// # Errors
+    /// Returns an error only if an internal invariant is violated.
+    pub fn delete_forward(&mut self) -> Result<(), EditError> {
+        let primary = self.selections.primary_index();
+        let edits = self
+            .selections
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let range = if !s.is_empty() {
+                    s.range()
+                } else {
+                    s.head..s.head + self.crlf_len_after(s.head)
+                };
+                Edit {
+                    range,
+                    text: String::new(),
+                    primary: i == primary,
+                }
+            })
+            .collect();
+        self.apply_edits(edits, EditKind::DeleteForward)
+    }
+
+    /// Replaces several ranges at once (e.g. "Replace All"). The ranges refer to the current text
+    /// and must not overlap. Carets are placed after each replacement. Recorded as one undo step.
+    ///
+    /// # Errors
+    /// Returns an error if a range is invalid or ranges overlap; the document is then unchanged.
+    pub fn replace_ranges(&mut self, edits: Vec<(Range<usize>, String)>) -> Result<(), EditError> {
+        let last = edits.len().saturating_sub(1);
+        let edits = edits
+            .into_iter()
+            .enumerate()
+            .map(|(i, (range, text))| Edit {
+                range,
+                text,
+                primary: i == last,
+            })
+            .collect();
+        self.apply_edits(edits, EditKind::Other)
+    }
+
+    /// Runs `f` and records all edits made inside as a single undo step.
+    ///
+    /// Transactions can be nested; only the outermost one creates an undo step.
+    pub fn transaction<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        if self.depth == 0
+            && let Some(mut txn) = self.pending.take()
+        {
+            txn.kind = EditKind::Other;
+            self.history.record(txn);
+        }
+        result
+    }
+
+    /// Undoes the last undo step. Returns `false` if there is nothing to undo.
+    ///
+    /// # Errors
+    /// Returns an error only if the history is inconsistent with the buffer (a bug).
+    pub fn undo(&mut self) -> Result<bool, EditError> {
+        let Some(txn) = self.history.take_undo() else {
+            return Ok(false);
+        };
+        for change in txn.changes.iter().rev() {
+            let end = change.start + change.inserted_chars;
+            self.buffer.replace(change.start..end, &change.removed)?;
+        }
+        self.selections = txn.before.clamped(self.buffer.len_chars());
+        self.history.restore_redo(txn);
+        Ok(true)
+    }
+
+    /// Redoes the last undone step. Returns `false` if there is nothing to redo.
+    ///
+    /// # Errors
+    /// Returns an error only if the history is inconsistent with the buffer (a bug).
+    pub fn redo(&mut self) -> Result<bool, EditError> {
+        let Some(txn) = self.history.take_redo() else {
+            return Ok(false);
+        };
+        for change in &txn.changes {
+            let end = change.start + change.removed_chars;
+            self.buffer.replace(change.start..end, &change.inserted)?;
+        }
+        self.selections = txn.after.clamped(self.buffer.len_chars());
+        self.history.restore_undo(txn);
+        Ok(true)
+    }
+
+    /// Converts all line breaks to `ending` and makes it the document's line ending. Carets keep
+    /// their line/column. Like changing the line separator in PhpStorm, this clears the undo
+    /// history.
+    pub fn convert_line_endings(&mut self, ending: LineEnding) {
+        let positions: Vec<_> = self
+            .selections
+            .iter()
+            .filter_map(|s| {
+                let anchor = self.buffer.offset_to_position(s.anchor).ok()?;
+                let head = self.buffer.offset_to_position(s.head).ok()?;
+                Some((anchor, head))
+            })
+            .collect();
+        self.buffer.convert_line_endings(ending);
+        let items = positions
+            .into_iter()
+            .filter_map(|(anchor, head)| {
+                let anchor = self.buffer.position_to_offset(anchor).ok()?;
+                let head = self.buffer.position_to_offset(head).ok()?;
+                Some(Selection::new(anchor, head))
+            })
+            .collect();
+        self.selections = Selections::new(items, self.selections.primary_index());
+        self.history.clear();
+        self.pending = None;
+    }
+
+    /// Number of chars to delete backwards from `offset` (2 for `\r\n`, else 1, 0 at the start).
+    fn crlf_len_before(&self, offset: usize) -> usize {
+        match offset {
+            0 => 0,
+            1 => 1,
+            _ if self.buffer.char_at(offset - 2) == Some('\r')
+                && self.buffer.char_at(offset - 1) == Some('\n') =>
+            {
+                2
+            }
+            _ => 1,
+        }
+    }
+
+    /// Number of chars to delete forwards from `offset` (2 for `\r\n`, else 1, 0 at the end).
+    fn crlf_len_after(&self, offset: usize) -> usize {
+        match self.buffer.char_at(offset) {
+            None => 0,
+            Some('\r') if self.buffer.char_at(offset + 1) == Some('\n') => 2,
+            Some(_) => 1,
+        }
+    }
+
+    fn apply_edits(&mut self, mut edits: Vec<Edit>, kind: EditKind) -> Result<(), EditError> {
+        edits.sort_by_key(|e| (e.range.start, e.range.end));
+        let edits = merge_deletions(edits)?;
+        self.validate(&edits)?;
+        if edits.iter().all(Edit::is_noop) {
+            return Ok(());
+        }
+
+        let before = self.selections.clone();
+        // Apply back to front so earlier offsets stay valid.
+        let mut changes = Vec::with_capacity(edits.len());
+        for edit in edits.iter().rev().filter(|e| !e.is_noop()) {
+            let removed = self.buffer.slice(edit.range.clone())?;
+            self.buffer.replace(edit.range.clone(), &edit.text)?;
+            changes.push(Change::new(edit.range.start, removed, edit.text.clone()));
+        }
+
+        let after = place_carets(&edits);
+        self.selections = after.clone();
+        self.record(Transaction {
+            changes,
+            kind,
+            before,
+            after,
+        });
+        Ok(())
+    }
+
+    fn validate(&self, edits: &[Edit]) -> Result<(), EditError> {
+        let len = self.buffer.len_chars();
+        let mut previous_end = 0;
+        for edit in edits {
+            let Range { start, end } = edit.range;
+            if start > end {
+                return Err(EditError::InvalidRange { start, end });
+            }
+            if end > len {
+                return Err(EditError::OffsetOutOfBounds { offset: end, len });
+            }
+            if start < previous_end {
+                return Err(EditError::OverlappingEdits);
+            }
+            previous_end = end;
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, txn: Transaction) {
+        if self.depth == 0 {
+            self.history.record(txn);
+        } else if let Some(pending) = &mut self.pending {
+            pending.changes.extend(txn.changes);
+            pending.after = txn.after;
+        } else {
+            self.pending = Some(Transaction {
+                kind: EditKind::Other,
+                ..txn
+            });
+        }
+    }
+}
+
+/// Chooses the undo-coalescing kind for inserted text.
+fn classify(text: &str) -> EditKind {
+    if matches!(text, "\n" | "\r\n" | "\r") {
+        EditKind::Newline
+    } else if text.chars().count() == 1 {
+        EditKind::Typing
+    } else {
+        EditKind::Other
+    }
+}
+
+/// Merges pure deletions that overlap or touch (e.g. backspace with adjacent carets).
+/// Overlapping edits that insert text are an error.
+fn merge_deletions(edits: Vec<Edit>) -> Result<Vec<Edit>, EditError> {
+    let mut out: Vec<Edit> = Vec::with_capacity(edits.len());
+    for edit in edits {
+        if let Some(last) = out.last_mut() {
+            let both_delete = last.text.is_empty() && edit.text.is_empty();
+            if edit.range.start < last.range.end && !both_delete {
+                return Err(EditError::OverlappingEdits);
+            }
+            if edit.range.start <= last.range.end && both_delete {
+                last.range.end = last.range.end.max(edit.range.end);
+                last.primary |= edit.primary;
+                continue;
+            }
+        }
+        out.push(edit);
+    }
+    Ok(out)
+}
+
+/// Computes the carets after applying `edits` (sorted, non-overlapping): one caret behind the
+/// inserted text of every edit, in the coordinates of the edited text.
+fn place_carets(edits: &[Edit]) -> Selections {
+    let mut carets = Vec::with_capacity(edits.len());
+    let mut primary = 0;
+    let (mut removed_before, mut inserted_before) = (0, 0);
+    for (i, edit) in edits.iter().enumerate() {
+        let inserted = edit.text.chars().count();
+        carets.push(Selection::caret(
+            edit.range.start - removed_before + inserted_before + inserted,
+        ));
+        if edit.primary {
+            primary = i;
+        }
+        removed_before += edit.range.end - edit.range.start;
+        inserted_before += inserted;
+    }
+    Selections::new(carets, primary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Position;
+
+    fn doc_with_carets(text: &str, carets: &[usize]) -> Document {
+        let mut doc = Document::from_text(text);
+        doc.set_selections(Selections::carets(carets.iter().copied()));
+        doc
+    }
+
+    fn type_str(doc: &mut Document, text: &str) {
+        for c in text.chars() {
+            doc.insert_text(&c.to_string()).unwrap();
+        }
+    }
+
+    fn caret_offsets(doc: &Document) -> Vec<usize> {
+        doc.selections().iter().map(|s| s.head).collect()
+    }
+
+    #[test]
+    fn types_text_and_moves_caret() {
+        let mut doc = Document::new();
+        type_str(&mut doc, "abc");
+        assert_eq!(doc.buffer().text(), "abc");
+        assert_eq!(caret_offsets(&doc), [3]);
+    }
+
+    #[test]
+    fn typing_replaces_selection() {
+        let mut doc = Document::from_text("hello world");
+        doc.set_selections(Selections::single(Selection::new(6, 11)));
+        doc.insert_text("x").unwrap();
+        assert_eq!(doc.buffer().text(), "hello x");
+        assert_eq!(caret_offsets(&doc), [7]);
+    }
+
+    #[test]
+    fn multi_caret_typing_inserts_everywhere() {
+        let mut doc = doc_with_carets("a\nb\nc", &[1, 3, 5]);
+        doc.insert_text("!").unwrap();
+        assert_eq!(doc.buffer().text(), "a!\nb!\nc!");
+        assert_eq!(caret_offsets(&doc), [2, 5, 8]);
+        doc.insert_text("?").unwrap();
+        assert_eq!(doc.buffer().text(), "a!?\nb!?\nc!?");
+    }
+
+    #[test]
+    fn column_selection_typing_replaces_block() {
+        let mut doc = Document::from_text("abcd\nabcd\nabcd");
+        let sels =
+            Selections::column(doc.buffer(), Position::new(0, 1), Position::new(2, 3)).unwrap();
+        doc.set_selections(sels);
+        doc.insert_text("-").unwrap();
+        assert_eq!(doc.buffer().text(), "a-d\na-d\na-d");
+    }
+
+    #[test]
+    fn backspace_with_multiple_carets() {
+        let mut doc = doc_with_carets("abc\ndef", &[0, 2, 6]);
+        doc.delete_backward().unwrap();
+        assert_eq!(doc.buffer().text(), "ac\ndf");
+        assert_eq!(caret_offsets(&doc), [0, 1, 4]);
+    }
+
+    #[test]
+    fn backspace_with_adjacent_carets_merges() {
+        let mut doc = doc_with_carets("abcd", &[2, 3]);
+        doc.delete_backward().unwrap();
+        assert_eq!(doc.buffer().text(), "ad");
+        assert_eq!(caret_offsets(&doc), [1]);
+    }
+
+    #[test]
+    fn delete_forward_removes_selection_or_next_char() {
+        let mut doc = doc_with_carets("abc", &[0]);
+        doc.delete_forward().unwrap();
+        assert_eq!(doc.buffer().text(), "bc");
+        doc.set_selections(Selections::single(Selection::new(0, 2)));
+        doc.delete_forward().unwrap();
+        assert_eq!(doc.buffer().text(), "");
+        doc.delete_forward().unwrap();
+        assert_eq!(doc.buffer().text(), "");
+    }
+
+    #[test]
+    fn crlf_is_deleted_as_one_unit() {
+        let mut doc = doc_with_carets("a\r\nb", &[3]);
+        doc.delete_backward().unwrap();
+        assert_eq!(doc.buffer().text(), "ab");
+        let mut doc = doc_with_carets("a\r\nb", &[1]);
+        doc.delete_forward().unwrap();
+        assert_eq!(doc.buffer().text(), "ab");
+    }
+
+    #[test]
+    fn inserted_line_breaks_follow_document_line_ending() {
+        let mut doc = Document::from_text("a\r\nb\r\n");
+        doc.set_selections(Selections::caret(1));
+        doc.insert_text("x\ny\rz").unwrap();
+        assert_eq!(doc.buffer().text(), "ax\r\ny\r\nz\r\nb\r\n");
+        doc.insert_newline().unwrap();
+        assert!(doc.buffer().text().contains("z\r\n\r\n"));
+    }
+
+    #[test]
+    fn typing_run_is_one_undo_step() {
+        let mut doc = Document::from_text("x");
+        doc.set_selections(Selections::caret(1));
+        type_str(&mut doc, "abc");
+        assert_eq!(doc.history().undo_len(), 1);
+        assert!(doc.undo().unwrap());
+        assert_eq!(doc.buffer().text(), "x");
+        assert_eq!(caret_offsets(&doc), [1]);
+        assert!(doc.redo().unwrap());
+        assert_eq!(doc.buffer().text(), "xabc");
+        assert_eq!(caret_offsets(&doc), [4]);
+    }
+
+    #[test]
+    fn moving_the_caret_starts_a_new_undo_step() {
+        let mut doc = Document::new();
+        type_str(&mut doc, "ab");
+        doc.set_selections(Selections::caret(0));
+        type_str(&mut doc, "cd");
+        assert_eq!(doc.history().undo_len(), 2);
+        doc.undo().unwrap();
+        assert_eq!(doc.buffer().text(), "ab");
+        doc.undo().unwrap();
+        assert_eq!(doc.buffer().text(), "");
+    }
+
+    #[test]
+    fn newline_and_paste_are_separate_steps() {
+        let mut doc = Document::new();
+        type_str(&mut doc, "ab");
+        doc.insert_newline().unwrap();
+        type_str(&mut doc, "cd");
+        doc.insert_text("pasted text").unwrap();
+        assert_eq!(doc.history().undo_len(), 4);
+    }
+
+    #[test]
+    fn backspace_run_is_one_undo_step() {
+        let mut doc = Document::from_text("abcd");
+        doc.set_selections(Selections::caret(4));
+        doc.delete_backward().unwrap();
+        doc.delete_backward().unwrap();
+        assert_eq!(doc.buffer().text(), "ab");
+        assert_eq!(doc.history().undo_len(), 1);
+        doc.undo().unwrap();
+        assert_eq!(doc.buffer().text(), "abcd");
+        assert_eq!(caret_offsets(&doc), [4]);
+    }
+
+    #[test]
+    fn undo_restores_multi_caret_edit() {
+        let mut doc = doc_with_carets("a\nb\nc", &[1, 3, 5]);
+        let before = doc.selections().clone();
+        doc.insert_text("!!").unwrap();
+        assert!(doc.undo().unwrap());
+        assert_eq!(doc.buffer().text(), "a\nb\nc");
+        assert_eq!(doc.selections(), &before);
+    }
+
+    #[test]
+    fn transaction_groups_edits_into_one_step() {
+        let mut doc = Document::new();
+        doc.transaction(|d| {
+            type_str(d, "abc");
+            d.insert_newline().unwrap();
+            d.transaction(|d| type_str(d, "def"));
+        });
+        assert_eq!(doc.buffer().text(), "abc\ndef");
+        assert_eq!(doc.history().undo_len(), 1);
+        doc.undo().unwrap();
+        assert_eq!(doc.buffer().text(), "");
+        doc.redo().unwrap();
+        assert_eq!(doc.buffer().text(), "abc\ndef");
+        assert_eq!(caret_offsets(&doc), [7]);
+    }
+
+    #[test]
+    fn empty_transaction_records_nothing() {
+        let mut doc = Document::new();
+        doc.transaction(|_| {});
+        assert!(!doc.history().can_undo());
+    }
+
+    #[test]
+    fn new_edit_clears_redo() {
+        let mut doc = Document::new();
+        type_str(&mut doc, "a");
+        doc.undo().unwrap();
+        assert!(doc.history().can_redo());
+        type_str(&mut doc, "b");
+        assert!(!doc.history().can_redo());
+        assert!(!doc.redo().unwrap());
+    }
+
+    #[test]
+    fn undo_on_empty_history_is_a_noop() {
+        let mut doc = Document::from_text("abc");
+        assert!(!doc.undo().unwrap());
+        assert_eq!(doc.buffer().text(), "abc");
+    }
+
+    #[test]
+    fn replace_ranges_is_one_undo_step() {
+        let mut doc = Document::from_text("foo bar foo");
+        doc.replace_ranges(vec![(0..3, "x".to_owned()), (8..11, "yy".to_owned())])
+            .unwrap();
+        assert_eq!(doc.buffer().text(), "x bar yy");
+        assert_eq!(caret_offsets(&doc), [1, 8]);
+        doc.undo().unwrap();
+        assert_eq!(doc.buffer().text(), "foo bar foo");
+    }
+
+    #[test]
+    fn overlapping_replacements_are_rejected_without_changes() {
+        let mut doc = Document::from_text("abcdef");
+        let result = doc.replace_ranges(vec![(0..4, "x".to_owned()), (2..5, "y".to_owned())]);
+        assert_eq!(result, Err(EditError::OverlappingEdits));
+        assert_eq!(doc.buffer().text(), "abcdef");
+        assert!(!doc.history().can_undo());
+        let result = doc.replace_ranges(vec![(0..99, String::new())]);
+        assert_eq!(
+            result,
+            Err(EditError::OffsetOutOfBounds { offset: 99, len: 6 })
+        );
+    }
+
+    #[test]
+    fn converting_line_endings_keeps_carets_and_clears_history() {
+        let mut doc = Document::from_text("ab\r\ncd\r\nef");
+        doc.set_selections(Selections::caret(5)); // line 1, column 1 (between "c" and "d")
+        type_str(&mut doc, "x");
+        doc.convert_line_endings(LineEnding::Lf);
+        assert_eq!(doc.buffer().text(), "ab\ncxd\nef");
+        assert_eq!(
+            doc.buffer()
+                .offset_to_position(doc.selections().primary().head),
+            Ok(Position::new(1, 2))
+        );
+        assert!(!doc.history().can_undo());
+        assert_eq!(doc.buffer().line_ending(), LineEnding::Lf);
+    }
+
+    #[test]
+    fn set_selections_clamps_offsets() {
+        let mut doc = Document::from_text("abc");
+        doc.set_selections(Selections::carets([2, 99]));
+        assert_eq!(caret_offsets(&doc), [2, 3]);
+    }
+}
