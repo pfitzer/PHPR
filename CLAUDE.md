@@ -31,9 +31,9 @@ features must match PhpStorm (default "IntelliJ Light"/"Darcula" themes, default
 
 ## Engineering standards (enterprise grade)
 
-- Stable Rust only; pin MSRV in `Cargo.toml` (`rust-version`) once chosen.
-- `cargo fmt --all`, `cargo clippy --all-targets --all-features -- -D warnings`,
-  `cargo test --all-features` must pass before every commit.
+- Stable Rust only; MSRV is 1.91 (`rust-version` in the workspace `Cargo.toml`, required by the GPUI stack, see ADR 0001).
+- `cargo fmt --all`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
+  `cargo test --workspace --all-features` must pass before every commit.
 - No `unwrap()`/`expect()`/`panic!` in non-test code; use typed errors (`thiserror` in libraries,
   `anyhow` only in the binary crate). No `unsafe` unless documented with a `// SAFETY:` comment
   and approved in the ticket.
@@ -49,8 +49,12 @@ features must match PhpStorm (default "IntelliJ Light"/"Darcula" themes, default
 
 ## Target architecture (Cargo workspace, to be introduced incrementally)
 
-The repo currently is a single binary crate. Split into a workspace when the ticket requires it;
-do not restructure speculatively.
+The repo is a Cargo workspace (`crates/*`). Existing crates: `phpr-app` (binary `phpr`), `phpr-editor`,
+`phpr-syntax`, `phpr-project`. Add the other crates when a ticket requires them; do not create empty
+crates speculatively. Shared metadata, dependencies and lints live in the root `Cargo.toml`
+(`workspace.package`, `workspace.dependencies`, `workspace.lints`); crates inherit them with
+`.workspace = true` and `[lints] workspace = true`. Add new dependencies only to
+`[workspace.dependencies]` first.
 
 | Crate (planned)  | Responsibility                                                         |
 |------------------|------------------------------------------------------------------------|
@@ -66,7 +70,7 @@ do not restructure speculatively.
 | `phpr-keymap`    | Action system and PhpStorm default keymap                              |
 
 Key architectural decisions (UI toolkit, parser strategy, LSP vs. native analysis) are recorded as
-ADRs in `docs/adr/NNNN-title.md` and must have a ticket. **Open decision:** UI toolkit.
+ADRs in `docs/adr/NNNN-title.md` (copy `docs/adr/0000-template.md`) and must have a ticket. **Open decision:** UI toolkit.
 
 ## PhpStorm parity
 
@@ -78,11 +82,11 @@ Use action IDs and shortcut names exactly as in PhpStorm's default keymap.
 ## Commands
 
 ```
-cargo build
-cargo run
+cargo build --workspace
+cargo run                      # runs phpr-app; log filter via PHPR_LOG (default: info)
 cargo fmt --all
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-features
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
 gh issue list / gh pr list
 ```
 

@@ -10,8 +10,8 @@ Run from the repository root, in this order, and fix every finding at the root c
 
 ```
 cargo fmt --all
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-features
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
 ```
 
 Optional, when installed or when dependencies changed:
