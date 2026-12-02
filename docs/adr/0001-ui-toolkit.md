@@ -1,6 +1,6 @@
 # ADR 0001: UI toolkit and rendering approach
 
-- Status: **Proposed** (spikes and performance benchmarks done, awaiting maintainer decision)
+- Status: **Accepted** (maintainer, 2026-12-02)
 - Ticket: #1
 - Date: 2026-12-02
 
@@ -130,7 +130,7 @@ Summary (Windows 11, i7-10700F, RTX 3070, 60 Hz, scale 1.0; 1 / 10 / 50 MB PHP a
 
 ### Decision
 
-Pending maintainer approval. Recommendation after the performance spike:
+Accepted by the maintainer on 2026-12-02 (ticket #11 benchmark results):
 
 - **Go: GPUI + `gpui-kit` behind `phpr-ui`** (unchanged). Rendering performance is sufficient.
 - **Go: a custom editor view** built on `phpr-editor` (model) and `phpr-syntax` (highlighting) with
