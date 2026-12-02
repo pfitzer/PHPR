@@ -1,7 +1,29 @@
-//! Lexing, parsing and syntax highlighting for PHP and embedded languages. UI-independent.
+//! Lexing, parsing and syntax highlighting for PHP and embedded languages.
+//!
+//! This crate is UI-independent. Offsets are **UTF-8 byte offsets** into the text; converting
+//! to and from the `char` offsets of `phpr-editor` is the job of the integration layer.
+//!
+//! - [`PhpSyntax`] holds a text and its incrementally updated tree-sitter parse tree and answers
+//!   highlight queries for a byte range.
+//! - [`SyntaxWorker`] runs a [`PhpSyntax`] on a background thread so that parsing never blocks
+//!   the UI thread.
+//! - [`SyntaxTheme`] maps [`HighlightGroup`]s to colors and font styles of PhpStorm's color
+//!   schemes (see `docs/parity/php-highlighting.md`).
+
+mod error;
+mod group;
+mod php;
+mod theme;
+mod worker;
 
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+
+pub use error::SyntaxError;
+pub use group::{HighlightGroup, HighlightSpan};
+pub use php::{PhpSyntax, TextEdit};
+pub use theme::{Rgb, SyntaxTheme, TextStyle};
+pub use worker::{HighlightResponse, SyntaxWorker};
 
 #[cfg(test)]
 mod tests {
