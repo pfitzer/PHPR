@@ -1,6 +1,6 @@
 # ADR 0001: UI toolkit and rendering approach
 
-- Status: **Proposed** (awaiting maintainer decision)
+- Status: **Proposed** (spikes done, awaiting maintainer decision)
 - Ticket: #1
 - Date: 2026-12-02
 
@@ -69,12 +69,44 @@ rendering is insufficient).
 - Version upgrades of GPUI are explicit, ticketed work.
 - If GPUI is abandoned, migrating to iced or a custom stack is limited to `phpr-ui`.
 
-## Spike status
-
-See "Spike results" — to be completed before this ADR is accepted.
-
 ### Spike results
 
-- GPUI 0.2.2 + gpui-component 0.12.0 `cargo check` on Windows 11 with rustc 1.90.0: **dependency resolution fails** because transitive crates (`notify` 9.0.0, `notify-types` 2.3.1) require rustc 1.91. Needs a toolchain upgrade (or pinning older versions) before the compile spike can continue. Not yet compiled.
-- Second candidate (iced): _not yet run_
-- Window + tabs + text area + 1 MB text scrolling: _not yet run_
+Setup: Windows 11, rustc 1.100.1, release builds, single window with two tabs and one editor
+showing a generated ~1 MB PHP file (~11,000 lines) with PHP highlighting. Throwaway code, not part
+of the repository. Measured 5 s after window creation.
+
+| | GPUI (gpui-kit 0.12.0) | iced 0.14.0 |
+|---|---|---|
+| Builds on Windows | yes (needs rustc >= 1.91 via `notify` 9) | yes |
+| Release build time (cold) | ~2 min (+ ~2 min for deps on first check) | ~2 min |
+| Binary size | 26.8 MB | 13.3 MB |
+| Window visible after | ~0.93 s | ~0.76 s |
+| Working set with 1 MB file | **117 MB** | **558 MB** |
+| Line-number gutter | built in | not provided (`text_editor` has none) |
+| PHP highlighting | yes (feature `tree-sitter-php`) | yes (syntect, `highlighter` feature) |
+| Tabs | `TabBar`/`Tab` component | plain buttons (no tab widget) |
+| Docking | `dock` module in gpui-component (not yet evaluated) | none |
+
+**Not measured:** scrolling and typing latency, 50 MB files, IME, HiDPI behavior, and
+accessibility. These must be covered by follow-up tickets before the editor view (#6) is built.
+
+### Findings
+
+- `gpui-component`/`gpui-kit` are **not built on the crates.io `gpui` 0.2.2**. They depend on
+  `gpui-pre` 0.3.15, a snapshot of Zed's GPUI (`zed@a36d485`), and the platform entry point is
+  `gpui_kit::application()`. PHPR must depend on `gpui-kit` (single dependency) and must not mix in
+  `gpui` 0.2.2, or types will not match.
+- GPUI Kit's README claims a stable code editor at 200K lines, while the `gpui-base` source docs
+  state "up to about 50K lines" and "not a full-featured code editor". PhpStorm handles far larger
+  files; PHPR will likely need its own editor view (rope buffer from #4, own rendering) on top of GPUI
+  primitives rather than relying on the built-in editor component.
+- The toolkit requires a recent stable Rust; MSRV in #2 must be >= 1.91.
+- iced's `text_editor` is a basic widget: no gutter, no tabs, ~5x the memory for the same file.
+  Reaching PhpStorm's feature set means building most of the editor chrome ourselves.
+- Both toolkits start in under a second.
+
+### Decision
+
+Pending maintainer approval. The spike results support the recommendation (GPUI + gpui-kit behind
+`phpr-ui`), with the caveat that the built-in editor component is not sufficient for large files and
+the editor view will be PHPR's own.
