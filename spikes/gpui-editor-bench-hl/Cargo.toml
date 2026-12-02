@@ -1,0 +1,27 @@
+# Same benchmark source as `gpui-editor-bench`, built with gpui-component's own tree-sitter PHP
+# highlighting and without the custom editor (see the note there). Throwaway spike for #11, not
+# part of the PHPR workspace.
+
+[workspace]
+
+[package]
+name = "gpui-editor-bench-hl"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "gpui-editor-bench-hl"
+path = "../gpui-editor-bench/src/main.rs"
+
+[features]
+default = ["builtin-highlight"]
+builtin-highlight = []
+custom = []
+
+[dependencies]
+gpui-kit = { version = "0.12.0", features = ["tree-sitter", "tree-sitter-php"] }
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+
+[profile.release]
+debug = false

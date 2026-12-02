@@ -3,3 +3,4 @@
 *.iml
 .env
 .claude/settings.local.json
+/spikes/*/target
