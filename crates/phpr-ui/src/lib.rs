@@ -14,6 +14,7 @@ mod popup_list;
 mod project_view;
 mod session;
 mod shortcuts;
+mod tabs;
 mod text_field;
 mod theme;
 mod tool_window;

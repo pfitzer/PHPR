@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, Focusable,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgba,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
 use phpr_lsp::{Location, ServerHandle};
@@ -23,6 +23,7 @@ use phpr_settings::LayoutState;
 
 mod intelligence;
 mod menu_bar;
+mod tab_bar;
 
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
@@ -32,6 +33,7 @@ use crate::popup_list::{PopupEvent, PopupItem, PopupList};
 use crate::project_view::{ProjectView, ProjectViewEvent};
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
+use crate::tabs::{CloseSet, Tabs};
 use crate::theme::{Color, Theme, ThemeKind};
 use crate::tool_window::{self, Anchor, ToolWindowViews, ToolWindows};
 
@@ -64,9 +66,12 @@ pub const EDITOR_FONT: &str = "JetBrains Mono";
 pub struct MainWindow {
     theme: Theme,
     kind: ThemeKind,
-    /// The open files, one editor each, in tab order.
-    editors: Vec<Entity<EditorView>>,
-    active_tab: Option<usize>,
+    /// The open files, one editor each.
+    tabs: Tabs<Entity<EditorView>>,
+    tab_scroll: ScrollHandle,
+    switcher: Option<tab_bar::Switcher>,
+    /// Whether Shift was held at the last key press (`Ctrl+Shift+Tab` goes backwards).
+    shift_held: bool,
     project_view: Entity<ProjectView>,
     shortcuts: Shortcuts,
     focus: FocusHandle,
@@ -195,8 +200,10 @@ impl MainWindow {
         let mut this = Self {
             theme,
             kind,
-            editors: Vec::new(),
-            active_tab: None,
+            tabs: Tabs::new(),
+            tab_scroll: ScrollHandle::new(),
+            switcher: None,
+            shift_held: false,
             project_view,
             shortcuts,
             session,
@@ -420,7 +427,7 @@ impl MainWindow {
         let mut on_disk = Vec::new();
         for path in paths {
             let open = self
-                .editors
+                .tabs
                 .iter()
                 .find(|editor| editor.read(cx).path() == Some(path.as_path()))
                 .cloned();
@@ -641,27 +648,27 @@ impl MainWindow {
 
     /// Saves every file with unsaved changes before the application ends.
     fn save_all_now(&mut self, cx: &mut Context<Self>) {
-        for editor in self.editors.clone() {
+        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
             editor.update(cx, |editor, _cx| editor.save_now());
         }
     }
 
     /// Saves every file with unsaved changes (`Save All`).
     fn save_all(&mut self, cx: &mut Context<Self>) {
-        for editor in self.editors.clone() {
+        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
             editor.update(cx, |editor, cx| editor.save(cx));
         }
     }
 
     /// Saves like PhpStorm's automatic save: files that changed on disk are left alone.
     fn autosave_all(&mut self, cx: &mut Context<Self>) {
-        for editor in self.editors.clone() {
+        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
             editor.update(cx, |editor, cx| editor.autosave(cx));
         }
     }
 
     fn active_editor(&self) -> Option<&Entity<EditorView>> {
-        self.active_tab.and_then(|index| self.editors.get(index))
+        self.tabs.active()
     }
 
     /// Opens a directory as the project; the project becomes the most recent one.
@@ -712,7 +719,7 @@ impl MainWindow {
     /// Opens a file in a tab; an already open file is activated instead.
     fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let existing = self
-            .editors
+            .tabs
             .iter()
             .position(|editor| editor.read(cx).path() == Some(path));
         match existing {
@@ -774,8 +781,7 @@ impl MainWindow {
         )
         .detach();
         self.sync_open(&editor, cx);
-        self.editors.push(editor);
-        let index = self.editors.len() - 1;
+        let index = self.tabs.push(editor);
         self.project_view
             .update(cx, |view, cx| view.reveal(&shown, cx));
         self.activate_tab(index, window, cx);
@@ -790,7 +796,7 @@ impl MainWindow {
             return;
         };
         if let Some(editor) = self
-            .editors
+            .tabs
             .iter()
             .find(|editor| editor.read(cx).path() == Some(path.as_path()))
         {
@@ -800,11 +806,15 @@ impl MainWindow {
 
     /// Shows the tab and moves the focus into its editor.
     fn activate_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index >= self.editors.len() {
+        if !self.tabs.activate(index) {
             return;
         }
-        self.active_tab = Some(index);
-        if let Some(path) = self.editors[index].read(cx).path().map(Path::to_owned) {
+        self.scroll_to_active_tab();
+        if let Some(path) = self
+            .tabs
+            .get(index)
+            .and_then(|editor| editor.read(cx).path().map(Path::to_owned))
+        {
             self.recent_files.retain(|recent| *recent != path);
             self.recent_files.insert(0, path);
             self.recent_files.truncate(50);
@@ -816,25 +826,22 @@ impl MainWindow {
     }
 
     fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index >= self.editors.len() {
+        let Some(editor) = self.tabs.get(index) else {
             return;
-        }
+        };
         // Like PhpStorm, closing a tab does not ask: the changes are written to the file. A tab
         // whose file changed on disk stays open, so nothing is lost silently.
-        if self.editors[index].read(cx).has_conflict() {
+        if editor.read(cx).has_conflict() {
             return;
         }
-        let closing = self.editors.remove(index);
+        let Some(closing) = self.tabs.remove(index) else {
+            return;
+        };
         closing.update(cx, |editor, cx| editor.save(cx));
         if let Some(path) = closing.read(cx).path() {
             self.sync_close(path);
         }
-        self.active_tab = match self.active_tab {
-            _ if self.editors.is_empty() => None,
-            Some(active) if active > index => Some(active - 1),
-            Some(active) if active == index => Some(index.min(self.editors.len() - 1)),
-            other => other,
-        };
+        self.scroll_to_active_tab();
         self.sync_focus(window, cx);
         self.update_window_title(window, cx);
         cx.notify();
@@ -1015,8 +1022,20 @@ impl MainWindow {
                 "FindInPath" => self.open_find_dialog(FindMode::Find, window, cx),
                 "ReplaceInPath" => self.open_find_dialog(FindMode::Replace, window, cx),
                 "SaveAll" => self.save_all(cx),
+                "NextTab" => self.select_neighbor_tab(true, window, cx),
+                "PreviousTab" => self.select_neighbor_tab(false, window, cx),
+                "PinActiveEditorTab" => self.toggle_pin_active_tab(cx),
+                "Switcher" => {
+                    let backwards = self.shift_held;
+                    self.step_switcher(backwards, cx);
+                }
+                "CloseAllEditorsButActive" => self.close_tabs(CloseSet::Others, window, cx),
+                "CloseAllEditors" => self.close_tabs(CloseSet::All, window, cx),
+                "CloseAllUnpinnedEditors" => self.close_tabs(CloseSet::Unpinned, window, cx),
+                "CloseAllToTheLeft" => self.close_tabs(CloseSet::ToTheLeft, window, cx),
+                "CloseAllToTheRight" => self.close_tabs(CloseSet::ToTheRight, window, cx),
                 "CloseContent" | "CloseActiveTab" => {
-                    if let Some(index) = self.active_tab {
+                    if let Some(index) = self.tabs.active_index() {
                         self.close_tab(index, window, cx);
                     }
                 }
@@ -1242,73 +1261,9 @@ impl MainWindow {
         }
     }
 
-    fn tab(
-        &self,
-        index: usize,
-        title: String,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let ui = &self.theme.ui;
-        let hover = color(ui.tab_hover_background);
-        let hover_close = color(ui.hover_background);
-        let mut tab = div()
-            .id(SharedString::from(format!("tab-{index}")))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .h_full()
-            .pl(px(16.0))
-            .pr(px(8.0))
-            .text_color(color(ui.tab_foreground))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                    this.activate_tab(index, window, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                    this.close_tab(index, window, cx);
-                }),
-            )
-            .child(title)
-            .child(
-                div()
-                    .id(SharedString::from(format!("close-{index}")))
-                    .px(px(4.0))
-                    .rounded(px(4.0))
-                    .hover(move |style| style.bg(hover_close))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                            this.close_tab(index, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child("\u{d7}"),
-            );
-        if selected {
-            tab = tab
-                .bg(color(ui.tab_selected_background))
-                .border_b(px(metrics::TAB_UNDERLINE_HEIGHT))
-                .border_color(color(ui.tab_selected_underline));
-        } else {
-            tab = tab.hover(move |style| style.bg(hover));
-        }
-        tab
-    }
-
     fn editor_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
         let editor = &self.theme.editor;
-        let titles: Vec<String> = self.editors.iter().map(|e| e.read(cx).title()).collect();
-        let mut tabs = Vec::new();
-        for (index, title) in titles.into_iter().enumerate() {
-            tabs.push(self.tab(index, title, self.active_tab == Some(index), cx));
-        }
         let body = div()
             .flex_1()
             .min_h(px(0.0))
@@ -1330,18 +1285,7 @@ impl MainWindow {
             .flex_col()
             .flex_1()
             .min_w(px(0.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .h(px(metrics::TAB_BAR_HEIGHT))
-                    .overflow_hidden()
-                    .bg(color(ui.tab_bar_background))
-                    .border_b_1()
-                    .border_color(color(ui.tab_border))
-                    .children(tabs),
-            )
+            .child(self.tab_bar(cx))
             .child(body)
     }
 
@@ -1469,6 +1413,11 @@ impl Render for MainWindow {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.alt_pending = false;
+                this.shift_held = event.keystroke.modifiers.shift;
+                if this.switcher_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.menu_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -1498,6 +1447,10 @@ impl Render for MainWindow {
                         cx.notify();
                     }
                     this.alt_held = alt;
+                    // Releasing Ctrl chooses the file in the switcher.
+                    if !event.modifiers.control && this.switcher.is_some() {
+                        this.finish_switcher(true, window, cx);
+                    }
                     if this
                         .shortcuts
                         .on_modifiers_changed(&event.modifiers)
@@ -1558,6 +1511,9 @@ impl Render for MainWindow {
                     .as_ref()
                     .map(|dialog| dialog.clone().into_any_element())
             });
+        if let Some(switcher) = self.switcher_popup(cx) {
+            root = root.child(switcher);
+        }
         if let Some(popup) = overlay {
             // The backdrop closes the popup when it is clicked; the popup stops the click itself.
             root = root.child(
