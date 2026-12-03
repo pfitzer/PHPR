@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::client::LanguageClient;
 use crate::connection::{Notification, PendingRequest};
 use crate::error::LspError;
+use crate::navigation::{Location, parse_locations, position_params};
 use crate::process::{ServerCommand, ServerProcess};
 use crate::sync::{DocumentSync, Outgoing};
 use crate::uri::path_to_uri;
@@ -120,6 +121,30 @@ impl LanguageServer {
     /// Returns an error if the server cannot be reached.
     pub fn request(&mut self, method: &str, params: Value) -> Result<PendingRequest, LspError> {
         self.ensure_running()?.0.request(method, params)
+    }
+
+    /// The declarations of the symbol at a position (zero-based line, UTF-16 column). Empty if the
+    /// server does not support the request.
+    ///
+    /// # Errors
+    /// Returns an error if the server cannot be reached, does not answer in `timeout`, or answers
+    /// with an error.
+    pub fn definition(
+        &mut self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        timeout: Duration,
+    ) -> Result<Vec<Location>, LspError> {
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().definition {
+            return Ok(Vec::new());
+        }
+        let params = position_params(path, line, character);
+        let answer = client
+            .request("textDocument/definition", params)?
+            .wait(timeout)?;
+        Ok(parse_locations(&answer))
     }
 
     /// The capabilities of the running server.

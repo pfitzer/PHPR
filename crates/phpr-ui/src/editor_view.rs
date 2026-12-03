@@ -186,7 +186,18 @@ pub(crate) struct EditorView {
     reveal_caret: bool,
     /// Scroll so that the caret line is in the middle after the next paint.
     center_caret: bool,
+    /// Changes of the text that the language server has not been told about yet.
+    lsp_changes: Vec<phpr_editor::TextChange>,
 }
+
+/// What the editor asks the window to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EditorViewEvent {
+    /// Ctrl+click on a position: navigate to the declaration of the symbol there.
+    GotoDeclarationAt(Position),
+}
+
+impl gpui_kit::gpui::EventEmitter<EditorViewEvent> for EditorView {}
 
 impl EditorView {
     /// Creates a view of a file that was read from `path`.
@@ -227,6 +238,7 @@ impl EditorView {
             save_error: None,
             reveal_caret: false,
             center_caret: false,
+            lsp_changes: Vec::new(),
         };
         view.start_highlighting();
         view.start_blinking(cx);
@@ -283,6 +295,55 @@ impl EditorView {
         } else {
             name
         }
+    }
+
+    /// The changes of the text since the last call, for the language server.
+    pub(crate) fn take_lsp_changes(&mut self) -> Vec<phpr_editor::TextChange> {
+        std::mem::take(&mut self.lsp_changes)
+    }
+
+    /// The text of a line without its line break.
+    fn line_text(&self, line: usize) -> String {
+        let buffer = self.document.buffer();
+        buffer
+            .line_range(line)
+            .and_then(|range| buffer.slice(range))
+            .unwrap_or_default()
+    }
+
+    /// A position as the language server wants it: zero-based line and UTF-16 column.
+    pub(crate) fn lsp_position(&self, position: Position) -> (u32, u32) {
+        let column = crate::navigation::char_to_utf16_column(
+            &self.line_text(position.line),
+            position.column,
+        );
+        (
+            u32::try_from(position.line).unwrap_or(u32::MAX),
+            u32::try_from(column).unwrap_or(u32::MAX),
+        )
+    }
+
+    /// The UTF-16 column range of the identifier at `position`, if there is one.
+    pub(crate) fn word_at(&self, position: Position) -> Option<std::ops::Range<u32>> {
+        let line = self.line_text(position.line);
+        let range = crate::navigation::identifier_range(&line, position.column)?;
+        let convert = |column| {
+            u32::try_from(crate::navigation::char_to_utf16_column(&line, column))
+                .unwrap_or(u32::MAX)
+        };
+        Some(convert(range.start)..convert(range.end))
+    }
+
+    /// Moves the caret to a language server position (zero-based line, UTF-16 column).
+    pub(crate) fn goto_lsp(&mut self, line: u32, character: u32, cx: &mut Context<Self>) {
+        let line = usize::try_from(line).unwrap_or(usize::MAX);
+        let last = self.document.buffer().len_lines().saturating_sub(1);
+        let line = line.min(last);
+        let column = crate::navigation::utf16_to_char_column(
+            &self.line_text(line),
+            usize::try_from(character).unwrap_or(usize::MAX),
+        );
+        self.goto(line + 1, Some(column + 1), cx);
     }
 
     /// The caret position (zero-based line, column) for the status bar.
@@ -345,6 +406,7 @@ impl EditorView {
     /// Feeds the changes since the last call to the syntax worker.
     fn sync_syntax(&mut self) {
         let changes = self.document.take_changes();
+        self.lsp_changes.extend(changes.iter().cloned());
         let too_large = self.document.buffer().len_bytes() > self.highlight_limit;
         match &mut self.highlighting {
             Highlighting::Active(state) if !too_large => {
@@ -657,6 +719,11 @@ impl EditorView {
         let Some(position) = self.position_at(event.position) else {
             return;
         };
+        // Ctrl+click (Cmd+click on macOS) navigates without moving the caret.
+        if event.modifiers.secondary(cx) && !event.modifiers.shift && event.click_count == 1 {
+            cx.emit(EditorViewEvent::GotoDeclarationAt(position));
+            return;
+        }
         let result = if event.modifiers.shift {
             self.document.extend_primary_to(position)
         } else {

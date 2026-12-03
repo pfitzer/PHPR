@@ -8,6 +8,7 @@ mod editor_view;
 mod find_dialog;
 mod find_view;
 pub mod metrics;
+mod navigation;
 mod popup_list;
 mod project_view;
 mod session;

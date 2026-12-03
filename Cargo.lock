@@ -5359,6 +5359,7 @@ dependencies = [
  "gpui-kit",
  "phpr-editor",
  "phpr-keymap",
+ "phpr-lsp",
  "phpr-project",
  "phpr-settings",
  "phpr-syntax",

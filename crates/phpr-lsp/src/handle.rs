@@ -1,0 +1,189 @@
+//! A language server on its own thread: the UI sends commands and collects answers without ever
+//! blocking.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::Duration;
+
+use phpr_editor::TextChange;
+
+use crate::error::LspError;
+use crate::navigation::Location;
+use crate::server::LanguageServer;
+
+/// How long the server gets to answer a navigation request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often the worker looks at the notifications of the server when it has nothing to do.
+const IDLE_INTERVAL: Duration = Duration::from_millis(200);
+
+/// The answer to a navigation request.
+pub type NavigationReply = Receiver<Result<Vec<Location>, LspError>>;
+
+enum Command {
+    Start,
+    Open {
+        path: PathBuf,
+        text: String,
+    },
+    Change {
+        path: PathBuf,
+        changes: Vec<TextChange>,
+        text: Option<String>,
+    },
+    Close {
+        path: PathBuf,
+    },
+    Definition {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        reply: Sender<Result<Vec<Location>, LspError>>,
+    },
+}
+
+/// The handle of a language server that runs on its own thread. Commands are executed in the
+/// order they were sent, so a request sees every change sent before it. Dropping the handle
+/// stops the server.
+#[derive(Debug)]
+pub struct ServerHandle {
+    commands: Option<Sender<Command>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ServerHandle {
+    /// Moves `server` to a new thread. The server is started by the first command.
+    ///
+    /// # Errors
+    /// Returns an error if the thread cannot be started.
+    pub fn spawn(server: LanguageServer) -> std::io::Result<ServerHandle> {
+        let (commands, inbox) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("phpr-lsp-worker".into())
+            .spawn(move || run(server, &inbox))?;
+        Ok(ServerHandle {
+            commands: Some(commands),
+            thread: Some(thread),
+        })
+    }
+
+    fn send(&self, command: Command) {
+        if let Some(commands) = &self.commands
+            && commands.send(command).is_err()
+        {
+            tracing::warn!("the language server worker is gone");
+        }
+    }
+
+    /// Starts the server now instead of with the first request.
+    pub fn start(&self) {
+        self.send(Command::Start);
+    }
+
+    /// A document was opened.
+    pub fn open(&self, path: PathBuf, text: String) {
+        self.send(Command::Open { path, text });
+    }
+
+    /// An open document changed. `text` is the full current text, needed only if the changes
+    /// contain a reset; callers may leave it out for large documents.
+    pub fn change(&self, path: PathBuf, changes: Vec<TextChange>, text: Option<String>) {
+        self.send(Command::Change {
+            path,
+            changes,
+            text,
+        });
+    }
+
+    /// A document was closed.
+    pub fn close(&self, path: PathBuf) {
+        self.send(Command::Close { path });
+    }
+
+    /// Asks for the declaration of the symbol at a position (zero-based line, UTF-16 column).
+    #[must_use]
+    pub fn definition(&self, path: PathBuf, line: u32, character: u32) -> NavigationReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Definition {
+            path,
+            line,
+            character,
+            reply,
+        });
+        answer
+    }
+}
+
+impl Drop for ServerHandle {
+    fn drop(&mut self) {
+        // Closing the channel ends the worker, which shuts the server down.
+        self.commands = None;
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            tracing::warn!("the language server worker panicked");
+        }
+    }
+}
+
+fn run(mut server: LanguageServer, inbox: &Receiver<Command>) {
+    loop {
+        match inbox.recv_timeout(IDLE_INTERVAL) {
+            Ok(command) => execute(&mut server, command),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        drain_notifications(&server);
+    }
+    server.shutdown();
+}
+
+/// The notifications (diagnostics, progress, log messages) are not used yet; they are read so
+/// that they do not pile up.
+fn drain_notifications(server: &LanguageServer) {
+    if let Some(notifications) = server.notifications() {
+        while let Ok(notification) = notifications.try_recv() {
+            tracing::trace!(method = %notification.method, "language server notification");
+        }
+    }
+}
+
+fn execute(server: &mut LanguageServer, command: Command) {
+    match command {
+        Command::Start => {
+            if let Err(err) = server.start() {
+                tracing::warn!(%err, "cannot start the language server");
+            }
+        }
+        Command::Open { path, text } => {
+            if let Err(err) = server.open_document(&path, &text) {
+                tracing::warn!(%err, path = %path.display(), "cannot send the document to the language server");
+            }
+        }
+        Command::Change {
+            path,
+            changes,
+            text,
+        } => {
+            let result = server.document_changed(&path, &changes, || text.unwrap_or_default());
+            if let Err(err) = result {
+                tracing::warn!(%err, path = %path.display(), "cannot send the change to the language server");
+            }
+        }
+        Command::Close { path } => {
+            if let Err(err) = server.close_document(&path) {
+                tracing::debug!(%err, path = %path.display(), "cannot close the document on the language server");
+            }
+        }
+        Command::Definition {
+            path,
+            line,
+            character,
+            reply,
+        } => {
+            let result = server.definition(&path, line, character, REQUEST_TIMEOUT);
+            // The receiver is gone if the user moved on.
+            let _ = reply.send(result);
+        }
+    }
+}

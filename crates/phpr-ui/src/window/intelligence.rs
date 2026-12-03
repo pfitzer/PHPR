@@ -1,0 +1,303 @@
+//! PHP intelligence in the main window: the language server of the open project, the
+//! synchronization of open documents with it, and Go to Declaration.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::gpui::{AppContext as _, Context};
+use gpui_kit::gpui::{Entity, Window};
+use phpr_editor::{Position, TextChange};
+use phpr_lsp::{LanguageServer, Location, ServerHandle};
+
+use super::MainWindow;
+use crate::editor_view::EditorView;
+use crate::navigation::{chooser_texts, is_php_file, without_self};
+use crate::popup_list::PopupItem;
+
+/// Documents up to this size are sent whole with every change batch, so that the server can
+/// always be resynchronized. Larger ones rely on the incremental changes.
+const FULL_TEXT_LIMIT: usize = 64 * 1024;
+
+/// How long a message stays in the status bar.
+const MESSAGE_DURATION: Duration = Duration::from_secs(6);
+
+/// How long Go to Declaration waits for the server.
+const DECLARATION_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Where a Go to Declaration request came from.
+struct Source {
+    path: PathBuf,
+    line: u32,
+    word: std::ops::Range<u32>,
+}
+
+impl MainWindow {
+    /// Starts the language server for the project at `root`; a previous one is stopped.
+    pub(super) fn start_intelligence(&mut self, root: &Path, cx: &mut Context<Self>) {
+        self.stop_intelligence();
+        let Some(dir) = phpr_lsp::backend::install_dir() else {
+            tracing::warn!("cannot locate the executable directory; no language server");
+            return;
+        };
+        let settings = self.session.intelligence();
+        let command = match phpr_lsp::backend::resolve(&settings, &dir) {
+            Ok(command) => command,
+            Err(err) => {
+                tracing::warn!(%err, "PHP intelligence is unavailable");
+                self.show_message(format!("PHP intelligence is unavailable: {err}"), cx);
+                return;
+            }
+        };
+        let handle = match ServerHandle::spawn(LanguageServer::new(command, root)) {
+            Ok(handle) => handle,
+            Err(err) => {
+                tracing::warn!(%err, "cannot start the language server thread");
+                return;
+            }
+        };
+        handle.start();
+        for editor in &self.editors {
+            let (path, text) = editor.update(cx, |editor, _| {
+                // The text sent now contains every change so far.
+                editor.take_lsp_changes();
+                (
+                    editor.path().map(Path::to_owned),
+                    editor.document().buffer().text(),
+                )
+            });
+            if let Some(path) = path.filter(|path| is_php_file(path)) {
+                handle.open(path, text);
+            }
+        }
+        self.intelligence = Some(handle);
+    }
+
+    /// Stops the language server without waiting for it on the UI thread.
+    pub(super) fn stop_intelligence(&mut self) {
+        if let Some(handle) = self.intelligence.take() {
+            std::thread::spawn(move || drop(handle));
+        }
+    }
+
+    /// Tells the server about a newly opened document.
+    pub(super) fn sync_open(&self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
+        let Some(handle) = &self.intelligence else {
+            return;
+        };
+        let (path, text) = editor.update(cx, |editor, _| {
+            editor.take_lsp_changes();
+            (
+                editor.path().map(Path::to_owned),
+                editor.document().buffer().text(),
+            )
+        });
+        if let Some(path) = path.filter(|path| is_php_file(path)) {
+            handle.open(path, text);
+        }
+    }
+
+    /// Sends the changes of an editor since the last call to the server.
+    pub(super) fn sync_changes(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
+        let handle = self.intelligence.as_ref();
+        let pending = editor.update(cx, |editor, _| {
+            let changes = editor.take_lsp_changes();
+            if changes.is_empty() || handle.is_none() {
+                return None;
+            }
+            let path = editor.path()?.to_owned();
+            let buffer = editor.document().buffer();
+            let with_text = changes.iter().any(|c| matches!(c, TextChange::Reset))
+                || buffer.len_bytes() <= FULL_TEXT_LIMIT;
+            Some((path, changes, with_text.then(|| buffer.text())))
+        });
+        if let (Some(handle), Some((path, changes, text))) = (handle, pending)
+            && is_php_file(&path)
+        {
+            handle.change(path, changes, text);
+        }
+    }
+
+    /// Tells the server that a document was closed.
+    pub(super) fn sync_close(&self, path: &Path) {
+        if let Some(handle) = &self.intelligence
+            && is_php_file(path)
+        {
+            handle.close(path.to_owned());
+        }
+    }
+
+    /// Shows a message in the status bar for a few seconds.
+    pub(super) fn show_message(&mut self, text: String, cx: &mut Context<Self>) {
+        self.message_seq += 1;
+        let seq = self.message_seq;
+        self.message = Some((seq, text));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MESSAGE_DURATION).await;
+            this.update(cx, |this, cx| {
+                if this
+                    .message
+                    .as_ref()
+                    .is_some_and(|(shown, _)| *shown == seq)
+                {
+                    this.message = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `Navigate | Declaration or Usages` (Ctrl+B, Ctrl+click): goes to the declaration of the
+    /// symbol at `at`, or at the caret.
+    pub(super) fn go_to_declaration(
+        &mut self,
+        editor: &Entity<EditorView>,
+        at: Option<Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The server must know every change before it is asked.
+        self.sync_changes(editor, cx);
+        let Some(handle) = &self.intelligence else {
+            self.show_message("PHP intelligence is not available".to_owned(), cx);
+            return;
+        };
+        let request = editor.update(cx, |editor, _| {
+            let path = editor.path()?.to_owned();
+            let position = at.unwrap_or_else(|| editor.caret_position());
+            let word = editor.word_at(position)?;
+            let (line, character) = editor.lsp_position(position);
+            Some((path, line, character, word))
+        });
+        let Some((path, line, character, word)) = request else {
+            return;
+        };
+        if !is_php_file(&path) {
+            return;
+        }
+        let reply = handle.definition(path.clone(), line, character);
+        self.nav_seq += 1;
+        let seq = self.nav_seq;
+        let source = Source { path, line, word };
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move { reply.recv_timeout(DECLARATION_TIMEOUT) })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                // A newer request replaced this one.
+                if this.nav_seq != seq {
+                    return;
+                }
+                match answer {
+                    Ok(Ok(targets)) => this.apply_declarations(targets, &source, window, cx),
+                    Ok(Err(err)) => {
+                        tracing::warn!(%err, "Go to Declaration failed");
+                        this.show_message(format!("Go to Declaration failed: {err}"), cx);
+                    }
+                    Err(_) => {
+                        this.show_message("The language server did not answer".to_owned(), cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_declarations(
+        &mut self,
+        targets: Vec<Location>,
+        source: &Source,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answered = !targets.is_empty();
+        let mut targets = without_self(targets, &source.path, source.line, source.word.clone());
+        match targets.len() {
+            0 if answered => self.show_message(
+                "This is the declaration; showing usages is not supported yet".to_owned(),
+                cx,
+            ),
+            0 => self.show_message("Cannot find declaration to go to".to_owned(), cx),
+            1 => {
+                if let Some(target) = targets.pop() {
+                    self.navigate_to(&target, window, cx);
+                }
+            }
+            _ => self.open_declaration_chooser(targets, window, cx),
+        }
+    }
+
+    /// Opens the file of a target and moves the caret there.
+    pub(super) fn navigate_to(
+        &mut self,
+        target: &Location,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_goto = None;
+        self.pending_goto_lsp = Some((target.path.clone(), target.line, target.character));
+        self.open_file(&target.path, window, cx);
+    }
+
+    /// Moves the caret to the target that waits for its file.
+    pub(super) fn apply_pending_lsp_goto(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((path, line, character)) = self.pending_goto_lsp.take() else {
+            return false;
+        };
+        if let Some(editor) = self
+            .editors
+            .iter()
+            .find(|editor| editor.read(cx).path() == Some(path.as_path()))
+        {
+            editor.update(cx, |editor, cx| editor.goto_lsp(line, character, cx));
+        }
+        true
+    }
+
+    /// The popup that lists several declarations (PhpStorm: "Choose Declaration").
+    fn open_declaration_chooser(
+        &mut self,
+        targets: Vec<Location>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.popup.is_some() || self.find_dialog.is_some() {
+            return;
+        }
+        self.declaration_targets = targets;
+        self.show_popup("Choose Declaration", window, cx);
+    }
+
+    /// Fills the chooser with the targets that match the typed text.
+    pub(super) fn refresh_declaration_popup(&mut self, cx: &mut Context<Self>) {
+        let Some(popup) = self.popup.clone() else {
+            return;
+        };
+        let query = popup.read(cx).query().to_lowercase();
+        let root = self.project_view.read(cx).project_root();
+        let mut choices = Vec::new();
+        let mut items = Vec::new();
+        for target in &self.declaration_targets {
+            let (title, detail) = chooser_texts(target, root.as_deref());
+            if query.is_empty()
+                || title.to_lowercase().contains(&query)
+                || detail.to_lowercase().contains(&query)
+            {
+                choices.push(target.clone());
+                items.push(PopupItem {
+                    title,
+                    detail,
+                    highlights: Vec::new(),
+                });
+            }
+        }
+        self.popup_choices = choices;
+        popup.update(cx, |popup, cx| {
+            popup.set_status(Some("No matching declarations".to_owned()), cx);
+            popup.set_items(items, cx);
+        });
+    }
+}
