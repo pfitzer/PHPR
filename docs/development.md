@@ -2,14 +2,20 @@
 
 ## Quality gate
 
-CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull request:
+**CI is currently disabled** (GitHub-hosted minutes are too expensive for the private repository);
+the local quality gate below is the only check. A self-hosted runner is planned in #100; re-enable the
+workflow with `gh workflow enable ci.yml`. When enabled, CI (`.github/workflows/ci.yml`) runs on every
+push to `main` and on every pull request:
 
 | Job | What it checks |
 |---|---|
 | Format | `cargo fmt --all --check` |
-| Clippy | `cargo clippy --workspace --all-targets --all-features -- -D warnings` on Linux and Windows |
-| Test | `cargo test --workspace --all-features` on Linux and Windows |
+| Clippy | `cargo clippy --workspace --all-targets --all-features -- -D warnings` on Linux |
+| Test | `cargo test --workspace --all-features` on Linux |
 | Dependencies | `cargo deny check advisories bans licenses sources` (RustSec advisories, licenses, sources) |
+
+CI runs on Linux only, because Windows runners cost more. Windows is covered by running the gate
+locally on Windows before every commit; code behind `cfg(windows)` is checked nowhere else.
 
 Run the same checks locally before committing (see the `rust-quality-gate` skill):
 
@@ -34,9 +40,8 @@ sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev lib
 
 Windows needs only the MSVC build tools. macOS is not supported by CI yet (see below).
 
-macOS is not part of the CI matrix for now: the hosted macOS runners queued for a long time. Add
-`macos-latest` back to the `clippy` and `test` matrices (and to the branch protection checks) once
-macOS support becomes a goal.
+macOS is not part of the CI matrix for now: the hosted macOS runners queued for a long time. Add a
+`macos-latest` matrix to the `clippy` and `test` jobs once macOS support becomes a goal.
 
 
 ## Third-party notices
