@@ -15,7 +15,16 @@ fn every_bound_action_is_in_the_catalog() {
 fn default_keymap_has_no_conflicts() {
     let registry = ActionRegistry::builtin().expect("catalog");
     let keymap = Keymap::default_keymap().expect("keymap");
-    let conflicts = keymap.conflicts(&registry);
+    // PhpStorm binds Tab to `EditorTab` and `EditorIndentSelection`; the enabled state (a
+    // selection spanning lines) decides which one runs. That is a known, intended overlap.
+    let conflicts: Vec<_> = keymap
+        .conflicts(&registry)
+        .into_iter()
+        .filter(|c| {
+            let ids: Vec<&str> = c.actions.iter().map(|a| a.as_str()).collect();
+            ids != ["EditorIndentSelection", "EditorTab"]
+        })
+        .collect();
     assert!(conflicts.is_empty(), "conflicts: {conflicts:?}");
 }
 

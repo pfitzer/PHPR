@@ -1,0 +1,467 @@
+//! The element that paints the visible part of the editor and registers the text input handler.
+
+use std::ops::Range;
+
+use gpui_kit::gpui::{
+    App, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity, Font, FontStyle,
+    FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels, Point,
+    ShapedLine, SharedString, Style, TextAlign, TextRun, Window, fill, point, px, relative, rgba,
+    size,
+};
+use phpr_editor::{DEFAULT_TAB_WIDTH, LineSlice, Scroll, gutter_digits, slice_line, visual_column};
+use phpr_syntax::TextStyle;
+
+use super::{EditorView, LayoutInfo};
+use crate::metrics;
+use crate::theme::Color;
+
+/// Space between the line numbers and the gutter edges.
+const GUTTER_PADDING: f32 = 12.0;
+/// Space between the gutter and the text.
+const TEXT_LEFT_PADDING: f32 = 8.0;
+/// Width of the caret.
+const CARET_WIDTH: f32 = 2.0;
+/// Width of the scrollbar thumb.
+const SCROLLBAR_WIDTH: f32 = 8.0;
+
+/// Paints an [`EditorView`].
+pub(super) struct EditorElement {
+    view: Entity<EditorView>,
+}
+
+impl EditorElement {
+    pub(super) fn new(view: Entity<EditorView>) -> EditorElement {
+        EditorElement { view }
+    }
+}
+
+/// Everything to paint, measured and shaped before painting.
+pub(super) struct PrepaintState {
+    background: PaintQuad,
+    gutter_background: PaintQuad,
+    text_bounds: Bounds<Pixels>,
+    /// Row highlight, selections and the underline of composed text (below the text).
+    under_text: Vec<PaintQuad>,
+    lines: Vec<(Point<Pixels>, ShapedLine)>,
+    carets: Vec<PaintQuad>,
+    gutter_lines: Vec<(Point<Pixels>, ShapedLine)>,
+    scrollbar: Option<PaintQuad>,
+    line_height: Pixels,
+}
+
+fn hsla(color: Color) -> Hsla {
+    rgba(color.to_rgba_u32()).into()
+}
+
+/// Splits a slice into text runs with the highlight styles applied.
+fn build_runs(
+    slice: &LineSlice,
+    highlights: &[(Range<usize>, TextStyle)],
+    base: &Font,
+    default_color: Hsla,
+) -> Vec<TextRun> {
+    let chars = slice.len_chars();
+    let mut styles: Vec<Option<usize>> = vec![None; chars];
+    let starts = &slice.original_bytes[..chars];
+    for (index, (range, _)) in highlights.iter().enumerate() {
+        let from = starts.partition_point(|byte| *byte < range.start);
+        let to = starts.partition_point(|byte| *byte < range.end);
+        for style in &mut styles[from..to] {
+            *style = Some(index);
+        }
+    }
+    let mut runs = Vec::new();
+    let mut start = 0;
+    while start < chars {
+        let style = styles[start];
+        let mut end = start + 1;
+        while end < chars && styles[end] == style {
+            end += 1;
+        }
+        let len = slice.expanded_bytes[end] - slice.expanded_bytes[start];
+        let mut font = base.clone();
+        let mut color = default_color;
+        if let Some(index) = style {
+            let text_style = &highlights[index].1;
+            color = rgba((text_style.foreground.to_hex() << 8) | 0xFF).into();
+            if text_style.bold {
+                font.weight = FontWeight::BOLD;
+            }
+            if text_style.italic {
+                font.style = FontStyle::Italic;
+            }
+        }
+        runs.push(TextRun {
+            len,
+            font,
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+        start = end;
+    }
+    runs
+}
+
+impl Element for EditorElement {
+    type RequestLayoutState = ();
+    type PrepaintState = PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = relative(1.0).into();
+        style.size.height = relative(1.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let text_style = window.text_style();
+        let font = text_style.font();
+        let font_size = text_style.font_size.to_pixels(window.rem_size());
+        let font_id = window.text_system().resolve_font(&font);
+        let char_width = window
+            .text_system()
+            .ch_width(font_id, font_size)
+            .map_or(f32::from(font_size) * 0.6, f32::from);
+        let line_height = metrics::EDITOR_LINE_HEIGHT;
+
+        let total_lines = self.view.read(cx).document().buffer().len_lines();
+        let gutter_width = gutter_digits(total_lines) as f32 * char_width + 2.0 * GUTTER_PADDING;
+        let text_left = gutter_width + TEXT_LEFT_PADDING;
+        self.view.update(cx, |view, _cx| {
+            view.set_layout(LayoutInfo {
+                bounds,
+                char_width,
+                line_height,
+                text_left,
+            });
+            if view.take_reveal_request() {
+                view.reveal_caret_now();
+            }
+        });
+
+        let view = self.view.read(cx);
+        let theme = view.theme();
+        let editor = &theme.editor;
+        let document = view.document();
+        let buffer = document.buffer();
+        let (scroll_top, scroll_left) = view.scroll_offsets();
+        let view_width = f32::from(bounds.size.width);
+        let view_height = f32::from(bounds.size.height);
+        let text_width = (view_width - text_left).max(0.0);
+        let first_visual = (scroll_left / char_width).floor().max(0.0) as usize;
+        let cells = (text_width / char_width).ceil() as usize + 2;
+        let visible =
+            Scroll { top: scroll_top }.visible_lines(total_lines, line_height, view_height);
+        let visible = visible.start..(visible.end + 1).min(total_lines);
+
+        let primary = document.selections().primary();
+        let caret_line = buffer
+            .offset_to_position(primary.head)
+            .map_or(usize::MAX, |p| p.line);
+        let marked = view.marked_range();
+        let text_origin_x = bounds.left() + px(text_left - scroll_left);
+        let line_top = |line: usize| {
+            bounds.top()
+                + px(metrics::EDITOR_TEXT_TOP_PADDING + line as f32 * line_height - scroll_top)
+        };
+        let foreground = hsla(editor.foreground);
+
+        let mut under_text = Vec::new();
+        let mut lines = Vec::new();
+        let mut gutter_lines = Vec::new();
+        for line in visible.clone() {
+            let top = line_top(line);
+            let Ok(text) = buffer.line_text(line) else {
+                continue;
+            };
+            let Ok(line_range) = buffer.line_range(line) else {
+                continue;
+            };
+            let on_caret = line == caret_line;
+            let row = Bounds::new(
+                point(bounds.left() + px(gutter_width), top),
+                size(px(text_width + TEXT_LEFT_PADDING), px(line_height)),
+            );
+            if on_caret && primary.is_empty() {
+                under_text.push(fill(row, hsla(editor.caret_row)));
+            }
+            // Selections.
+            for selection in document.selections().iter().filter(|s| !s.is_empty()) {
+                if selection.start() > line_range.end || selection.end() <= line_range.start {
+                    continue;
+                }
+                let len = line_range.end - line_range.start;
+                let from = selection.start().max(line_range.start) - line_range.start;
+                let to = selection.end().min(line_range.end + 1) - line_range.start;
+                let v0 = visual_column(&text, from, DEFAULT_TAB_WIDTH);
+                let v1 =
+                    visual_column(&text, to.min(len), DEFAULT_TAB_WIDTH) + usize::from(to > len);
+                let x0 = text_origin_x + px(v0 as f32 * char_width);
+                let x1 = text_origin_x + px(v1 as f32 * char_width);
+                under_text.push(fill(
+                    Bounds::new(point(x0, top), size(x1 - x0, px(line_height))),
+                    hsla(editor.selection_background),
+                ));
+            }
+            // Text composed by the input method is underlined.
+            if let Some(marked) = marked
+                .as_ref()
+                .filter(|m| m.start < line_range.end + 1 && m.end > line_range.start)
+            {
+                let from = marked.start.max(line_range.start) - line_range.start;
+                let to = (marked.end.min(line_range.end) - line_range.start).max(from);
+                let v0 = visual_column(&text, from, DEFAULT_TAB_WIDTH);
+                let v1 = visual_column(&text, to, DEFAULT_TAB_WIDTH);
+                under_text.push(fill(
+                    Bounds::new(
+                        point(
+                            text_origin_x + px(v0 as f32 * char_width),
+                            top + px(line_height - 3.0),
+                        ),
+                        size(px((v1 - v0) as f32 * char_width), px(1.0)),
+                    ),
+                    foreground,
+                ));
+            }
+            // Text.
+            let slice = slice_line(&text, first_visual, cells, DEFAULT_TAB_WIDTH);
+            if !slice.text.is_empty() {
+                let highlights = view.line_highlights(line, text.len());
+                let runs = build_runs(&slice, &highlights, &font, foreground);
+                let shaped = window.text_system().shape_line(
+                    SharedString::from(slice.text.clone()),
+                    font_size,
+                    &runs,
+                    None,
+                );
+                let x = text_origin_x + px(slice.first_visual as f32 * char_width);
+                lines.push((point(x, top), shaped));
+            }
+            // Line number.
+            let number = (line + 1).to_string();
+            let number_color = if on_caret {
+                editor.line_numbers_caret_row
+            } else {
+                editor.line_numbers
+            };
+            let width = number.len() as f32 * char_width;
+            let run = TextRun {
+                len: number.len(),
+                font: font.clone(),
+                color: hsla(number_color),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window.text_system().shape_line(
+                SharedString::from(number),
+                font_size,
+                &[run],
+                None,
+            );
+            let x = bounds.left() + px(gutter_width - GUTTER_PADDING - width);
+            gutter_lines.push((point(x, top), shaped));
+        }
+
+        // Carets.
+        let mut carets = Vec::new();
+        if view.caret_is_visible() {
+            for selection in document.selections().iter() {
+                let Ok(position) = buffer.offset_to_position(selection.head) else {
+                    continue;
+                };
+                if !visible.contains(&position.line) {
+                    continue;
+                }
+                let text = buffer.line_text(position.line).unwrap_or_default();
+                let column = visual_column(&text, position.column, DEFAULT_TAB_WIDTH);
+                carets.push(fill(
+                    Bounds::new(
+                        point(
+                            text_origin_x + px(column as f32 * char_width),
+                            line_top(position.line),
+                        ),
+                        size(px(CARET_WIDTH), px(line_height)),
+                    ),
+                    hsla(editor.caret),
+                ));
+            }
+        }
+
+        // Scrollbar thumb.
+        let max_top = Scroll::max_top(total_lines, line_height);
+        let scrollbar = (max_top > 0.0).then(|| {
+            let content = max_top + view_height;
+            let thumb = (view_height * view_height / content).clamp(24.0, view_height);
+            let y = scroll_top / max_top * (view_height - thumb);
+            fill(
+                Bounds::new(
+                    point(
+                        bounds.right() - px(SCROLLBAR_WIDTH + 2.0),
+                        bounds.top() + px(y),
+                    ),
+                    size(px(SCROLLBAR_WIDTH), px(thumb)),
+                ),
+                Hsla {
+                    a: 0.35,
+                    ..hsla(editor.foreground)
+                },
+            )
+        });
+
+        PrepaintState {
+            background: fill(bounds, hsla(editor.background)),
+            gutter_background: fill(
+                Bounds::new(bounds.origin, size(px(gutter_width), bounds.size.height)),
+                hsla(editor.gutter_background),
+            ),
+            text_bounds: Bounds::new(
+                point(bounds.left() + px(gutter_width), bounds.top()),
+                size(px(view_width - gutter_width), bounds.size.height),
+            ),
+            under_text,
+            lines,
+            carets,
+            gutter_lines,
+            scrollbar,
+            line_height: px(line_height),
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.view.read(cx).focus.clone();
+        window.handle_input(
+            &focus,
+            ElementInputHandler::new(bounds, self.view.clone()),
+            cx,
+        );
+        window.paint_quad(prepaint.background.clone());
+        window.paint_quad(prepaint.gutter_background.clone());
+        let line_height = prepaint.line_height;
+        let text_mask = ContentMask {
+            bounds: prepaint.text_bounds,
+        };
+        window.with_content_mask(Some(text_mask), |window| {
+            for quad in prepaint.under_text.drain(..) {
+                window.paint_quad(quad);
+            }
+            for (origin, line) in prepaint.lines.drain(..) {
+                if let Err(err) = line.paint(origin, line_height, TextAlign::Left, None, window, cx)
+                {
+                    tracing::warn!(%err, "failed to paint a line");
+                }
+            }
+            if focus.is_focused(window) {
+                for quad in prepaint.carets.drain(..) {
+                    window.paint_quad(quad);
+                }
+            }
+        });
+        for (origin, line) in prepaint.gutter_lines.drain(..) {
+            if let Err(err) = line.paint(origin, line_height, TextAlign::Left, None, window, cx) {
+                tracing::warn!(%err, "failed to paint a line number");
+            }
+        }
+        if let Some(thumb) = prepaint.scrollbar.take() {
+            window.paint_quad(thumb);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::gpui::font;
+    use phpr_syntax::Rgb;
+
+    use super::*;
+
+    fn style(bold: bool) -> TextStyle {
+        TextStyle {
+            foreground: Rgb::from_hex(0xCC7832),
+            bold,
+            italic: false,
+        }
+    }
+
+    fn lens(runs: &[TextRun]) -> Vec<usize> {
+        runs.iter().map(|run| run.len).collect()
+    }
+
+    #[test]
+    fn runs_cover_the_whole_expanded_text() {
+        let slice = slice_line("\tab cd", 0, 20, 4);
+        let runs = build_runs(
+            &slice,
+            &[(1..3, style(true))],
+            &font("JetBrains Mono"),
+            Hsla::default(),
+        );
+        // Four cells for the tab, the highlighted "ab", then " cd".
+        assert_eq!(lens(&runs), vec![4, 2, 3]);
+        assert_eq!(lens(&runs).iter().sum::<usize>(), slice.text.len());
+        assert_eq!(runs[1].font.weight, FontWeight::BOLD);
+        assert_eq!(runs[0].font.weight, FontWeight::NORMAL);
+    }
+
+    #[test]
+    fn runs_follow_the_clipped_window() {
+        // Highlight "bcd" (bytes 1..4) of "abcdef"; the window shows "cdef".
+        let slice = slice_line("abcdef", 2, 10, 4);
+        let runs = build_runs(
+            &slice,
+            &[(1..4, style(false))],
+            &font("JetBrains Mono"),
+            Hsla::default(),
+        );
+        assert_eq!(lens(&runs), vec![2, 2]);
+    }
+
+    #[test]
+    fn plain_and_empty_slices() {
+        let slice = slice_line("plain", 0, 10, 4);
+        assert_eq!(
+            lens(&build_runs(
+                &slice,
+                &[],
+                &font("JetBrains Mono"),
+                Hsla::default()
+            )),
+            vec![5]
+        );
+        let empty = slice_line("", 0, 10, 4);
+        assert!(build_runs(&empty, &[], &font("JetBrains Mono"), Hsla::default()).is_empty());
+    }
+}

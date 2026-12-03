@@ -1,13 +1,16 @@
 //! Application start-up: fonts, theme and the main window.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use gpui_kit::gpui::{
-    AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    AppContext as _, Bounds, KeyBinding, NoAction, TitlebarOptions, WindowBounds, WindowOptions,
+    px, size,
 };
 
 use phpr_settings::{Settings, SettingsStore};
 
+use crate::editor_view::read_text_file;
 use crate::session::{self, Session};
 use crate::theme::{Theme, ThemeError, ThemeKind};
 use crate::window::MainWindow;
@@ -32,6 +35,8 @@ pub struct AppOptions {
     pub settings: Settings,
     /// Where to save the settings; `None` disables saving.
     pub store: Option<SettingsStore>,
+    /// A file to show in the editor; without it the editor shows a sample.
+    pub open_file: Option<PathBuf>,
 }
 
 /// Opens the main window and runs the UI event loop until the window is closed.
@@ -42,8 +47,27 @@ pub struct AppOptions {
 pub fn run(options: AppOptions) -> Result<(), ThemeError> {
     let theme = Theme::builtin(options.theme)?;
     let session = Session::new(options.settings.clone(), options.store.clone());
+    // Read before the event loop starts, so a large file does not block a running window.
+    let file = options
+        .open_file
+        .as_ref()
+        .and_then(|path| match read_text_file(path) {
+            Ok(text) => Some((path.clone(), text)),
+            Err(err) => {
+                tracing::error!(%err, "failed to open the file; showing the sample");
+                None
+            }
+        });
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
+        // The widget library binds Tab and Ctrl+C at the window root. The editor handles keys
+        // itself through the PhpStorm keymap, so those bindings must not apply inside it.
+        cx.bind_keys([
+            KeyBinding::new("tab", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
+            KeyBinding::new("shift-tab", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-c", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
+            KeyBinding::new("cmd-c", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
+        ]);
         let fonts = FONTS.iter().map(|data| Cow::Borrowed(*data)).collect();
         if let Err(err) = cx.text_system().add_fonts(fonts) {
             tracing::warn!(%err, "failed to register JetBrains Mono");
@@ -75,9 +99,7 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
         };
         let kind = options.theme;
         let opened = gpui_kit::open_window(window_options, cx, move |window, cx| {
-            let view = cx.new(|cx| MainWindow::new(theme, kind, session, window, cx));
-            view.read(cx).focus_handle().clone().focus(window, cx);
-            view
+            cx.new(|cx| MainWindow::new(theme, kind, session, file, window, cx))
         });
         if let Err(err) = opened {
             tracing::error!(%err, "failed to open the main window");

@@ -42,7 +42,7 @@ the features arrive.
 ## Catalog
 
 Generated from the two sources above: the first batch (file, edit, navigation, window) plus every
-action that appears in the main menu (316 actions). Actions without a shortcut show "–".
+action that appears in the main menu (345 actions). Actions without a shortcut show "–".
 
 | Action ID | Text | Shortcuts | Group |
 |---|---|---|---|
@@ -150,6 +150,35 @@ action that appears in the main menu (316 actions). Actions without a shortcut s
 | `ActivateBookmarksToolWindow` | Bookmarks | `alt 2` | Window |
 | `HideActiveWindow` | Hide Active Tool Window | `shift ESCAPE` | Window |
 | `ResizeToolWindowLeft` | Stretch to Left | `control alt shift LEFT` | Window |
+| `EditorLeft` | Left | `LEFT` | Editor |
+| `EditorRight` | Right | `RIGHT` | Editor |
+| `EditorUp` | Up | `UP` | Editor |
+| `EditorDown` | Down | `DOWN` | Editor |
+| `EditorLeftWithSelection` | Left with Selection | `shift LEFT` | Editor |
+| `EditorRightWithSelection` | Right with Selection | `shift RIGHT` | Editor |
+| `EditorUpWithSelection` | Up with Selection | `shift UP` | Editor |
+| `EditorDownWithSelection` | Down with Selection | `shift DOWN` | Editor |
+| `EditorLineStart` | Move Caret to Line Start | `HOME` | Editor |
+| `EditorLineEnd` | Move Caret to Line End | `END` | Editor |
+| `EditorLineStartWithSelection` | Move Caret to Line Start with Selection | `shift HOME` | Editor |
+| `EditorLineEndWithSelection` | Move Caret to Line End with Selection | `shift END` | Editor |
+| `EditorTextStart` | Move Caret to Text Start | `control HOME` | Editor |
+| `EditorTextEnd` | Move Caret to Text End | `control END` | Editor |
+| `EditorTextStartWithSelection` | Move Caret to Text Start with Selection | `control shift HOME` | Editor |
+| `EditorTextEndWithSelection` | Move Caret to Text End with Selection | `control shift END` | Editor |
+| `EditorPreviousWord` | Move Caret to Previous Word | `control LEFT` | Editor |
+| `EditorNextWord` | Move Caret to Next Word | `control RIGHT` | Editor |
+| `EditorPreviousWordWithSelection` | Move Caret to Previous Word with Selection | `control shift LEFT` | Editor |
+| `EditorNextWordWithSelection` | Move Caret to Next Word with Selection | `control shift RIGHT` | Editor |
+| `EditorPageUp` | Page Up | `PAGE_UP` | Editor |
+| `EditorPageDown` | Page Down | `PAGE_DOWN` | Editor |
+| `EditorPageUpWithSelection` | Page Up with Selection | `shift PAGE_UP` | Editor |
+| `EditorPageDownWithSelection` | Page Down with Selection | `shift PAGE_DOWN` | Editor |
+| `EditorBackSpace` | Backspace | `BACK_SPACE`, `shift BACK_SPACE` | Editor |
+| `EditorEnter` | Enter | `ENTER` | Editor |
+| `EditorTab` | Tab | `TAB` | Editor |
+| `EditorScrollUp` | Scroll Up | `control UP` | Editor |
+| `EditorScrollDown` | Scroll Down | `control DOWN` | Editor |
 | `OpenFile` | Open… | – | File |
 | `AttachProject` | Attach Project… | – | File |
 | `ManageRecentProjects` | Manage Projects… | – | File |

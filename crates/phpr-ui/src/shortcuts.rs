@@ -88,6 +88,7 @@ impl Shortcuts {
         for id in WINDOW_ACTIONS
             .into_iter()
             .chain(crate::tool_window::ACTIVATE_ACTIONS)
+            .chain(crate::editor_view::EDITOR_ACTIONS)
         {
             let id = ActionId::new(id);
             let queue = Arc::clone(&performed);

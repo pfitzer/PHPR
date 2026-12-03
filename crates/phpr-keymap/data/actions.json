@@ -781,6 +781,267 @@
       ]
     },
     {
+      "id": "EditorLeft",
+      "group": "Editor",
+      "text": "Left",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorRight",
+      "group": "Editor",
+      "text": "Right",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorUp",
+      "group": "Editor",
+      "text": "Up",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorDown",
+      "group": "Editor",
+      "text": "Down",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorLeftWithSelection",
+      "group": "Editor",
+      "text": "Left with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorRightWithSelection",
+      "group": "Editor",
+      "text": "Right with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorUpWithSelection",
+      "group": "Editor",
+      "text": "Up with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorDownWithSelection",
+      "group": "Editor",
+      "text": "Down with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorLineStart",
+      "group": "Editor",
+      "text": "Move Caret to Line Start",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorLineEnd",
+      "group": "Editor",
+      "text": "Move Caret to Line End",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorLineStartWithSelection",
+      "group": "Editor",
+      "text": "Move Caret to Line Start with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorLineEndWithSelection",
+      "group": "Editor",
+      "text": "Move Caret to Line End with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorTextStart",
+      "group": "Editor",
+      "text": "Move Caret to Text Start",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorTextEnd",
+      "group": "Editor",
+      "text": "Move Caret to Text End",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorTextStartWithSelection",
+      "group": "Editor",
+      "text": "Move Caret to Text Start with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorTextEndWithSelection",
+      "group": "Editor",
+      "text": "Move Caret to Text End with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorPreviousWord",
+      "group": "Editor",
+      "text": "Move Caret to Previous Word",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorNextWord",
+      "group": "Editor",
+      "text": "Move Caret to Next Word",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorPreviousWordWithSelection",
+      "group": "Editor",
+      "text": "Move Caret to Previous Word with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorNextWordWithSelection",
+      "group": "Editor",
+      "text": "Move Caret to Next Word with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorPageUp",
+      "group": "Editor",
+      "text": "Page Up",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorPageDown",
+      "group": "Editor",
+      "text": "Page Down",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorPageUpWithSelection",
+      "group": "Editor",
+      "text": "Page Up with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorPageDownWithSelection",
+      "group": "Editor",
+      "text": "Page Down with Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorBackSpace",
+      "group": "Editor",
+      "text": "Backspace",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorEnter",
+      "group": "Editor",
+      "text": "Enter",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorTab",
+      "group": "Editor",
+      "text": "Tab",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorScrollUp",
+      "group": "Editor",
+      "text": "Scroll Up",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorScrollDown",
+      "group": "Editor",
+      "text": "Scroll Down",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
       "id": "OpenFile",
       "group": "File",
       "text": "_Open…",

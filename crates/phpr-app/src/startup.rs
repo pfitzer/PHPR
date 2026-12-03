@@ -46,6 +46,7 @@ fn resolve(cli: CliOptions, mut settings: Settings, store: Option<SettingsStore>
         theme,
         settings,
         store,
+        open_file: cli.file,
     }
 }
 
@@ -83,6 +84,7 @@ mod tests {
     fn command_line_wins_and_is_remembered() {
         let cli = CliOptions {
             theme: Some(ThemeKind::Darcula),
+            file: None,
         };
         let options = resolve(cli, settings_with_theme("light"), None);
         assert_eq!(options.theme, ThemeKind::Darcula);

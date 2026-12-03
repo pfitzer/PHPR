@@ -4,6 +4,7 @@
 //! layer stay UI-independent (see ADR 0001).
 
 mod app;
+mod editor_view;
 pub mod metrics;
 mod session;
 mod shortcuts;
