@@ -16,5 +16,13 @@ notify.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "matcher"
+harness = false
+
 [lints]
 workspace = true

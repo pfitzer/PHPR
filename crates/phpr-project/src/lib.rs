@@ -10,6 +10,8 @@
 mod error;
 mod file;
 mod ignore_rules;
+mod index;
+mod matcher;
 mod tree;
 mod vfs;
 mod watcher;
@@ -20,6 +22,8 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 pub use error::ProjectError;
 pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file, write_file};
 pub use ignore_rules::IgnoreRules;
+pub use index::{FileIndex, Hit, IndexedFile};
+pub use matcher::{Match, Pattern};
 pub use tree::{Project, Row};
 pub use vfs::{DirEntry, EntryKind, OsFs, Vfs};
 pub use watcher::ProjectWatcher;
