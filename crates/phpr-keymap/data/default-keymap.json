@@ -399,6 +399,12 @@
       ]
     },
     {
+      "action": "CodeCompletion",
+      "shortcuts": [
+        "control SPACE"
+      ]
+    },
+    {
       "action": "GotoDeclaration",
       "shortcuts": [
         "control B"

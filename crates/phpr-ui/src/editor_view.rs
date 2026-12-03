@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, CursorStyle, Entity, EntityInputHandler,
-    FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollEvent, Styled,
-    UTF16Selection, Window, div, point, px, size,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    ScrollEvent, Styled, UTF16Selection, Window, div, point, px, size,
 };
 use phpr_editor::{
     DEFAULT_TAB_WIDTH, Document, EditError, Movement, Position, Scroll, char_at_visual_column,
@@ -27,6 +27,7 @@ use phpr_syntax::{SyntaxTheme, SyntaxWorker, TextEdit};
 use crate::metrics;
 use crate::theme::{Theme, ThemeKind};
 
+mod completing;
 mod element;
 mod highlight;
 
@@ -40,7 +41,8 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 40] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 41] = [
+    "CodeCompletion",
     "EditorLeft",
     "EditorRight",
     "EditorUp",
@@ -188,6 +190,8 @@ pub(crate) struct EditorView {
     center_caret: bool,
     /// Changes of the text that the language server has not been told about yet.
     lsp_changes: Vec<phpr_editor::TextChange>,
+    /// The open completion list.
+    completion: Option<crate::completion::Completion>,
 }
 
 /// What the editor asks the window to do.
@@ -195,6 +199,9 @@ pub(crate) struct EditorView {
 pub(crate) enum EditorViewEvent {
     /// Ctrl+click on a position: navigate to the declaration of the symbol there.
     GotoDeclarationAt(Position),
+    /// Suggestions are wanted at the caret; `explicit` if the user asked for them (Ctrl+Space),
+    /// not if an open, cut off list needs more.
+    CompletionRequested { explicit: bool },
 }
 
 impl gpui_kit::gpui::EventEmitter<EditorViewEvent> for EditorView {}
@@ -239,6 +246,7 @@ impl EditorView {
             reveal_caret: false,
             center_caret: false,
             lsp_changes: Vec::new(),
+            completion: None,
         };
         view.start_highlighting();
         view.start_blinking(cx);
@@ -581,6 +589,7 @@ impl EditorView {
         self.sync_syntax();
         self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
+        self.refresh_completion(cx);
     }
 
     /// Called after every input: keeps the caret visible and restarts its blinking.
@@ -716,6 +725,7 @@ impl EditorView {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.close_completion(cx);
         let Some(position) = self.position_at(event.position) else {
             return;
         };
@@ -783,6 +793,9 @@ impl EditorView {
             DocumentEnd, DocumentStart, Down, Left, LineEnd, LineStart, PageDown, PageUp, Right,
             Up, WordLeft, WordRight,
         };
+        if self.completion_action(action, cx) {
+            return true;
+        }
         let page = self.page_lines();
         let movement = match action {
             "EditorLeft" => Some((Left, false)),
@@ -812,6 +825,7 @@ impl EditorView {
             _ => None,
         };
         if let Some((movement, extend)) = movement {
+            self.close_completion(cx);
             let result = self
                 .document
                 .move_selections(movement, extend, &mut self.goal_column);
@@ -826,6 +840,9 @@ impl EditorView {
             return true;
         }
         match action {
+            "CodeCompletion" => {
+                cx.emit(EditorViewEvent::CompletionRequested { explicit: true });
+            }
             "EditorBackSpace" => {
                 let result = self.document.delete_backward();
                 self.edited(result, cx);
@@ -1352,8 +1369,9 @@ impl EntityInputHandler for EditorView {
 }
 
 impl Render for EditorView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this: Entity<EditorView> = cx.entity();
+        let popup = self.completion_popup(window, cx);
         div()
             .id("editor")
             .size_full()
@@ -1382,7 +1400,14 @@ impl Render for EditorView {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
                 this.scroll_wheel(event, cx);
             }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" && this.completion.is_some() {
+                    this.close_completion(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(EditorElement::new(this))
+            .children(popup)
     }
 }
 

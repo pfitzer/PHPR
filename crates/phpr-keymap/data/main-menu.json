@@ -267,6 +267,13 @@
         "ImplementMethods",
         "Generate",
         "-",
+        {
+          "id": "CodeCompletionGroup",
+          "text": "Code Completion",
+          "items": [
+            "CodeCompletion"
+          ]
+        },
         "InspectCode",
         "CodeCleanup",
         {

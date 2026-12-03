@@ -8,6 +8,7 @@
 pub mod backend;
 pub mod capabilities;
 pub mod client;
+pub mod completion;
 pub mod connection;
 pub mod error;
 mod framing;
@@ -20,9 +21,10 @@ pub mod uri;
 
 pub use capabilities::{ServerCapabilities, SyncKind, client_capabilities};
 pub use client::LanguageClient;
+pub use completion::{AdditionalEdit, CompletionItem, CompletionList};
 pub use connection::{Connection, Notification, PendingRequest, ResponseError};
 pub use error::LspError;
-pub use handle::{NavigationReply, ServerHandle};
+pub use handle::{CompletionReply, NavigationReply, ServerHandle};
 pub use navigation::Location;
 pub use process::{ServerCommand, ServerProcess};
 pub use server::{LanguageServer, Launcher};
