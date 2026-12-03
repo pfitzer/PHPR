@@ -1,0 +1,40 @@
+{
+ "label": "phpantom_lsp",
+ "root": "<symfony/symfony checkout>",
+ "questions": 210,
+ "initialize_s": 0.009,
+ "first_definition_s": 0.661,
+ "indexing_ended_s": null,
+ "definition": {
+  "correct": 209,
+  "empty": 1,
+  "total": 210,
+  "by_kind": {
+   "imported": "74/75",
+   "namespace": "75/75",
+   "method-parent": "30/30",
+   "method-same-file": "30/30"
+  },
+  "latency_ms_p50": 0.9,
+  "latency_ms_p95": 3.4,
+  "latency_ms_max": 191.7,
+  "misses": [
+   {
+    "file": "src/Symfony/Component/HttpKernel/EventListener/RouterListener.php",
+    "name": "RequestContextAwareInterface",
+    "kind": "imported",
+    "expected": "src/Symfony/Component/Routing/RequestContextAwareInterface.php",
+    "got": []
+   }
+  ]
+ },
+ "completion": {
+  "queries": 60,
+  "answered": 59,
+  "in_top_20": 59,
+  "in_top_100": 59,
+  "latency_ms_p50": 3.6,
+  "latency_ms_p95": 23.9
+ },
+ "working_set_mb": 308.9
+}

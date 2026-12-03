@@ -1,0 +1,31 @@
+{
+ "label": "intelephense",
+ "root": "<symfony/symfony checkout>",
+ "questions": 210,
+ "initialize_s": 0.397,
+ "first_definition_s": 1.552,
+ "indexing_ended_s": 5.774,
+ "definition": {
+  "correct": 209,
+  "empty": 1,
+  "total": 210,
+  "by_kind": {
+   "imported": "74/75",
+   "namespace": "75/75",
+   "method-parent": "30/30",
+   "method-same-file": "30/30"
+  },
+  "latency_ms_p50": 5.9,
+  "latency_ms_p95": 21.5,
+  "latency_ms_max": 51.9
+ },
+ "completion": {
+  "queries": 60,
+  "answered": 59,
+  "in_top_20": 59,
+  "in_top_100": 59,
+  "latency_ms_p50": 7.5,
+  "latency_ms_p95": 22.4
+ },
+ "working_set_mb": 497.1
+}

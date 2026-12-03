@@ -1,0 +1,21 @@
+{
+ "completion": {
+  "in_top_20": 59,
+  "queries": 60
+ },
+ "declarations": 4312,
+ "definition": {
+  "correct": 149,
+  "latency_ms_max": 0.006,
+  "latency_ms_p50": 0.0017000000000000001,
+  "total": 150
+ },
+ "files": 6219,
+ "label": "own tree-sitter prototype",
+ "megabytes": 63.830309,
+ "parse_and_extract_multi_thread_ms": 5035.09,
+ "parse_and_extract_single_thread_ms": 8865.4864,
+ "parse_and_extract_threads": 16,
+ "walk_ms": 479.09459999999996,
+ "root": "<symfony/symfony checkout>"
+}
