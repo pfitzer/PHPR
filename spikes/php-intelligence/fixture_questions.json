@@ -1,0 +1,265 @@
+[
+ {
+  "id": "def-generic-return",
+  "category": "generics",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// generic-return",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-generic-extends",
+  "category": "generics",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// generic-extends",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-inline-var",
+  "category": "phpdoc",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// inline-var",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-array-of",
+  "category": "phpdoc",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// array-of",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-return-tag",
+  "category": "phpdoc",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// return-tag",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-trait-method",
+  "category": "traits",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// trait-method",
+  "at": "greet()",
+  "expect_file": "src/Greets.php",
+  "expect_line": "function greet("
+ },
+ {
+  "id": "def-magic-property",
+  "category": "magic",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// magic-property",
+  "at": "owner->",
+  "expect_file": "src/Model.php",
+  "expect_line": "@property-read"
+ },
+ {
+  "id": "def-magic-property-type",
+  "category": "magic",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// magic-property",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-magic-method",
+  "category": "magic",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// magic-method",
+  "at": "creator()",
+  "expect_file": "src/Model.php",
+  "expect_line": "@method User creator"
+ },
+ {
+  "id": "def-magic-method-type",
+  "category": "magic",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// magic-method",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-vendor-class",
+  "category": "vendor",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "function vendor(",
+  "at": "Client $client",
+  "expect_file": "vendor/acme/lib/src/Client.php",
+  "expect_line": "class Client"
+ },
+ {
+  "id": "def-vendor-return",
+  "category": "vendor",
+  "request": "definition",
+  "file": "src/Cases.php",
+  "line": "// vendor-return",
+  "at": "status()",
+  "expect_file": "vendor/acme/lib/src/Response.php",
+  "expect_line": "function status("
+ },
+ {
+  "id": "comp-generic-return",
+  "category": "generics",
+  "request": "completion",
+  "file": "src/Cases.php",
+  "line": "// generic-return",
+  "after": "first()->",
+  "expect_label": "name"
+ },
+ {
+  "id": "comp-generic-extends",
+  "category": "generics",
+  "request": "completion",
+  "file": "src/Cases.php",
+  "line": "// generic-extends",
+  "after": "find(1)->",
+  "expect_label": "name"
+ },
+ {
+  "id": "comp-array-of",
+  "category": "phpdoc",
+  "request": "completion",
+  "file": "src/Cases.php",
+  "line": "// array-of",
+  "after": "$item->",
+  "expect_label": "name"
+ },
+ {
+  "id": "comp-trait",
+  "category": "traits",
+  "request": "completion",
+  "file": "src/Cases.php",
+  "line": "// trait-method",
+  "after": "$model->",
+  "expect_label": "greet"
+ },
+ {
+  "id": "comp-magic-property",
+  "category": "magic",
+  "request": "completion",
+  "file": "src/Cases.php",
+  "line": "// trait-method",
+  "after": "$model->",
+  "expect_label": "owner"
+ },
+ {
+  "id": "comp-magic-method",
+  "category": "magic",
+  "request": "completion",
+  "file": "src/Cases.php",
+  "line": "// trait-method",
+  "after": "$model->",
+  "expect_label": "creator"
+ },
+ {
+  "id": "comp-vendor",
+  "category": "vendor",
+  "request": "completion",
+  "file": "src/Cases.php",
+  "line": "// vendor-return",
+  "after": "send('a')->",
+  "expect_label": "status"
+ },
+ {
+  "id": "def-class-string",
+  "category": "generics",
+  "request": "definition",
+  "file": "src/Advanced.php",
+  "line": "// class-string",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-conditional-return",
+  "category": "phpdoc",
+  "request": "definition",
+  "file": "src/Advanced.php",
+  "line": "// conditional",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-array-shape",
+  "category": "phpdoc",
+  "request": "definition",
+  "file": "src/Advanced.php",
+  "line": "// array-shape",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-static-return",
+  "category": "types",
+  "request": "definition",
+  "file": "src/Advanced.php",
+  "line": "// static-return",
+  "at": "only()",
+  "expect_file": "src/SubContainer.php",
+  "expect_line": "function only("
+ },
+ {
+  "id": "def-closure-param",
+  "category": "types",
+  "request": "definition",
+  "file": "src/Advanced.php",
+  "line": "// closure-param",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-instanceof",
+  "category": "types",
+  "request": "definition",
+  "file": "src/Advanced.php",
+  "line": "// instanceof",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-match-result",
+  "category": "types",
+  "request": "definition",
+  "file": "src/Advanced.php",
+  "line": "// match-result",
+  "at": "name()",
+  "expect_file": "src/User.php",
+  "expect_line": "function name("
+ },
+ {
+  "id": "def-trait-alias",
+  "category": "traits",
+  "request": "definition",
+  "file": "src/Aliased.php",
+  "line": "// trait-alias",
+  "at": "traitGreet()",
+  "expect_file": "src/Greets.php",
+  "expect_line": "function greet("
+ }
+]

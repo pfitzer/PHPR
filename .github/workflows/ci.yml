@@ -118,3 +118,6 @@ jobs:
           export PHPR_TEST_LSP_BACKEND="$(scripts/backend.sh path)"
           test -x "$PHPR_TEST_LSP_BACKEND"
           cargo test -p phpr-lsp --all-features
+      - name: Evaluate the backend on the fixture questions
+        shell: bash
+        run: python spikes/php-intelligence/eval_fixtures.py "$(scripts/backend.sh path)"
