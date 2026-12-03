@@ -1,6 +1,6 @@
 //! Property-based tests for the buffer and the document.
 
-use phpr_editor::{Buffer, Document, EditError, Selection, Selections};
+use phpr_editor::{Buffer, Document, EditError, Movement, Selection, Selections};
 use proptest::prelude::*;
 
 /// Text over a small alphabet that exercises multi-byte chars and all line break kinds.
@@ -212,5 +212,47 @@ proptest! {
             }
             prop_assert_eq!(&mirror, &doc.buffer().text());
         }
+    }
+}
+
+proptest! {
+    /// Every movement ends inside the document, moves in its direction and never splits a CRLF;
+    /// extending a selection grows it until the document is selected.
+    #[test]
+    fn movements_and_extensions_stay_consistent(initial in text(), at in 0usize..80) {
+        let mut doc = Document::from_text(&initial);
+        let len = doc.buffer().len_chars();
+        let start = at.min(len);
+        let splits_crlf = |doc: &Document, offset: usize| {
+            offset > 0
+                && doc.buffer().char_at(offset - 1) == Some('\r')
+                && doc.buffer().char_at(offset) == Some('\n')
+        };
+        prop_assume!(!splits_crlf(&doc, start));
+        for (movement, forward) in [
+            (Movement::Left, false),
+            (Movement::Right, true),
+            (Movement::WordLeft, false),
+            (Movement::WordRight, true),
+        ] {
+            doc.set_selections(Selections::caret(start));
+            doc.move_selections(movement, false, &mut None).unwrap();
+            let head = doc.selections().primary().head;
+            prop_assert!(head <= len);
+            prop_assert!(!splits_crlf(&doc, head), "{movement:?} split a CRLF at {head}");
+            if (forward && start < len) || (!forward && start > 0) {
+                prop_assert!(if forward { head > start } else { head < start }, "{movement:?}");
+            }
+        }
+        let mut selection = Selection::caret(start);
+        let mut steps = 0;
+        while let Some(next) = doc.extended(selection).unwrap() {
+            prop_assert!(next.start() <= selection.start() && next.end() >= selection.end());
+            prop_assert!(next.end() - next.start() > selection.end() - selection.start());
+            selection = next;
+            steps += 1;
+            prop_assert!(steps <= len + 4);
+        }
+        prop_assert_eq!(selection.end() - selection.start(), len);
     }
 }

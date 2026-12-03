@@ -5,21 +5,25 @@
 //! horizontal movement or an edit resets it. The goal column is owned by the caller (the editor
 //! view) because it is view state, not document state.
 
-use crate::{Buffer, Document, EditError, Position, Selection, Selections};
+use unicode_segmentation::UnicodeSegmentation;
 
-/// A caret movement. Columns count `char`s; visual (tab-expanded) columns are the concern of the
-/// view.
+use crate::{
+    Buffer, DEFAULT_TAB_WIDTH, Document, EditError, Position, Selection, Selections,
+    char_at_visual_column, visual_column,
+};
+
+/// A caret movement. The goal column of vertical movement is a visual column (tabs expanded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Movement {
-    /// One char to the left (a `\r\n` pair counts as one).
+    /// One grapheme cluster to the left (a line break counts as one).
     Left,
-    /// One char to the right (a `\r\n` pair counts as one).
+    /// One grapheme cluster to the right (a line break counts as one).
     Right,
     /// One line up, keeping the goal column.
     Up,
     /// One line down, keeping the goal column.
     Down,
-    /// Start of the line.
+    /// The first non-blank char of the line; from there, the start of the line ("smart Home").
     LineStart,
     /// End of the line.
     LineEnd,
@@ -63,72 +67,136 @@ fn class_of(c: char) -> CharClass {
     }
 }
 
+/// The grapheme cluster boundaries of a line (its text without the line break), in chars.
+fn boundaries(buffer: &Buffer, line: usize) -> Vec<usize> {
+    let text = buffer.line_text(line).unwrap_or_default();
+    let mut chars = 0;
+    let mut found = vec![0];
+    for grapheme in text.graphemes(true) {
+        chars += grapheme.chars().count();
+        found.push(chars);
+    }
+    found
+}
+
+/// One user-perceived character to the left; a line break counts as one.
 fn step_left(buffer: &Buffer, offset: usize) -> usize {
-    match offset {
-        0 => 0,
-        _ if buffer.char_at(offset - 1) == Some('\n')
-            && offset >= 2
-            && buffer.char_at(offset - 2) == Some('\r') =>
-        {
-            offset - 2
-        }
-        _ => offset - 1,
-    }
-}
-
-fn step_right(buffer: &Buffer, offset: usize) -> usize {
-    let len = buffer.len_chars();
-    if offset >= len {
-        len
-    } else if buffer.char_at(offset) == Some('\r') && buffer.char_at(offset + 1) == Some('\n') {
-        offset + 2
-    } else {
-        offset + 1
-    }
-}
-
-fn word_left(buffer: &Buffer, mut offset: usize) -> usize {
-    while offset > 0
-        && buffer
-            .char_at(offset - 1)
-            .is_some_and(|c| class_of(c) == CharClass::Space)
-    {
-        offset -= 1;
-    }
-    let Some(class) = offset
-        .checked_sub(1)
-        .and_then(|i| buffer.char_at(i))
-        .map(class_of)
-    else {
+    let Ok(position) = buffer.offset_to_position(offset) else {
         return offset;
     };
-    while offset > 0
-        && buffer
-            .char_at(offset - 1)
-            .is_some_and(|c| class_of(c) == class)
-    {
+    let Ok(start) = buffer.line_start(position.line) else {
+        return offset;
+    };
+    if offset <= start {
+        // To the end of the previous line.
+        return position
+            .line
+            .checked_sub(1)
+            .and_then(|line| buffer.line_range(line).ok())
+            .map_or(0, |range| range.end);
+    }
+    let column = offset - start;
+    let previous = boundaries(buffer, position.line)
+        .into_iter()
+        .take_while(|&boundary| boundary < column)
+        .last()
+        .unwrap_or(0);
+    start + previous
+}
+
+/// One user-perceived character to the right; a line break counts as one.
+fn step_right(buffer: &Buffer, offset: usize) -> usize {
+    let Ok(position) = buffer.offset_to_position(offset) else {
+        return offset;
+    };
+    let Ok(range) = buffer.line_range(position.line) else {
+        return offset;
+    };
+    if offset >= range.end {
+        // To the start of the next line, or stay at the end of the text.
+        return buffer
+            .line_start(position.line + 1)
+            .unwrap_or_else(|_| buffer.len_chars());
+    }
+    let column = offset - range.start;
+    boundaries(buffer, position.line)
+        .into_iter()
+        .find(|&boundary| boundary > column)
+        .map_or(range.end, |boundary| range.start + boundary)
+}
+
+fn is_break(c: char) -> bool {
+    c == '\n' || c == '\r'
+}
+
+fn class_at(buffer: &Buffer, offset: usize) -> Option<CharClass> {
+    buffer.char_at(offset).map(class_of)
+}
+
+/// Blanks, but not line breaks.
+fn is_blank_at(buffer: &Buffer, offset: usize) -> bool {
+    buffer
+        .char_at(offset)
+        .is_some_and(|c| c.is_whitespace() && !is_break(c))
+}
+
+/// To the start of the word on the left. Line ends are stops: from the start of a line the caret
+/// goes to the end of the line above.
+fn word_left(buffer: &Buffer, mut offset: usize) -> usize {
+    if offset == 0 {
+        return 0;
+    }
+    if buffer.char_at(offset - 1).is_some_and(is_break) {
+        return step_left(buffer, offset);
+    }
+    while offset > 0 && is_blank_at(buffer, offset - 1) {
+        offset -= 1;
+    }
+    let Some(previous) = offset.checked_sub(1) else {
+        return 0;
+    };
+    if buffer.char_at(previous).is_some_and(is_break) {
+        return offset;
+    }
+    let class = class_at(buffer, previous);
+    while offset > 0 && class_at(buffer, offset - 1) == class {
         offset -= 1;
     }
     offset
 }
 
+/// To the start of the next word. Line ends are stops: from the end of a line the caret goes to
+/// the first non-blank of the line below.
 fn word_right(buffer: &Buffer, mut offset: usize) -> usize {
     let len = buffer.len_chars();
-    if let Some(class) = buffer.char_at(offset).map(class_of)
+    if buffer.char_at(offset).is_some_and(is_break) {
+        offset = step_right(buffer, offset);
+    } else if let Some(class) = class_at(buffer, offset)
         && class != CharClass::Space
     {
-        while offset < len && buffer.char_at(offset).is_some_and(|c| class_of(c) == class) {
+        while offset < len && class_at(buffer, offset) == Some(class) {
             offset += 1;
         }
     }
-    while offset < len
-        && buffer
-            .char_at(offset)
-            .is_some_and(|c| class_of(c) == CharClass::Space)
-    {
+    while offset < len && is_blank_at(buffer, offset) {
         offset += 1;
     }
     offset
+}
+
+/// The first non-blank of the line, or the line start if the caret is there already.
+fn smart_line_start(buffer: &Buffer, line: usize, head: usize) -> Result<usize, EditError> {
+    let range = buffer.line_range(line)?;
+    let mut text = range.start;
+    while text < range.end && is_blank_at(buffer, text) {
+        text += 1;
+    }
+    // A line of blanks only has no text to go to.
+    Ok(if head == text || text == range.end {
+        range.start
+    } else {
+        text
+    })
 }
 
 /// The offset `movement` leads to from `head`.
@@ -141,12 +209,23 @@ fn target(
     let position = buffer.offset_to_position(head)?;
     let last_line = buffer.len_lines().saturating_sub(1);
     let vertical = |lines: isize, goal: &mut Option<usize>| -> Result<usize, EditError> {
-        let column = *goal.get_or_insert(position.column);
+        let current = buffer.line_text(position.line)?;
+        let wanted = *goal
+            .get_or_insert_with(|| visual_column(&current, position.column, DEFAULT_TAB_WIDTH));
         let line = position.line.saturating_add_signed(lines).min(last_line);
         if (lines < 0 && position.line == 0) || (lines > 0 && position.line == last_line) {
             // No line to move to: stay, as PhpStorm does.
             return Ok(head);
         }
+        let text = buffer.line_text(line)?;
+        #[allow(clippy::cast_precision_loss, reason = "columns are small")]
+        let column = char_at_visual_column(&text, wanted as f32, DEFAULT_TAB_WIDTH);
+        // Never into the middle of a grapheme cluster.
+        let column = boundaries(buffer, line)
+            .into_iter()
+            .take_while(|&boundary| boundary <= column)
+            .last()
+            .unwrap_or(0);
         buffer.position_to_offset(Position::new(line, column))
     };
     let offset = match movement {
@@ -156,7 +235,7 @@ fn target(
         Movement::Down => vertical(1, goal)?,
         Movement::PageUp(lines) => vertical(-isize::try_from(lines).unwrap_or(isize::MAX), goal)?,
         Movement::PageDown(lines) => vertical(isize::try_from(lines).unwrap_or(isize::MAX), goal)?,
-        Movement::LineStart => buffer.line_start(position.line)?,
+        Movement::LineStart => smart_line_start(buffer, position.line, head)?,
         Movement::LineEnd => buffer.line_range(position.line)?.end,
         Movement::DocumentStart => 0,
         Movement::DocumentEnd => buffer.len_chars(),
@@ -205,6 +284,68 @@ impl Document {
         }
         self.set_selections(Selections::new(moved, primary));
         Ok(())
+    }
+
+    /// The next larger selection around `selection` (`Extend Selection` without the syntax
+    /// tree): the word, the text of the line, the whole line with its break, the document.
+    /// `None` if the whole document is selected.
+    ///
+    /// # Errors
+    /// Returns an error if the selection is outside the document.
+    pub fn extended(&self, selection: Selection) -> Result<Option<Selection>, EditError> {
+        let buffer = self.buffer();
+        let (start, end) = (selection.start(), selection.end());
+        let contains_more =
+            |from: usize, to: usize| from <= start && to >= end && (to - from) > (end - start);
+        let line = buffer.offset_to_position(start)?.line;
+        // A selection that ends at the start of a line does not include that line.
+        let end_position = buffer.offset_to_position(end)?;
+        let last_line = if end_position.column == 0 && end_position.line > line {
+            end_position.line - 1
+        } else {
+            end_position.line
+        };
+
+        // The word at the caret (or ending there).
+        let anchor = [Some(start), start.checked_sub(1)]
+            .into_iter()
+            .flatten()
+            .find(|&at| class_at(buffer, at) == Some(CharClass::Word));
+        if let Some(anchor) = anchor {
+            let (mut from, mut to) = (anchor, anchor);
+            while from > 0 && class_at(buffer, from - 1) == Some(CharClass::Word) {
+                from -= 1;
+            }
+            while class_at(buffer, to) == Some(CharClass::Word) {
+                to += 1;
+            }
+            if contains_more(from, to) {
+                return Ok(Some(Selection::new(from, to)));
+            }
+        }
+        // The text of the lines, without indentation and trailing blanks.
+        let mut from = buffer.line_start(line)?;
+        let mut to = buffer.line_range(last_line)?.end;
+        let (full_from, full_to) = (from, to);
+        while from < to && is_blank_at(buffer, from) {
+            from += 1;
+        }
+        while to > from && is_blank_at(buffer, to - 1) {
+            to -= 1;
+        }
+        if contains_more(from, to) {
+            return Ok(Some(Selection::new(from, to)));
+        }
+        // The whole lines, with the line break.
+        let after = buffer
+            .line_start(last_line + 1)
+            .unwrap_or_else(|_| buffer.len_chars());
+        for (from, to) in [(full_from, full_to.max(after)), (0, buffer.len_chars())] {
+            if contains_more(from, to) {
+                return Ok(Some(Selection::new(from, to)));
+            }
+        }
+        Ok(None)
     }
 
     /// Selects the whole document.
@@ -435,6 +576,78 @@ mod tests {
         assert_eq!(d.selections().primary(), Selection::new(8, 11));
         assert!(d.select_line(2).is_err());
     }
+
+    #[test]
+    fn left_and_right_step_over_grapheme_clusters() {
+        // "e" + combining accent, a flag and a family emoji are one step each.
+        let text = "e\u{301}\u{1F1E9}\u{1F1EA}\u{1F468}\u{200D}\u{1F469}x";
+        let mut d = doc(text, 0);
+        let mut goal = None;
+        let mut stops = Vec::new();
+        for _ in 0..4 {
+            mv(&mut d, Movement::Right, false, &mut goal);
+            stops.push(head(&d));
+        }
+        assert_eq!(stops, [2, 4, 7, 8]);
+        mv(&mut d, Movement::Left, false, &mut goal);
+        mv(&mut d, Movement::Left, false, &mut goal);
+        assert_eq!(head(&d), 4);
+    }
+
+    #[test]
+    fn home_toggles_between_text_and_line_start() {
+        let mut d = doc("    foo\n    ", 6);
+        let mut goal = None;
+        for expected in [4, 0, 4] {
+            mv(&mut d, Movement::LineStart, false, &mut goal);
+            assert_eq!(head(&d), expected);
+        }
+        d.set_selections(Selections::caret(12));
+        mv(&mut d, Movement::LineStart, false, &mut goal);
+        assert_eq!(head(&d), 8, "a blank line has only a start");
+    }
+
+    #[test]
+    fn word_movement_stops_at_line_ends() {
+        let mut d = doc("ab  \n  cd", 0);
+        let mut goal = None;
+        let mut right = Vec::new();
+        for _ in 0..3 {
+            mv(&mut d, Movement::WordRight, false, &mut goal);
+            right.push(head(&d));
+        }
+        assert_eq!(right, [4, 7, 9]);
+        let mut left = Vec::new();
+        for _ in 0..3 {
+            mv(&mut d, Movement::WordLeft, false, &mut goal);
+            left.push(head(&d));
+        }
+        assert_eq!(left, [7, 5, 4]);
+    }
+
+    #[test]
+    fn the_goal_column_is_visual() {
+        // The tab is four columns wide.
+        let mut d = doc("\tab\nabcdefgh", 2);
+        let mut goal = None;
+        mv(&mut d, Movement::Down, false, &mut goal);
+        assert_eq!(head(&d), 4 + 5);
+        mv(&mut d, Movement::Up, false, &mut goal);
+        assert_eq!(head(&d), 2);
+    }
+
+    #[test]
+    fn extending_grows_from_word_to_document() {
+        let d = Document::from_text("a\n    $foo->bar();  \nz");
+        let mut selection = Selection::caret(8);
+        let mut seen = Vec::new();
+        while let Some(next) = d.extended(selection).expect("extend") {
+            selection = next;
+            seen.push((selection.start(), selection.end()));
+        }
+        assert_eq!(seen, [(7, 10), (6, 18), (2, 21), (0, 22)]);
+    }
+
     #[test]
     fn clicking_and_dragging() {
         let mut d = Document::from_text("ab\ncdef");
