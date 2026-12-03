@@ -7,9 +7,10 @@
 use std::ops::Range;
 
 use gpui_kit::gpui::{
-    AnyElement, Context, FocusHandle, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement,
-    Render, SharedString, Styled, StyledText, Window, div, px, rgba,
+    AnyElement, ClickEvent, Context, FocusHandle, FontStyle, FontWeight, HighlightStyle,
+    InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
 use phpr_settings::LayoutState;
@@ -19,17 +20,22 @@ mod menu_bar;
 
 use crate::metrics;
 use crate::session::Session;
-use crate::shortcuts::Shortcuts;
+use crate::shortcuts::{Focus, Shortcuts};
 use crate::theme::{Color, Theme, ThemeKind};
+use crate::tool_window::{self, Anchor, ToolWindows};
+
+/// A running drag of a tool window edge.
+struct ResizeDrag {
+    id: String,
+    anchor: Anchor,
+    /// The pointer position when the drag started.
+    start: (f32, f32),
+    /// The size of the tool window when the drag started.
+    start_size: f32,
+}
 
 /// Font family of the editor and code samples.
 pub const EDITOR_FONT: &str = "JetBrains Mono";
-
-/// Tool window buttons (placeholder letters until the icon set exists): top left, bottom left,
-/// right.
-const STRIPE_LEFT_TOP: [(&str, bool); 3] = [("Pr", true), ("Cm", false), ("St", false)];
-const STRIPE_LEFT_BOTTOM: [(&str, bool); 3] = [("Tm", false), ("Pb", false), ("Gt", false)];
-const STRIPE_RIGHT: [(&str, bool); 2] = [("Db", false), ("No", false)];
 
 /// Sample file shown until the editor view exists.
 const SAMPLE_PHP: &str = "<?php\n\nnamespace App;\n\n/** Greets a user. */\nfunction greet(string $name): string\n{\n    // Build the message\n    $count = 3;\n    return \"Hello, {$name}! \" . $count;\n}\n";
@@ -54,7 +60,8 @@ pub struct MainWindow {
     /// Alt went down and nothing else happened since: releasing it activates the menu bar.
     alt_pending: bool,
     alt_held: bool,
-    show_project_panel: bool,
+    tool_windows: ToolWindows,
+    drag: Option<ResizeDrag>,
     show_status_bar: bool,
     session: Session,
 }
@@ -106,7 +113,8 @@ impl MainWindow {
             navigator: MenuNavigator::new(),
             alt_pending: false,
             alt_held: false,
-            show_project_panel: layout.project_panel,
+            tool_windows: ToolWindows::new(tool_window::builtin(), &layout),
+            drag: None,
             show_status_bar: layout.status_bar,
         }
     }
@@ -115,10 +123,60 @@ impl MainWindow {
     fn persist(&mut self, window: &Window) {
         self.session.set_window(&window.window_bounds());
         self.session.set_layout(LayoutState {
-            project_panel: self.show_project_panel,
+            tool_windows: self.tool_windows.to_state(),
             status_bar: self.show_status_bar,
         });
         self.session.save();
+    }
+
+    /// Tells the shortcut handler where the focus is after the tool windows changed.
+    fn sync_focus(&mut self) {
+        let focus = match self.tool_windows.active() {
+            None => Focus::Editor,
+            Some("Project") => Focus::ProjectView,
+            Some(_) => Focus::ToolWindow,
+        };
+        self.shortcuts.set_focus(focus);
+    }
+
+    /// Runs `change` on the tool windows, then updates the focus context and saves the layout.
+    fn change_tool_windows(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut ToolWindows),
+    ) {
+        change(&mut self.tool_windows);
+        self.sync_focus();
+        self.persist(window);
+        cx.notify();
+    }
+
+    /// The window size in logical pixels.
+    fn viewport(window: &Window) -> (f32, f32) {
+        let size = window.viewport_size();
+        (f32::from(size.width), f32::from(size.height))
+    }
+
+    /// Resizes the dragged tool window to the pointer position.
+    fn drag_to(&mut self, position: (f32, f32), window: &Window) {
+        let Some(drag) = &self.drag else {
+            return;
+        };
+        let size = tool_window::dragged_size(
+            drag.anchor,
+            drag.start_size,
+            position.0 - drag.start.0,
+            position.1 - drag.start.1,
+        );
+        let (width, height) = Self::viewport(window);
+        let available = if drag.anchor == Anchor::Bottom {
+            height
+        } else {
+            width
+        };
+        let id = drag.id.clone();
+        self.tool_windows.set_size(&id, size, available);
     }
 
     /// Runs an action chosen from a menu or typed as a shortcut, then applies the window actions
@@ -141,8 +199,8 @@ impl MainWindow {
                     cx.quit();
                 }
                 "ShowSettings" => tracing::info!("Settings are not implemented yet"),
-                "ActivateProjectToolWindow" => self.show_project_panel = !self.show_project_panel,
-                "HideAllWindows" => self.show_project_panel = false,
+                "HideAllWindows" => self.tool_windows.toggle_hide_all(),
+                "HideActiveWindow" => self.tool_windows.hide_active(),
                 "ViewStatusBar" => {
                     self.show_status_bar = !self.show_status_bar;
                     let state = Some(self.show_status_bar);
@@ -150,9 +208,13 @@ impl MainWindow {
                         tracing::warn!(%err, "failed to update the Status Bar toggle");
                     }
                 }
-                other => tracing::debug!(action = other, "window action without behavior"),
+                other => match self.tool_windows.id_for_action(other).map(str::to_owned) {
+                    Some(id) => self.tool_windows.toggle(&id),
+                    None => tracing::debug!(action = other, "window action without behavior"),
+                },
             }
         }
+        self.sync_focus();
         // The layout may have changed; keep the file current without waiting for the window to close.
         self.persist(window);
         cx.notify();
@@ -163,11 +225,15 @@ impl MainWindow {
         &self.focus
     }
 
-    fn stripe_button(&self, label: &'static str, selected: bool) -> AnyElement {
+    fn stripe_button(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let ui = &self.theme.ui;
+        let Some(tool_window) = self.tool_windows.windows().iter().find(|w| w.id() == id) else {
+            return div().into_any_element();
+        };
         let hover = color(ui.stripe_button_hover_background);
+        let target = id.to_owned();
         let mut button = div()
-            .id(SharedString::from(format!("stripe-{label}")))
+            .id(SharedString::from(format!("stripe-{id}")))
             .w(px(metrics::STRIPE_BUTTON_SIZE))
             .h(px(metrics::STRIPE_BUTTON_SIZE))
             .flex()
@@ -176,19 +242,45 @@ impl MainWindow {
             .rounded(px(4.0))
             .text_size(px(11.0))
             .hover(move |style| style.bg(hover))
-            .child(label);
-        if selected {
+            .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                let id = target.clone();
+                this.change_tool_windows(window, cx, |tool_windows| tool_windows.toggle(&id));
+            }))
+            .child(tool_window.label().to_owned());
+        if self.tool_windows.is_visible(id) {
             button = button.bg(color(ui.stripe_button_selected_background));
         }
         button.into_any_element()
     }
 
+    /// A stripe with the buttons of the left-anchored windows on top and those of the bottom-anchored
+    /// windows below, or the buttons of the right-anchored windows.
     fn stripe(
         &self,
-        top: &[(&'static str, bool)],
-        bottom: &[(&'static str, bool)],
+        top: Option<Anchor>,
+        bottom: Option<Anchor>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let ui = &self.theme.ui;
+        let mut group = |anchor: Option<Anchor>| {
+            let ids: Vec<String> = anchor
+                .map(|anchor| {
+                    self.tool_windows
+                        .windows()
+                        .iter()
+                        .filter(|w| w.anchor() == anchor)
+                        .map(|w| w.id().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .children(ids.iter().map(|id| self.stripe_button(id, cx)))
+        };
+        let top = group(top);
+        let bottom = group(bottom);
         div()
             .flex()
             .flex_col()
@@ -199,65 +291,138 @@ impl MainWindow {
             .py(px(4.0))
             .gap(px(2.0))
             .bg(color(ui.stripe_background))
-            .child(
-                div().flex().flex_col().gap(px(2.0)).children(
-                    top.iter()
-                        .map(|&(label, selected)| self.stripe_button(label, selected)),
-                ),
-            )
-            .child(
-                div().flex().flex_col().gap(px(2.0)).children(
-                    bottom
-                        .iter()
-                        .map(|&(label, selected)| self.stripe_button(label, selected)),
-                ),
-            )
+            .child(top)
+            .child(bottom)
     }
 
-    fn project_panel(&self) -> impl IntoElement {
+    /// The panel of the visible tool window at `anchor` with its header and resize handle.
+    fn tool_window_panel(
+        &self,
+        anchor: Anchor,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tool_window = self.tool_windows.visible_at(anchor)?;
         let ui = &self.theme.ui;
-        let row = |indent: f32, text: &'static str, selected: bool| {
-            let mut row = div()
-                .h(px(metrics::TREE_ROW_HEIGHT))
-                .flex()
-                .items_center()
-                .pl(px(8.0 + indent))
-                .child(text);
-            if selected {
-                row = row
-                    .bg(color(ui.selection_background))
-                    .text_color(color(ui.selection_foreground));
-            }
-            row
+        let id = tool_window.id().to_owned();
+        let (width, height) = Self::viewport(window);
+        let horizontal = anchor != Anchor::Bottom;
+        let size = self
+            .tool_windows
+            .size(&id, if horizontal { width } else { height });
+        let focused = self.tool_windows.active() == Some(id.as_str());
+        let header_background = if focused {
+            ui.tool_window_header_background
+        } else {
+            ui.tool_window_header_inactive_background
         };
-        div()
+        let hide_target = id.clone();
+        let focus_target = id.clone();
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .flex_none()
+            .h(px(metrics::TOOL_WINDOW_HEADER_HEIGHT))
+            .px(px(12.0))
+            .bg(color(header_background))
+            .child(tool_window.title().to_owned())
+            .child(
+                div()
+                    .id(SharedString::from(format!("hide-{id}")))
+                    .px(px(6.0))
+                    .rounded(px(4.0))
+                    .hover({
+                        let hover = color(ui.hover_background);
+                        move |style| style.bg(hover)
+                    })
+                    .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                        let id = hide_target.clone();
+                        this.change_tool_windows(window, cx, |tool_windows| tool_windows.hide(&id));
+                    }))
+                    .child("\u{2013}"),
+            );
+        let body = div()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(tool_window.content(&self.theme));
+        let mut panel = div()
+            .id(SharedString::from(format!("panel-{id}")))
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(metrics::PROJECT_PANEL_WIDTH))
-            .border_r_1()
-            .border_color(color(ui.border))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_none()
-                    .h(px(metrics::TOOL_WINDOW_HEADER_HEIGHT))
-                    .px(px(12.0))
-                    .bg(color(ui.tool_window_header_background))
-                    .child("Project"),
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                    let id = focus_target.clone();
+                    this.change_tool_windows(window, cx, |tool_windows| tool_windows.activate(&id));
+                }),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .bg(color(ui.tree_background))
-                    .text_color(color(ui.tree_foreground))
-                    .py(px(4.0))
-                    .child(row(0.0, "v  PHPR", false))
-                    .child(row(16.0, "v  src", false))
-                    .child(row(32.0, "index.php", true))
-                    .child(row(16.0, "composer.json", false)),
-            )
+            .child(header)
+            .child(body);
+        let border = color(ui.border);
+        panel = match anchor {
+            Anchor::Left => panel.w(px(size)).h_full().border_r_1().border_color(border),
+            Anchor::Right => panel.w(px(size)).h_full().border_l_1().border_color(border),
+            Anchor::Bottom => panel.h(px(size)).w_full().border_t_1().border_color(border),
+        };
+        let handle = self.resize_handle(&id, anchor, size, cx);
+        let element = match anchor {
+            Anchor::Left => div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .h_full()
+                .child(panel)
+                .child(handle),
+            Anchor::Right => div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .h_full()
+                .child(handle)
+                .child(panel),
+            Anchor::Bottom => div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w_full()
+                .child(handle)
+                .child(panel),
+        };
+        Some(element.into_any_element())
+    }
+
+    /// The draggable edge between a tool window and the editor.
+    fn resize_handle(
+        &self,
+        id: &str,
+        anchor: Anchor,
+        size: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let id = id.to_owned();
+        let handle = div()
+            .id(SharedString::from(format!("resize-{id}")))
+            .flex_none()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    this.drag = Some(ResizeDrag {
+                        id: id.clone(),
+                        anchor,
+                        start: (f32::from(event.position.x), f32::from(event.position.y)),
+                        start_size: size,
+                    });
+                    cx.stop_propagation();
+                }),
+            );
+        let thickness = px(metrics::RESIZE_HANDLE_SIZE);
+        match anchor {
+            Anchor::Bottom => handle.h(thickness).w_full().cursor_row_resize(),
+            Anchor::Left | Anchor::Right => handle.w(thickness).h_full().cursor_col_resize(),
+        }
     }
 
     fn tab(&self, title: &'static str, selected: bool) -> impl IntoElement {
@@ -409,17 +574,42 @@ impl MainWindow {
 }
 
 impl Render for MainWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
         let menu_bar = self.menu_bar(cx);
-        let mut body = div().flex().flex_row().flex_1().min_h(px(0.0));
-        body = body.child(self.stripe(&STRIPE_LEFT_TOP, &STRIPE_LEFT_BOTTOM));
-        if self.show_project_panel {
-            body = body.child(self.project_panel());
+        let editor = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                    if this.tool_windows.has_focus() {
+                        this.change_tool_windows(window, cx, ToolWindows::deactivate);
+                    }
+                }),
+            )
+            .child(self.editor_area());
+        let mut center = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(editor);
+        if let Some(panel) = self.tool_window_panel(Anchor::Bottom, window, cx) {
+            center = center.child(panel);
         }
-        body = body
-            .child(self.editor_area())
-            .child(self.stripe(&[], &STRIPE_RIGHT));
+        let mut body = div().flex().flex_row().flex_1().min_h(px(0.0));
+        body = body.child(self.stripe(Some(Anchor::Left), Some(Anchor::Bottom), cx));
+        if let Some(panel) = self.tool_window_panel(Anchor::Left, window, cx) {
+            body = body.child(panel);
+        }
+        body = body.child(center);
+        if let Some(panel) = self.tool_window_panel(Anchor::Right, window, cx) {
+            body = body.child(panel);
+        }
+        body = body.child(self.stripe(None, Some(Anchor::Right), cx));
         let mut root = div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -465,6 +655,28 @@ impl Render for MainWindow {
                     }
                 }),
             )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.drag.is_none() {
+                    return;
+                }
+                if event.pressed_button == Some(MouseButton::Left) {
+                    let position = (f32::from(event.position.x), f32::from(event.position.y));
+                    this.drag_to(position, window);
+                    cx.notify();
+                } else {
+                    // The button was released outside the window.
+                    this.drag = None;
+                    this.persist(window);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseUpEvent, window, _cx| {
+                    if this.drag.take().is_some() {
+                        this.persist(window);
+                    }
+                }),
+            )
             .size_full()
             .flex()
             .flex_col()
@@ -481,7 +693,7 @@ impl Render for MainWindow {
 }
 
 /// Converts a theme color to a GPUI color.
-fn color(color: Color) -> gpui_kit::gpui::Rgba {
+pub(crate) fn color(color: Color) -> gpui_kit::gpui::Rgba {
     rgba(color.to_rgba_u32())
 }
 

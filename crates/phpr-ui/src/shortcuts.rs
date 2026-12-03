@@ -11,13 +11,24 @@ use phpr_keymap::{
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-pub(crate) const WINDOW_ACTIONS: [&str; 5] = [
+const WINDOW_ACTIONS: [&str; 5] = [
     "Exit",
     "ShowSettings",
-    "ActivateProjectToolWindow",
     "HideAllWindows",
+    "HideActiveWindow",
     "ViewStatusBar",
 ];
+
+/// Where the keyboard focus is; it decides which context-dependent shortcuts apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// The editor.
+    Editor,
+    /// A tool window other than the Project view.
+    ToolWindow,
+    /// The Project tool window.
+    ProjectView,
+}
 
 /// Converts a GPUI keystroke into a keymap keystroke. Returns `None` for keys the keymap does not
 /// know (dead keys, media keys, ...).
@@ -62,6 +73,7 @@ pub struct Shortcuts {
     double: DoubleModifierDetector,
     modifiers: gpui::Modifiers,
     started: Instant,
+    focus: Focus,
 }
 
 impl Shortcuts {
@@ -73,7 +85,10 @@ impl Shortcuts {
         let mut registry = ActionRegistry::builtin()?;
         let keymap = Keymap::default_keymap()?;
         let performed = Arc::new(Mutex::new(Vec::new()));
-        for id in WINDOW_ACTIONS {
+        for id in WINDOW_ACTIONS
+            .into_iter()
+            .chain(crate::tool_window::ACTIVATE_ACTIONS)
+        {
             let id = ActionId::new(id);
             let queue = Arc::clone(&performed);
             let attached = registry.set_handler(
@@ -100,6 +115,7 @@ impl Shortcuts {
             double: DoubleModifierDetector::default(),
             modifiers: gpui::Modifiers::default(),
             started: Instant::now(),
+            focus: Focus::Editor,
         })
     }
 
@@ -113,12 +129,24 @@ impl Shortcuts {
             double: DoubleModifierDetector::default(),
             modifiers: gpui::Modifiers::default(),
             started: Instant::now(),
+            focus: Focus::Editor,
         }
     }
 
-    /// The UI context for enabled checks. Until focus tracking exists the editor counts as focused.
-    fn context() -> Context {
-        Context::EMPTY.with(ContextFlag::EditorFocused)
+    /// The UI context for enabled checks, derived from where the focus is.
+    fn context(&self) -> Context {
+        match self.focus {
+            Focus::Editor => Context::EMPTY.with(ContextFlag::EditorFocused),
+            Focus::ToolWindow => Context::EMPTY.with(ContextFlag::ToolWindowFocused),
+            Focus::ProjectView => Context::EMPTY
+                .with(ContextFlag::ToolWindowFocused)
+                .with(ContextFlag::ProjectViewFocused),
+        }
+    }
+
+    /// Tells the handler where the focus is, so context-dependent shortcuts resolve correctly.
+    pub fn set_focus(&mut self, focus: Focus) {
+        self.focus = focus;
     }
 
     /// The registry (texts, enabled state, toggles) for rendering menus.
@@ -135,7 +163,7 @@ impl Shortcuts {
     pub fn menu_host(&self) -> RegistryHost<'_> {
         RegistryHost {
             registry: &self.registry,
-            context: Self::context(),
+            context: self.context(),
         }
     }
 
@@ -164,7 +192,8 @@ impl Shortcuts {
     pub fn on_key_down(&mut self, keystroke: &gpui::Keystroke) -> Option<ActionId> {
         self.double.key_pressed();
         let stroke = keystroke_from_gpui(keystroke)?;
-        match self.resolver.feed(stroke, &self.registry, &Self::context()) {
+        let context = self.context();
+        match self.resolver.feed(stroke, &self.registry, &context) {
             Resolution::Matched(action) => {
                 self.dispatch(&action);
                 Some(action)
@@ -181,13 +210,12 @@ impl Shortcuts {
     }
 
     fn on_modifiers_pressed(&mut self, pressed: &[Modifier], at: Duration) -> Option<ActionId> {
+        let context = self.context();
         for &modifier in pressed {
             if self.double.modifier_pressed(modifier, at)
-                && let Some(action) = self.resolver.resolve_double_modifier(
-                    modifier,
-                    &self.registry,
-                    &Self::context(),
-                )
+                && let Some(action) =
+                    self.resolver
+                        .resolve_double_modifier(modifier, &self.registry, &context)
             {
                 self.dispatch(&action);
                 return Some(action);
@@ -197,7 +225,8 @@ impl Shortcuts {
     }
 
     fn dispatch(&self, action: &ActionId) {
-        match self.registry.dispatch(action, &Self::context()) {
+        let context = self.context();
+        match self.registry.dispatch(action, &context) {
             Ok(DispatchOutcome::Handled) => tracing::debug!(%action, "action performed"),
             Ok(DispatchOutcome::NoHandler) => tracing::debug!(%action, "action has no handler yet"),
             Ok(DispatchOutcome::Disabled) => tracing::debug!(%action, "action is disabled"),
@@ -283,6 +312,44 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tool_window_shortcuts_are_queued_for_the_window() {
+        let mut shortcuts = Shortcuts::new().expect("embedded data");
+        assert_eq!(
+            shortcuts.on_key_down(&gpui_stroke("alt-1")),
+            Some(ActionId::new("ActivateProjectToolWindow"))
+        );
+        assert_eq!(
+            shortcuts.on_key_down(&gpui_stroke("alt-f12")),
+            Some(ActionId::new("ActivateTerminalToolWindow"))
+        );
+        assert_eq!(
+            shortcuts.on_key_down(&gpui_stroke("shift-escape")),
+            Some(ActionId::new("HideActiveWindow"))
+        );
+        assert_eq!(
+            shortcuts.on_key_down(&gpui_stroke("ctrl-shift-f12")),
+            Some(ActionId::new("HideAllWindows"))
+        );
+        assert_eq!(shortcuts.take_performed().len(), 4);
+    }
+
+    #[test]
+    fn focus_decides_which_context_shortcuts_apply() {
+        let mut shortcuts = Shortcuts::new().expect("embedded data");
+        let resize = ActionId::new("ResizeToolWindowLeft");
+        assert!(
+            !shortcuts
+                .registry()
+                .is_enabled(&resize, &shortcuts.context())
+        );
+        shortcuts.set_focus(Focus::ToolWindow);
+        assert!(
+            shortcuts
+                .registry()
+                .is_enabled(&resize, &shortcuts.context())
+        );
+    }
     #[test]
     fn double_shift_opens_search_everywhere() {
         let mut shortcuts = Shortcuts::new().expect("embedded data");
