@@ -4,6 +4,7 @@
 //! layer stay UI-independent (see ADR 0001).
 
 mod app;
+mod completion;
 mod editor_view;
 mod find_dialog;
 mod find_view;

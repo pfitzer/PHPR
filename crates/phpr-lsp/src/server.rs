@@ -10,6 +10,7 @@ use phpr_editor::TextChange;
 use serde_json::Value;
 
 use crate::client::LanguageClient;
+use crate::completion::{CompletionList, parse_completion};
 use crate::connection::{Notification, PendingRequest};
 use crate::error::LspError;
 use crate::navigation::{Location, parse_locations, position_params};
@@ -146,6 +147,29 @@ impl LanguageServer {
             .request("textDocument/definition", params)?
             .wait_while(timeout, keep_waiting)?;
         Ok(parse_locations(&answer))
+    }
+
+    /// The suggestions at a position. Empty if the server does not support completion.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn completion(
+        &mut self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<CompletionList, LspError> {
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().completion {
+            return Ok(CompletionList::default());
+        }
+        let params = position_params(path, line, character);
+        let answer = client
+            .request("textDocument/completion", params)?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_completion(&answer))
     }
 
     /// The capabilities of the running server.

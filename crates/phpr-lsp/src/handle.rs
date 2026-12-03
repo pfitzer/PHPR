@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use phpr_editor::TextChange;
 
+use crate::completion::CompletionList;
 use crate::error::LspError;
 use crate::navigation::Location;
 use crate::server::LanguageServer;
@@ -23,6 +24,9 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// The answer to a navigation request.
 pub type NavigationReply = Receiver<Result<Vec<Location>, LspError>>;
+
+/// The answer to a completion request.
+pub type CompletionReply = Receiver<Result<CompletionList, LspError>>;
 
 enum Command {
     Start,
@@ -43,6 +47,12 @@ enum Command {
         line: u32,
         character: u32,
         reply: Sender<Result<Vec<Location>, LspError>>,
+    },
+    Completion {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        reply: Sender<Result<CompletionList, LspError>>,
     },
 }
 
@@ -113,6 +123,19 @@ impl ServerHandle {
     pub fn definition(&self, path: PathBuf, line: u32, character: u32) -> NavigationReply {
         let (reply, answer) = mpsc::channel();
         self.send(Command::Definition {
+            path,
+            line,
+            character,
+            reply,
+        });
+        answer
+    }
+
+    /// Asks for the suggestions at a position (zero-based line, UTF-16 column).
+    #[must_use]
+    pub fn completion(&self, path: PathBuf, line: u32, character: u32) -> CompletionReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Completion {
             path,
             line,
             character,
@@ -195,6 +218,17 @@ fn execute(server: &mut LanguageServer, command: Command, closing: &AtomicBool) 
                 !closing.load(Ordering::SeqCst)
             });
             // The receiver is gone if the user moved on.
+            let _ = reply.send(result);
+        }
+        Command::Completion {
+            path,
+            line,
+            character,
+            reply,
+        } => {
+            let result = server.completion(&path, line, character, REQUEST_TIMEOUT, || {
+                !closing.load(Ordering::SeqCst)
+            });
             let _ = reply.send(result);
         }
     }

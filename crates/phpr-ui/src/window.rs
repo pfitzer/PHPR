@@ -760,10 +760,18 @@ impl MainWindow {
             this.sync_changes(&editor, cx);
         })
         .detach();
-        cx.subscribe_in(&editor, window, |this, editor, event, window, cx| {
-            let EditorViewEvent::GotoDeclarationAt(position) = event;
-            this.go_to_declaration(editor, Some(*position), window, cx);
-        })
+        cx.subscribe_in(
+            &editor,
+            window,
+            |this, editor, event, window, cx| match event {
+                EditorViewEvent::GotoDeclarationAt(position) => {
+                    this.go_to_declaration(editor, Some(*position), window, cx);
+                }
+                EditorViewEvent::CompletionRequested { explicit } => {
+                    this.complete(editor, *explicit, cx);
+                }
+            },
+        )
         .detach();
         self.sync_open(&editor, cx);
         self.editors.push(editor);
@@ -1466,6 +1474,12 @@ impl Render for MainWindow {
                     return;
                 }
                 if this.shortcuts.on_key_down(&event.keystroke).is_some() {
+                    // A used Ctrl shortcut must not type a character as well (Ctrl+Space would
+                    // insert a space). With Alt it is left alone: AltGr is Ctrl+Alt on Windows.
+                    let modifiers = event.keystroke.modifiers;
+                    if modifiers.control && !modifiers.alt {
+                        cx.stop_propagation();
+                    }
                     this.apply_performed(window, cx);
                 }
             }))

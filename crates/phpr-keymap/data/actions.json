@@ -511,6 +511,12 @@
       "description": "Navigate to a line (and/or column) in the editor by its number"
     },
     {
+      "id": "CodeCompletion",
+      "group": "Code",
+      "text": "_Basic",
+      "description": "Complete the code at the caret"
+    },
+    {
       "id": "GotoDeclaration",
       "group": "Navigate",
       "text": "Go to Declaration or Usages",

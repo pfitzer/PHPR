@@ -21,7 +21,7 @@ const FULL_TEXT_LIMIT: usize = 64 * 1024;
 /// How long a message stays in the status bar.
 const MESSAGE_DURATION: Duration = Duration::from_secs(6);
 
-/// How long Go to Declaration waits for the answer of the worker, which gives up on its own
+/// How long a request waits for the answer of the worker, which gives up on its own
 /// after `phpr_lsp::REQUEST_TIMEOUT`.
 const DECLARATION_TIMEOUT: Duration = Duration::from_secs(130);
 
@@ -177,6 +177,85 @@ impl MainWindow {
         }
     }
 
+    /// Numbers a new request to the server (it supersedes the older ones) and says in the status
+    /// bar if the answer takes long.
+    fn begin_request(&mut self, cx: &mut Context<Self>) -> u64 {
+        self.nav_seq += 1;
+        let seq = self.nav_seq;
+        self.clear_busy(cx);
+        self.waiting_nav = Some(seq);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(BUSY_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.waiting_nav == Some(seq) {
+                    this.show_busy(BUSY_TEXT, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+        seq
+    }
+
+    /// `Code | Code Completion | Basic` (Ctrl+Space): asks for suggestions at the caret and shows
+    /// them in the editor. `explicit` is false when an open list that was cut off asks again.
+    pub(super) fn complete(
+        &mut self,
+        editor: &Entity<EditorView>,
+        explicit: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // The server must know every change before it is asked.
+        self.sync_changes(editor, cx);
+        let Some(handle) = &self.intelligence else {
+            self.show_message("PHP intelligence is not available".to_owned(), cx);
+            return;
+        };
+        let (path, asked, (line, character)) = editor.update(cx, |editor, _| {
+            let asked = editor.caret_position();
+            let path = editor.path().map(Path::to_owned);
+            (path, asked, editor.lsp_position(asked))
+        });
+        let Some(path) = path.filter(|path| is_php_file(path)) else {
+            return;
+        };
+        let reply = handle.completion(path, line, character);
+        let seq = self.begin_request(cx);
+        let editor = editor.downgrade();
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move { reply.recv_timeout(DECLARATION_TIMEOUT) })
+                .await;
+            this.update(cx, |this, cx| {
+                // A newer request replaced this one.
+                if this.nav_seq != seq {
+                    return;
+                }
+                this.waiting_nav = None;
+                this.clear_busy(cx);
+                match answer {
+                    Ok(Ok(list)) => {
+                        let shown = editor.update(cx, |editor, cx| {
+                            editor.show_completion(list.items, list.incomplete, asked, explicit, cx)
+                        });
+                        if explicit && shown.is_ok_and(|shown| !shown) {
+                            this.show_message("No suggestions".to_owned(), cx);
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        tracing::warn!(%err, "code completion failed");
+                        this.show_message(format!("Code completion failed: {err}"), cx);
+                    }
+                    Err(_) => {
+                        this.show_message("The language server did not answer".to_owned(), cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// `Navigate | Declaration or Usages` (Ctrl+B, Ctrl+click): goes to the declaration of the
     /// symbol at `at`, or at the caret.
     pub(super) fn go_to_declaration(
@@ -206,20 +285,7 @@ impl MainWindow {
             return;
         }
         let reply = handle.definition(path.clone(), line, character);
-        self.nav_seq += 1;
-        let seq = self.nav_seq;
-        self.clear_busy(cx);
-        self.waiting_nav = Some(seq);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(BUSY_AFTER).await;
-            this.update(cx, |this, cx| {
-                if this.waiting_nav == Some(seq) {
-                    this.show_busy(BUSY_TEXT, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
+        let seq = self.begin_request(cx);
         let source = Source { path, line, word };
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
