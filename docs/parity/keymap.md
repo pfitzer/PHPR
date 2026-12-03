@@ -11,7 +11,7 @@ Reference for the action system (`phpr-keymap`, ticket #22).
 - Only the action IDs, texts and shortcuts (facts about the default configuration) are taken over,
   as data in `crates/phpr-keymap/data/`. No JetBrains code or files are copied.
 - Tool window activation actions (`Activate*ToolWindow`) are generated at runtime in PhpStorm and have
-  no bundle entry; their texts here are derived (`Activate <Name> Tool Window`).
+  no bundle entry; their texts are the tool window names (`Project`, `Commit`, ...).
 
 ## Model
 
@@ -39,9 +39,10 @@ the features arrive.
 - Verify each ID, text and shortcut
   against Settings | Keymap of the running IDE when a feature is implemented.
 
-## First batch
+## Catalog
 
-Generated from the two sources above (105 actions).
+Generated from the two sources above: the first batch (file, edit, navigation, window) plus every
+action that appears in the main menu (316 actions). Actions without a shortcut show "–".
 
 | Action ID | Text | Shortcuts | Group |
 |---|---|---|---|
@@ -132,21 +133,232 @@ Generated from the two sources above (105 actions).
 | `SelectIn` | Select In… | `alt F1` | Navigate |
 | `NextEditorTab` | Select Next Tab in Multi-Editor File | `alt shift RIGHT` | Navigate |
 | `PreviousEditorTab` | Select Previous Tab in Multi-Editor File | `alt shift LEFT` | Navigate |
-| `ShowNavBar` | Navigation Bar | `alt HOME` | Navigate |
-| `ActivateProjectToolWindow` | Activate Project Tool Window | `alt 1` | Navigate |
+| `ActivateProjectToolWindow` | Project | `alt 1` | Navigate |
 | `HideAllWindows` | Hide All Tool Windows | `control shift F12` | Navigate |
 | `JumpToLastWindow` | Jump to Last Tool Window | `F12` | Navigate |
 | `GotoRelated` | Related Symbol… | `control alt HOME` | Navigate |
-| `ActivateStructureToolWindow` | Activate Structure Tool Window | `alt 7` | Window |
-| `ActivateFindToolWindow` | Activate Find Tool Window | `alt 3` | Window |
-| `ActivateTerminalToolWindow` | Activate Terminal Tool Window | `alt F12` | Window |
-| `ActivateVersionControlToolWindow` | Activate Version Control Tool Window | `alt 9` | Window |
-| `ActivateCommitToolWindow` | Activate Commit Tool Window | `alt 0` | Window |
-| `ActivateServicesToolWindow` | Activate Services Tool Window | `alt 8` | Window |
-| `ActivateProblemsViewToolWindow` | Activate Problems Tool Window | `alt 6` | Window |
-| `ActivateDebugToolWindow` | Activate Debug Tool Window | `alt 5` | Window |
-| `ActivateRunToolWindow` | Activate Run Tool Window | `alt 4` | Window |
-| `ActivateFavoritesToolWindow` | Activate Favorites Tool Window | – | Window |
-| `ActivateBookmarksToolWindow` | Activate Bookmarks Tool Window | `alt 2` | Window |
+| `ActivateStructureToolWindow` | Structure | `alt 7` | Window |
+| `ActivateFindToolWindow` | Find | `alt 3` | Window |
+| `ActivateTerminalToolWindow` | Terminal | `alt F12` | Window |
+| `ActivateVersionControlToolWindow` | Version Control | `alt 9` | Window |
+| `ActivateCommitToolWindow` | Commit | `alt 0` | Window |
+| `ActivateServicesToolWindow` | Services | `alt 8` | Window |
+| `ActivateProblemsViewToolWindow` | Problems | `alt 6` | Window |
+| `ActivateDebugToolWindow` | Debug | `alt 5` | Window |
+| `ActivateRunToolWindow` | Run | `alt 4` | Window |
+| `ActivateFavoritesToolWindow` | Favorites | – | Window |
+| `ActivateBookmarksToolWindow` | Bookmarks | `alt 2` | Window |
 | `HideActiveWindow` | Hide Active Tool Window | `shift ESCAPE` | Window |
 | `ResizeToolWindowLeft` | Stretch to Left | `control alt shift LEFT` | Window |
+| `OpenFile` | Open… | – | File |
+| `AttachProject` | Attach Project… | – | File |
+| `ManageRecentProjects` | Manage Projects… | – | File |
+| `CloseProject` | Close Project | – | File |
+| `CloseAllProjects` | Close All Projects | – | File |
+| `CloseOtherProjects` | Close Other Projects | – | File |
+| `ShowPlugins` | Plugins… | – | File |
+| `ChangeFileEncodingAction` | File Encoding | – | File |
+| `AssociateWithFileType` | Associate with File Type… | – | File |
+| `ToggleReadOnlyAttribute` | Toggle Read-Only Attribute | – | File |
+| `InvalidateCaches` | Invalidate Caches… | – | File |
+| `ImportSettings` | Import Settings… | – | File |
+| `ExportSettings` | Export Settings… | – | File |
+| `RestoreDefaultSettings` | Restore Default Settings… | – | File |
+| `ExportToHTML` | Export Files or Selection to HTML… | – | File |
+| `Print` | Print… | – | File |
+| `TogglePowerSave` | Power Save Mode | – | File |
+| `Exit` | Exit | – | File |
+| `CopyPaths` | Copy Paths | `control shift C` | Edit |
+| `ToggleFindInSelection` | Search in Selection Only | `control alt E` | Edit |
+| `ToggleScrollToResultsDuringTypingAction` | Scroll to Results During Typing | – | Edit |
+| `FindPrevWordAtCaret` | Previous Occurrence of the Word at Caret | `control shift F3` | Edit |
+| `FillParagraph` | Fill Paragraph | – | Edit |
+| `EditorSortLines` | Sort Lines | – | Edit |
+| `EditorReverseLines` | Reverse Lines | – | Edit |
+| `EditorTranspose` | Transpose | – | Edit |
+| `ConvertIndentsToSpaces` | To Spaces | – | Edit |
+| `ConvertIndentsToTabs` | To Tabs | – | Edit |
+| `PlaybackLastMacro` | Play Back Last Macro | – | Edit |
+| `StartStopMacroRecording` | Start/Stop Macro Recording | – | Edit |
+| `EditMacros` | Edit Macros | – | Edit |
+| `PlaySavedMacrosAction` | Play Saved Macros… | – | Edit |
+| `EmojiAndSymbols` | Emoji \\&\\& Symbols | – | Edit |
+| `TogglePresentationMode` | Toggle Presentation Mode | – | View |
+| `ToggleDistractionFreeMode` | Toggle Distraction Free Mode | – | View |
+| `ToggleFullScreen` | Toggle Full Screen Mode | – | View |
+| `ToggleZenMode` | Toggle Zen Mode | – | View |
+| `ToggleCompactMode` | Compact Mode | – | View |
+| `SwitchIdeScaleAction` | Zoom IDE | – | View |
+| `ViewMainMenu` | Main Menu | – | View |
+| `ViewNewToolbarAction` | Toolbar | – | View |
+| `ViewObsoleteToolbarAction` | Toolbar Classic | – | View |
+| `ViewToolButtons` | Tool Window Bars | – | View |
+| `ViewStatusBar` | Status Bar | – | View |
+| `EditSource` | Jump to Source | `F4` | View |
+| `OpenInRightSplit` | Open in Right Split | `shift ENTER` | View |
+| `ViewSource` | Show Source | `control ENTER` | View |
+| `RecentFilesFallback` | Recent Files | – | View |
+| `SwitcherRecentEditedChangedToggleCheckBoxFallback` | Toggle Changed Only Files | – | View |
+| `SwitcherIterateItemsFallback` | Iterate Recent Files | – | View |
+| `RecentChangedFilesFallback` | Recently Changed Files | – | View |
+| `CompareTwoFiles` | Compare Files | `control D` | View |
+| `CompareFileWithEditor` | Compare File with Editor | – | View |
+| `CompareClipboardWithSelection` | Compare with Clipboard | – | View |
+| `QuickChangeScheme` | Quick Switch Scheme… | `control BACK_QUOTE` | View |
+| `EditorToggleUseSoftWraps` | Soft-Wrap | – | View |
+| `EditorToggleShowWhitespaces` | Show Whitespaces | – | View |
+| `EditorToggleShowLineNumbers` | Show Line Numbers | – | View |
+| `EditorToggleShowGutterIcons` | Show Gutter Icons | – | View |
+| `EditorToggleShowIndentLines` | Show Indent Guides | – | View |
+| `EditorIncreaseFontSize` | Increase Font Size | – | View |
+| `EditorDecreaseFontSize` | Decrease Font Size | – | View |
+| `EditorIncreaseFontSizeGlobal` | Increase Font Size in All Editors | `alt shift PERIOD` | View |
+| `EditorDecreaseFontSizeGlobal` | Decrease Font Size in All Editors | `alt shift COMMA` | View |
+| `EditorResetFontSizeGlobal` | Reset Font Size in All Editors | – | View |
+| `ToggleFocusMode` | Highlight Only Current Declaration | – | View |
+| `EditorSetContentBasedBidiTextDirection` | Content-Based | – | View |
+| `EditorSetLtrBidiTextDirection` | Left-to-Right | – | View |
+| `EditorSetRtlBidiTextDirection` | Right-to-Left | – | View |
+| `JumpToNextChange` | Next Edit Location | – | Navigate |
+| `NextTemplateParameter` | Next Live Template Parameter | – | Navigate |
+| `PrevTemplateParameter` | Previous Live Template Parameter | – | Navigate |
+| `GotoCustomRegion` | Custom Folding… | `control alt PERIOD` | Navigate |
+| `PreviousOccurence` | Previous Occurrence | `control alt UP` | Navigate |
+| `NextOccurence` | Next Occurrence | `control alt DOWN` | Navigate |
+| `OverrideMethods` | Override Methods… | `control O` | Code |
+| `ImplementMethods` | Implement Methods… | `control I` | Code |
+| `Generate` | Generate… | `alt INSERT` | Code |
+| `InspectCode` | Inspect Code… | – | Code |
+| `CodeCleanup` | Code Cleanup… | – | Code |
+| `SilentCodeCleanup` | Silent Code Cleanup | – | Code |
+| `PopupHector` | Configure Current File Analysis… | `ctrl alt shift H` | Code |
+| `ViewOfflineInspection` | View Offline Inspection Results… | – | Code |
+| `SliceBackward` | Analyze Data Flow to Here… | – | Code |
+| `SliceForward` | Analyze Data Flow from Here… | – | Code |
+| `Unscramble` | Analyze Stack Trace or Thread Dump… | – | Code |
+| `InsertLiveTemplate` | Insert Live Template… | `control J` | Code |
+| `SaveAsTemplate` | Save as Live Template… | – | Code |
+| `SurroundWith` | Surround With… | `control alt T` | Code |
+| `Unwrap` | Unwrap/Remove… | `control shift DELETE` | Code |
+| `ExpandToLevel1` | 1 | `control MULTIPLY, 1`, `control MULTIPLY, NUMPAD1` | Code |
+| `ExpandToLevel2` | 2 | `control MULTIPLY, 2`, `control MULTIPLY, NUMPAD2` | Code |
+| `ExpandToLevel3` | 3 | `control MULTIPLY, 3`, `control MULTIPLY, NUMPAD3` | Code |
+| `ExpandToLevel4` | 4 | `control MULTIPLY, 4`, `control MULTIPLY, NUMPAD4` | Code |
+| `ExpandToLevel5` | 5 | `control MULTIPLY, 5`, `control MULTIPLY, NUMPAD5` | Code |
+| `ExpandAllToLevel2` | 2 | `control shift MULTIPLY, 2`, `control shift MULTIPLY, NUMPAD2` | Code |
+| `ExpandAllToLevel3` | 3 | `control shift MULTIPLY, 3`, `control shift MULTIPLY, NUMPAD3` | Code |
+| `ExpandAllToLevel4` | 4 | `control shift MULTIPLY, 4`, `control shift MULTIPLY, NUMPAD4` | Code |
+| `ExpandAllToLevel5` | 5 | `control shift MULTIPLY, 5`, `control shift MULTIPLY, NUMPAD5` | Code |
+| `ExpandDocComments` | Expand Doc Comments | – | Code |
+| `CollapseDocComments` | Collapse Doc Comments | – | Code |
+| `ExpandCollapseToggleAction` | Toggle Folding | – | Code |
+| `CollapseSelection` | Fold Selection / Remove Region | `control PERIOD` | Code |
+| `CollapseBlock` | Fold Code Block | `control shift PERIOD` | Code |
+| `ShowReformatFileDialog` | Reformat File… | `control shift alt L` | Code |
+| `RearrangeCode` | Rearrange Code | – | Code |
+| `MoveElementLeft` | Move Element Left | `control alt shift LEFT` | Code |
+| `MoveElementRight` | Move Element Right | `control alt shift RIGHT` | Code |
+| `Refactorings.QuickListPopupAction` | Refactor This… | `control alt shift T` | Refactor |
+| `RenameElement` | Rename… | `shift F6` | Refactor |
+| `ChangeSignature` | Change Signature… | `control F6` | Refactor |
+| `IntroduceVariable` | Introduce Variable… | `control alt V` | Refactor |
+| `IntroduceConstant` | Introduce Constant… | `control alt C` | Refactor |
+| `IntroduceField` | Introduce Field… | `control alt F` | Refactor |
+| `IntroduceParameter` | Introduce Parameter… | `control alt P` | Refactor |
+| `IntroduceParameterObject` | Introduce Parameter Object… | – | Refactor |
+| `ExtractMethod` | Extract Method… | `control alt M` | Refactor |
+| `ExtractClass` | Extract Delegate… | – | Refactor |
+| `ExtractInclude` | Include File… | – | Refactor |
+| `ExtractInterface` | Extract Interface… | – | Refactor |
+| `ExtractSuperclass` | Extract Superclass… | – | Refactor |
+| `ExtractModule` | Extract Module… | – | Refactor |
+| `Inline` | Inline… | `control alt N` | Refactor |
+| `Move` | Move… | `F6` | Refactor |
+| `CopyElement` | Copy… | `F5` | Refactor |
+| `SafeDelete` | Safe Delete… | `alt DELETE` | Refactor |
+| `MembersPullUp` | Pull Members Up… | – | Refactor |
+| `MemberPushDown` | Push Members Down… | – | Refactor |
+| `InvertBoolean` | Invert Boolean… | – | Refactor |
+| `ChooseRunConfiguration` | Run… | `alt shift F10` | Run |
+| `ChooseDebugConfiguration` | Debug… | `alt shift F9` | Run |
+| `editRunConfigurations` | Edit Configurations… | – | Run |
+| `Stop` | Stop | `control F2` | Run |
+| `StopBackgroundProcesses` | Stop Background Processes… | `control shift F2` | Run |
+| `ShowLiveRunConfigurations` | Show Running List | – | Run |
+| `MinimizeCurrentWindow` | Minimize | – | Window |
+| `ZoomCurrentWindow` | Zoom | – | Window |
+| `MoveWindowBuiltinDisplayAction` | Move to Built-in Display | – | Window |
+| `RestoreFactoryDefaultLayout` | Default | – | Window |
+| `RestoreDefaultLayout` | Restore Current Layout | `shift F12` | Window |
+| `StoreDefaultLayout` | Save Changes in Current Layout | – | Window |
+| `StoreNewLayout` | Save Current Layout as New… | – | Window |
+| `HideSideWindows` | Hide Side Tool Windows | – | Window |
+| `HideBottomWindows` | Hide Bottom Tool Windows | – | Window |
+| `PinToolwindowTab` | Pin Active Tool Window Tab | – | Window |
+| `DockToolWindow` | Dock | – | Window |
+| `TW.CloseOtherTabs` | Close Other Tabs | – | Window |
+| `TW.CloseAllTabs` | Close All Tabs | – | Window |
+| `TW.SplitRight` | Split Right | – | Window |
+| `TW.SplitAndMoveRight` | Split and Move Right | – | Window |
+| `TW.SplitDown` | Split Down | – | Window |
+| `TW.SplitAndMoveDown` | Split and Move Down | – | Window |
+| `TW.Unsplit` | Unsplit | – | Window |
+| `TW.MoveToNextSplitter` | Go to Next Splitter | – | Window |
+| `TW.MoveToPreviousSplitter` | Go to Previous Splitter | – | Window |
+| `ToggleContentUiTypeMode` | Group Tabs | – | Window |
+| `ShowContent` | Show List of Tabs | `alt DOWN` | Window |
+| `ResizeToolWindowRight` | Stretch to Right | `control alt shift RIGHT` | Window |
+| `ResizeToolWindowUp` | Stretch to Top | `control alt shift UP` | Window |
+| `ResizeToolWindowDown` | Stretch to Bottom | `control alt shift DOWN` | Window |
+| `PinActiveEditorTab` | Pin Active Tab | – | Window |
+| `KeepTabOpen` | Keep Tab Open | – | Window |
+| `TabList` | Show Hidden Tabs | – | Window |
+| `CloseAllEditorsButActive` | Close Other Tabs | – | Window |
+| `CloseAllEditors` | Close All Tabs | – | Window |
+| `CloseAllUnpinnedEditors` | Close All but Pinned | – | Window |
+| `CloseAllToTheLeft` | Close Tabs to the Left | – | Window |
+| `CloseAllToTheRight` | Close Tabs to the Right | – | Window |
+| `CloseAllReadonly` | Close All Read-Only Tabs | – | Window |
+| `ReopenClosedTab` | Reopen Closed Tab | – | Window |
+| `SplitVertically` | Split Right | – | Window |
+| `MoveTabRight` | Split and Move Right | – | Window |
+| `SplitHorizontally` | Split Down | – | Window |
+| `MoveTabDown` | Split and Move Down | – | Window |
+| `StretchSplitToTop` | Stretch Editor to Top | – | Window |
+| `StretchSplitToLeft` | Stretch Editor to Left | – | Window |
+| `StretchSplitToBottom` | Stretch Editor to Bottom | – | Window |
+| `StretchSplitToRight` | Stretch Editor to Right | – | Window |
+| `ChangeSplitOrientation` | Change Splitter Orientation | – | Window |
+| `Unsplit` | Unsplit | – | Window |
+| `UnsplitAll` | Unsplit All | – | Window |
+| `NextSplitter` | Go to Next Splitter | – | Window |
+| `PrevSplitter` | Go to Previous Splitter | – | Window |
+| `ConfigureEditorTabs` | Configure Editor Tabs… | – | Window |
+| `CloseFirstNotification` | Close First | – | Window |
+| `CloseAllNotifications` | Close All | – | Window |
+| `ShowProcessWindow` | Show | – | Window |
+| `AutoShowProcessWindow` | Auto Show | – | Window |
+| `NextProjectWindow` | Next Project Window | `control alt CLOSE_BRACKET` | Window |
+| `PreviousProjectWindow` | Previous Project Window | `control alt OPEN_BRACKET` | Window |
+| `MergeAllWindowsAction` | Merge All Project Windows | – | Window |
+| `HelpTopics` | Help | – | Help |
+| `OnlineDocAction` | Getting Started | – | Help |
+| `Help.JetBrainsTV` | Product on YouTube | – | Help |
+| `Help.KeymapReference` | Keyboard Shortcuts PDF | – | Help |
+| `TechnicalSupport` | Contact Support… | – | Help |
+| `ReportProblem` | Submit a Bug Report… | – | Help |
+| `SendFeedback` | Submit Feedback… | – | Help |
+| `ShowLog` | Show Log in File Manager | – | Help |
+| `CollectZippedLogs` | Collect Logs and Diagnostic Data | – | Help |
+| `Performance.ActivityMonitor` | Activity Monitor… | – | Help |
+| `Performance.DumpThreads` | Dump Threads | – | Help |
+| `LogDebugConfigure` | Debug Log Settings… | – | Help |
+| `BrowseSpecialPaths` | Special Files and Folders… | – | Help |
+| `CollectTroubleshootingInformation` | Collect Troubleshooting Information | – | Help |
+| `ResetWindowsDefenderNotification` | Restart Microsoft Defender Notification | – | Help |
+| `performancePlugin.ShowMemoryDialogAction` | Change Memory Settings | – | Help |
+| `EditCustomProperties` | Edit Custom Properties… | – | Help |
+| `EditCustomVmOptions` | Edit Custom VM Options… | – | Help |
+| `DeleteOldAppDirs` | Delete Leftover IDE Directories… | – | Help |
+| `CheckForUpdate` | Check for Updates… | – | Help |
+| `About` | About | – | Help |

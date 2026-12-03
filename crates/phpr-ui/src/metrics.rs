@@ -30,3 +30,13 @@ pub const EDITOR_FONT_SIZE: f32 = 13.0;
 pub const EDITOR_LINE_HEIGHT: f32 = 20.0;
 /// Width of the editor gutter (placeholder).
 pub const GUTTER_WIDTH: f32 = 56.0;
+/// Height of a popup menu row (placeholder; measure in PhpStorm).
+pub const MENU_ITEM_HEIGHT: f32 = 28.0;
+/// Height of a separator row in popup menus (theme: `PopupMenuSeparator.height` 9).
+pub const MENU_SEPARATOR_HEIGHT: f32 = 9.0;
+/// Vertical padding of a popup menu (theme: `PopupMenu.borderInsets` 6,1,6,1).
+pub const MENU_POPUP_PADDING: f32 = 6.0;
+/// Corner radius of a popup menu (theme: `PopupMenu.borderCornerRadius` 8).
+pub const MENU_POPUP_RADIUS: f32 = 8.0;
+/// Minimum width of a popup menu (placeholder).
+pub const MENU_POPUP_MIN_WIDTH: f32 = 240.0;

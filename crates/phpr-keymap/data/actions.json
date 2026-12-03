@@ -16,7 +16,10 @@
       "id": "NewElement",
       "group": "File",
       "text": "_New…",
-      "description": "Create a new class, interface, file, or directory"
+      "description": "Create a new class, interface, file, or directory",
+      "requires": [
+        "project_view_focused"
+      ]
     },
     {
       "id": "ShowSettings",
@@ -673,15 +676,9 @@
       "description": ""
     },
     {
-      "id": "ShowNavBar",
-      "group": "Navigate",
-      "text": "_Navigation Bar",
-      "description": "Show the navigation bar"
-    },
-    {
       "id": "ActivateProjectToolWindow",
       "group": "Navigate",
-      "text": "Activate _Project Tool Window",
+      "text": "Project",
       "description": "Show and focus the Project tool window"
     },
     {
@@ -705,67 +702,67 @@
     {
       "id": "ActivateStructureToolWindow",
       "group": "Window",
-      "text": "Activate _Structure Tool Window",
+      "text": "Structure",
       "description": "Show and focus the Structure tool window"
     },
     {
       "id": "ActivateFindToolWindow",
       "group": "Window",
-      "text": "Activate _Find Tool Window",
+      "text": "Find",
       "description": "Show and focus the Find tool window"
     },
     {
       "id": "ActivateTerminalToolWindow",
       "group": "Window",
-      "text": "Activate _Terminal Tool Window",
+      "text": "Terminal",
       "description": "Show and focus the Terminal tool window"
     },
     {
       "id": "ActivateVersionControlToolWindow",
       "group": "Window",
-      "text": "Activate _Version Control Tool Window",
+      "text": "Version Control",
       "description": "Show and focus the Version Control tool window"
     },
     {
       "id": "ActivateCommitToolWindow",
       "group": "Window",
-      "text": "Activate _Commit Tool Window",
+      "text": "Commit",
       "description": "Show and focus the Commit tool window"
     },
     {
       "id": "ActivateServicesToolWindow",
       "group": "Window",
-      "text": "Activate _Services Tool Window",
+      "text": "Services",
       "description": "Show and focus the Services tool window"
     },
     {
       "id": "ActivateProblemsViewToolWindow",
       "group": "Window",
-      "text": "Activate _Problems Tool Window",
+      "text": "Problems",
       "description": "Show and focus the Problems tool window"
     },
     {
       "id": "ActivateDebugToolWindow",
       "group": "Window",
-      "text": "Activate _Debug Tool Window",
+      "text": "Debug",
       "description": "Show and focus the Debug tool window"
     },
     {
       "id": "ActivateRunToolWindow",
       "group": "Window",
-      "text": "Activate _Run Tool Window",
+      "text": "Run",
       "description": "Show and focus the Run tool window"
     },
     {
       "id": "ActivateFavoritesToolWindow",
       "group": "Window",
-      "text": "Activate _Favorites Tool Window",
+      "text": "Favorites",
       "description": "Show and focus the Favorites tool window"
     },
     {
       "id": "ActivateBookmarksToolWindow",
       "group": "Window",
-      "text": "Activate _Bookmarks Tool Window",
+      "text": "Bookmarks",
       "description": "Show and focus the Bookmarks tool window"
     },
     {
@@ -778,7 +775,1522 @@
       "id": "ResizeToolWindowLeft",
       "group": "Window",
       "text": "Stretch to Left",
-      "description": "Resize an active tool window to the left"
+      "description": "Resize an active tool window to the left",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "OpenFile",
+      "group": "File",
+      "text": "_Open…",
+      "description": "Open a project or a file in the editor"
+    },
+    {
+      "id": "AttachProject",
+      "group": "File",
+      "text": "Attach Project…",
+      "description": ""
+    },
+    {
+      "id": "ManageRecentProjects",
+      "group": "File",
+      "text": "Manage Projects…",
+      "description": ""
+    },
+    {
+      "id": "CloseProject",
+      "group": "File",
+      "text": "Close Pro_ject",
+      "description": "Close the current project"
+    },
+    {
+      "id": "CloseAllProjects",
+      "group": "File",
+      "text": "Close All Projects",
+      "description": "Close all projects"
+    },
+    {
+      "id": "CloseOtherProjects",
+      "group": "File",
+      "text": "Close Other Projects",
+      "description": "Close other projects"
+    },
+    {
+      "id": "ShowPlugins",
+      "group": "File",
+      "text": "Plugins…",
+      "description": ""
+    },
+    {
+      "id": "ChangeFileEncodingAction",
+      "group": "File",
+      "text": "File Encoding",
+      "description": "Change file encoding"
+    },
+    {
+      "id": "AssociateWithFileType",
+      "group": "File",
+      "text": "Associate with File Type…",
+      "description": "Associate the selected file with one of the file types"
+    },
+    {
+      "id": "ToggleReadOnlyAttribute",
+      "group": "File",
+      "text": "Toggle Read-Only Attribute",
+      "description": "Toggle the read-only attribute of the current file"
+    },
+    {
+      "id": "InvalidateCaches",
+      "group": "File",
+      "text": "Invalidate Caches…",
+      "description": "Force rebuild of all caches and indexes on the next startup"
+    },
+    {
+      "id": "ImportSettings",
+      "group": "File",
+      "text": "Import Settings…",
+      "description": "Import global settings"
+    },
+    {
+      "id": "ExportSettings",
+      "group": "File",
+      "text": "_Export Settings…",
+      "description": "Export global settings"
+    },
+    {
+      "id": "RestoreDefaultSettings",
+      "group": "File",
+      "text": "Restore Default Settings…",
+      "description": "Reset all settings to their default values"
+    },
+    {
+      "id": "ExportToHTML",
+      "group": "File",
+      "text": "Export Files or Selection to _HTML…",
+      "description": "Save file content in HTML format with syntax coloring"
+    },
+    {
+      "id": "Print",
+      "group": "File",
+      "text": "_Print…",
+      "description": "Print file"
+    },
+    {
+      "id": "TogglePowerSave",
+      "group": "File",
+      "text": "Power Save Mode",
+      "description": "Power save mode disables background code analysis and other background operations"
+    },
+    {
+      "id": "Exit",
+      "group": "File",
+      "text": "E_xit",
+      "description": "Quit IDE"
+    },
+    {
+      "id": "CopyPaths",
+      "group": "Edit",
+      "text": "C_opy Paths",
+      "description": "Copy paths corresponding to selected files or directories to clipboard"
+    },
+    {
+      "id": "ToggleFindInSelection",
+      "group": "Edit",
+      "text": "Search in Selection Only",
+      "description": ""
+    },
+    {
+      "id": "ToggleScrollToResultsDuringTypingAction",
+      "group": "Edit",
+      "text": "Scroll to Results During Typing",
+      "description": ""
+    },
+    {
+      "id": "FindPrevWordAtCaret",
+      "group": "Edit",
+      "text": "Previous Occurrence of the Word at Caret",
+      "description": "Find previous occurrence of the word at caret",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "FillParagraph",
+      "group": "Edit",
+      "text": "Fill Paragraph",
+      "description": "Reformat string literal or comment to fit the maximum width (usually 80)"
+    },
+    {
+      "id": "EditorSortLines",
+      "group": "Edit",
+      "text": "Sort Lines",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorReverseLines",
+      "group": "Edit",
+      "text": "Reverse Lines",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorTranspose",
+      "group": "Edit",
+      "text": "Transpose",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ConvertIndentsToSpaces",
+      "group": "Edit",
+      "text": "To Spaces",
+      "description": "Convert the indentation in the file or selected block to use spaces instead of tabs"
+    },
+    {
+      "id": "ConvertIndentsToTabs",
+      "group": "Edit",
+      "text": "To Tabs",
+      "description": "Convert the indentation in the file or selected block to use tabs instead of spaces"
+    },
+    {
+      "id": "PlaybackLastMacro",
+      "group": "Edit",
+      "text": "Pla_y Back Last Macro",
+      "description": "Play Back last used macro"
+    },
+    {
+      "id": "StartStopMacroRecording",
+      "group": "Edit",
+      "text": "Start/Stop Macro _Recording",
+      "description": "Start/Stop recording of a new macro"
+    },
+    {
+      "id": "EditMacros",
+      "group": "Edit",
+      "text": "_Edit Macros",
+      "description": "Configure existing macros"
+    },
+    {
+      "id": "PlaySavedMacrosAction",
+      "group": "Edit",
+      "text": "Play Saved Macros…",
+      "description": "Play saved macros"
+    },
+    {
+      "id": "EmojiAndSymbols",
+      "group": "Edit",
+      "text": "Emoji \\\\&\\\\& Symbols",
+      "description": "Input special characters using the macOS system palette"
+    },
+    {
+      "id": "TogglePresentationMode",
+      "group": "View",
+      "text": "Toggle Presentation Mode",
+      "description": ""
+    },
+    {
+      "id": "ToggleDistractionFreeMode",
+      "group": "View",
+      "text": "Toggle Distraction Free Mode",
+      "description": ""
+    },
+    {
+      "id": "ToggleFullScreen",
+      "group": "View",
+      "text": "Toggle Full Screen Mode",
+      "description": ""
+    },
+    {
+      "id": "ToggleZenMode",
+      "group": "View",
+      "text": "Toggle Zen Mode",
+      "description": "Toggle Distraction Free and Full-Screen modes simultaneously"
+    },
+    {
+      "id": "ToggleCompactMode",
+      "group": "View",
+      "text": "Compact Mode",
+      "description": ""
+    },
+    {
+      "id": "SwitchIdeScaleAction",
+      "group": "View",
+      "text": "Zoom IDE",
+      "description": ""
+    },
+    {
+      "id": "ViewMainMenu",
+      "group": "View",
+      "text": "Main Menu",
+      "description": "Show/hide the main menu"
+    },
+    {
+      "id": "ViewNewToolbarAction",
+      "group": "View",
+      "text": "Toolbar",
+      "description": ""
+    },
+    {
+      "id": "ViewObsoleteToolbarAction",
+      "group": "View",
+      "text": "Toolbar Classic",
+      "description": ""
+    },
+    {
+      "id": "ViewToolButtons",
+      "group": "View",
+      "text": "Tool Window Bars",
+      "description": "Show/hide tool window buttons"
+    },
+    {
+      "id": "ViewStatusBar",
+      "group": "View",
+      "text": "_Status Bar",
+      "description": "Show/hide the status bar"
+    },
+    {
+      "id": "EditSource",
+      "group": "View",
+      "text": "_Jump to Source",
+      "description": "Open an editor for the selected item and give focus to it"
+    },
+    {
+      "id": "OpenInRightSplit",
+      "group": "View",
+      "text": "Open in Right Split",
+      "description": "Split the editor area into two tab groups and open the current file in the right group",
+      "requires": [
+        "project_view_focused"
+      ]
+    },
+    {
+      "id": "ViewSource",
+      "group": "View",
+      "text": "Sho_w Source",
+      "description": "Open an editor for the selected item"
+    },
+    {
+      "id": "RecentFilesFallback",
+      "group": "View",
+      "text": "Rece_nt Files",
+      "description": "Show the list of recently viewed files"
+    },
+    {
+      "id": "SwitcherRecentEditedChangedToggleCheckBoxFallback",
+      "group": "View",
+      "text": "Toggle Changed Only Files",
+      "description": ""
+    },
+    {
+      "id": "SwitcherIterateItemsFallback",
+      "group": "View",
+      "text": "Iterate Recent Files",
+      "description": ""
+    },
+    {
+      "id": "RecentChangedFilesFallback",
+      "group": "View",
+      "text": "Recently Changed Files",
+      "description": "Show the list of recently changed files"
+    },
+    {
+      "id": "CompareTwoFiles",
+      "group": "View",
+      "text": "Compare _Files",
+      "description": "Compare two selected files or folders",
+      "requires": [
+        "project_view_focused"
+      ]
+    },
+    {
+      "id": "CompareFileWithEditor",
+      "group": "View",
+      "text": "Co_mpare File with Editor",
+      "description": "Compare the selected file with the editor"
+    },
+    {
+      "id": "CompareClipboardWithSelection",
+      "group": "View",
+      "text": "Compare with Clip_board",
+      "description": "Compare current selection with clipboard"
+    },
+    {
+      "id": "QuickChangeScheme",
+      "group": "View",
+      "text": "_Quick Switch Scheme…",
+      "description": "Change the current code style scheme, color\\\\&fonts scheme, keymap, or Look\\\\&Feel"
+    },
+    {
+      "id": "EditorToggleUseSoftWraps",
+      "group": "View",
+      "text": "Soft-Wrap",
+      "description": "Toggle using soft wraps in the current editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorToggleShowWhitespaces",
+      "group": "View",
+      "text": "Sh_ow Whitespaces",
+      "description": "Toggle display of whitespaces in the current editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorToggleShowLineNumbers",
+      "group": "View",
+      "text": "Show L_ine Numbers",
+      "description": "Toggle display of line numbers in the current editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorToggleShowGutterIcons",
+      "group": "View",
+      "text": "Show Gutter Ic_ons",
+      "description": "Toggle display gutter icons in current editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorToggleShowIndentLines",
+      "group": "View",
+      "text": "Sh_ow Indent Guides",
+      "description": "Toggle display of indent guides in the current editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorIncreaseFontSize",
+      "group": "View",
+      "text": "Increase Font Size",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorDecreaseFontSize",
+      "group": "View",
+      "text": "Decrease Font Size",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorIncreaseFontSizeGlobal",
+      "group": "View",
+      "text": "Increase Font Size in All Editors",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorDecreaseFontSizeGlobal",
+      "group": "View",
+      "text": "Decrease Font Size in All Editors",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorResetFontSizeGlobal",
+      "group": "View",
+      "text": "Reset Font Size in All Editors",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ToggleFocusMode",
+      "group": "View",
+      "text": "Highlight Only Current Declaration",
+      "description": ""
+    },
+    {
+      "id": "EditorSetContentBasedBidiTextDirection",
+      "group": "View",
+      "text": "Content-Based",
+      "description": "Direction is determined by initial character(s)",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorSetLtrBidiTextDirection",
+      "group": "View",
+      "text": "Left-to-Right",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorSetRtlBidiTextDirection",
+      "group": "View",
+      "text": "Right-to-Left",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "JumpToNextChange",
+      "group": "Navigate",
+      "text": "Next Edit Location",
+      "description": "Move through the most recent change points"
+    },
+    {
+      "id": "NextTemplateParameter",
+      "group": "Navigate",
+      "text": "Next Live Template Parameter",
+      "description": ""
+    },
+    {
+      "id": "PrevTemplateParameter",
+      "group": "Navigate",
+      "text": "Previous Live Template Parameter",
+      "description": ""
+    },
+    {
+      "id": "GotoCustomRegion",
+      "group": "Navigate",
+      "text": "Custom Folding…",
+      "description": ""
+    },
+    {
+      "id": "PreviousOccurence",
+      "group": "Navigate",
+      "text": "Previ_ous Occurrence",
+      "description": "Navigate to the previous occurrence"
+    },
+    {
+      "id": "NextOccurence",
+      "group": "Navigate",
+      "text": "Ne_xt Occurrence",
+      "description": "Navigate to the next occurrence"
+    },
+    {
+      "id": "OverrideMethods",
+      "group": "Code",
+      "text": "_Override Methods…",
+      "description": "Override base class methods in the current class",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ImplementMethods",
+      "group": "Code",
+      "text": "_Implement Methods…",
+      "description": "Implement base interface/class methods in the current class",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Generate",
+      "group": "Code",
+      "text": "Generate…",
+      "description": "Generate constructor, getter or setter method, etc.",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "InspectCode",
+      "group": "Code",
+      "text": "_Inspect Code…",
+      "description": "Inspect code",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CodeCleanup",
+      "group": "Code",
+      "text": "_Code Cleanup…",
+      "description": "Run cleanup inspections and apply quick-fixes",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SilentCodeCleanup",
+      "group": "Code",
+      "text": "Silent Code Cleanup",
+      "description": "Run cleanup inspections and apply quick-fixes with the current inspection profile",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "PopupHector",
+      "group": "Code",
+      "text": "Configure Current File Analysis…",
+      "description": "Show a panel to configure the highlighting mode for the current file",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ViewOfflineInspection",
+      "group": "Code",
+      "text": "View _Offline Inspection Results…",
+      "description": "Load offline inspection results",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SliceBackward",
+      "group": "Code",
+      "text": "Analyze Data Flow _to Here…",
+      "description": "Search for values which can be assigned to the selected expression",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SliceForward",
+      "group": "Code",
+      "text": "Analyze Data Flow _from Here…",
+      "description": "Search for values escaped from this location",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Unscramble",
+      "group": "Code",
+      "text": "Analyze _Stack Trace or Thread Dump…",
+      "description": "Open a console with the navigatable stack trace or a thread dump",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "InsertLiveTemplate",
+      "group": "Code",
+      "text": "Insert Live _Template…",
+      "description": "Show a popup list of live templates starting with the specified prefix",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SaveAsTemplate",
+      "group": "Code",
+      "text": "Save as L_ive Template…",
+      "description": "Save the selected text as a live template",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SurroundWith",
+      "group": "Code",
+      "text": "_Surround With…",
+      "description": "Surround the selected code fragment with if, while, try/catch or other construct",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Unwrap",
+      "group": "Code",
+      "text": "Un_wrap/Remove…",
+      "description": "Safely unwraps or removes the selected scope",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandToLevel1",
+      "group": "Code",
+      "text": "_1",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandToLevel2",
+      "group": "Code",
+      "text": "_2",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandToLevel3",
+      "group": "Code",
+      "text": "_3",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandToLevel4",
+      "group": "Code",
+      "text": "_4",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandToLevel5",
+      "group": "Code",
+      "text": "_5",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandAllToLevel2",
+      "group": "Code",
+      "text": "_2",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandAllToLevel3",
+      "group": "Code",
+      "text": "_3",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandAllToLevel4",
+      "group": "Code",
+      "text": "_4",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandAllToLevel5",
+      "group": "Code",
+      "text": "_5",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandDocComments",
+      "group": "Code",
+      "text": "Expand _Doc Comments",
+      "description": "Expand all documentation comments",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CollapseDocComments",
+      "group": "Code",
+      "text": "Collapse D_oc Comments",
+      "description": "Collapse all documentation comments",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandCollapseToggleAction",
+      "group": "Code",
+      "text": "Toggle Folding",
+      "description": "Expand or collapse the current code block",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CollapseSelection",
+      "group": "Code",
+      "text": "Fold _Selection / Remove Region",
+      "description": "Fold the selected block",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CollapseBlock",
+      "group": "Code",
+      "text": "Fold Code _Block",
+      "description": "Fold the current code block",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ShowReformatFileDialog",
+      "group": "Code",
+      "text": "Reformat File…",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "RearrangeCode",
+      "group": "Code",
+      "text": "Rearrange Code",
+      "description": "Rearrange code",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MoveElementLeft",
+      "group": "Code",
+      "text": "Move Element Left",
+      "description": "Move current element(s) to the previous position in the containing list of elements",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MoveElementRight",
+      "group": "Code",
+      "text": "Move Element Right",
+      "description": "Move current element(s) to the next position in the containing list of elements",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Refactorings.QuickListPopupAction",
+      "group": "Refactor",
+      "text": "Refactor This…",
+      "description": "Context-aware popup with a list of refactoring actions",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "RenameElement",
+      "group": "Refactor",
+      "text": "_Rename…",
+      "description": "Rename the selected symbol and correct all references",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ChangeSignature",
+      "group": "Refactor",
+      "text": "Change Si_gnature…",
+      "description": "Change the signature of the selected method or class and correct all references",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "IntroduceVariable",
+      "group": "Refactor",
+      "text": "Introduce _Variable…",
+      "description": "Put a result of the selected expression into a variable",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "IntroduceConstant",
+      "group": "Refactor",
+      "text": "Introduce _Constant…",
+      "description": "Replace the selected expression with a constant",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "IntroduceField",
+      "group": "Refactor",
+      "text": "Introduce _Field…",
+      "description": "Put a result of the selected expression into a field",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "IntroduceParameter",
+      "group": "Refactor",
+      "text": "Introduce _Parameter…",
+      "description": "Turn the selected expression into a method parameter",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "IntroduceParameterObject",
+      "group": "Refactor",
+      "text": "Introduce Parameter Ob_ject…",
+      "description": "Replace the method parameters list with an object",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExtractMethod",
+      "group": "Refactor",
+      "text": "Extract _Method…",
+      "description": "Turn the selected code fragment into a method",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExtractClass",
+      "group": "Refactor",
+      "text": "Extract _Delegate…",
+      "description": "Extract Delegate",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExtractInclude",
+      "group": "Refactor",
+      "text": "_Include File…",
+      "description": "Turn the selected code fragment into the included file",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExtractInterface",
+      "group": "Refactor",
+      "text": "Extract _Interface…",
+      "description": "Extract interface from the selected class",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExtractSuperclass",
+      "group": "Refactor",
+      "text": "Extract S_uperclass…",
+      "description": "Extract superclass from the selected class",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExtractModule",
+      "group": "Refactor",
+      "text": "Extract _Module…",
+      "description": "Extract module from the selected class",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Inline",
+      "group": "Refactor",
+      "text": "I_nline…",
+      "description": "Inline the selected method or variable",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Move",
+      "group": "Refactor",
+      "text": "_Move…",
+      "description": "Move the selected class, method, package, or static member to another package or class and correct all references",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CopyElement",
+      "group": "Refactor",
+      "text": "C_opy…",
+      "description": "Create a copy of the selected class, file(s) or directory(es)",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SafeDelete",
+      "group": "Refactor",
+      "text": "Safe _Delete…",
+      "description": "Delete the selected class, method, or field, checking for usages",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MembersPullUp",
+      "group": "Refactor",
+      "text": "Pu_ll Members Up…",
+      "description": "Pull class members to superclass or implemented interface",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MemberPushDown",
+      "group": "Refactor",
+      "text": "Pu_sh Members Down…",
+      "description": "Push class members down to directly inheriting subclasses",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "InvertBoolean",
+      "group": "Refactor",
+      "text": "Invert _Boolean…",
+      "description": "Makes the method return or variable contain the opposite value and corrects the references",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ChooseRunConfiguration",
+      "group": "Run",
+      "text": "Run…",
+      "description": "Choose and run configuration"
+    },
+    {
+      "id": "ChooseDebugConfiguration",
+      "group": "Run",
+      "text": "Debug…",
+      "description": "Choose and debug configuration"
+    },
+    {
+      "id": "editRunConfigurations",
+      "group": "Run",
+      "text": "Edit Configu_rations…",
+      "description": "Open 'Edit Run/Debug configurations' dialog"
+    },
+    {
+      "id": "Stop",
+      "group": "Run",
+      "text": "Stop",
+      "description": "Stop the process"
+    },
+    {
+      "id": "StopBackgroundProcesses",
+      "group": "Run",
+      "text": "Stop Background Processes…",
+      "description": "Stop Background processes"
+    },
+    {
+      "id": "ShowLiveRunConfigurations",
+      "group": "Run",
+      "text": "Show Running List",
+      "description": "Show the list of Run Configurations running at the moment"
+    },
+    {
+      "id": "MinimizeCurrentWindow",
+      "group": "Window",
+      "text": "Minimize",
+      "description": "Minimize current window"
+    },
+    {
+      "id": "ZoomCurrentWindow",
+      "group": "Window",
+      "text": "Zoom",
+      "description": "Zoom the current window"
+    },
+    {
+      "id": "MoveWindowBuiltinDisplayAction",
+      "group": "Window",
+      "text": "Move to Built-in Display",
+      "description": "Move the current window to the built-in display",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "RestoreFactoryDefaultLayout",
+      "group": "Window",
+      "text": "Default",
+      "description": "Reset the tool window layout to factory default"
+    },
+    {
+      "id": "RestoreDefaultLayout",
+      "group": "Window",
+      "text": "_Restore Current Layout",
+      "description": "Restore the currently selected layout"
+    },
+    {
+      "id": "StoreDefaultLayout",
+      "group": "Window",
+      "text": "_Save Changes in Current Layout",
+      "description": "Save changes in the currently selected layout"
+    },
+    {
+      "id": "StoreNewLayout",
+      "group": "Window",
+      "text": "Save Current Layout as _New…",
+      "description": "Save the current layout under a new name"
+    },
+    {
+      "id": "HideSideWindows",
+      "group": "Window",
+      "text": "Hide Side Tool Windows",
+      "description": "Hide all windows on this side"
+    },
+    {
+      "id": "HideBottomWindows",
+      "group": "Window",
+      "text": "Hide Bottom Tool Windows",
+      "description": "Hide bottom tool windows"
+    },
+    {
+      "id": "PinToolwindowTab",
+      "group": "Window",
+      "text": "P_in Active Tool Window Tab",
+      "description": "Pin active tool window tab"
+    },
+    {
+      "id": "DockToolWindow",
+      "group": "Window",
+      "text": "Dock",
+      "description": ""
+    },
+    {
+      "id": "TW.CloseOtherTabs",
+      "group": "Window",
+      "text": "Close _Other Tabs",
+      "description": "Close all open tabs in a tool window except the active one"
+    },
+    {
+      "id": "TW.CloseAllTabs",
+      "group": "Window",
+      "text": "Close _All Tabs",
+      "description": "Close all tabs in the active tool window tabs group"
+    },
+    {
+      "id": "TW.SplitRight",
+      "group": "Window",
+      "text": "Split Right",
+      "description": "Split the tool window area into two tab groups and create the copy of the current tab in the right group"
+    },
+    {
+      "id": "TW.SplitAndMoveRight",
+      "group": "Window",
+      "text": "Split and Move Right",
+      "description": "Split the tool window area into two tab groups and move the current tab to the right group"
+    },
+    {
+      "id": "TW.SplitDown",
+      "group": "Window",
+      "text": "Split Down",
+      "description": "Split the tool window area into two tab groups and create the copy of the current tab in the bottom group"
+    },
+    {
+      "id": "TW.SplitAndMoveDown",
+      "group": "Window",
+      "text": "Split and Move Down",
+      "description": "Split the tool window area into two tab groups and move the current tab to the bottom group"
+    },
+    {
+      "id": "TW.Unsplit",
+      "group": "Window",
+      "text": "Un_split",
+      "description": "Unsplit tool window tab groups"
+    },
+    {
+      "id": "TW.MoveToNextSplitter",
+      "group": "Window",
+      "text": "_Go to Next Splitter",
+      "description": "Go to next splitter window"
+    },
+    {
+      "id": "TW.MoveToPreviousSplitter",
+      "group": "Window",
+      "text": "Go to Previous Splitter",
+      "description": "Go to previous splitter window"
+    },
+    {
+      "id": "ToggleContentUiTypeMode",
+      "group": "Window",
+      "text": "Group Tabs",
+      "description": "Toggle between tabbed/combo presentation of contents"
+    },
+    {
+      "id": "ShowContent",
+      "group": "Window",
+      "text": "Show List of Tabs",
+      "description": "Show a popup with the list of toolwindow tabs",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "ResizeToolWindowRight",
+      "group": "Window",
+      "text": "Stretch to Right",
+      "description": "Resize an active tool window to the right",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "ResizeToolWindowUp",
+      "group": "Window",
+      "text": "Stretch to Top",
+      "description": "Resize an active tool window to the top",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "ResizeToolWindowDown",
+      "group": "Window",
+      "text": "Stretch to Bottom",
+      "description": "Resize an active tool window to the bottom",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "PinActiveEditorTab",
+      "group": "Window",
+      "text": "P_in Active Tab",
+      "description": "Pin active editor tab"
+    },
+    {
+      "id": "KeepTabOpen",
+      "group": "Window",
+      "text": "Keep Tab Open",
+      "description": "Convert a preview tab to a regular editor tab"
+    },
+    {
+      "id": "TabList",
+      "group": "Window",
+      "text": "Show Hidden Tabs",
+      "description": "Show dropdown with the list of tabs that don't fit on the screen in a single-row tab layout"
+    },
+    {
+      "id": "CloseAllEditorsButActive",
+      "group": "Window",
+      "text": "Close _Other Tabs",
+      "description": "Close all open editors except the active one"
+    },
+    {
+      "id": "CloseAllEditors",
+      "group": "Window",
+      "text": "Close _All Tabs",
+      "description": "Close all editors in the active tab group"
+    },
+    {
+      "id": "CloseAllUnpinnedEditors",
+      "group": "Window",
+      "text": "Close All but Pinned",
+      "description": "Close all editors that are not pinned"
+    },
+    {
+      "id": "CloseAllToTheLeft",
+      "group": "Window",
+      "text": "Close Tabs to the Left",
+      "description": "Close all editors to the left"
+    },
+    {
+      "id": "CloseAllToTheRight",
+      "group": "Window",
+      "text": "Close Tabs to the Right",
+      "description": "Close all editors to the right"
+    },
+    {
+      "id": "CloseAllReadonly",
+      "group": "Window",
+      "text": "Close All Read-Only Tabs",
+      "description": "Close all editors with read-only files"
+    },
+    {
+      "id": "ReopenClosedTab",
+      "group": "Window",
+      "text": "Reopen Closed Tab",
+      "description": ""
+    },
+    {
+      "id": "SplitVertically",
+      "group": "Window",
+      "text": "Split Right",
+      "description": "Split the editor area into two tab groups and move the current tab to the right group"
+    },
+    {
+      "id": "MoveTabRight",
+      "group": "Window",
+      "text": "Split and Move Right",
+      "description": "Split the editor area into two tab groups and move the current tab to the right group and close the left editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SplitHorizontally",
+      "group": "Window",
+      "text": "Split Down",
+      "description": "Split the editor area into two tab groups and move the current tab to the bottom group"
+    },
+    {
+      "id": "MoveTabDown",
+      "group": "Window",
+      "text": "Split and Move Down",
+      "description": "Split the editor area into two tab groups and move the current tab to the bottom group and close the top editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "StretchSplitToTop",
+      "group": "Window",
+      "text": "Stretch Editor to Top",
+      "description": "Stretch editor split to top"
+    },
+    {
+      "id": "StretchSplitToLeft",
+      "group": "Window",
+      "text": "Stretch Editor to Left",
+      "description": "Stretch editor split to the left"
+    },
+    {
+      "id": "StretchSplitToBottom",
+      "group": "Window",
+      "text": "Stretch Editor to Bottom",
+      "description": "Stretch editor split to bottom"
+    },
+    {
+      "id": "StretchSplitToRight",
+      "group": "Window",
+      "text": "Stretch Editor to Right",
+      "description": "Stretch editor split to right"
+    },
+    {
+      "id": "ChangeSplitOrientation",
+      "group": "Window",
+      "text": "Change Splitter O_rientation",
+      "description": "Changes orientation of splitter"
+    },
+    {
+      "id": "Unsplit",
+      "group": "Window",
+      "text": "Un_split",
+      "description": "Unsplit window"
+    },
+    {
+      "id": "UnsplitAll",
+      "group": "Window",
+      "text": "U_nsplit All",
+      "description": "Remove all splitters"
+    },
+    {
+      "id": "NextSplitter",
+      "group": "Window",
+      "text": "_Go to Next Splitter",
+      "description": "Go to next splitter window"
+    },
+    {
+      "id": "PrevSplitter",
+      "group": "Window",
+      "text": "Go to Previous Splitter",
+      "description": "Go to previous splitter window"
+    },
+    {
+      "id": "ConfigureEditorTabs",
+      "group": "Window",
+      "text": "Configure Editor Tabs…",
+      "description": "Configure the look, behavior, and order of editor tabs"
+    },
+    {
+      "id": "CloseFirstNotification",
+      "group": "Window",
+      "text": "Close First",
+      "description": ""
+    },
+    {
+      "id": "CloseAllNotifications",
+      "group": "Window",
+      "text": "Close All",
+      "description": ""
+    },
+    {
+      "id": "ShowProcessWindow",
+      "group": "Window",
+      "text": "Show",
+      "description": "Show/Hide the processes window"
+    },
+    {
+      "id": "AutoShowProcessWindow",
+      "group": "Window",
+      "text": "Auto Show",
+      "description": "Show the processes window on starting of any progress"
+    },
+    {
+      "id": "NextProjectWindow",
+      "group": "Window",
+      "text": "Next Project Window",
+      "description": "Switch to the next project window"
+    },
+    {
+      "id": "PreviousProjectWindow",
+      "group": "Window",
+      "text": "Previous Project Window",
+      "description": "Switch to the previous project window"
+    },
+    {
+      "id": "MergeAllWindowsAction",
+      "group": "Window",
+      "text": "Merge All Project Windows",
+      "description": ""
+    },
+    {
+      "id": "HelpTopics",
+      "group": "Help",
+      "text": "_Help",
+      "description": "Show help contents"
+    },
+    {
+      "id": "OnlineDocAction",
+      "group": "Help",
+      "text": "_Getting Started",
+      "description": "Show online documentation"
+    },
+    {
+      "id": "Help.JetBrainsTV",
+      "group": "Help",
+      "text": "Product on YouTube",
+      "description": "View short live demos introducing features of JetBrains products"
+    },
+    {
+      "id": "Help.KeymapReference",
+      "group": "Help",
+      "text": "_Keyboard Shortcuts PDF",
+      "description": "Open a PDF file with the default keymap reference card"
+    },
+    {
+      "id": "TechnicalSupport",
+      "group": "Help",
+      "text": "Contact _Support…",
+      "description": "Contact technical support on the JetBrains website"
+    },
+    {
+      "id": "ReportProblem",
+      "group": "Help",
+      "text": "Submit a Bug Report…",
+      "description": "Submit a bug report in JetBrains issue tracker"
+    },
+    {
+      "id": "SendFeedback",
+      "group": "Help",
+      "text": "Submit _Feedback…",
+      "description": ""
+    },
+    {
+      "id": "ShowLog",
+      "group": "Help",
+      "text": "Show _Log in File Manager",
+      "description": "Opens folder with a log file"
+    },
+    {
+      "id": "CollectZippedLogs",
+      "group": "Help",
+      "text": "Collect Logs and Diagnostic Data",
+      "description": "Compress logs and settings into file"
+    },
+    {
+      "id": "Performance.ActivityMonitor",
+      "group": "Help",
+      "text": "Activity Monitor…",
+      "description": "A tool to check which plugins and subsystems consume the most resources"
+    },
+    {
+      "id": "Performance.DumpThreads",
+      "group": "Help",
+      "text": "Dump Threads",
+      "description": ""
+    },
+    {
+      "id": "LogDebugConfigure",
+      "group": "Help",
+      "text": "D_ebug Log Settings…",
+      "description": "Enable or disable additional log categories. Allows providing more information to the support team by request."
+    },
+    {
+      "id": "BrowseSpecialPaths",
+      "group": "Help",
+      "text": "Special Files and Folders…",
+      "description": ""
+    },
+    {
+      "id": "CollectTroubleshootingInformation",
+      "group": "Help",
+      "text": "Collect Troubleshooting Information",
+      "description": ""
+    },
+    {
+      "id": "ResetWindowsDefenderNotification",
+      "group": "Help",
+      "text": "Restart Microsoft Defender Notification",
+      "description": "Re-run Microsoft Defender status checks and show the notification again for the current project"
+    },
+    {
+      "id": "performancePlugin.ShowMemoryDialogAction",
+      "group": "Help",
+      "text": "Change Memory Settings",
+      "description": "Show the change memory dialog"
+    },
+    {
+      "id": "EditCustomProperties",
+      "group": "Help",
+      "text": "Edit Custom Properties…",
+      "description": "Opens an editor tab with a custom properties file"
+    },
+    {
+      "id": "EditCustomVmOptions",
+      "group": "Help",
+      "text": "Edit Custom VM Options…",
+      "description": "Opens an editor tab with a custom VM options file"
+    },
+    {
+      "id": "DeleteOldAppDirs",
+      "group": "Help",
+      "text": "Delete Leftover IDE Directories…",
+      "description": "Look for settings, cache, and log directories from previous IDE versions"
+    },
+    {
+      "id": "CheckForUpdate",
+      "group": "Help",
+      "text": "_Check for Updates…",
+      "description": "Checks for available IDE and plugin updates"
+    },
+    {
+      "id": "About",
+      "group": "Help",
+      "text": "_About",
+      "description": "Show information about the IDE"
     }
   ]
 }

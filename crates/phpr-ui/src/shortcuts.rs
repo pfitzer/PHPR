@@ -1,12 +1,23 @@
 //! Bridge between GPUI key events and the action system of `phpr-keymap`.
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui;
 use phpr_keymap::{
     ActionId, ActionRegistry, Context, ContextFlag, DispatchOutcome, DoubleModifierDetector, Key,
-    Keymap, KeymapResolver, Keystroke, LoadError, Modifier, Modifiers, Resolution,
+    Keymap, KeymapResolver, Keystroke, LoadError, Modifier, Modifiers, RegistryHost, Resolution,
 };
+
+/// Actions the window implements itself. Their handlers only queue the id; the window drains the
+/// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
+pub(crate) const WINDOW_ACTIONS: [&str; 5] = [
+    "Exit",
+    "ShowSettings",
+    "ActivateProjectToolWindow",
+    "HideAllWindows",
+    "ViewStatusBar",
+];
 
 /// Converts a GPUI keystroke into a keymap keystroke. Returns `None` for keys the keymap does not
 /// know (dead keys, media keys, ...).
@@ -45,7 +56,9 @@ pub fn newly_pressed(before: &gpui::Modifiers, after: &gpui::Modifiers) -> Vec<M
 /// Keyboard handling of a window: resolves key events to actions and dispatches them.
 pub struct Shortcuts {
     registry: ActionRegistry,
+    keymap: Keymap,
     resolver: KeymapResolver,
+    performed: Arc<Mutex<Vec<ActionId>>>,
     double: DoubleModifierDetector,
     modifiers: gpui::Modifiers,
     started: Instant,
@@ -57,11 +70,33 @@ impl Shortcuts {
     /// # Errors
     /// Returns an error if the embedded catalog or keymap is malformed.
     pub fn new() -> Result<Shortcuts, LoadError> {
-        let registry = ActionRegistry::builtin()?;
+        let mut registry = ActionRegistry::builtin()?;
         let keymap = Keymap::default_keymap()?;
+        let performed = Arc::new(Mutex::new(Vec::new()));
+        for id in WINDOW_ACTIONS {
+            let id = ActionId::new(id);
+            let queue = Arc::clone(&performed);
+            let attached = registry.set_handler(
+                &id,
+                Arc::new(move |event| {
+                    if let Ok(mut queue) = queue.lock() {
+                        queue.push(event.action.clone());
+                    }
+                }),
+            );
+            if let Err(err) = attached {
+                tracing::warn!(%err, "window action missing from the catalog");
+            }
+        }
+        // `View | Appearance | Status Bar` is a check item.
+        if let Err(err) = registry.set_toggled(&ActionId::new("ViewStatusBar"), Some(true)) {
+            tracing::warn!(%err, "window action missing from the catalog");
+        }
         Ok(Shortcuts {
             resolver: KeymapResolver::new(&keymap),
             registry,
+            keymap,
+            performed,
             double: DoubleModifierDetector::default(),
             modifiers: gpui::Modifiers::default(),
             started: Instant::now(),
@@ -73,20 +108,56 @@ impl Shortcuts {
         Shortcuts {
             resolver: KeymapResolver::new(&Keymap::empty()),
             registry: ActionRegistry::new(),
+            keymap: Keymap::empty(),
+            performed: Arc::new(Mutex::new(Vec::new())),
             double: DoubleModifierDetector::default(),
             modifiers: gpui::Modifiers::default(),
             started: Instant::now(),
         }
     }
 
-    /// The action registry, for attaching handlers.
+    /// The UI context for enabled checks. Until focus tracking exists the editor counts as focused.
+    fn context() -> Context {
+        Context::EMPTY.with(ContextFlag::EditorFocused)
+    }
+
+    /// The registry (texts, enabled state, toggles) for rendering menus.
+    pub fn registry(&self) -> &ActionRegistry {
+        &self.registry
+    }
+
+    /// Mutable access, e.g. to update toggle states.
     pub fn registry_mut(&mut self) -> &mut ActionRegistry {
         &mut self.registry
     }
 
-    /// The UI context for enabled checks. Until focus tracking exists the editor counts as focused.
-    fn context() -> Context {
-        Context::EMPTY.with(ContextFlag::EditorFocused)
+    /// What menus need to know about actions in the current context.
+    pub fn menu_host(&self) -> RegistryHost<'_> {
+        RegistryHost {
+            registry: &self.registry,
+            context: Self::context(),
+        }
+    }
+
+    /// The first shortcut of an action as shown in menus (`Ctrl+Shift+N`).
+    pub fn shortcut_text(&self, action: &ActionId) -> Option<String> {
+        self.keymap
+            .shortcuts_of(action)
+            .next()
+            .map(ToString::to_string)
+    }
+
+    /// Performs an action chosen in a menu: the handler runs if the action is enabled.
+    pub fn perform(&self, action: &ActionId) {
+        self.dispatch(action);
+    }
+
+    /// The window actions that ran since the last call, in order.
+    pub fn take_performed(&self) -> Vec<ActionId> {
+        self.performed
+            .lock()
+            .map(|mut queue| std::mem::take(&mut *queue))
+            .unwrap_or_default()
     }
 
     /// Handles a key press. Returns the dispatched action, if the keystroke completed a shortcut.
@@ -177,6 +248,38 @@ mod tests {
         assert_eq!(
             shortcuts.on_key_down(&gpui_stroke("ctrl-alt-shift-f12")),
             None
+        );
+    }
+
+    #[test]
+    fn window_actions_are_queued_when_performed() {
+        let shortcuts = Shortcuts::new().expect("embedded data");
+        assert!(shortcuts.take_performed().is_empty());
+        shortcuts.perform(&ActionId::new("Exit"));
+        shortcuts.perform(&ActionId::new("GotoFile")); // no handler: ignored
+        assert_eq!(shortcuts.take_performed(), vec![ActionId::new("Exit")]);
+        assert!(shortcuts.take_performed().is_empty());
+    }
+
+    #[test]
+    fn menus_see_window_actions_as_available_and_others_not() {
+        use phpr_keymap::MenuHost;
+        let shortcuts = Shortcuts::new().expect("embedded data");
+        let host = shortcuts.menu_host();
+        assert!(host.is_available(&ActionId::new("Exit")));
+        assert!(!host.is_available(&ActionId::new("GotoFile")));
+        assert_eq!(
+            shortcuts
+                .shortcut_text(&ActionId::new("ShowSettings"))
+                .as_deref(),
+            Some("Ctrl+Alt+S")
+        );
+        assert_eq!(
+            shortcuts
+                .registry()
+                .get(&ActionId::new("ViewStatusBar"))
+                .and_then(|a| a.toggled),
+            Some(true)
         );
     }
 

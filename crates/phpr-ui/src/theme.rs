@@ -116,6 +116,16 @@ pub struct UiColors {
     pub menu_bar_foreground: Color,
     /// Menu bar bottom border.
     pub menu_bar_border: Color,
+    /// Popup menu background (`Popup.background` / `PopupMenu.translucentBackground`).
+    pub popup_background: Color,
+    /// Popup menu border (`Popup.borderColor`).
+    pub popup_border: Color,
+    /// Separator lines in popup menus (`Menu.separatorColor`).
+    pub menu_separator: Color,
+    /// Shortcut text in popup menus (`MenuItem.acceleratorForeground`).
+    pub menu_accelerator_foreground: Color,
+    /// Text of disabled menu items (`MenuItem.disabledForeground`).
+    pub menu_disabled_foreground: Color,
     /// Tool window stripe background.
     pub stripe_background: Color,
     /// Hovered stripe button.

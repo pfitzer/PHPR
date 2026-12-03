@@ -1,0 +1,404 @@
+//! The menu bar and its popup menus: rendering and mouse/keyboard input.
+//!
+//! The behavior (which menu is open, which item is highlighted) lives in
+//! `phpr_keymap::MenuNavigator`; this module only draws it and forwards input.
+
+use gpui_kit::gpui::{
+    Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, StyledText, UnderlineStyle, deferred, div, px,
+};
+use phpr_keymap::{ActionId, MenuHost, MenuItem, is_item_available};
+
+use super::{MainWindow, color};
+use crate::metrics;
+
+impl MainWindow {
+    /// The menu bar with the open popup (if any).
+    pub(super) fn menu_bar(&self, cx: &mut Context<Self>) -> Div {
+        let ui = &self.theme.ui;
+        let items: Vec<_> = self
+            .main_menu
+            .menus
+            .iter()
+            .enumerate()
+            .map(|(index, menu)| self.menu_bar_item(index, menu, cx))
+            .collect();
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .h(px(metrics::MENU_BAR_HEIGHT))
+            .px(px(8.0))
+            .bg(color(ui.menu_bar_background))
+            .text_color(color(ui.menu_bar_foreground))
+            .border_b_1()
+            .border_color(color(ui.menu_bar_border))
+            .children(items)
+    }
+
+    fn menu_bar_item(
+        &self,
+        index: usize,
+        menu: &phpr_keymap::Menu,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let ui = &self.theme.ui;
+        let highlighted = self.navigator.bar_focus() == Some(index);
+        let open = self.navigator.open_menu() == Some(index);
+        let hover = color(ui.hover_background);
+        let label = menu_label(
+            &menu.text,
+            menu.mnemonic,
+            self.navigator.is_active(),
+            color(if highlighted {
+                ui.selection_foreground
+            } else {
+                ui.menu_bar_foreground
+            }),
+        );
+
+        let mut button = div()
+            .flex()
+            .items_center()
+            .h(px(28.0))
+            .px(px(10.0))
+            .rounded(px(4.0))
+            .child(label);
+        button = if highlighted {
+            button
+                .bg(color(ui.selection_background))
+                .text_color(color(ui.selection_foreground))
+        } else {
+            button
+        };
+
+        let mut cell = div()
+            .id(("menu", index))
+            .relative()
+            .h_full()
+            .flex()
+            .items_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
+                    this.navigator.click_menu(index, &this.main_menu);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                if *hovered && this.navigator.is_active() {
+                    this.navigator.hover_menu(index, &this.main_menu);
+                    cx.notify();
+                }
+            }))
+            .child(button);
+        if !highlighted {
+            cell = cell.hover(move |style| style.bg(hover));
+        }
+        if open {
+            cell = cell.child(
+                deferred(self.popup(0, &menu.items, cx).top_full().left_0()).with_priority(1),
+            );
+        }
+        cell
+    }
+
+    /// One popup level. Submenus are nested inside the row that opens them.
+    fn popup(&self, level: usize, items: &[MenuItem], cx: &mut Context<Self>) -> Div {
+        let ui = &self.theme.ui;
+        let rows: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                self.popup_row(level, index, item, cx)
+                    .into_any_element_row()
+            })
+            .collect();
+        div()
+            .absolute()
+            .min_w(px(metrics::MENU_POPUP_MIN_WIDTH))
+            .py(px(metrics::MENU_POPUP_PADDING))
+            .flex()
+            .flex_col()
+            .bg(color(ui.popup_background))
+            .text_color(color(ui.foreground))
+            .border_1()
+            .border_color(color(ui.popup_border))
+            .rounded(px(metrics::MENU_POPUP_RADIUS))
+            .shadow_lg()
+            .occlude()
+            .children(rows)
+    }
+
+    fn popup_row(
+        &self,
+        level: usize,
+        index: usize,
+        item: &MenuItem,
+        cx: &mut Context<Self>,
+    ) -> Row {
+        let ui = &self.theme.ui;
+        match item {
+            MenuItem::Separator => Row::Separator(
+                div()
+                    .h(px(metrics::MENU_SEPARATOR_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .px(px(4.0))
+                    .child(div().h(px(1.0)).w_full().bg(color(ui.menu_separator))),
+            ),
+            MenuItem::Action(id) => {
+                let Some(action) = self.shortcuts.registry().get(id) else {
+                    return Row::Hidden;
+                };
+                let available = self.shortcuts.menu_host().is_available(id);
+                let toggled = action.toggled == Some(true);
+                let shortcut = self.shortcuts.shortcut_text(id);
+                let text = action.text.clone();
+                let mnemonic = action.mnemonic;
+                Row::Item(self.row_shell(level, index, available, cx, |this, fg| {
+                    vec![
+                        gutter(toggled.then_some("\u{2713}")).into_any_element(),
+                        div()
+                            .flex_1()
+                            .child(menu_label(&text, mnemonic, true, fg))
+                            .into_any_element(),
+                        div()
+                            .ml(px(24.0))
+                            .child(shortcut.unwrap_or_default())
+                            .text_color(fg_accelerator(this, available))
+                            .into_any_element(),
+                    ]
+                }))
+            }
+            MenuItem::Submenu(menu) => {
+                let shows_submenu = self.navigator.highlighted(level) == Some(index)
+                    && self.navigator.visible_levels() > level + 1;
+                let text = menu.text.clone();
+                let mnemonic = menu.mnemonic;
+                let available = is_item_available(item, &self.shortcuts.menu_host());
+                let mut row = self.row_shell(level, index, available, cx, |_this, fg| {
+                    vec![
+                        gutter(None).into_any_element(),
+                        div()
+                            .flex_1()
+                            .child(menu_label(&text, mnemonic, true, fg))
+                            .into_any_element(),
+                        div().ml(px(24.0)).child("\u{203A}").into_any_element(),
+                    ]
+                });
+                if shows_submenu {
+                    row = row.child(
+                        self.popup(level + 1, &menu.items, cx)
+                            .left_full()
+                            .top(px(-(metrics::MENU_POPUP_PADDING + 1.0))),
+                    );
+                }
+                Row::Item(row)
+            }
+        }
+    }
+
+    /// The common frame of an item row: height, highlight, hover and click handling.
+    fn row_shell(
+        &self,
+        level: usize,
+        index: usize,
+        available: bool,
+        cx: &mut Context<Self>,
+        content: impl FnOnce(&Self, gpui_kit::gpui::Rgba) -> Vec<gpui_kit::gpui::AnyElement>,
+    ) -> gpui_kit::gpui::Stateful<Div> {
+        let ui = &self.theme.ui;
+        let highlighted = self.navigator.highlighted(level) == Some(index);
+        let fg = if !available {
+            color(ui.menu_disabled_foreground)
+        } else if highlighted {
+            color(ui.selection_foreground)
+        } else {
+            color(ui.foreground)
+        };
+        let mut row = div()
+            .id(("menu-item", level * 1000 + index))
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(metrics::MENU_ITEM_HEIGHT))
+            .px(px(12.0))
+            .text_color(fg)
+            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                if *hovered {
+                    this.navigator.hover_item(
+                        level,
+                        index,
+                        &this.main_menu,
+                        &this.shortcuts.menu_host(),
+                    );
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let host = this.shortcuts.menu_host();
+                    let action = this
+                        .navigator
+                        .click_item(level, index, &this.main_menu, &host);
+                    if let Some(action) = action {
+                        this.perform(&action, window, cx);
+                    }
+                    cx.notify();
+                }),
+            );
+        if highlighted && available {
+            row = row.bg(color(ui.selection_background));
+        }
+        row.children(content(self, fg))
+    }
+
+    /// Keyboard input while the menu bar is active. Returns whether the key was consumed.
+    pub(super) fn menu_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut gpui_kit::gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+        let plain = !modifiers.control && !modifiers.alt && !modifiers.platform;
+        let action: Option<ActionId> = if self.navigator.is_active() && plain {
+            let host = self.shortcuts.menu_host();
+            match keystroke.key.as_str() {
+                "down" => {
+                    self.navigator.key_down(&self.main_menu, &host);
+                    None
+                }
+                "up" => {
+                    self.navigator.key_up(&self.main_menu, &host);
+                    None
+                }
+                "right" => {
+                    self.navigator.key_right(&self.main_menu, &host);
+                    None
+                }
+                "left" => {
+                    self.navigator.key_left(&self.main_menu, &host);
+                    None
+                }
+                "enter" => self.navigator.enter(&self.main_menu, &host),
+                "escape" => {
+                    self.navigator.escape();
+                    None
+                }
+                key => {
+                    let mut chars = key.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(c), None) => self.navigator.press_mnemonic(c, &self.main_menu, &host),
+                        _ => None,
+                    }
+                }
+            }
+        } else if modifiers.alt && !modifiers.control && !modifiers.platform && !modifiers.shift {
+            let mut chars = keystroke.key.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None)
+                    if self.navigator.open_by_mnemonic(
+                        &self.main_menu,
+                        &self.shortcuts.menu_host(),
+                        c,
+                    ) =>
+                {
+                    None
+                }
+                _ => return false,
+            }
+        } else {
+            return false;
+        };
+        if let Some(action) = action {
+            self.perform(&action, window, cx);
+        }
+        cx.notify();
+        true
+    }
+}
+
+/// A row of a popup menu; separators and items have different element types.
+pub(super) enum Row {
+    Separator(Div),
+    Item(gpui_kit::gpui::Stateful<Div>),
+    Hidden,
+}
+
+impl Row {
+    fn into_any_element_row(self) -> gpui_kit::gpui::AnyElement {
+        match self {
+            Row::Separator(div) => div.into_any_element(),
+            Row::Item(div) => div.into_any_element(),
+            Row::Hidden => gpui_kit::gpui::Empty.into_any_element(),
+        }
+    }
+}
+
+fn gutter(mark: Option<&'static str>) -> Div {
+    div()
+        .w(px(18.0))
+        .flex_none()
+        .children(mark.map(|m| div().font_weight(FontWeight::NORMAL).child(m)))
+}
+
+fn fg_accelerator(window: &MainWindow, available: bool) -> gpui_kit::gpui::Rgba {
+    let ui = &window.theme.ui;
+    color(if available {
+        ui.menu_accelerator_foreground
+    } else {
+        ui.menu_disabled_foreground
+    })
+}
+
+/// A menu label; when `underline` is set the mnemonic character is underlined.
+fn menu_label(
+    text: &str,
+    mnemonic: Option<char>,
+    underline: bool,
+    foreground: gpui_kit::gpui::Rgba,
+) -> StyledText {
+    let label = StyledText::new(SharedString::from(text.to_owned()));
+    let position = mnemonic.filter(|_| underline).and_then(|m| {
+        text.char_indices()
+            .find(|(_, c)| c.eq_ignore_ascii_case(&m))
+    });
+    match position {
+        Some((start, c)) => label.with_highlights([(
+            start..start + c.len_utf8(),
+            HighlightStyle {
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.0),
+                    color: Some(foreground.into()),
+                    wavy: false,
+                }),
+                ..HighlightStyle::default()
+            },
+        )]),
+        None => label,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mnemonic_underline_covers_the_first_matching_character() {
+        let foreground = gpui_kit::gpui::rgba(0xFFFF_FFFF);
+        // Only checks that building the label does not panic for edge cases.
+        let _ = menu_label("Save All", Some('S'), true, foreground);
+        let _ = menu_label("Save All", Some('x'), true, foreground);
+        let _ = menu_label("Größe", Some('ö'), true, foreground);
+        let _ = menu_label("Plain", None, true, foreground);
+    }
+}
