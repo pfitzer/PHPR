@@ -15,6 +15,16 @@ direnv):
 - UNC paths needed special handling in file URIs (#75);
 - PHP and the project tools of such a project live in the Linux distribution.
 
+## Wanted user experience
+
+As described by the maintainer from PhpStorm (to be checked against PhpStorm in the parity doc of
+the implementing ticket):
+
+1. The *New Project* dialog asks where the code runs: local, WSL, Docker, ...
+2. For WSL it lists the running distributions.
+3. After choosing one, the user browses the file system of the distribution and picks the project.
+4. The shell of the distribution is the shell of the IDE (Terminal tool window).
+
 ## Measurement
 
 Same pinned `phpantom_lsp` 1.1.0, same project (about 8,300 own and 20,700 `vendor/` PHP files),
@@ -48,6 +58,11 @@ Not measured: a cold distribution, file watching inside WSL, running the PHP int
 
 Option 2.
 
+- Where the code runs is a property of the project (local or a WSL distribution; Docker later). It
+  is chosen in the project dialog as described above; opening a `\wsl.localhost` path by hand
+  selects the distribution too.
+- The Terminal tool window of a WSL project runs the shell of the distribution in the project
+  directory.
 - A project whose path is `\wsl.localhost\<distro>\<path>` (or `\wsl$\...`) is a WSL project of
   that distribution with the Linux path `/<path>`.
 - The language server is started with `wsl.exe -d <distro> --exec`; paths are translated between
@@ -78,5 +93,9 @@ Option 2.
 1. Detect WSL projects and translate paths.
 2. Portable Linux build of the backend and its installation into the distribution.
 3. Start the language server inside WSL.
-4. Watch files inside WSL.
-5. PHP interpreter of the distribution (needed with Run/Test features).
+4. Project dialog: choose where the code runs, list the running distributions, browse their file
+   system.
+5. Watch files inside WSL.
+6. Terminal tool window with the shell of the distribution (needs a terminal emulator; its own
+   design decision).
+7. PHP interpreter of the distribution (needed with Run/Test features).
