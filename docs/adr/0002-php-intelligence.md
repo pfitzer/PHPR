@@ -1,6 +1,6 @@
 # ADR 0002: PHP language intelligence strategy
 
-- Status: **Proposed** (maintainer decision pending)
+- Status: **Accepted** (maintainer, 2026-12-03)
 - Ticket: #45
 - Date: 2026-12-03
 
@@ -89,7 +89,7 @@ What the measurements say, and what they do not:
   navigation headless was available), so "parity of results" is unverified.
 - No project with a large `vendor/` directory, no Windows/Linux/macOS comparison, single runs.
 
-## Decision (proposed)
+## Decision
 
 **Use a language server as the analysis engine, with `phpantom_lsp` as the first backend, behind
 an LSP client abstraction in a new `phpr-lsp` crate. Do not build an own semantic analyzer.**
