@@ -21,3 +21,24 @@ gpui-component's tree-sitter feature (0.26) conflicts with `phpr-syntax` (0.27).
 Single run: `gpui-editor-bench.exe <builtin|custom> <1|10|50|line> <scroll|type|interactive>`
 prints one JSON line (or keeps the window open for `interactive`, for manual IME/HiDPI checks).
 Do not use the machine while the matrix runs; frame times are vsync-bound at the display rate.
+
+## php-intelligence (ticket #45)
+
+Measures PHP language intelligence candidates on a fixed question set (see
+`docs/adr/0002-php-intelligence.md`). Needs a checkout of `symfony/symfony` (any PSR-4 project with a
+`composer.json` works), Python 3 and, per candidate, the server.
+
+```
+python spikes/php-intelligence/gen_questions.py <symfony checkout> questions.json 150
+# language servers (stdio), any LSP server works:
+python spikes/php-intelligence/lsp_bench.py intelephense out.json questions.json -- node <intelephense.js> --stdio
+python spikes/php-intelligence/lsp_bench.py phpantom_lsp out.json questions.json -- <phpantom_lsp>
+# own tree-sitter prototype:
+(cd spikes/php-intelligence/own && cargo run --release -- <symfony checkout> questions.json)
+```
+
+`lsp_bench.py` reports the time to `initialize`, to the first go to declaration and to the end of
+indexing, latency and accuracy of go to declaration (class references and `$this->method()`
+calls), completion hit rates and the working set of the server. The results of the run behind the
+ADR are in `spikes/php-intelligence/results/`. One question of the set is a false positive of the
+question generator (a class name inside a doc comment) that every candidate answers with nothing.
