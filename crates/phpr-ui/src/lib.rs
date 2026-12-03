@@ -6,6 +6,7 @@
 mod app;
 mod editor_view;
 pub mod metrics;
+mod project_view;
 mod session;
 mod shortcuts;
 mod theme;

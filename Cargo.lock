@@ -5294,6 +5294,12 @@ dependencies = [
 [[package]]
 name = "phpr-project"
 version = "0.1.0"
+dependencies = [
+ "ignore",
+ "notify",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "phpr-settings"
@@ -5325,6 +5331,7 @@ dependencies = [
  "gpui-kit",
  "phpr-editor",
  "phpr-keymap",
+ "phpr-project",
  "phpr-settings",
  "phpr-syntax",
  "serde",

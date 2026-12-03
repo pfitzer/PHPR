@@ -91,6 +91,7 @@ cargo build --workspace
 cargo run                      # opens the main window; log filter via PHPR_LOG (default: info)
 cargo run -- --theme light     # darcula (default) or light; also PHPR_THEME
 cargo run -- path/to/file.php  # opens a UTF-8 file in the editor (Ctrl+S saves)
+cargo run -- path/to/project   # opens a folder as the project (without arguments: the last project)
 cargo fmt --all
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features

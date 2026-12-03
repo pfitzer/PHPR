@@ -39,9 +39,6 @@ const HIGHLIGHT_LIMIT_BYTES: usize = 256 * 1024;
 /// Blink interval of the caret (PhpStorm: 500 ms).
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
-/// Sample file shown until a project and file opening exist.
-pub(crate) const SAMPLE_PHP: &str = "<?php\n\nnamespace App;\n\n/** Greets a user. */\nfunction greet(string $name): string\n{\n    // Build the message\n    $count = 3;\n    return \"Hello, {$name}! \" . $count;\n}\n";
-
 /// The actions the editor performs; the window forwards them from the keymap.
 pub(crate) const EDITOR_ACTIONS: [&str; 39] = [
     "EditorLeft",
@@ -289,16 +286,25 @@ impl EditorView {
         &self.document
     }
 
-    /// The text of the tab: the file name, or `Untitled`; unsaved changes are marked with a dot.
-    pub(crate) fn title(&self) -> String {
-        let name = self
-            .path
+    /// The file the view edits.
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// The file name, or `Untitled`.
+    pub(crate) fn file_name(&self) -> String {
+        self.path
             .as_ref()
             .and_then(|path| path.file_name())
             .map_or_else(
                 || "Untitled".to_owned(),
                 |name| name.to_string_lossy().into_owned(),
-            );
+            )
+    }
+
+    /// The text of the tab: the file name; unsaved changes are marked with a dot.
+    pub(crate) fn title(&self) -> String {
+        let name = self.file_name();
         if self.modified {
             format!("\u{25cf} {name}")
         } else {

@@ -13,7 +13,7 @@ use phpr_settings::{Settings, SettingsStore};
 use crate::editor_view::read_text_file;
 use crate::session::{self, Session};
 use crate::theme::{Theme, ThemeError, ThemeKind};
-use crate::window::MainWindow;
+use crate::window::{MainWindow, StartTarget};
 
 /// JetBrains Mono (SIL Open Font License 1.1, see `assets/fonts/OFL.txt`).
 static FONTS: [&[u8]; 4] = [
@@ -35,8 +35,32 @@ pub struct AppOptions {
     pub settings: Settings,
     /// Where to save the settings; `None` disables saving.
     pub store: Option<SettingsStore>,
-    /// A file to show in the editor; without it the editor shows a sample.
-    pub open_file: Option<PathBuf>,
+    /// A directory (opened as the project) or a file (opened in the editor) to show at start.
+    /// Without it the most recent project that still exists is reopened.
+    pub open_path: Option<PathBuf>,
+}
+
+/// Decides what to open at start. A file is read here, before the event loop starts, so a large
+/// file does not block a running window.
+fn start_target(options: &AppOptions, session: &Session) -> StartTarget {
+    if let Some(path) = &options.open_path {
+        if path.is_dir() {
+            return StartTarget::Project(path.clone());
+        }
+        return match read_text_file(path) {
+            Ok(text) => StartTarget::File(path.clone(), text),
+            Err(err) => {
+                tracing::error!(%err, "failed to open the file");
+                StartTarget::Empty
+            }
+        };
+    }
+    session
+        .recent_projects()
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_dir())
+        .map_or(StartTarget::Empty, StartTarget::Project)
 }
 
 /// Opens the main window and runs the UI event loop until the window is closed.
@@ -47,17 +71,7 @@ pub struct AppOptions {
 pub fn run(options: AppOptions) -> Result<(), ThemeError> {
     let theme = Theme::builtin(options.theme)?;
     let session = Session::new(options.settings.clone(), options.store.clone());
-    // Read before the event loop starts, so a large file does not block a running window.
-    let file = options
-        .open_file
-        .as_ref()
-        .and_then(|path| match read_text_file(path) {
-            Ok(text) => Some((path.clone(), text)),
-            Err(err) => {
-                tracing::error!(%err, "failed to open the file; showing the sample");
-                None
-            }
-        });
+    let start = start_target(&options, &session);
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         // The widget library binds Tab and Ctrl+C at the window root. The editor handles keys
@@ -99,7 +113,7 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
         };
         let kind = options.theme;
         let opened = gpui_kit::open_window(window_options, cx, move |window, cx| {
-            cx.new(|cx| MainWindow::new(theme, kind, session, file, window, cx))
+            cx.new(|cx| MainWindow::new(theme, kind, session, start, window, cx))
         });
         if let Err(err) = opened {
             tracing::error!(%err, "failed to open the main window");
