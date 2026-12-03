@@ -179,3 +179,38 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    /// Replaying the recorded byte changes on a copy of the text reproduces the document text, for
+    /// typing, replacing, undo and redo with multi-byte chars. This is how the syntax worker stays
+    /// in sync with the editor.
+    #[test]
+    fn recorded_changes_replay_to_the_document_text(
+        initial in text(),
+        ops in proptest::collection::vec((replacement(), 0u8..4), 0..15),
+    ) {
+        let mut doc = Document::from_text(&initial);
+        doc.track_changes();
+        let mut mirror = initial.clone();
+        for (op, kind) in ops {
+            let len = doc.buffer().len_chars();
+            let start = op.start.min(len);
+            let end = (start + op.len).min(len);
+            match kind {
+                0 => { doc.replace_ranges(vec![(start..end, op.text.clone())]).unwrap(); }
+                1 => { doc.set_selections(Selections::caret(start)); doc.insert_text(&op.text).unwrap(); }
+                2 => { doc.undo().unwrap(); }
+                _ => { doc.redo().unwrap(); }
+            }
+            for change in doc.take_changes() {
+                match change {
+                    phpr_editor::TextChange::Replace { start, end, text, .. } => {
+                        mirror.replace_range(start..end, &text);
+                    }
+                    phpr_editor::TextChange::Reset => mirror = doc.buffer().text(),
+                }
+            }
+            prop_assert_eq!(&mirror, &doc.buffer().text());
+        }
+    }
+}

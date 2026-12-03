@@ -25,6 +25,11 @@ impl Session {
         }
     }
 
+    /// The size above which files get no syntax highlighting.
+    pub(crate) fn highlight_limit(&self) -> usize {
+        usize::try_from(self.settings.editor.highlight_limit_bytes).unwrap_or(usize::MAX)
+    }
+
     pub(crate) fn layout(&self) -> LayoutState {
         self.settings.layout.clone()
     }

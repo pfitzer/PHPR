@@ -108,6 +108,26 @@ pub struct RecentProject {
     pub last_opened: u64,
 }
 
+/// The default size above which a file gets no syntax tree (2.5 MB, PhpStorm's file size limit for
+/// code insight).
+pub const DEFAULT_HIGHLIGHT_LIMIT_BYTES: u64 = 2_500_000;
+
+/// Editor settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditorSettings {
+    /// Files larger than this many bytes are shown without syntax highlighting.
+    pub highlight_limit_bytes: u64,
+}
+
+impl Default for EditorSettings {
+    fn default() -> EditorSettings {
+        EditorSettings {
+            highlight_limit_bytes: DEFAULT_HIGHLIGHT_LIMIT_BYTES,
+        }
+    }
+}
+
 /// All persisted user settings. Unknown fields are ignored and missing fields fall back to their
 /// defaults, so older and slightly newer files stay readable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -121,6 +141,8 @@ pub struct Settings {
     pub window: Option<WindowState>,
     /// Visibility of tool windows and bars.
     pub layout: LayoutState,
+    /// Editor behavior.
+    pub editor: EditorSettings,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
 }
@@ -132,6 +154,7 @@ impl Default for Settings {
             theme: None,
             window: None,
             layout: LayoutState::default(),
+            editor: EditorSettings::default(),
             recent_projects: Vec::new(),
         }
     }
@@ -187,6 +210,15 @@ mod tests {
             height,
             maximized: false,
         }
+    }
+
+    #[test]
+    fn editor_settings_default_to_the_phpstorm_limit() {
+        let settings: Settings = serde_json::from_str(r#"{"version":1}"#).expect("parse");
+        assert_eq!(settings.editor.highlight_limit_bytes, 2_500_000);
+        let custom: Settings =
+            serde_json::from_str(r#"{"editor":{"highlight_limit_bytes":1000}}"#).expect("parse");
+        assert_eq!(custom.editor.highlight_limit_bytes, 1000);
     }
 
     #[test]

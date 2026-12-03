@@ -20,7 +20,7 @@ mod selection;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use buffer::{Buffer, Position};
-pub use document::Document;
+pub use document::{Document, TextChange};
 pub use error::EditError;
 pub use history::History;
 pub use layout::{

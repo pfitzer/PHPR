@@ -163,6 +163,13 @@ impl Element for EditorElement {
             }
         });
 
+        let visible_lines = Scroll {
+            top: self.view.read(cx).scroll_offsets().0,
+        }
+        .visible_lines(total_lines, line_height, f32::from(bounds.size.height));
+        self.view
+            .update(cx, |view, cx| view.note_visible_lines(visible_lines, cx));
+
         let view = self.view.read(cx);
         let theme = view.theme();
         let editor = &theme.editor;
@@ -250,7 +257,7 @@ impl Element for EditorElement {
             // Text.
             let slice = slice_line(&text, first_visual, cells, DEFAULT_TAB_WIDTH);
             if !slice.text.is_empty() {
-                let highlights = view.line_highlights(line, text.len());
+                let highlights = view.line_highlights(line);
                 let runs = build_runs(&slice, &highlights, &font, foreground);
                 let shaped = window.text_system().shape_line(
                     SharedString::from(slice.text.clone()),

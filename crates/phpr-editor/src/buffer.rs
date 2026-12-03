@@ -203,6 +203,20 @@ impl Buffer {
         Ok(range.end - range.start)
     }
 
+    /// Converts a char offset to a UTF-8 byte offset (for the syntax layer). Offsets beyond the end
+    /// are clamped.
+    #[must_use]
+    pub fn char_to_byte(&self, offset: usize) -> usize {
+        self.rope.char_to_byte(offset.min(self.rope.len_chars()))
+    }
+
+    /// Converts a UTF-8 byte offset to a char offset. Offsets beyond the end are clamped; an offset
+    /// inside a multi-byte char maps to the char that contains it.
+    #[must_use]
+    pub fn byte_to_char(&self, offset: usize) -> usize {
+        self.rope.byte_to_char(offset.min(self.rope.len_bytes()))
+    }
+
     /// Converts a char offset to UTF-16 code units (for platform text input). Offsets beyond the
     /// end are clamped.
     #[must_use]
@@ -274,6 +288,19 @@ impl Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_offsets_count_utf8_bytes() {
+        let buf = Buffer::from_text("a\u{e9}\u{20ac}\u{1f600}b");
+        assert_eq!(buf.char_to_byte(0), 0);
+        assert_eq!(buf.char_to_byte(2), 3);
+        assert_eq!(buf.char_to_byte(3), 6);
+        assert_eq!(buf.char_to_byte(4), 10);
+        assert_eq!(buf.char_to_byte(99), 11);
+        assert_eq!(buf.byte_to_char(6), 3);
+        assert_eq!(buf.byte_to_char(4), 2);
+        assert_eq!(buf.byte_to_char(99), 5);
+    }
 
     #[test]
     fn utf16_offsets_count_surrogate_pairs() {
