@@ -1,0 +1,37 @@
+# Third-party notices
+
+PHPR itself is licensed under the Apache License 2.0 (see `LICENSE`). It includes the following
+third-party software. This file is generated with `cargo about generate about.hbs` (see
+`docs/development.md`); do not edit it by hand.
+
+PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpStorm" and
+"JetBrains" are trademarks of JetBrains s.r.o.
+
+## Bundled font
+
+- **JetBrains Mono** (v2.304), Copyright 2020 The JetBrains Mono Project Authors
+  (https://github.com/JetBrains/JetBrainsMono), licensed under the SIL Open Font License 1.1. The
+  license text is in `crates/phpr-ui/assets/fonts/OFL.txt`.
+
+## Overview of Rust crate licenses
+
+{{#each overview}}
+- [{{{name}}}](#{{id}}) ({{count}})
+{{/each}}
+
+## Rust crates
+
+{{#each licenses}}
+### {{{name}}}
+
+Used by:
+
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}
+{{/each}}
+
+```text
+{{{text}}}
+```
+
+{{/each}}
