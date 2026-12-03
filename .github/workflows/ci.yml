@@ -73,3 +73,17 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
+
+  notices:
+    name: Third-party notices
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --features cli
+      - name: Check that THIRD_PARTY_NOTICES.md is up to date
+        run: |
+          cargo about generate about.hbs -o /tmp/THIRD_PARTY_NOTICES.md
+          diff -u THIRD_PARTY_NOTICES.md /tmp/THIRD_PARTY_NOTICES.md

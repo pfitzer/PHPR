@@ -38,36 +38,21 @@ macOS is not part of the CI matrix for now: the hosted macOS runners queued for 
 `macos-latest` back to the `clippy` and `test` matrices (and to the branch protection checks) once
 macOS support becomes a goal.
 
-## Branch protection for `main`
 
-Recommended settings (to be applied by the maintainer; not applied automatically):
+## Third-party notices
 
-- Require a pull request before merging.
-- Require status checks to pass: `Format`, `Clippy (ubuntu-latest)`, `Clippy (windows-latest)`,
-  `Test (ubuntu-latest)`, `Test (windows-latest)`, `Dependencies (cargo-deny)`.
-- Require branches to be up to date before merging.
-- Block force pushes and deletions.
-
-Command (needs GitHub Pro/Team for private repositories; run after CI has run once so that the check
-names exist):
+`THIRD_PARTY_NOTICES.md` is generated and checked in CI. Regenerate it after changing dependencies:
 
 ```
-gh api -X PUT repos/pfitzer/PHPR/branches/main/protection --input - <<'JSON'
-{
-  "required_status_checks": {
-    "strict": true,
-    "contexts": [
-      "Format",
-      "Clippy (ubuntu-latest)", "Clippy (windows-latest)",
-      "Test (ubuntu-latest)", "Test (windows-latest)",
-      "Dependencies (cargo-deny)"
-    ]
-  },
-  "enforce_admins": false,
-  "required_pull_request_reviews": null,
-  "restrictions": null,
-  "allow_force_pushes": false,
-  "allow_deletions": false
-}
-JSON
+cargo install cargo-about --locked --features cli
+cargo about generate about.hbs -o THIRD_PARTY_NOTICES.md
 ```
+
+The accepted licenses in `about.toml` must stay in sync with `deny.toml`.
+
+## Branch protection
+
+Branch protection and required status checks are not available for the private repository on the
+free GitHub plan, so CI is advisory: always check `gh pr checks` before merging. Revisit this when
+the repository is public (required checks: `Format`, `Clippy`, `Test` on Ubuntu and Windows,
+`Dependencies (cargo-deny)`, `Third-party notices`).
