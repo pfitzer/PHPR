@@ -13,7 +13,7 @@ direnv):
 - the file watcher cannot start (`ReadDirectoryChangesW`, os error 1), so the index goes stale (#78);
 - the first answer of the language server takes more than half a minute (#77);
 - UNC paths needed special handling in file URIs (#75);
-- PHP and the project tools exist only inside the project's Linux environment.
+- PHP and the project tools of such a project live in the Linux distribution.
 
 ## Measurement
 
@@ -31,7 +31,7 @@ Starting the Linux server from Windows with `wsl.exe -d <distro> --exec <server>
 
 Scripts: `spikes/wsl-remote/`.
 
-Not measured: a cold distribution, file watching inside WSL, running project tools through direnv.
+Not measured: a cold distribution, file watching inside WSL, running the PHP interpreter of the distribution.
 
 ## Options
 
@@ -57,17 +57,20 @@ Option 2.
   `musl` build; to be verified, the spike binary depends on the Nix store).
 - File changes are watched by a small helper inside the distribution; polling (#78) remains the
   fallback.
-- Project tools (PHP, Composer, PHPUnit, PHPStan) run in the project environment: `direnv exec
-  <project>` if there is an `.envrc`, `nix develop` for a bare flake, otherwise the login shell.
-  PHPR only does this for a project the user trusts, because it executes project code.
+- The language server does not need PHP or any project environment: it is enough that the code is
+  in the distribution.
+- Project tools (PHP, Composer, PHPUnit, PHPStan) use the PHP interpreter of the distribution, as
+  PhpStorm's WSL interpreter does: `php` from the login shell, or a path set in the settings.
+- **Environment managers** (Nix, direnv, devenv) are out of scope for now.
 - **Docker** interpreters (Compose, DDEV) are a later, separate decision; they can build on the
-  same "run a command in an environment with path mapping" abstraction.
+  same "run a command somewhere else with path mapping" abstraction.
 
 ## Consequences
 
 - Positive: indexing and watching run on the native file system; the project's own PHP is used.
 - Negative: a second backend build in CI and in releases; path translation is a new source of
-  bugs; behavior depends on `wsl.exe` and the state of the distribution.
+  bugs; behavior depends on `wsl.exe` and the state of the distribution. A project whose PHP
+  exists only inside an environment manager cannot run its tools until that is supported.
 - Open: how the helper and the backend are updated inside the distribution; what happens for WSL 1.
 
 ## Follow-up tickets (after acceptance)
@@ -76,4 +79,4 @@ Option 2.
 2. Portable Linux build of the backend and its installation into the distribution.
 3. Start the language server inside WSL.
 4. Watch files inside WSL.
-5. Run commands in the project environment (needed with Run/Test features).
+5. PHP interpreter of the distribution (needed with Run/Test features).
