@@ -1,0 +1,24 @@
+
+### Overview of Rust crate licenses of the language server backend
+
+{{#each overview}}
+- [{{{name}}}](#backend-{{id}}) ({{count}})
+{{/each}}
+
+### Rust crates of the language server backend
+
+{{#each licenses}}
+<a id="backend-{{id}}"></a>
+#### {{{name}}}
+
+Used by:
+
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}
+{{/each}}
+
+```text
+{{{text}}}
+```
+
+{{/each}}
