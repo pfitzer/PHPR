@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Write, pipe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use phpr_editor::TextChange;
 use phpr_lsp::{LanguageServer, LspError, ServerCommand, ServerHandle, ServerProcess};
@@ -103,6 +103,8 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                         &json!({"jsonrpc": "2.0", "id": message["id"],
                             "result": {"launch": launch, "echo": message["params"]}}),
                     ),
+                    // Line 99 is a question that the server never answers (indexing).
+                    "textDocument/definition" if message["params"]["position"]["line"] == 99 => {}
                     "textDocument/definition" => write_message(
                         &mut server_out,
                         &json!({"jsonrpc": "2.0", "id": message["id"], "result": [{
@@ -262,7 +264,7 @@ fn definition_returns_the_locations_of_the_server() {
     let log = Arc::new(Log::default());
     let mut server = server(&log, 2);
     let found = server
-        .definition(Path::new("/project/a.php"), 4, 7, WAIT)
+        .definition(Path::new("/project/a.php"), 4, 7, WAIT, || true)
         .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].path, PathBuf::from("/project/Target.php"));
@@ -299,6 +301,28 @@ fn the_handle_orders_changes_before_requests() {
     drop(handle);
     // Dropping the handle shut the server down.
     assert!(log.methods(1).contains(&"shutdown".to_owned()));
+}
+
+#[test]
+fn dropping_the_handle_gives_up_a_pending_request() {
+    let log = Arc::new(Log::default());
+    let handle = ServerHandle::spawn(server(&log, 2)).unwrap();
+    let answer = handle.definition(PathBuf::from("/project/a.php"), 99, 0);
+    let started = Instant::now();
+    while log.find(1, "textDocument/definition").is_empty() {
+        assert!(started.elapsed() < WAIT, "the request never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let dropped = Instant::now();
+    drop(handle);
+    assert!(
+        dropped.elapsed() < Duration::from_secs(5),
+        "shutdown waited for the request"
+    );
+    assert!(matches!(
+        answer.recv_timeout(WAIT).unwrap(),
+        Err(LspError::Cancelled)
+    ));
 }
 
 #[test]

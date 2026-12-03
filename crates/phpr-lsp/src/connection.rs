@@ -7,7 +7,7 @@ use std::io::{BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -16,6 +16,9 @@ use crate::framing::{read_message, write_message};
 
 /// JSON-RPC error code: the method is not supported.
 const METHOD_NOT_FOUND: i64 = -32601;
+
+/// How often a long wait looks whether it should go on.
+const WAIT_SLICE: Duration = Duration::from_millis(100);
 
 /// The error object of a failed response.
 #[derive(Debug, Clone, PartialEq)]
@@ -178,13 +181,35 @@ impl PendingRequest {
     /// [`LspError::Timeout`], [`LspError::Closed`] if the connection ended, or
     /// [`LspError::Server`] if the server answered with an error.
     pub fn wait(self, timeout: Duration) -> Result<Value, LspError> {
-        match self.rx.recv_timeout(timeout) {
-            Ok(response) => response.map_err(LspError::Server),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
+        self.wait_while(timeout, || true)
+    }
+
+    /// Like [`wait`](Self::wait), but looks every [`WAIT_SLICE`] whether `keep_waiting` still holds.
+    /// If it does not, the request is cancelled too.
+    ///
+    /// # Errors
+    /// As [`wait`](Self::wait), and [`LspError::Cancelled`] if `keep_waiting` turned false.
+    pub fn wait_while(
+        self,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Value, LspError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if !keep_waiting() {
                 self.cancel();
-                Err(LspError::Timeout)
+                return Err(LspError::Cancelled);
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(LspError::Closed),
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.rx.recv_timeout(left.min(WAIT_SLICE)) {
+                Ok(response) => return response.map_err(LspError::Server),
+                Err(mpsc::RecvTimeoutError::Timeout) if left > WAIT_SLICE => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    self.cancel();
+                    return Err(LspError::Timeout);
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(LspError::Closed),
+            }
         }
     }
 
@@ -389,6 +414,30 @@ mod tests {
             .wait(Duration::from_millis(100))
             .unwrap_err();
         assert!(matches!(err, LspError::Timeout));
+    }
+
+    #[test]
+    fn a_wait_can_be_called_off() {
+        let (connection, _n) = fake_server(|input, _output| {
+            let request = read_message(input).unwrap().unwrap();
+            let cancel = read_message(input).unwrap().unwrap();
+            assert_eq!(cancel["method"], "$/cancelRequest");
+            assert_eq!(cancel["params"]["id"], request["id"]);
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let err = connection
+            .request("slow", Value::Null)
+            .unwrap()
+            .wait_while(Duration::from_secs(30), || !stop.load(Ordering::SeqCst))
+            .unwrap_err();
+        assert!(matches!(err, LspError::Cancelled));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

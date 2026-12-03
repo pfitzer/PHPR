@@ -127,14 +127,15 @@ impl LanguageServer {
     /// server does not support the request.
     ///
     /// # Errors
-    /// Returns an error if the server cannot be reached, does not answer in `timeout`, or answers
-    /// with an error.
+    /// Returns an error if the server cannot be reached, does not answer in `timeout`, answers
+    /// with an error, or `keep_waiting` turns false while waiting.
     pub fn definition(
         &mut self,
         path: &Path,
         line: u32,
         character: u32,
         timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
     ) -> Result<Vec<Location>, LspError> {
         let (client, _) = self.ensure_running()?;
         if !client.capabilities().definition {
@@ -143,7 +144,7 @@ impl LanguageServer {
         let params = position_params(path, line, character);
         let answer = client
             .request("textDocument/definition", params)?
-            .wait(timeout)?;
+            .wait_while(timeout, keep_waiting)?;
         Ok(parse_locations(&answer))
     }
 
