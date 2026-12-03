@@ -133,6 +133,15 @@ impl FileIndex {
             })
             .collect()
     }
+    /// A copy of the indexed files (for a search over all of them).
+    pub fn files(&self) -> Vec<IndexedFile> {
+        self.shared
+            .files
+            .read()
+            .map(|files| files.clone())
+            .unwrap_or_default()
+    }
+
     /// The indexed file with this path.
     pub fn get(&self, path: &Path) -> Option<IndexedFile> {
         let files = self.shared.files.read().ok()?;

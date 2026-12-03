@@ -5,11 +5,14 @@
 
 mod app;
 mod editor_view;
+mod find_dialog;
+mod find_view;
 pub mod metrics;
 mod popup_list;
 mod project_view;
 mod session;
 mod shortcuts;
+mod text_field;
 mod theme;
 mod tool_window;
 mod window;

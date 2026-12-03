@@ -8,25 +8,30 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::gpui::{
-    AnyElement, AnyView, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, Focusable,
+    AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
-use phpr_project::{FileIndex, LoadedFile, Pattern, Project, read_file};
+use phpr_project::{
+    FileIndex, LoadedFile, Pattern, Project, SearchEvent, SearchFile, SearchHandle, SearchQuery,
+    read_file, replace_in_file, start_search,
+};
 use phpr_settings::LayoutState;
 
 mod menu_bar;
 
 use crate::editor_view::{EDITOR_ACTIONS, EditorView};
+use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
+use crate::find_view::{FindView, FindViewEvent};
 use crate::metrics;
 use crate::popup_list::{PopupEvent, PopupItem, PopupList};
 use crate::project_view::{ProjectView, ProjectViewEvent};
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
 use crate::theme::{Color, Theme, ThemeKind};
-use crate::tool_window::{self, Anchor, ToolWindows};
+use crate::tool_window::{self, Anchor, ToolWindowViews, ToolWindows};
 
 /// A running drag of a tool window edge.
 struct ResizeDrag {
@@ -84,6 +89,15 @@ pub struct MainWindow {
     search_seq: u64,
     /// Files in the order they were last shown, most recent first.
     recent_files: Vec<PathBuf>,
+    /// The results of the last project-wide search.
+    find_view: Entity<FindView>,
+    /// The open Find in Files dialog, if any.
+    find_dialog: Option<Entity<FindDialog>>,
+    /// The options and text of the last search, offered again by the next dialog.
+    last_find: SearchQuery,
+    last_replacement: String,
+    /// The running search; dropping it cancels it.
+    search: Option<SearchHandle>,
     /// A line to go to once the file is open.
     pending_goto: Option<(PathBuf, usize, Option<usize>)>,
     show_status_bar: bool,
@@ -140,7 +154,24 @@ impl MainWindow {
             .ok();
             true
         });
-        let project_any: AnyView = project_view.clone().into();
+        let find_theme = theme.clone();
+        let find_view = cx.new(|cx| FindView::new(find_theme, cx));
+        cx.subscribe_in(
+            &find_view,
+            window,
+            |this, _view, event, window, cx| match event {
+                FindViewEvent::Open { path, line, column } => {
+                    this.pending_goto = Some((path.clone(), *line, Some(*column)));
+                    this.open_file(path, window, cx);
+                }
+                FindViewEvent::ReplaceAll => this.replace_all_matches(cx),
+            },
+        )
+        .detach();
+        let views = ToolWindowViews {
+            project: Some(project_view.clone().into()),
+            find: Some(find_view.clone().into()),
+        };
         let mut this = Self {
             theme,
             kind,
@@ -154,7 +185,7 @@ impl MainWindow {
             navigator: MenuNavigator::new(),
             alt_pending: false,
             alt_held: false,
-            tool_windows: ToolWindows::new(tool_window::builtin(Some(project_any)), &layout),
+            tool_windows: ToolWindows::new(tool_window::builtin(views), &layout),
             drag: None,
             opening: std::collections::HashSet::new(),
             file_index: None,
@@ -163,6 +194,11 @@ impl MainWindow {
             popup_position: (None, None),
             search_seq: 0,
             recent_files: Vec::new(),
+            find_view,
+            find_dialog: None,
+            last_find: SearchQuery::default(),
+            last_replacement: String::new(),
+            search: None,
             pending_goto: None,
             show_status_bar: layout.status_bar,
         };
@@ -179,6 +215,230 @@ impl MainWindow {
             StartTarget::File(path) => this.open_file(&path, window, cx),
         }
         this
+    }
+
+    /// `Edit | Find in Files...` and `Replace in Files...`.
+    fn open_find_dialog(&mut self, mode: FindMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find_dialog.is_some() || self.popup.is_some() {
+            return;
+        }
+        // Like PhpStorm, the dialog starts with the selected text.
+        let selected = self
+            .active_editor()
+            .and_then(|editor| editor.read(cx).selected_text());
+        let text = selected.unwrap_or_else(|| self.last_find.text.clone());
+        let theme = self.theme.clone();
+        let last = self.last_find.clone();
+        let replacement = self.last_replacement.clone();
+        let dialog = cx.new(|cx| FindDialog::new(theme, mode, &last, &text, &replacement, cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            |this, _dialog, event, window, cx| match event {
+                FindDialogEvent::Submit(request) => {
+                    this.close_find_dialog(window, cx);
+                    this.run_search(request.clone(), window, cx);
+                }
+                FindDialogEvent::Dismissed => this.close_find_dialog(window, cx),
+            },
+        )
+        .detach();
+        self.find_dialog = Some(dialog);
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_find_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_dialog = None;
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    /// Searches the project's files on background threads and shows the results as they arrive.
+    fn run_search(&mut self, request: FindRequest, window: &mut Window, cx: &mut Context<Self>) {
+        self.last_find = request.query.clone();
+        if let Some(replacement) = &request.replacement {
+            self.last_replacement.clone_from(replacement);
+        }
+        self.search = None;
+        self.change_tool_windows(window, cx, |tool_windows| tool_windows.show("Find"));
+        let find_view = self.find_view.clone();
+        let (Some(root), Some(index)) = (
+            self.project_view.read(cx).project_root(),
+            self.file_index.clone(),
+        ) else {
+            find_view.update(cx, |view, cx| view.fail("No project open".to_owned(), cx));
+            return;
+        };
+        if !index.is_ready() {
+            find_view.update(cx, |view, cx| {
+                view.fail(
+                    "The project is still being indexed. Try again in a moment.".to_owned(),
+                    cx,
+                );
+            });
+            return;
+        }
+        let files: Vec<SearchFile> = index
+            .files()
+            .into_iter()
+            .map(|file| SearchFile {
+                display: if file.directory.is_empty() {
+                    file.name.clone()
+                } else {
+                    format!("{}/{}", file.directory, file.name)
+                },
+                path: file.path,
+            })
+            .collect();
+        match start_search(&root, files, &request.query) {
+            Ok(handle) => {
+                find_view.update(cx, |view, cx| view.begin(request, cx));
+                self.search = Some(handle);
+                self.drain_search_later(cx);
+            }
+            Err(err) => {
+                find_view.update(cx, |view, cx| view.fail(err.to_string(), cx));
+            }
+        }
+    }
+
+    /// Moves the results of the running search into the view until the search is done.
+    fn drain_search_later(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let running = this
+                    .update(cx, |this, cx| this.drain_search(cx))
+                    .unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Returns whether the search is still running.
+    fn drain_search(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(handle) = &self.search else {
+            return false;
+        };
+        let mut done = false;
+        let mut batch = Vec::new();
+        while let Ok(event) = handle.events.try_recv() {
+            match event {
+                SearchEvent::Matches(found) => batch.push(found),
+                SearchEvent::Done {
+                    files,
+                    truncated,
+                    cancelled,
+                } => {
+                    self.find_view.update(cx, |view, cx| {
+                        for found in batch.drain(..) {
+                            view.push(found, cx);
+                        }
+                        view.finish(files, truncated, cancelled, cx);
+                    });
+                    done = true;
+                    break;
+                }
+            }
+        }
+        if done {
+            self.search = None;
+            return false;
+        }
+        if !batch.is_empty() {
+            self.find_view.update(cx, |view, cx| {
+                for found in batch {
+                    view.push(found, cx);
+                }
+            });
+        }
+        true
+    }
+
+    /// `Replace all` in the results: open files change as one undo step, the others are rewritten
+    /// on disk on a background thread.
+    fn replace_all_matches(&mut self, cx: &mut Context<Self>) {
+        let (request, paths) = {
+            let view = self.find_view.read(cx);
+            let Some(request) = view.request().cloned() else {
+                return;
+            };
+            let paths: Vec<PathBuf> = view.files().iter().map(|file| file.path.clone()).collect();
+            (request, paths)
+        };
+        let Some(replacement) = request.replacement.clone() else {
+            return;
+        };
+        let Some(root) = self.project_view.read(cx).project_root() else {
+            return;
+        };
+        let compiled = match request.query.compile(&root) {
+            Ok(compiled) => Arc::new(compiled),
+            Err(err) => {
+                self.find_view
+                    .update(cx, |view, cx| view.fail(err.to_string(), cx));
+                return;
+            }
+        };
+        let mut replaced = 0usize;
+        let mut changed_files = 0usize;
+        let mut on_disk = Vec::new();
+        for path in paths {
+            let open = self
+                .editors
+                .iter()
+                .find(|editor| editor.read(cx).path() == Some(path.as_path()))
+                .cloned();
+            match open {
+                Some(editor) => {
+                    let count = editor.update(cx, |editor, cx| {
+                        editor.replace_matches(&compiled, &replacement, cx)
+                    });
+                    replaced += count;
+                    changed_files += usize::from(count > 0);
+                }
+                None => on_disk.push(path),
+            }
+        }
+        let find_view = self.find_view.clone();
+        cx.spawn(async move |_this, cx| {
+            let outcome = cx
+                .background_spawn(async move {
+                    let mut replaced = 0usize;
+                    let mut files = 0usize;
+                    let mut failed = 0usize;
+                    for path in on_disk {
+                        match replace_in_file(&path, &compiled, &replacement) {
+                            Ok(count) => {
+                                replaced += count;
+                                files += usize::from(count > 0);
+                            }
+                            Err(err) => {
+                                tracing::error!(%err, "replacing failed");
+                                failed += 1;
+                            }
+                        }
+                    }
+                    (replaced, files, failed)
+                })
+                .await;
+            find_view.update(cx, |view, cx| {
+                let total = replaced + outcome.0;
+                let files = changed_files + outcome.1;
+                let mut message = format!("Replaced {total} occurrences in {files} files");
+                if outcome.2 > 0 {
+                    message.push_str(&format!(", {} files could not be written", outcome.2));
+                }
+                view.finished_with(message, cx);
+            });
+        })
+        .detach();
     }
 
     /// `Navigate | Go to File...`: a popup that finds project files by name.
@@ -562,9 +822,13 @@ impl MainWindow {
     /// Tells the shortcut handler where the focus is after the tool windows changed, and moves the
     /// keyboard focus between the editor and the window root (which stands in for tool windows).
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(popup) = &self.popup {
+        let overlay = match (&self.popup, &self.find_dialog) {
+            (Some(popup), _) => Some(popup.read(cx).focus_handle(cx)),
+            (None, Some(dialog)) => Some(dialog.read(cx).focus_handle(cx)),
+            (None, None) => None,
+        };
+        if let Some(target) = overlay {
             self.shortcuts.set_focus(Focus::Popup);
-            let target = popup.read(cx).focus_handle(cx);
             window.defer(cx, move |window, cx| window.focus(&target, cx));
             return;
         }
@@ -580,6 +844,9 @@ impl MainWindow {
                 |editor| editor.read(cx).focus_handle(cx),
             ),
             Focus::ProjectView => self.project_view.read(cx).focus_handle(cx),
+            Focus::ToolWindow if self.tool_windows.active() == Some("Find") => {
+                self.find_view.read(cx).focus_handle(cx)
+            }
             Focus::ToolWindow | Focus::Popup => self.focus.clone(),
         };
         if !target.is_focused(window) {
@@ -667,6 +934,8 @@ impl MainWindow {
                 }
                 "OpenFile" => self.open_dialog(window, cx),
                 "GotoFile" => self.open_go_to_file(window, cx),
+                "FindInPath" => self.open_find_dialog(FindMode::Find, window, cx),
+                "ReplaceInPath" => self.open_find_dialog(FindMode::Replace, window, cx),
                 "SaveAll" => self.save_all(cx),
                 "CloseContent" | "CloseActiveTab" => {
                     if let Some(index) = self.active_tab {
@@ -1191,7 +1460,16 @@ impl Render for MainWindow {
         if self.show_status_bar {
             root = root.child(self.status_bar(cx));
         }
-        if let Some(popup) = &self.popup {
+        let overlay: Option<AnyElement> = self
+            .popup
+            .as_ref()
+            .map(|popup| popup.clone().into_any_element())
+            .or_else(|| {
+                self.find_dialog
+                    .as_ref()
+                    .map(|dialog| dialog.clone().into_any_element())
+            });
+        if let Some(popup) = overlay {
             // The backdrop closes the popup when it is clicked; the popup stops the click itself.
             root = root.child(
                 div()
@@ -1207,10 +1485,14 @@ impl Render for MainWindow {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                            this.close_popup(window, cx);
+                            if this.popup.is_some() {
+                                this.close_popup(window, cx);
+                            } else {
+                                this.close_find_dialog(window, cx);
+                            }
                         }),
                     )
-                    .child(popup.clone()),
+                    .child(popup),
             );
         }
         root

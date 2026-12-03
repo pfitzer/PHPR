@@ -8,13 +8,14 @@
 use std::ops::Range;
 
 use gpui_kit::gpui::{
-    App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
+    App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
     Render, ScrollStrategy, SharedString, Styled, StyledText, UniformListScrollHandle, Window, div,
     px, rgba, uniform_list,
 };
 
 use crate::metrics;
+use crate::text_field::{FieldKey, TextField};
 use crate::theme::Theme;
 use crate::window::color;
 
@@ -50,9 +51,7 @@ pub(crate) enum PopupEvent {
 pub(crate) struct PopupList {
     theme: Theme,
     title: String,
-    query: Vec<char>,
-    /// The caret in `query`, as a char index.
-    cursor: usize,
+    field: TextField,
     items: Vec<PopupItem>,
     selected: usize,
     /// A line shown instead of the list while there is nothing to show ("Indexing...").
@@ -74,8 +73,7 @@ impl PopupList {
         PopupList {
             theme,
             title: title.to_owned(),
-            query: Vec::new(),
-            cursor: 0,
+            field: TextField::new(),
             items: Vec::new(),
             selected: 0,
             status: None,
@@ -86,7 +84,7 @@ impl PopupList {
 
     /// The current text of the field.
     pub(crate) fn query(&self) -> String {
-        self.query.iter().collect()
+        self.field.text()
     }
 
     /// Replaces the list; the selection goes back to the first item.
@@ -108,38 +106,6 @@ impl PopupList {
         cx.notify();
     }
 
-    fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
-        let text: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
-        if text.is_empty() {
-            return;
-        }
-        let count = text.len();
-        self.query.splice(self.cursor..self.cursor, text);
-        self.cursor += count;
-        self.changed(cx);
-    }
-
-    fn delete(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        if range.is_empty() {
-            return;
-        }
-        self.cursor = range.start;
-        self.query.drain(range);
-        self.changed(cx);
-    }
-
-    /// The start of the word before the cursor (for Ctrl+Backspace and Ctrl+Left).
-    fn word_start(&self) -> usize {
-        let mut position = self.cursor;
-        while position > 0 && !self.query[position - 1].is_alphanumeric() {
-            position -= 1;
-        }
-        while position > 0 && self.query[position - 1].is_alphanumeric() {
-            position -= 1;
-        }
-        position
-    }
-
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.items.is_empty() {
             return;
@@ -152,66 +118,18 @@ impl PopupList {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let m = &event.keystroke.modifiers;
-        let key = event.keystroke.key.as_str();
-        let plain = !m.control && !m.alt && !m.platform;
-        match key {
+        match event.keystroke.key.as_str() {
             "escape" => cx.emit(PopupEvent::Dismissed),
             "enter" if !self.items.is_empty() => cx.emit(PopupEvent::Confirmed(self.selected)),
             "up" => self.move_selection(-1, cx),
             "down" => self.move_selection(1, cx),
             "pageup" => self.move_selection(-(MAX_VISIBLE_ROWS as isize), cx),
             "pagedown" => self.move_selection(MAX_VISIBLE_ROWS as isize, cx),
-            "left" if m.control => {
-                self.cursor = self.word_start();
-                cx.notify();
-            }
-            "left" => {
-                self.cursor = self.cursor.saturating_sub(1);
-                cx.notify();
-            }
-            "right" => {
-                self.cursor = (self.cursor + 1).min(self.query.len());
-                cx.notify();
-            }
-            "home" => {
-                self.cursor = 0;
-                cx.notify();
-            }
-            "end" => {
-                self.cursor = self.query.len();
-                cx.notify();
-            }
-            "backspace" if m.control => {
-                let start = self.word_start();
-                self.delete(start..self.cursor, cx);
-            }
-            "backspace" => {
-                let start = self.cursor.saturating_sub(1);
-                self.delete(start..self.cursor, cx);
-            }
-            "delete" => {
-                let end = (self.cursor + 1).min(self.query.len());
-                self.delete(self.cursor..end, cx);
-            }
-            "v" if m.control => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.insert(&text.replace(['\r', '\n'], ""), cx);
-                }
-            }
-            "a" if m.control => {
-                let all = 0..self.query.len();
-                self.delete(all, cx);
-            }
-            "c" if m.control => {
-                cx.write_to_clipboard(ClipboardItem::new_string(self.query()));
-            }
-            _ if plain => {
-                if let Some(text) = &event.keystroke.key_char {
-                    self.insert(text, cx);
-                }
-            }
-            _ => {}
+            _ => match self.field.handle_key(event, cx) {
+                FieldKey::Changed => self.changed(cx),
+                FieldKey::Moved => cx.notify(),
+                FieldKey::Ignored => {}
+            },
         }
     }
 
@@ -286,8 +204,7 @@ impl PopupList {
 impl Render for PopupList {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
-        let before: String = self.query[..self.cursor].iter().collect();
-        let after: String = self.query[self.cursor..].iter().collect();
+        let (before, after) = self.field.split();
         let rows = self.items.len().min(MAX_VISIBLE_ROWS);
         let mut list = div().flex_none().w_full();
         if rows > 0 {
@@ -315,6 +232,7 @@ impl Render for PopupList {
         }
         div()
             .id("popup-list")
+            .key_context(crate::find_dialog::KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 this.key_down(event, cx);

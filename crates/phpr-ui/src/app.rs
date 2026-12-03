@@ -73,6 +73,10 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
             KeyBinding::new("shift-tab", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
             KeyBinding::new("ctrl-c", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
             KeyBinding::new("cmd-c", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
+            KeyBinding::new("tab", NoAction, Some(crate::find_dialog::KEY_CONTEXT)),
+            KeyBinding::new("shift-tab", NoAction, Some(crate::find_dialog::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-c", NoAction, Some(crate::find_dialog::KEY_CONTEXT)),
+            KeyBinding::new("cmd-c", NoAction, Some(crate::find_dialog::KEY_CONTEXT)),
         ]);
         let fonts = FONTS.iter().map(|data| Cow::Borrowed(*data)).collect();
         if let Err(err) = cx.text_system().add_fonts(fonts) {

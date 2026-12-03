@@ -11,9 +11,11 @@ use phpr_keymap::{
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 9] = [
+const WINDOW_ACTIONS: [&str; 11] = [
     "Exit",
     "GotoFile",
+    "FindInPath",
+    "ReplaceInPath",
     "OpenFile",
     "CloseContent",
     "CloseActiveTab",

@@ -394,19 +394,13 @@
       "id": "FindInPath",
       "group": "Edit",
       "text": "Find in Files…",
-      "description": "Find a string in multiple files",
-      "requires": [
-        "editor_focused"
-      ]
+      "description": "Find a string in multiple files"
     },
     {
       "id": "ReplaceInPath",
       "group": "Edit",
       "text": "Repl_ace in Files…",
-      "description": "Replace a string in multiple files with another string",
-      "requires": [
-        "editor_focused"
-      ]
+      "description": "Replace a string in multiple files with another string"
     },
     {
       "id": "FindWordAtCaret",
