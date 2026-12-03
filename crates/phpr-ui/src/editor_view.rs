@@ -20,6 +20,7 @@ use phpr_editor::{
     DEFAULT_TAB_WIDTH, Document, EditError, Movement, Position, Scroll, char_at_visual_column,
     visual_column,
 };
+use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
 use phpr_syntax::{SyntaxTheme, SyntaxWorker, TextEdit};
 
 use crate::metrics;
@@ -38,7 +39,7 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 39] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 40] = [
     "EditorLeft",
     "EditorRight",
     "EditorUp",
@@ -77,63 +78,37 @@ pub(crate) const EDITOR_ACTIONS: [&str; 39] = [
     "$Cut",
     "$Paste",
     "SaveAll",
+    "Synchronize",
     "EditorDeleteLine",
 ];
 
-/// Failure to open or save a file.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum EditorFileError {
-    /// The file could not be read or written.
-    #[error("{path}: {source}")]
-    Io {
-        /// The file.
-        path: PathBuf,
-        /// The underlying error.
-        source: std::io::Error,
-    },
-    /// The file is not valid UTF-8 (other encodings are ticket #36).
-    #[error("{path}: the file is not valid UTF-8")]
-    NotUtf8 {
-        /// The file.
-        path: PathBuf,
-    },
+/// How often the file on disk is checked for changes.
+const DISK_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// What happened to the file on disk behind the editor's back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiskChange {
+    /// The file changed while the document has unsaved changes.
+    Modified,
+    /// The file was deleted or can no longer be read.
+    Deleted,
 }
 
-/// Reads a UTF-8 text file.
-///
-/// # Errors
-/// Returns an error if the file cannot be read or is not valid UTF-8.
-pub(crate) fn read_text_file(path: &Path) -> Result<String, EditorFileError> {
-    let bytes = std::fs::read(path).map_err(|source| EditorFileError::Io {
-        path: path.to_owned(),
-        source,
-    })?;
-    String::from_utf8(bytes).map_err(|_| EditorFileError::NotUtf8 {
-        path: path.to_owned(),
-    })
-}
-
-/// Writes `text` next to `path` and renames it over the file, so a crash cannot leave half a file.
-///
-/// # Errors
-/// Returns an error if writing or renaming fails.
-pub(crate) fn write_text_file(path: &Path, text: &str) -> Result<(), EditorFileError> {
-    let io = |source| EditorFileError::Io {
-        path: path.to_owned(),
-        source,
-    };
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".phpr-tmp");
-    let temp = PathBuf::from(temp);
-    std::fs::write(&temp, text).map_err(io)?;
-    std::fs::rename(&temp, path).map_err(|source| {
-        // Do not leave the temporary file behind.
-        let _ = std::fs::remove_file(&temp);
-        EditorFileError::Io {
-            path: path.to_owned(),
-            source,
-        }
-    })
+/// Whether the action changes the text.
+fn is_editing_action(action: &str) -> bool {
+    matches!(
+        action,
+        "EditorBackSpace"
+            | "$Delete"
+            | "EditorEnter"
+            | "EditorTab"
+            | "EditorIndentSelection"
+            | "EditorDeleteLine"
+            | "$Undo"
+            | "$Redo"
+            | "$Cut"
+            | "$Paste"
+    )
 }
 
 /// Lines requested before and after the visible ones, so that scrolling finds colors ready.
@@ -195,23 +170,33 @@ pub(crate) struct EditorView {
     caret_visible: bool,
     last_activity: Instant,
     path: Option<PathBuf>,
-    modified: bool,
+    encoding: FileEncoding,
+    read_only: bool,
+    /// The stamp of the file when it was last read or written.
+    stamp: Option<FileStamp>,
+    disk_change: Option<DiskChange>,
+    /// Bytes of the file could not be decoded; saving would replace them.
+    lossy: bool,
+    /// A save or reload is running.
+    busy: bool,
+    /// Why the last save failed.
+    save_error: Option<String>,
     /// Where the caret has to be revealed after the next paint.
     reveal_caret: bool,
 }
 
 impl EditorView {
-    /// Creates a view of `text`; `path` is where Save writes to.
+    /// Creates a view of a file that was read from `path`.
     pub(crate) fn new(
         theme: Theme,
         kind: ThemeKind,
-        text: &str,
-        path: Option<PathBuf>,
+        file: LoadedFile,
+        path: PathBuf,
         highlight_limit: usize,
         cx: &mut Context<Self>,
     ) -> EditorView {
         let syntax_theme = kind.syntax_theme();
-        let mut document = Document::from_text(text);
+        let mut document = Document::from_text(&file.text);
         document.track_changes();
         let mut view = EditorView {
             document,
@@ -229,12 +214,19 @@ impl EditorView {
             selecting: false,
             caret_visible: true,
             last_activity: Instant::now(),
-            path,
-            modified: false,
+            path: Some(path),
+            encoding: file.encoding,
+            read_only: file.read_only,
+            stamp: file.stamp,
+            disk_change: None,
+            lossy: file.lossy,
+            busy: false,
+            save_error: None,
             reveal_caret: false,
         };
         view.start_highlighting();
         view.start_blinking(cx);
+        view.start_watching_disk(cx);
         view
     }
 
@@ -282,7 +274,7 @@ impl EditorView {
     /// The text of the tab: the file name; unsaved changes are marked with a dot.
     pub(crate) fn title(&self) -> String {
         let name = self.file_name();
-        if self.modified {
+        if self.document.is_modified() {
             format!("\u{25cf} {name}")
         } else {
             name
@@ -487,19 +479,39 @@ impl EditorView {
         self.note_visible_lines(self.visible_lines.clone(), cx);
     }
 
-    /// A note for the status bar when syntax highlighting is limited.
-    pub(crate) fn highlight_notice(&self) -> Option<&'static str> {
+    /// The text of the status bar's encoding widget.
+    pub(crate) fn encoding_label(&self) -> String {
+        self.encoding.display_name()
+    }
+
+    /// A note for the status bar: the most important thing the user should know about this file.
+    pub(crate) fn status_notice(&self) -> Option<String> {
+        if let Some(error) = &self.save_error {
+            return Some(format!("Save failed: {error}"));
+        }
+        match self.disk_change {
+            Some(DiskChange::Modified) => {
+                return Some("File changed on disk: Ctrl+Alt+Y reloads it".to_owned());
+            }
+            Some(DiskChange::Deleted) => return Some("File deleted on disk".to_owned()),
+            None => {}
+        }
+        if self.read_only {
+            return Some("Read-only file".to_owned());
+        }
+        if self.lossy {
+            return Some("Some bytes could not be decoded".to_owned());
+        }
         match self.highlighting {
             Highlighting::Active(_) => None,
-            Highlighting::TooLarge => Some("Syntax highlighting off: file too large"),
-            Highlighting::Unavailable => Some("Syntax highlighting unavailable"),
+            Highlighting::TooLarge => Some("Syntax highlighting off: file too large".to_owned()),
+            Highlighting::Unavailable => Some("Syntax highlighting unavailable".to_owned()),
         }
     }
 
     /// Called after every change of the text.
     fn text_changed(&mut self, cx: &mut Context<Self>) {
         self.goal_column = None;
-        self.modified = true;
         self.sync_syntax();
         self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
@@ -713,6 +725,11 @@ impl EditorView {
             self.activity(cx);
             return true;
         }
+        if self.read_only && is_editing_action(action) {
+            self.save_error = None;
+            self.activity(cx);
+            return true;
+        }
         match action {
             "EditorBackSpace" => {
                 let result = self.document.delete_backward();
@@ -748,6 +765,7 @@ impl EditorView {
             "$Cut" => self.copy(cx, true),
             "$Paste" => self.paste(cx),
             "SaveAll" => self.save(cx),
+            "Synchronize" => self.reload(cx),
             "EditorScrollUp" => {
                 let lh = self.line_height();
                 self.scroll_by(0.0, -lh, cx);
@@ -838,32 +856,174 @@ impl EditorView {
         self.edited(result, cx);
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    /// Whether the file changed on disk while the document has unsaved changes.
+    pub(crate) fn has_conflict(&self) -> bool {
+        self.disk_change == Some(DiskChange::Modified) && self.document.is_modified()
+    }
+
+    /// Saves unless that would overwrite changes made on disk: automatic saves (focus loss, closing
+    /// a tab) never replace a newer file silently, only an explicit save does.
+    pub(crate) fn autosave(&mut self, cx: &mut Context<Self>) {
+        if self.has_conflict() {
+            tracing::warn!("not saving automatically: the file changed on disk");
+            return;
+        }
+        self.save(cx);
+    }
+
+    /// Saves the file in its encoding. Writing runs on a background thread.
+    pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.path.clone() else {
-            tracing::info!("Save As is not implemented yet; the document has no file");
             return;
         };
+        if self.busy || (!self.document.is_modified() && self.disk_change.is_none()) {
+            return;
+        }
+        if self.read_only {
+            self.save_error = Some("the file is read-only".to_owned());
+            cx.notify();
+            return;
+        }
         let text = self.document.buffer().text();
-        self.modified = false;
-        cx.notify();
+        let save_point = self.document.save_point();
+        let encoding = self.encoding;
+        self.busy = true;
+        self.save_error = None;
         cx.spawn(async move |this, cx| {
             let target = path.clone();
             let result = cx
-                .background_spawn(async move { write_text_file(&target, &text) })
+                .background_spawn(async move { write_file(&target, &text, encoding) })
                 .await;
-            match result {
-                Ok(()) => tracing::info!(path = %path.display(), "saved"),
-                Err(err) => {
-                    tracing::error!(%err, "saving failed");
-                    this.update(cx, |this, cx| {
-                        this.modified = true;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(stamp) => {
+                        tracing::info!(path = %path.display(), "saved");
+                        this.stamp = stamp;
+                        this.disk_change = None;
+                        this.lossy = false;
+                        // Only what was written is saved: edits made meanwhile stay modified.
+                        this.document.mark_saved_at(save_point);
+                    }
+                    Err(err) => {
+                        tracing::error!(%err, "saving failed");
+                        this.save_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Saves on the calling thread (used when the application exits, where a background task would
+    /// not finish).
+    pub(crate) fn save_now(&mut self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        if self.read_only || !self.document.is_modified() {
+            return;
+        }
+        if self.has_conflict() {
+            tracing::warn!(path = %path.display(), "unsaved changes are lost: the file changed on disk");
+            return;
+        }
+        let text = self.document.buffer().text();
+        match write_file(path, &text, self.encoding) {
+            Ok(stamp) => {
+                self.stamp = stamp;
+                self.document.mark_saved();
+            }
+            Err(err) => tracing::error!(%err, "saving on exit failed"),
+        }
+    }
+
+    /// Replaces the text with the file's current content. The replacement is an undo step, so a
+    /// reload over unsaved changes can be undone.
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let target = path.clone();
+            let result = cx.background_spawn(async move { read_file(&target) }).await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(file) => this.apply_loaded(file, cx),
+                    Err(err) => {
+                        tracing::error!(%err, "reloading failed");
+                        this.disk_change = Some(DiskChange::Deleted);
                         cx.notify();
-                    })
-                    .ok();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_loaded(&mut self, file: LoadedFile, cx: &mut Context<Self>) {
+        self.encoding = file.encoding;
+        self.read_only = file.read_only;
+        self.stamp = file.stamp;
+        self.lossy = file.lossy;
+        self.disk_change = None;
+        self.save_error = None;
+        if self.document.buffer().text() != file.text {
+            let selections = self.document.selections().clone();
+            let length = self.document.buffer().len_chars();
+            let result = self.document.replace_ranges(vec![(0..length, file.text)]);
+            self.document.set_selections(selections);
+            self.edited(result, cx);
+        }
+        self.document.mark_saved();
+        cx.notify();
+    }
+
+    /// Checks once a second whether the file changed on disk. An unmodified document follows the
+    /// file; one with unsaved changes only shows a notice.
+    fn start_watching_disk(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DISK_CHECK_INTERVAL).await;
+                let alive = this.update(cx, |this, cx| this.check_disk(cx)).is_ok();
+                if !alive {
+                    break;
                 }
             }
         })
         .detach();
+    }
+
+    fn check_disk(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        if self.busy || self.disk_change.is_some() {
+            return;
+        }
+        let now = FileStamp::of(path);
+        if now == self.stamp {
+            return;
+        }
+        match now {
+            None => {
+                self.disk_change = Some(DiskChange::Deleted);
+                cx.notify();
+            }
+            Some(_) if self.document.is_modified() => {
+                self.disk_change = Some(DiskChange::Modified);
+                cx.notify();
+            }
+            Some(_) => self.reload(cx),
+        }
     }
 
     // --- IME helpers ---
@@ -982,6 +1142,9 @@ impl EntityInputHandler for EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let target = range
             .map(|range| self.range_from_utf16(&range))
             .or_else(|| self.marked.clone());
@@ -1000,6 +1163,9 @@ impl EntityInputHandler for EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let target = range
             .map(|range| self.range_from_utf16(&range))
             .or_else(|| self.marked.clone())
@@ -1101,25 +1267,11 @@ mod tests {
     }
 
     #[test]
-    fn file_round_trip_is_atomic_and_utf8_only() {
-        let dir = std::env::temp_dir().join(format!("phpr-editor-view-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let path = dir.join("a.php");
-        write_text_file(&path, "<?php\n// \u{e9}\u{20ac}\n").expect("write");
-        assert_eq!(
-            read_text_file(&path).expect("read"),
-            "<?php\n// \u{e9}\u{20ac}\n"
-        );
-        assert!(!dir.join("a.php.phpr-tmp").exists());
-        std::fs::write(&path, [0xff, 0xfe, 0x41]).expect("write bytes");
-        assert!(matches!(
-            read_text_file(&path),
-            Err(EditorFileError::NotUtf8 { .. })
-        ));
-        assert!(matches!(
-            read_text_file(&dir.join("missing.php")),
-            Err(EditorFileError::Io { .. })
-        ));
-        std::fs::remove_dir_all(dir).expect("cleanup");
+    fn editing_actions_are_the_ones_that_change_text() {
+        assert!(is_editing_action("$Paste"));
+        assert!(is_editing_action("EditorEnter"));
+        assert!(!is_editing_action("EditorLeft"));
+        assert!(!is_editing_action("$Copy"));
+        assert!(!is_editing_action("SaveAll"));
     }
 }

@@ -1,10 +1,14 @@
 //! Project model, virtual file system, file watching and ignore rules. UI-independent.
 //!
+//! File contents are read and written with [`read_file`] and [`write_file`] (encoding detection,
+//! byte order marks, atomic saves).
+//!
 //! A [`Project`] is a root directory with a lazily loaded tree: a directory is listed when it is
 //! expanded for the first time. `.gitignore` rules mark entries as ignored (the view dims them),
 //! and a [`ProjectWatcher`] reports changes of the directories the tree shows.
 
 mod error;
+mod file;
 mod ignore_rules;
 mod tree;
 mod vfs;
@@ -14,6 +18,7 @@ mod watcher;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use error::ProjectError;
+pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file, write_file};
 pub use ignore_rules::IgnoreRules;
 pub use tree::{Project, Row};
 pub use vfs::{DirEntry, EntryKind, OsFs, Vfs};

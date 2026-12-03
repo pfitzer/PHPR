@@ -62,6 +62,8 @@ impl Change {
 /// An undo step: a group of changes applied in order, plus the selections before and after.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Transaction {
+    /// Identifies the step; assigned when it is recorded (merged steps keep the first id).
+    pub(crate) id: u64,
     pub(crate) changes: Vec<Change>,
     pub(crate) kind: EditKind,
     pub(crate) before: Selections,
@@ -80,6 +82,7 @@ pub struct History {
     redo: Vec<Transaction>,
     limit: usize,
     break_next: bool,
+    next_id: u64,
 }
 
 impl Default for History {
@@ -97,6 +100,7 @@ impl History {
             redo: Vec::new(),
             limit: limit.max(1),
             break_next: false,
+            next_id: 1,
         }
     }
 
@@ -124,6 +128,12 @@ impl History {
         self.redo.len()
     }
 
+    /// The id of the newest undo step, which identifies the current state of the text.
+    #[must_use]
+    pub fn top_id(&self) -> Option<u64> {
+        self.undo.back().map(|txn| txn.id)
+    }
+
     /// Prevents the next recorded transaction from merging into the previous undo step.
     pub fn break_coalescing(&mut self) {
         self.break_next = true;
@@ -137,8 +147,10 @@ impl History {
     }
 
     /// Records a new transaction, merging it into the previous step if possible. Clears redo.
-    pub(crate) fn record(&mut self, txn: Transaction) {
+    pub(crate) fn record(&mut self, mut txn: Transaction) {
         self.redo.clear();
+        txn.id = self.next_id;
+        self.next_id += 1;
         let merge = !self.break_next
             && txn.kind.coalesces()
             && self
@@ -184,6 +196,7 @@ mod tests {
 
     fn txn(kind: EditKind, before: usize, after: usize) -> Transaction {
         Transaction {
+            id: 0,
             changes: vec![Change::new(before, String::new(), "x".to_owned())],
             kind,
             before: Selections::caret(before),

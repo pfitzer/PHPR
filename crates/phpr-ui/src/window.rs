@@ -12,12 +12,12 @@ use gpui_kit::gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
-use phpr_project::Project;
+use phpr_project::{LoadedFile, Project, read_file};
 use phpr_settings::LayoutState;
 
 mod menu_bar;
 
-use crate::editor_view::{EDITOR_ACTIONS, EditorView, read_text_file};
+use crate::editor_view::{EDITOR_ACTIONS, EditorView};
 use crate::metrics;
 use crate::project_view::{ProjectView, ProjectViewEvent};
 use crate::session::Session;
@@ -43,8 +43,8 @@ pub(crate) enum StartTarget {
     Empty,
     /// Open this directory as the project.
     Project(PathBuf),
-    /// Open this file (path and content, read before the window opened).
-    File(PathBuf, String),
+    /// Open this file.
+    File(PathBuf),
 }
 
 /// Font family of the editor and code samples.
@@ -67,6 +67,8 @@ pub struct MainWindow {
     alt_held: bool,
     tool_windows: ToolWindows,
     drag: Option<ResizeDrag>,
+    /// Files that are being read.
+    opening: std::collections::HashSet<PathBuf>,
     show_status_bar: bool,
     session: Session,
 }
@@ -114,7 +116,11 @@ impl MainWindow {
         .detach();
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            view.update(cx, |this, _cx| this.persist(window)).ok();
+            view.update(cx, |this, cx| {
+                this.save_all_now(cx);
+                this.persist(window);
+            })
+            .ok();
             true
         });
         let project_any: AnyView = project_view.clone().into();
@@ -133,14 +139,43 @@ impl MainWindow {
             alt_held: false,
             tool_windows: ToolWindows::new(tool_window::builtin(Some(project_any)), &layout),
             drag: None,
+            opening: std::collections::HashSet::new(),
             show_status_bar: layout.status_bar,
         };
+        // PhpStorm saves when the application loses the focus.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && this.session.save_on_frame_deactivation() {
+                this.autosave_all(cx);
+            }
+        })
+        .detach();
         match start {
             StartTarget::Empty => {}
             StartTarget::Project(path) => this.open_project(&path, window, cx),
-            StartTarget::File(path, text) => this.add_editor(path, &text, window, cx),
+            StartTarget::File(path) => this.open_file(&path, window, cx),
         }
         this
+    }
+
+    /// Saves every file with unsaved changes before the application ends.
+    fn save_all_now(&mut self, cx: &mut Context<Self>) {
+        for editor in self.editors.clone() {
+            editor.update(cx, |editor, _cx| editor.save_now());
+        }
+    }
+
+    /// Saves every file with unsaved changes (`Save All`).
+    fn save_all(&mut self, cx: &mut Context<Self>) {
+        for editor in self.editors.clone() {
+            editor.update(cx, |editor, cx| editor.save(cx));
+        }
+    }
+
+    /// Saves like PhpStorm's automatic save: files that changed on disk are left alone.
+    fn autosave_all(&mut self, cx: &mut Context<Self>) {
+        for editor in self.editors.clone() {
+            editor.update(cx, |editor, cx| editor.autosave(cx));
+        }
     }
 
     fn active_editor(&self) -> Option<&Entity<EditorView>> {
@@ -182,17 +217,33 @@ impl MainWindow {
             .position(|editor| editor.read(cx).path() == Some(path));
         match existing {
             Some(index) => self.activate_tab(index, window, cx),
-            None => match read_text_file(path) {
-                Ok(text) => self.add_editor(path.to_owned(), &text, window, cx),
-                Err(err) => tracing::error!(%err, "failed to open the file"),
-            },
+            None => {
+                if !self.opening.insert(path.to_owned()) {
+                    return;
+                }
+                let target = path.to_owned();
+                // Reading (and decoding) runs off the UI thread; the tab appears when it is done.
+                cx.spawn_in(window, async move |this, cx| {
+                    let source = target.clone();
+                    let result = cx.background_spawn(async move { read_file(&source) }).await;
+                    this.update_in(cx, |this, window, cx| {
+                        this.opening.remove(&target);
+                        match result {
+                            Ok(file) => this.add_editor(target, file, window, cx),
+                            Err(err) => tracing::error!(%err, "failed to open the file"),
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
         }
     }
 
     fn add_editor(
         &mut self,
         path: PathBuf,
-        text: &str,
+        file: LoadedFile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -200,8 +251,7 @@ impl MainWindow {
         let kind = self.kind;
         let highlight_limit = self.session.highlight_limit();
         let shown = path.clone();
-        let editor =
-            cx.new(|cx| EditorView::new(theme, kind, text, Some(path), highlight_limit, cx));
+        let editor = cx.new(|cx| EditorView::new(theme, kind, file, path, highlight_limit, cx));
         cx.observe(&editor, |_this, _editor, cx| cx.notify())
             .detach();
         self.editors.push(editor);
@@ -227,7 +277,13 @@ impl MainWindow {
         if index >= self.editors.len() {
             return;
         }
-        self.editors.remove(index);
+        // Like PhpStorm, closing a tab does not ask: the changes are written to the file. A tab
+        // whose file changed on disk stays open, so nothing is lost silently.
+        if self.editors[index].read(cx).has_conflict() {
+            return;
+        }
+        let closing = self.editors.remove(index);
+        closing.update(cx, |editor, cx| editor.save(cx));
         self.active_tab = match self.active_tab {
             _ if self.editors.is_empty() => None,
             Some(active) if active > index => Some(active - 1),
@@ -376,6 +432,7 @@ impl MainWindow {
         for action in performed {
             match action.as_str() {
                 "Exit" => {
+                    self.save_all_now(cx);
                     self.persist(window);
                     cx.quit();
                 }
@@ -390,6 +447,7 @@ impl MainWindow {
                     }
                 }
                 "OpenFile" => self.open_dialog(window, cx),
+                "SaveAll" => self.save_all(cx),
                 "CloseContent" | "CloseActiveTab" => {
                     if let Some(index) = self.active_tab {
                         self.close_tab(index, window, cx);
@@ -722,18 +780,26 @@ impl MainWindow {
 
     fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
-        let (caret, line_ending, title, notice) = match self.active_editor().map(|e| e.read(cx)) {
-            Some(editor) => {
-                let position = editor.caret_position();
-                (
-                    format!("{}:{}", position.line + 1, position.column + 1),
-                    editor.line_ending_label().to_owned(),
-                    editor.file_name(),
-                    editor.highlight_notice().map(str::to_owned),
-                )
-            }
-            None => (String::new(), String::new(), String::new(), None),
-        };
+        let (caret, line_ending, encoding, title, notice) =
+            match self.active_editor().map(|e| e.read(cx)) {
+                Some(editor) => {
+                    let position = editor.caret_position();
+                    (
+                        format!("{}:{}", position.line + 1, position.column + 1),
+                        editor.line_ending_label().to_owned(),
+                        editor.encoding_label(),
+                        editor.file_name(),
+                        editor.status_notice(),
+                    )
+                }
+                None => (
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    None,
+                ),
+            };
         let project = self
             .project_view
             .read(cx)
@@ -784,7 +850,7 @@ impl MainWindow {
                     .children(notice.map(widget))
                     .child(widget(caret))
                     .child(widget(line_ending))
-                    .child(widget("UTF-8".to_owned()))
+                    .child(widget(encoding))
                     .child(widget("4 spaces".to_owned())),
             )
     }

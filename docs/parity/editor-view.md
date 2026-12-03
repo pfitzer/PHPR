@@ -68,10 +68,7 @@ rope.
 
 ## Files
 
-`phpr <file>` opens a UTF-8 file at startup; invalid UTF-8 and read errors are reported and the
-sample is shown instead. `Ctrl+S` writes the file atomically (temporary file, then rename) on a
-background thread. A dot in the tab marks unsaved changes. Encodings, line ending conversion,
-Save As, opening from a project and reload on external changes belong to ticket #36.
+See `files.md` for opening, saving, encodings and external changes.
 
 ## Known gaps
 

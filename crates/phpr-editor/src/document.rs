@@ -57,6 +57,8 @@ pub struct Document {
     pending: Option<Transaction>,
     /// Changes since the last [`Document::take_changes`]; `None` while tracking is off.
     changes: Option<Vec<TextChange>>,
+    /// The history state that was last saved (see [`Document::mark_saved`]).
+    saved: Option<u64>,
 }
 
 impl Document {
@@ -73,6 +75,33 @@ impl Document {
             buffer: Buffer::from_text(text),
             ..Self::default()
         }
+    }
+
+    /// Remembers the current text as the saved one. Typing after this starts a new undo step, and
+    /// undoing back to this state makes the document unmodified again.
+    pub fn mark_saved(&mut self) {
+        self.saved = self.history.top_id();
+        self.history.break_coalescing();
+    }
+
+    /// The identifier of the current text for a save that runs in the background, see
+    /// [`Document::mark_saved_at`]. Typing after this call starts a new undo step.
+    pub fn save_point(&mut self) -> Option<u64> {
+        self.history.break_coalescing();
+        self.history.top_id()
+    }
+
+    /// Records the text that [`Document::save_point`] identified as the saved one. Edits made since
+    /// then keep the document modified.
+    pub fn mark_saved_at(&mut self, point: Option<u64>) {
+        self.saved = point;
+    }
+
+    /// Whether the text differs from what [`Document::mark_saved`] recorded (a new document counts
+    /// as saved while it is unchanged).
+    #[must_use]
+    pub fn is_modified(&self) -> bool {
+        self.saved != self.history.top_id()
     }
 
     /// Starts recording [`TextChange`]s. Call [`Document::take_changes`] regularly, the log grows
@@ -336,6 +365,8 @@ impl Document {
         self.selections = Selections::new(items, self.selections.primary_index());
         self.history.clear();
         self.pending = None;
+        // The text changed and there is no history to compare with: always modified.
+        self.saved = Some(u64::MAX);
     }
 
     /// Number of chars to delete backwards from `offset` (2 for `\r\n`, else 1, 0 at the start).
@@ -381,6 +412,7 @@ impl Document {
         let after = place_carets(&edits);
         self.selections = after.clone();
         self.record(Transaction {
+            id: 0,
             changes,
             kind,
             before,
@@ -416,6 +448,7 @@ impl Document {
             pending.after = txn.after;
         } else {
             self.pending = Some(Transaction {
+                id: 0,
                 kind: EditKind::Other,
                 ..txn
             });
@@ -548,6 +581,54 @@ mod tests {
                 end_at: (2, 1),
             }]
         );
+    }
+
+    #[test]
+    fn a_saved_document_is_unmodified_until_it_changes() {
+        let mut doc = Document::from_text("abc");
+        assert!(!doc.is_modified());
+        doc.set_selections(Selections::caret(3));
+        doc.insert_text("d").expect("insert");
+        assert!(doc.is_modified());
+        doc.mark_saved();
+        assert!(!doc.is_modified());
+        // Typing after a save is a new step even though it continues the previous one.
+        doc.insert_text("e").expect("insert");
+        assert!(doc.is_modified());
+        doc.undo().expect("undo");
+        assert!(!doc.is_modified());
+        doc.redo().expect("redo");
+        assert!(doc.is_modified());
+        doc.undo().expect("undo");
+        // A different edit at the same history depth is not the saved state.
+        doc.insert_text("X").expect("insert");
+        assert!(doc.is_modified());
+        doc.undo().expect("undo");
+        doc.undo().expect("undo");
+        assert!(doc.is_modified(), "undoing past the save point is a change");
+        doc.redo().expect("redo");
+        assert!(!doc.is_modified());
+    }
+
+    #[test]
+    fn edits_during_a_background_save_stay_modified() {
+        let mut doc = Document::from_text("a");
+        doc.set_selections(Selections::caret(1));
+        doc.insert_text("b").expect("insert");
+        let point = doc.save_point();
+        doc.insert_text("c").expect("typed while saving");
+        doc.mark_saved_at(point);
+        assert!(doc.is_modified());
+        doc.undo().expect("undo");
+        assert!(!doc.is_modified(), "back at the saved text");
+    }
+
+    #[test]
+    fn converting_line_endings_marks_the_document_modified() {
+        let mut doc = Document::from_text("a\nb");
+        doc.mark_saved();
+        doc.convert_line_endings(LineEnding::CrLf);
+        assert!(doc.is_modified());
     }
 
     #[test]

@@ -15,7 +15,7 @@ PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpSt
 
 ## Overview of Rust crate licenses
 
-- [MIT License](#MIT) (515)
+- [MIT License](#MIT) (516)
 - [Apache License 2.0](#Apache-2.0) (41)
 - [Unicode License v3](#Unicode-3.0) (23)
 - [BSD 3-Clause "New" or "Revised" License](#BSD-3-Clause) (9)
@@ -7282,6 +7282,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
+- chardetng 1.0.0
 - encoding_rs 0.8.44
 - multiversion_no_op 1.0.0
 - utf8_iter 1.1.0
