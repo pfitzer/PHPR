@@ -592,6 +592,12 @@
       "description": "Move through the most recent change points"
     },
     {
+      "id": "Switcher",
+      "group": "Navigate",
+      "text": "Switcher",
+      "description": "Switch between recently used files"
+    },
+    {
       "id": "NextTab",
       "group": "Navigate",
       "text": "Select Ne_xt Tab",

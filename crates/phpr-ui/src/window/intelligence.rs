@@ -63,7 +63,7 @@ impl MainWindow {
             }
         };
         handle.start();
-        for editor in &self.editors {
+        for editor in self.tabs.iter() {
             let (path, text) = editor.update(cx, |editor, _| {
                 // The text sent now contains every change so far.
                 editor.take_lsp_changes();
@@ -356,7 +356,7 @@ impl MainWindow {
             return false;
         };
         if let Some(editor) = self
-            .editors
+            .tabs
             .iter()
             .find(|editor| editor.read(cx).path() == Some(path.as_path()))
         {

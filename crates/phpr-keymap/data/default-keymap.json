@@ -477,6 +477,13 @@
       ]
     },
     {
+      "action": "Switcher",
+      "shortcuts": [
+        "control TAB",
+        "control shift TAB"
+      ]
+    },
+    {
       "action": "NextTab",
       "shortcuts": [
         "alt RIGHT"
