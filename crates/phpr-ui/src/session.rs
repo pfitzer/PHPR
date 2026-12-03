@@ -1,0 +1,178 @@
+//! Persisted UI state: the window rectangle and the layout, saved through `phpr-settings`.
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
+use phpr_settings::{DisplayRect, LayoutState, Settings, SettingsStore, WindowState};
+
+/// Minimum time between two saves triggered by window moves and resizes.
+const SAVE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The settings of the running session and where they are saved.
+#[derive(Debug)]
+pub(crate) struct Session {
+    settings: Settings,
+    store: Option<SettingsStore>,
+    last_saved: Option<Instant>,
+}
+
+impl Session {
+    pub(crate) fn new(settings: Settings, store: Option<SettingsStore>) -> Session {
+        Session {
+            settings,
+            store,
+            last_saved: None,
+        }
+    }
+
+    pub(crate) fn layout(&self) -> LayoutState {
+        self.settings.layout
+    }
+
+    pub(crate) fn window(&self) -> Option<WindowState> {
+        self.settings.window
+    }
+
+    pub(crate) fn set_layout(&mut self, layout: LayoutState) {
+        self.settings.layout = layout;
+    }
+
+    pub(crate) fn set_window(&mut self, bounds: &WindowBounds) {
+        self.settings.window = Some(window_state(bounds));
+    }
+
+    /// Saves the settings now. Failures are logged; the application keeps running.
+    pub(crate) fn save(&mut self) {
+        let Some(store) = &self.store else { return };
+        self.last_saved = Some(Instant::now());
+        if let Err(err) = store.save(&self.settings) {
+            tracing::warn!(%err, "failed to save the settings");
+        }
+    }
+
+    /// Saves unless a save happened very recently (window moves fire many events).
+    pub(crate) fn save_throttled(&mut self) {
+        if self
+            .last_saved
+            .is_none_or(|at| at.elapsed() >= SAVE_INTERVAL)
+        {
+            self.save();
+        }
+    }
+}
+
+/// Converts GPUI window bounds to the persisted form. Fullscreen is stored as a normal window with
+/// the restore bounds.
+pub(crate) fn window_state(bounds: &WindowBounds) -> WindowState {
+    let (rect, maximized) = match bounds {
+        WindowBounds::Windowed(rect) | WindowBounds::Fullscreen(rect) => (rect, false),
+        WindowBounds::Maximized(rect) => (rect, true),
+    };
+    WindowState {
+        x: rect.origin.x.as_f32(),
+        y: rect.origin.y.as_f32(),
+        width: rect.size.width.as_f32(),
+        height: rect.size.height.as_f32(),
+        maximized,
+    }
+}
+
+/// Converts the persisted window state to GPUI window bounds.
+pub(crate) fn window_bounds(state: &WindowState) -> WindowBounds {
+    let rect = Bounds::new(
+        point(px(state.x), px(state.y)),
+        size(px(state.width), px(state.height)),
+    );
+    if state.maximized {
+        WindowBounds::Maximized(rect)
+    } else {
+        WindowBounds::Windowed(rect)
+    }
+}
+
+/// A display rectangle in the form `phpr-settings` checks against.
+pub(crate) fn display_rect(bounds: Bounds<Pixels>) -> DisplayRect {
+    DisplayRect {
+        x: bounds.origin.x.as_f32(),
+        y: bounds.origin.y.as_f32(),
+        width: bounds.size.width.as_f32(),
+        height: bounds.size.height.as_f32(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_state_round_trips_through_gpui_bounds() {
+        let state = WindowState {
+            x: -100.0,
+            y: 30.0,
+            width: 1280.0,
+            height: 800.0,
+            maximized: false,
+        };
+        assert_eq!(window_state(&window_bounds(&state)), state);
+        let maximized = WindowState {
+            maximized: true,
+            ..state
+        };
+        assert!(matches!(
+            window_bounds(&maximized),
+            WindowBounds::Maximized(_)
+        ));
+        assert_eq!(window_state(&window_bounds(&maximized)), maximized);
+    }
+
+    #[test]
+    fn fullscreen_is_stored_as_a_normal_window() {
+        let rect = Bounds::new(point(px(0.0), px(0.0)), size(px(1000.0), px(700.0)));
+        assert!(!window_state(&WindowBounds::Fullscreen(rect)).maximized);
+    }
+
+    #[test]
+    fn session_without_store_never_fails() {
+        let mut session = Session::new(Settings::default(), None);
+        session.set_layout(LayoutState {
+            project_panel: false,
+            status_bar: true,
+        });
+        session.save();
+        session.save_throttled();
+        assert!(!session.layout().project_panel);
+    }
+
+    #[test]
+    fn session_saves_layout_and_window() {
+        let dir = std::env::temp_dir().join(format!("phpr-ui-session-{}", std::process::id()));
+        let store = SettingsStore::new(dir.join("settings.json"));
+        let mut session = Session::new(Settings::default(), Some(store.clone()));
+        session.set_layout(LayoutState {
+            project_panel: false,
+            status_bar: false,
+        });
+        let rect = Bounds::new(point(px(10.0), px(20.0)), size(px(900.0), px(600.0)));
+        session.set_window(&WindowBounds::Maximized(rect));
+        session.save();
+        let loaded = store.load().settings;
+        assert_eq!(
+            loaded.layout,
+            LayoutState {
+                project_panel: false,
+                status_bar: false
+            }
+        );
+        assert_eq!(
+            loaded.window,
+            Some(WindowState {
+                x: 10.0,
+                y: 20.0,
+                width: 900.0,
+                height: 600.0,
+                maximized: true
+            })
+        );
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+}

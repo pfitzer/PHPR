@@ -1,0 +1,273 @@
+//! The settings data model with defaults, and the recent projects list.
+
+use serde::{Deserialize, Serialize};
+
+/// The current settings format version. Bump it together with a migration in the store.
+pub const CURRENT_VERSION: u32 = 1;
+
+/// The most recent projects kept in the list.
+pub const MAX_RECENT_PROJECTS: usize = 50;
+
+/// Smallest window size that is restored; anything smaller is treated as corrupt.
+pub const MIN_WINDOW_SIZE: (f32, f32) = (400.0, 300.0);
+
+/// Position and size of the main window in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowState {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+    /// Whether the window was maximized (the bounds are then the restore bounds).
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+/// A rectangle on a display, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DisplayRect {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+}
+
+impl WindowState {
+    /// Whether the numbers describe a usable window (finite, not tiny, not absurdly large).
+    pub fn is_sane(&self) -> bool {
+        let finite = [self.x, self.y, self.width, self.height]
+            .iter()
+            .all(|v| v.is_finite());
+        finite
+            && self.width >= MIN_WINDOW_SIZE.0
+            && self.height >= MIN_WINDOW_SIZE.1
+            && self.width <= 20_000.0
+            && self.height <= 20_000.0
+            && self.x.abs() <= 100_000.0
+            && self.y.abs() <= 100_000.0
+    }
+
+    /// Whether enough of the window (its title bar area) is on one of the displays that the user
+    /// can grab it. Protects against a window restored onto a monitor that is no longer there.
+    pub fn is_reachable(&self, displays: &[DisplayRect]) -> bool {
+        const GRAB_WIDTH: f32 = 100.0;
+        const GRAB_HEIGHT: f32 = 40.0;
+        displays.iter().any(|d| {
+            let overlap_w = (self.x + self.width).min(d.x + d.width) - self.x.max(d.x);
+            let overlap_h = (self.y + GRAB_HEIGHT).min(d.y + d.height) - self.y.max(d.y);
+            overlap_w >= GRAB_WIDTH && overlap_h >= GRAB_HEIGHT.min(d.height)
+        })
+    }
+}
+
+/// Which parts of the window layout are visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutState {
+    /// The Project tool window.
+    pub project_panel: bool,
+    /// The status bar.
+    pub status_bar: bool,
+}
+
+impl Default for LayoutState {
+    fn default() -> LayoutState {
+        LayoutState {
+            project_panel: true,
+            status_bar: true,
+        }
+    }
+}
+
+/// An entry of the recent projects list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentProject {
+    /// The project directory.
+    pub path: String,
+    /// When the project was last opened (seconds since the Unix epoch).
+    pub last_opened: u64,
+}
+
+/// All persisted user settings. Unknown fields are ignored and missing fields fall back to their
+/// defaults, so older and slightly newer files stay readable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// The settings format version.
+    pub version: u32,
+    /// The selected theme (`darcula` or `light`); `None` means the default.
+    pub theme: Option<String>,
+    /// The last window position and size.
+    pub window: Option<WindowState>,
+    /// Visibility of tool windows and bars.
+    pub layout: LayoutState,
+    /// Recently opened projects, newest first.
+    pub recent_projects: Vec<RecentProject>,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            version: CURRENT_VERSION,
+            theme: None,
+            window: None,
+            layout: LayoutState::default(),
+            recent_projects: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Records that `path` was opened at `now` (seconds since the epoch): moves it to the top,
+    /// removing an older entry for the same path, and trims the list.
+    pub fn add_recent_project(&mut self, path: &str, now: u64) {
+        self.recent_projects.retain(|p| p.path != path);
+        self.recent_projects.insert(
+            0,
+            RecentProject {
+                path: path.to_owned(),
+                last_opened: now,
+            },
+        );
+        self.recent_projects.truncate(MAX_RECENT_PROJECTS);
+    }
+
+    /// Removes a project from the list (e.g. when its directory no longer exists). Returns whether
+    /// it was present.
+    pub fn remove_recent_project(&mut self, path: &str) -> bool {
+        let before = self.recent_projects.len();
+        self.recent_projects.retain(|p| p.path != path);
+        self.recent_projects.len() != before
+    }
+
+    /// The recent projects, newest first.
+    pub fn recent_projects(&self) -> &[RecentProject] {
+        &self.recent_projects
+    }
+
+    /// Drops values that cannot be right (a corrupt window rectangle, an over-long recent list)
+    /// so that they never reach the UI.
+    pub fn sanitize(&mut self) {
+        if self.window.is_some_and(|w| !w.is_sane()) {
+            self.window = None;
+        }
+        self.recent_projects.truncate(MAX_RECENT_PROJECTS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(x: f32, y: f32, width: f32, height: f32) -> WindowState {
+        WindowState {
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+        }
+    }
+
+    #[test]
+    fn recent_projects_are_newest_first_without_duplicates() {
+        let mut settings = Settings::default();
+        settings.add_recent_project("/a", 1);
+        settings.add_recent_project("/b", 2);
+        settings.add_recent_project("/a", 3);
+        let paths: Vec<&str> = settings
+            .recent_projects()
+            .iter()
+            .map(|p| p.path.as_str())
+            .collect();
+        assert_eq!(paths, ["/a", "/b"]);
+        assert_eq!(settings.recent_projects()[0].last_opened, 3);
+    }
+
+    #[test]
+    fn recent_projects_are_capped_and_removable() {
+        let mut settings = Settings::default();
+        for i in 0..(MAX_RECENT_PROJECTS + 10) {
+            settings.add_recent_project(&format!("/p{i}"), i as u64);
+        }
+        assert_eq!(settings.recent_projects().len(), MAX_RECENT_PROJECTS);
+        assert_eq!(
+            settings.recent_projects()[0].path,
+            format!("/p{}", MAX_RECENT_PROJECTS + 9)
+        );
+        assert!(settings.remove_recent_project("/p59"));
+        assert!(!settings.remove_recent_project("/p59"));
+    }
+
+    #[test]
+    fn sane_windows() {
+        assert!(window(0.0, 0.0, 1280.0, 800.0).is_sane());
+        assert!(window(-1920.0, 40.0, 1280.0, 800.0).is_sane());
+        assert!(!window(0.0, 0.0, 10.0, 10.0).is_sane());
+        assert!(!window(f32::NAN, 0.0, 800.0, 600.0).is_sane());
+        assert!(!window(0.0, 0.0, f32::INFINITY, 600.0).is_sane());
+        assert!(!window(1e9, 0.0, 800.0, 600.0).is_sane());
+    }
+
+    #[test]
+    fn sanitize_drops_corrupt_window() {
+        let mut settings = Settings {
+            window: Some(window(0.0, 0.0, 1.0, 1.0)),
+            ..Settings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.window, None);
+    }
+
+    #[test]
+    fn reachability_follows_the_displays() {
+        let main = DisplayRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let second = DisplayRect {
+            x: 1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let on_second = window(2000.0, 100.0, 1000.0, 700.0);
+        assert!(on_second.is_reachable(&[main, second]));
+        assert!(
+            !on_second.is_reachable(&[main]),
+            "second monitor was unplugged"
+        );
+        assert!(
+            window(1800.0, 100.0, 1000.0, 700.0).is_reachable(&[main]),
+            "120 px still on screen"
+        );
+        assert!(
+            !window(1900.0, 100.0, 1000.0, 700.0).is_reachable(&[main]),
+            "only 20 px visible"
+        );
+        assert!(
+            !window(0.0, 2000.0, 1000.0, 700.0).is_reachable(&[main]),
+            "below the screen"
+        );
+        assert!(!window(0.0, 0.0, 1000.0, 700.0).is_reachable(&[]));
+    }
+
+    #[test]
+    fn missing_and_unknown_fields_are_tolerated() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"theme":"light","future_field":42}"#).expect("parse");
+        assert_eq!(settings.theme.as_deref(), Some("light"));
+        assert_eq!(settings.layout, LayoutState::default());
+        assert_eq!(settings.version, CURRENT_VERSION);
+    }
+}

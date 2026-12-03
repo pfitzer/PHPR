@@ -12,11 +12,13 @@ use gpui_kit::gpui::{
     Render, SharedString, Styled, StyledText, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
+use phpr_settings::LayoutState;
 use phpr_syntax::{PhpSyntax, SyntaxTheme};
 
 mod menu_bar;
 
 use crate::metrics;
+use crate::session::Session;
 use crate::shortcuts::Shortcuts;
 use crate::theme::{Color, Theme, ThemeKind};
 
@@ -54,13 +56,20 @@ pub struct MainWindow {
     alt_held: bool,
     show_project_panel: bool,
     show_status_bar: bool,
+    session: Session,
 }
 
 impl MainWindow {
     /// Creates the window view for `theme`.
-    pub fn new(theme: Theme, kind: ThemeKind, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        theme: Theme,
+        kind: ThemeKind,
+        session: Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let sample = sample_lines(&kind.syntax_theme());
-        let shortcuts = Shortcuts::new().unwrap_or_else(|err| {
+        let mut shortcuts = Shortcuts::new().unwrap_or_else(|err| {
             // The data is embedded and covered by tests, so this is not expected to happen.
             tracing::error!(%err, "failed to load the action catalog or keymap; shortcuts are disabled");
             Shortcuts::empty()
@@ -69,18 +78,47 @@ impl MainWindow {
             tracing::error!(%err, "failed to load the main menu; the menu bar is empty");
             MainMenu { menus: Vec::new() }
         });
+        let layout = session.layout();
+        if let Err(err) = shortcuts
+            .registry_mut()
+            .set_toggled(&ActionId::new("ViewStatusBar"), Some(layout.status_bar))
+        {
+            tracing::debug!(%err, "no Status Bar action to initialize");
+        }
+        // Persist the window rectangle when it changes (throttled) and when it closes.
+        cx.observe_window_bounds(window, |this, window, _cx| {
+            this.session.set_window(&window.window_bounds());
+            this.session.save_throttled();
+        })
+        .detach();
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            view.update(cx, |this, _cx| this.persist(window)).ok();
+            true
+        });
         Self {
             theme,
             sample,
             shortcuts,
+            session,
             focus: cx.focus_handle(),
             main_menu,
             navigator: MenuNavigator::new(),
             alt_pending: false,
             alt_held: false,
-            show_project_panel: true,
-            show_status_bar: true,
+            show_project_panel: layout.project_panel,
+            show_status_bar: layout.status_bar,
         }
+    }
+
+    /// Saves the window rectangle and the layout.
+    fn persist(&mut self, window: &Window) {
+        self.session.set_window(&window.window_bounds());
+        self.session.set_layout(LayoutState {
+            project_panel: self.show_project_panel,
+            status_bar: self.show_status_bar,
+        });
+        self.session.save();
     }
 
     /// Runs an action chosen from a menu or typed as a shortcut, then applies the window actions
@@ -91,10 +129,17 @@ impl MainWindow {
     }
 
     /// Applies the actions whose handlers ran since the last call.
-    fn apply_performed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        for action in self.shortcuts.take_performed() {
+    fn apply_performed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let performed = self.shortcuts.take_performed();
+        if performed.is_empty() {
+            return;
+        }
+        for action in performed {
             match action.as_str() {
-                "Exit" => cx.quit(),
+                "Exit" => {
+                    self.persist(window);
+                    cx.quit();
+                }
                 "ShowSettings" => tracing::info!("Settings are not implemented yet"),
                 "ActivateProjectToolWindow" => self.show_project_panel = !self.show_project_panel,
                 "HideAllWindows" => self.show_project_panel = false,
@@ -108,6 +153,8 @@ impl MainWindow {
                 other => tracing::debug!(action = other, "window action without behavior"),
             }
         }
+        // The layout may have changed; keep the file current without waiting for the window to close.
+        self.persist(window);
         cx.notify();
     }
 

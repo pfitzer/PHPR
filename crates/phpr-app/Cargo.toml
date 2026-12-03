@@ -13,6 +13,7 @@ name = "phpr"
 path = "src/main.rs"
 
 [dependencies]
+phpr-settings.workspace = true
 phpr-syntax.workspace = true
 phpr-ui.workspace = true
 anyhow.workspace = true
