@@ -2,7 +2,10 @@
 
 ## Quality gate
 
-CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull request:
+**CI is currently disabled** (GitHub-hosted minutes are too expensive for the private repository);
+the local quality gate below is the only check. A self-hosted runner is planned in #100; re-enable the
+workflow with `gh workflow enable ci.yml`. When enabled, CI (`.github/workflows/ci.yml`) runs on every
+push to `main` and on every pull request:
 
 | Job | What it checks |
 |---|---|
