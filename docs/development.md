@@ -47,10 +47,13 @@ it). Regenerate the file after changing dependencies and before every release:
 
 ```
 cargo install cargo-about --locked --features cli
-cargo about generate about.hbs -o THIRD_PARTY_NOTICES.md
+scripts/notices.sh
 ```
 
-The accepted licenses in `about.toml` must stay in sync with `deny.toml`.
+The script covers the workspace crates and the dependency tree of the bundled language server
+backend (`backend/`, see `docs/backend.md`). The accepted licenses in `about.toml` and
+`backend/about.toml` must stay in sync with `deny.toml` (the backend adds two per-crate
+exceptions there).
 
 ## Branch protection
 

@@ -5275,6 +5275,7 @@ name = "phpr-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "phpr-lsp",
  "phpr-settings",
  "phpr-syntax",
  "phpr-ui",

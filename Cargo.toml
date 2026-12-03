@@ -17,6 +17,7 @@ phpr-project = { path = "crates/phpr-project" }
 phpr-settings = { path = "crates/phpr-settings" }
 phpr-keymap = { path = "crates/phpr-keymap" }
 phpr-editor = { path = "crates/phpr-editor" }
+phpr-lsp = { path = "crates/phpr-lsp" }
 phpr-syntax = { path = "crates/phpr-syntax" }
 phpr-ui = { path = "crates/phpr-ui" }
 

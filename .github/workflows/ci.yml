@@ -73,6 +73,12 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
+      - name: Language server backend dependencies (backend/)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: backend/Cargo.toml
+          command: check advisories bans licenses sources
+          arguments: --config ${{ github.workspace }}/deny.toml
 
   notices:
     name: Third-party notices
@@ -84,4 +90,31 @@ jobs:
       - name: Install cargo-about
         run: cargo install cargo-about --locked --features cli
       - name: Generate the notices (fails on unaccepted or unclear licenses)
-        run: cargo about generate about.hbs -o /tmp/THIRD_PARTY_NOTICES.md
+        run: scripts/notices.sh /tmp/THIRD_PARTY_NOTICES.md
+
+  backend:
+    name: Language server backend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: target/backend-build
+          key: backend-${{ runner.os }}-${{ hashFiles('backend/Cargo.lock', 'backend/Cargo.toml') }}
+      - name: Build the pinned backend
+        shell: bash
+        run: scripts/backend.sh install
+      - uses: Swatinem/rust-cache@v2
+      - name: Talk to the real backend
+        shell: bash
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          export PHPR_TEST_LSP_BACKEND="$(scripts/backend.sh path)"
+          test -x "$PHPR_TEST_LSP_BACKEND"
+          cargo test -p phpr-lsp --all-features

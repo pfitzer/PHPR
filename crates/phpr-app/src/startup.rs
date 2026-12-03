@@ -23,7 +23,25 @@ pub(crate) fn prepare(cli: CliOptions) -> AppOptions {
         }
         None => Settings::default(),
     };
+    log_backend(&settings);
     resolve(cli, settings, store)
+}
+
+/// Reports which language server backend is configured and whether it can be found, so that a
+/// missing bundled binary shows up in the log at start-up (`scripts/backend.sh install`).
+fn log_backend(settings: &Settings) {
+    let Some(dir) = phpr_lsp::backend::install_dir() else {
+        tracing::warn!("cannot locate the executable directory; no language server backend");
+        return;
+    };
+    match phpr_lsp::backend::resolve(&settings.intelligence, &dir) {
+        Ok(command) => {
+            tracing::info!(backend = %command.program.display(), "language server backend found")
+        }
+        Err(err) => {
+            tracing::warn!(%err, "PHP intelligence is unavailable (build the backend with scripts/backend.sh)")
+        }
+    }
 }
 
 /// Pure part of [`prepare`]: picks the theme and records an explicit choice in the settings.

@@ -27,6 +27,14 @@ allow = [
     "MPL-2.0",
 ]
 
+# Permissive licenses that only crates of the bundled language server backend use (`backend/`).
+# Listed per crate so that they do not become allowed for the rest of the dependency tree.
+exceptions = [
+    # Patent grant on top of BSD-2-Clause (ustr).
+    { allow = ["BSD-2-Clause-Patent"], crate = "ustr" },
+    # The Mozilla CA bundle as data (webpki-roots).
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+]
 
 [bans]
 multiple-versions = "warn"

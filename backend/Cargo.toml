@@ -1,0 +1,17 @@
+# Pins the default language server backend (ADR 0002). This package builds nothing: it exists so
+# that the dependency tree of the backend is audited (cargo-deny) and listed in the third-party
+# notices (cargo-about) with the exact versions of the upstream `Cargo.lock`, which
+# `scripts/backend.sh` uses (`cargo install --locked`) to build the binary.
+# It is deliberately not a member of the PHPR workspace.
+
+[package]
+name = "phpr-backend-pin"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+phpantom_lsp = { version = "=1.1.0" }

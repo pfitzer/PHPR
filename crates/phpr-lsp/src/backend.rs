@@ -17,6 +17,14 @@ pub fn bundled_binary_name() -> &'static str {
     }
 }
 
+/// The directory of the running executable, where the bundled backend is installed.
+#[must_use]
+pub fn install_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_owned))
+}
+
 /// The command for the configured backend. The bundled backend is expected in `install_dir`
 /// (the directory of the `phpr` executable).
 ///
