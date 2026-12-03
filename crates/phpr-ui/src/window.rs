@@ -1,23 +1,25 @@
 //! The main window: menu bar, tool window stripes, project panel, editor tabs, status bar.
 //!
-//! The buttons, tabs and tree rows are placeholders (letters instead of icons, a fixed tab row);
-//! the editor area shows the real [`EditorView`].
+//! The stripe buttons are placeholders (letters instead of icons). The editor area shows one
+//! [`EditorView`] per open file, the Project tool window shows the file tree of the open project.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    AnyElement, AnyView, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, rgba,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
+use phpr_project::Project;
 use phpr_settings::LayoutState;
 
 mod menu_bar;
 
-use crate::editor_view::{EDITOR_ACTIONS, EditorView, SAMPLE_PHP};
+use crate::editor_view::{EDITOR_ACTIONS, EditorView, read_text_file};
 use crate::metrics;
+use crate::project_view::{ProjectView, ProjectViewEvent};
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
 use crate::theme::{Color, Theme, ThemeKind};
@@ -33,13 +35,29 @@ struct ResizeDrag {
     start_size: f32,
 }
 
+/// What the window shows at start.
+#[derive(Debug, Clone, Default)]
+pub(crate) enum StartTarget {
+    /// No project and no file.
+    #[default]
+    Empty,
+    /// Open this directory as the project.
+    Project(PathBuf),
+    /// Open this file (path and content, read before the window opened).
+    File(PathBuf, String),
+}
+
 /// Font family of the editor and code samples.
 pub const EDITOR_FONT: &str = "JetBrains Mono";
 
 /// The main window view.
 pub struct MainWindow {
     theme: Theme,
-    editor: Entity<EditorView>,
+    kind: ThemeKind,
+    /// The open files, one editor each, in tab order.
+    editors: Vec<Entity<EditorView>>,
+    active_tab: Option<usize>,
+    project_view: Entity<ProjectView>,
     shortcuts: Shortcuts,
     focus: FocusHandle,
     main_menu: MainMenu,
@@ -59,19 +77,19 @@ impl MainWindow {
         theme: Theme,
         kind: ThemeKind,
         session: Session,
-        file: Option<(PathBuf, String)>,
+        start: StartTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (path, text) = match file {
-            Some((path, text)) => (Some(path), text),
-            None => (None, SAMPLE_PHP.to_owned()),
-        };
-        let editor_theme = theme.clone();
-        let editor = cx.new(|cx| EditorView::new(editor_theme, kind, &text, path, cx));
-        cx.observe(&editor, |_this, _editor, cx| cx.notify())
-            .detach();
-        window.focus(&editor.read(cx).focus_handle(cx), cx);
+        let focus = cx.focus_handle();
+        let project_theme = theme.clone();
+        let project_view = cx.new(|cx| ProjectView::new(project_theme, cx));
+        cx.subscribe_in(&project_view, window, |this, _view, event, window, cx| {
+            let ProjectViewEvent::OpenFile(path) = event;
+            this.open_file(path, window, cx);
+        })
+        .detach();
+        window.focus(&focus, cx);
         let mut shortcuts = Shortcuts::new().unwrap_or_else(|err| {
             // The data is embedded and covered by tests, so this is not expected to happen.
             tracing::error!(%err, "failed to load the action catalog or keymap; shortcuts are disabled");
@@ -99,20 +117,165 @@ impl MainWindow {
             view.update(cx, |this, _cx| this.persist(window)).ok();
             true
         });
-        Self {
+        let project_any: AnyView = project_view.clone().into();
+        let mut this = Self {
             theme,
-            editor,
+            kind,
+            editors: Vec::new(),
+            active_tab: None,
+            project_view,
             shortcuts,
             session,
-            focus: cx.focus_handle(),
+            focus,
             main_menu,
             navigator: MenuNavigator::new(),
             alt_pending: false,
             alt_held: false,
-            tool_windows: ToolWindows::new(tool_window::builtin(), &layout),
+            tool_windows: ToolWindows::new(tool_window::builtin(Some(project_any)), &layout),
             drag: None,
             show_status_bar: layout.status_bar,
+        };
+        match start {
+            StartTarget::Empty => {}
+            StartTarget::Project(path) => this.open_project(&path, window, cx),
+            StartTarget::File(path, text) => this.add_editor(path, &text, window, cx),
         }
+        this
+    }
+
+    fn active_editor(&self) -> Option<&Entity<EditorView>> {
+        self.active_tab.and_then(|index| self.editors.get(index))
+    }
+
+    /// Opens a directory as the project; the project becomes the most recent one.
+    fn open_project(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let project = match Project::open(path) {
+            Ok(project) => project,
+            Err(err) => {
+                tracing::error!(%err, "failed to open the project");
+                return;
+            }
+        };
+        let root = project.root().to_string_lossy().into_owned();
+        self.project_view
+            .update(cx, |view, cx| view.set_project(project, cx));
+        self.session.add_recent_project(&root);
+        self.session.save();
+        self.update_window_title(window, cx);
+        cx.notify();
+    }
+
+    /// Opens a file or directory chosen by the user or given on the command line.
+    fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if path.is_dir() {
+            self.open_project(path, window, cx);
+        } else {
+            self.open_file(path, window, cx);
+        }
+    }
+
+    /// Opens a file in a tab; an already open file is activated instead.
+    fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let existing = self
+            .editors
+            .iter()
+            .position(|editor| editor.read(cx).path() == Some(path));
+        match existing {
+            Some(index) => self.activate_tab(index, window, cx),
+            None => match read_text_file(path) {
+                Ok(text) => self.add_editor(path.to_owned(), &text, window, cx),
+                Err(err) => tracing::error!(%err, "failed to open the file"),
+            },
+        }
+    }
+
+    fn add_editor(
+        &mut self,
+        path: PathBuf,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let theme = self.theme.clone();
+        let kind = self.kind;
+        let shown = path.clone();
+        let editor = cx.new(|cx| EditorView::new(theme, kind, text, Some(path), cx));
+        cx.observe(&editor, |_this, _editor, cx| cx.notify())
+            .detach();
+        self.editors.push(editor);
+        let index = self.editors.len() - 1;
+        self.project_view
+            .update(cx, |view, cx| view.reveal(&shown, cx));
+        self.activate_tab(index, window, cx);
+    }
+
+    /// Shows the tab and moves the focus into its editor.
+    fn activate_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.editors.len() {
+            return;
+        }
+        self.active_tab = Some(index);
+        self.tool_windows.deactivate();
+        self.sync_focus(window, cx);
+        self.update_window_title(window, cx);
+        cx.notify();
+    }
+
+    fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.editors.len() {
+            return;
+        }
+        self.editors.remove(index);
+        self.active_tab = match self.active_tab {
+            _ if self.editors.is_empty() => None,
+            Some(active) if active > index => Some(active - 1),
+            Some(active) if active == index => Some(index.min(self.editors.len() - 1)),
+            other => other,
+        };
+        self.sync_focus(window, cx);
+        self.update_window_title(window, cx);
+        cx.notify();
+    }
+
+    /// `Project – file`, like PhpStorm's title.
+    fn update_window_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.project_view.read(cx).project_name().map(str::to_owned);
+        let file = self
+            .active_editor()
+            .map(|editor| editor.read(cx).file_name());
+        let title = match (project, file) {
+            (Some(project), Some(file)) => format!("{project} \u{2013} {file}"),
+            (Some(project), None) => project,
+            (None, Some(file)) => file,
+            (None, None) => "PHPR".to_owned(),
+        };
+        window.set_window_title(&title);
+    }
+
+    /// `File | Open...`: asks for a directory or file and opens it.
+    fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = match paths.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) => None,
+                Ok(Err(err)) => {
+                    tracing::error!(%err, "the file dialog failed");
+                    None
+                }
+                Err(_) => None,
+            };
+            if let Some(path) = chosen {
+                this.update_in(cx, |this, window, cx| this.open_path(&path, window, cx))
+                    .ok();
+            }
+        })
+        .detach();
     }
 
     /// Saves the window rectangle and the layout.
@@ -134,13 +297,24 @@ impl MainWindow {
             Some(_) => Focus::ToolWindow,
         };
         self.shortcuts.set_focus(focus);
-        let target = if focus == Focus::Editor {
-            self.editor.read(cx).focus_handle(cx)
-        } else {
-            self.focus.clone()
+        let target = match focus {
+            Focus::Editor => self.active_editor().map_or_else(
+                || self.focus.clone(),
+                |editor| editor.read(cx).focus_handle(cx),
+            ),
+            Focus::ProjectView => self.project_view.read(cx).focus_handle(cx),
+            Focus::ToolWindow => self.focus.clone(),
         };
         if !target.is_focused(window) {
-            window.focus(&target, cx);
+            // Move the focus after the current event is dispatched: the target may not be in the
+            // element tree yet (a tab that was just opened).
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+        }
+        if focus == Focus::Editor
+            && let Some(editor) = self.active_editor().cloned()
+        {
+            // Repaint so that the editor registers its text input handler for the new focus.
+            editor.update(cx, |_editor, cx| cx.notify());
         }
     }
 
@@ -213,9 +387,16 @@ impl MainWindow {
                         tracing::warn!(%err, "failed to update the Status Bar toggle");
                     }
                 }
+                "OpenFile" => self.open_dialog(window, cx),
+                "CloseContent" | "CloseActiveTab" => {
+                    if let Some(index) = self.active_tab {
+                        self.close_tab(index, window, cx);
+                    }
+                }
                 other if EDITOR_ACTIONS.contains(&other) => {
-                    self.editor
-                        .update(cx, |editor, cx| editor.perform(other, cx));
+                    if let Some(editor) = self.active_editor().cloned() {
+                        editor.update(cx, |editor, cx| editor.perform(other, cx));
+                    }
                 }
                 other => match self.tool_windows.id_for_action(other).map(str::to_owned) {
                     Some(id) => self.tool_windows.toggle(&id),
@@ -434,17 +615,54 @@ impl MainWindow {
         }
     }
 
-    fn tab(&self, title: String, selected: bool) -> impl IntoElement {
+    fn tab(
+        &self,
+        index: usize,
+        title: String,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let ui = &self.theme.ui;
         let hover = color(ui.tab_hover_background);
+        let hover_close = color(ui.hover_background);
         let mut tab = div()
-            .id(SharedString::from(format!("tab-{title}")))
+            .id(SharedString::from(format!("tab-{index}")))
             .flex()
+            .flex_row()
             .items_center()
+            .gap(px(8.0))
             .h_full()
-            .px(px(16.0))
+            .pl(px(16.0))
+            .pr(px(8.0))
             .text_color(color(ui.tab_foreground))
-            .child(title);
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                    this.activate_tab(index, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                    this.close_tab(index, window, cx);
+                }),
+            )
+            .child(title)
+            .child(
+                div()
+                    .id(SharedString::from(format!("close-{index}")))
+                    .px(px(4.0))
+                    .rounded(px(4.0))
+                    .hover(move |style| style.bg(hover_close))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                            this.close_tab(index, window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child("\u{d7}"),
+            );
         if selected {
             tab = tab
                 .bg(color(ui.tab_selected_background))
@@ -456,10 +674,30 @@ impl MainWindow {
         tab
     }
 
-    fn editor_area(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn editor_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
         let editor = &self.theme.editor;
-        let title = self.editor.read(cx).title();
+        let titles: Vec<String> = self.editors.iter().map(|e| e.read(cx).title()).collect();
+        let mut tabs = Vec::new();
+        for (index, title) in titles.into_iter().enumerate() {
+            tabs.push(self.tab(index, title, self.active_tab == Some(index), cx));
+        }
+        let body = div()
+            .flex_1()
+            .min_h(px(0.0))
+            .bg(color(editor.background))
+            .text_color(color(editor.foreground))
+            .font_family(EDITOR_FONT)
+            .text_size(px(metrics::EDITOR_FONT_SIZE));
+        let body = match self.active_editor() {
+            Some(active) => body.child(active.clone()),
+            None => body
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(color(ui.menu_disabled_foreground))
+                .child("Open a file from the Project tool window"),
+        };
         div()
             .flex()
             .flex_col()
@@ -471,30 +709,39 @@ impl MainWindow {
                     .flex_row()
                     .flex_none()
                     .h(px(metrics::TAB_BAR_HEIGHT))
+                    .overflow_hidden()
                     .bg(color(ui.tab_bar_background))
                     .border_b_1()
                     .border_color(color(ui.tab_border))
-                    .child(self.tab(title, true)),
+                    .children(tabs),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .bg(color(editor.background))
-                    .text_color(color(editor.foreground))
-                    .font_family(EDITOR_FONT)
-                    .text_size(px(metrics::EDITOR_FONT_SIZE))
-                    .child(self.editor.clone()),
-            )
+            .child(body)
     }
 
     fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
-        let editor = self.editor.read(cx);
-        let position = editor.caret_position();
-        let caret = format!("{}:{}", position.line + 1, position.column + 1);
-        let line_ending = editor.line_ending_label();
-        let title = editor.title();
+        let (caret, line_ending, title) = match self.active_editor().map(|e| e.read(cx)) {
+            Some(editor) => {
+                let position = editor.caret_position();
+                (
+                    format!("{}:{}", position.line + 1, position.column + 1),
+                    editor.line_ending_label().to_owned(),
+                    editor.file_name(),
+                )
+            }
+            None => (String::new(), String::new(), String::new()),
+        };
+        let project = self
+            .project_view
+            .read(cx)
+            .project_name()
+            .unwrap_or("PHPR")
+            .to_owned();
+        let breadcrumb = if title.is_empty() {
+            project
+        } else {
+            format!("{project}  >  {title}")
+        };
         let hover = color(ui.status_bar_hover_background);
         let widget = move |text: String| {
             div()
@@ -524,7 +771,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .px(px(8.0))
-                    .child(format!("PHPR  >  {title}")),
+                    .child(breadcrumb),
             )
             .child(
                 div()
@@ -532,7 +779,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .child(widget(caret))
-                    .child(widget(line_ending.to_owned()))
+                    .child(widget(line_ending))
                     .child(widget("UTF-8".to_owned()))
                     .child(widget("4 spaces".to_owned())),
             )

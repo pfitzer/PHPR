@@ -1,7 +1,23 @@
 //! Project model, virtual file system, file watching and ignore rules. UI-independent.
+//!
+//! A [`Project`] is a root directory with a lazily loaded tree: a directory is listed when it is
+//! expanded for the first time. `.gitignore` rules mark entries as ignored (the view dims them),
+//! and a [`ProjectWatcher`] reports changes of the directories the tree shows.
+
+mod error;
+mod ignore_rules;
+mod tree;
+mod vfs;
+mod watcher;
 
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+
+pub use error::ProjectError;
+pub use ignore_rules::IgnoreRules;
+pub use tree::{Project, Row};
+pub use vfs::{DirEntry, EntryKind, OsFs, Vfs};
+pub use watcher::ProjectWatcher;
 
 #[cfg(test)]
 mod tests {

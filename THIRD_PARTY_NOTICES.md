@@ -16,7 +16,7 @@ PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpSt
 ## Overview of Rust crate licenses
 
 - [MIT License](#MIT) (515)
-- [Apache License 2.0](#Apache-2.0) (39)
+- [Apache License 2.0](#Apache-2.0) (41)
 - [Unicode License v3](#Unicode-3.0) (23)
 - [BSD 3-Clause "New" or "Revised" License](#BSD-3-Clause) (9)
 - [ISC License](#ISC) (3)
@@ -908,7 +908,9 @@ Used by:
 
 - phpr-app 0.1.0
 - phpr-editor 0.1.0
+- phpr-keymap 0.1.0
 - phpr-project 0.1.0
+- phpr-settings 0.1.0
 - phpr-syntax 0.1.0
 - phpr-ui 0.1.0
 - dunce 1.0.5

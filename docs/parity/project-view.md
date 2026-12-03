@@ -1,0 +1,46 @@
+# Project view and project model
+
+Reference: PhpStorm 2026.3 Project tool window (`Alt+1`), `File | Open...`. Implementation:
+`crates/phpr-project` (model, no UI) and `crates/phpr-ui/src/project_view.rs` (ticket #8).
+
+## Behavior
+
+| Aspect | PhpStorm | PHPR |
+|---|---|---|
+| Open a project | `File | Open...` takes a folder (or a file) | `File | Open...` (`OpenFile`) asks for a folder or file; `phpr <dir>` opens a folder; `phpr <file>` opens a file without a project |
+| Start without arguments | Reopens the last project | Reopens the most recent project that still exists |
+| Recent projects | Welcome screen and `File | Open Recent` | Recorded in `settings.json` (newest first, 50 max); the list is not shown yet (see gaps) |
+| Tree | Root row with project name and path, folders first, then files, case-insensitive | same |
+| Loading | Children are read when a folder is expanded | same (lazy); a folder that cannot be read shows no children |
+| Ignored files | `.gitignore`d entries are shown dimmed | same: root `.gitignore`, `.git/info/exclude` and nested `.gitignore` files; negations work; everything below an ignored folder is dimmed |
+| Hidden entries | `.git` is not shown, `.idea` is | same |
+| Mouse | Click selects, double click opens a file or toggles a folder, chevron toggles | same |
+| Keyboard | Up/Down, Home/End, Page Up/Down, Left (collapse or parent), Right (expand or first child), Enter (open/toggle) | same |
+| Opening a file | A tab; opening an open file activates its tab | same; the file is revealed in the tree |
+| Tabs | Close with the x, middle click or `Ctrl+F4` | same (`CloseContent`) |
+| Window title | `project – file` | same |
+| Changes on disk | The tree follows | A watcher observes the expanded folders (not recursively) and the tree refreshes within 0.5 s |
+
+## Model (`phpr-project`)
+
+- `Vfs` trait (`read_dir`, `is_dir`, `read_to_string`) with the operating system implementation
+  `OsFs`; the tree works on any implementation.
+- `Project` holds the lazily loaded tree: `expand`, `collapse`, `toggle`, `refresh`, `reveal`,
+  `rows`, `expanded_directories`.
+- `IgnoreRules` layers the `.gitignore` files from the root down to a directory (`ignore` crate,
+  MIT/Unlicense).
+- `ProjectWatcher` wraps `notify` (CC0-1.0), watches directories non-recursively and reports the
+  watched directories that changed.
+
+## Known gaps
+
+- Placeholder look: chevrons are letters (`v`/`>`) and there are no file type icons (icon set).
+- No Open Recent menu, no Welcome screen (the menu entry `File | Open Recent` is generated at
+  runtime in PhpStorm and still empty here).
+- Expanded folders and the selection are not remembered between starts.
+- No context menu, no create/rename/delete, no drag and drop, no "Select Opened File" action
+  (the file is revealed on open), no search by typing in the tree.
+- Excluded folders, `.idea` project files and other ignore sources (global git ignore, `.ignore`)
+  are not read.
+- Folders are listed on the UI thread; a very large folder blocks briefly.
+- Opening a file reads it on the UI thread (the start path reads before the window opens).

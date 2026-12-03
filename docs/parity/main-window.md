@@ -121,9 +121,9 @@ All sizes are logical pixels; GPUI scales them with the display's scale factor. 
 ## Not yet implemented / known gaps
 
 - The title bar is the native Windows one; PhpStorm's New UI merges menu and title bar.
-- Placeholders: stripe buttons use letters instead of icons, the Project tree is a static sample
-  (the project view is ticket #8; the editor view is described in `editor-view.md`), the
-  menu items open nothing, there is no toolbar/navigation bar row, only the Project tool window has content (see
+- Placeholders: stripe buttons and the tree use letters instead of icons (see `project-view.md`
+  and `editor-view.md`), the
+  most menu items do nothing yet, there is no toolbar/navigation bar row, only the Project tool window has content (see
   `tool-windows.md`).
 - Tokens marked `derived` and the metrics marked *placeholder* are unverified.
 - Only the 13 px UI font size is used; fractional scaling of text is up to GPUI.

@@ -1,0 +1,364 @@
+//! The content of the Project tool window: the file tree of the open project.
+//!
+//! Directories are listed when they are expanded. The tree follows changes on disk through a file
+//! watcher that observes the expanded directories. Icons are placeholders (chevrons and names)
+//! until the icon set exists.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::gpui::{
+    Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, Render, ScrollStrategy, SharedString, Styled,
+    UniformListScrollHandle, Window, div, px, uniform_list,
+};
+use phpr_project::{EntryKind, Project, ProjectWatcher, Row};
+
+use crate::metrics;
+use crate::theme::Theme;
+use crate::window::color;
+
+/// How often the watcher is polled for changes.
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Indent per nesting level.
+const INDENT: f32 = 16.0;
+
+/// What the Project view asks the window to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectViewEvent {
+    /// The user opened a file (double click or Enter).
+    OpenFile(PathBuf),
+}
+
+/// The file tree.
+pub(crate) struct ProjectView {
+    theme: Theme,
+    project: Option<Project>,
+    watcher: Option<ProjectWatcher>,
+    rows: Vec<Row>,
+    selected: Option<PathBuf>,
+    focus: FocusHandle,
+    scroll: UniformListScrollHandle,
+}
+
+impl EventEmitter<ProjectViewEvent> for ProjectView {}
+
+impl Focusable for ProjectView {
+    fn focus_handle(&self, _cx: &gpui_kit::gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ProjectView {
+    pub(crate) fn new(theme: Theme, cx: &mut Context<Self>) -> ProjectView {
+        let view = ProjectView {
+            theme,
+            project: None,
+            watcher: None,
+            rows: Vec::new(),
+            selected: None,
+            focus: cx.focus_handle(),
+            scroll: UniformListScrollHandle::new(),
+        };
+        view.start_polling(cx);
+        view
+    }
+
+    fn start_polling(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_INTERVAL).await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if this.apply_disk_changes() {
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Refreshes the directories the watcher reported. Returns whether the tree changed.
+    fn apply_disk_changes(&mut self) -> bool {
+        let (Some(project), Some(watcher)) = (&mut self.project, &self.watcher) else {
+            return false;
+        };
+        let changed = watcher.take_changed_directories();
+        if changed.is_empty() {
+            return false;
+        }
+        for dir in changed {
+            project.refresh(&dir);
+        }
+        self.rebuild();
+        true
+    }
+
+    /// Shows `project`; the previous one is closed.
+    pub(crate) fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
+        self.watcher = match ProjectWatcher::new() {
+            Ok(watcher) => Some(watcher),
+            Err(err) => {
+                tracing::warn!(%err, "changes on disk will not be tracked");
+                None
+            }
+        };
+        self.selected = Some(project.root().to_owned());
+        self.project = Some(project);
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// The name of the open project.
+    pub(crate) fn project_name(&self) -> Option<&str> {
+        self.project.as_ref().map(Project::name)
+    }
+
+    /// Selects the file in the tree and expands its ancestors.
+    pub(crate) fn reveal(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        if project.reveal(path) {
+            self.selected = Some(path.to_owned());
+            self.rebuild();
+            self.scroll_to_selection();
+            cx.notify();
+        }
+    }
+
+    fn rebuild(&mut self) {
+        let Some(project) = &self.project else {
+            self.rows.clear();
+            return;
+        };
+        self.rows = project.rows();
+        if let Some(watcher) = &mut self.watcher {
+            watcher.set_directories(&project.expanded_directories());
+        }
+        // Keep the selection on a row that still exists.
+        if self
+            .selected
+            .as_ref()
+            .is_none_or(|path| !self.rows.iter().any(|row| &row.path == path))
+        {
+            self.selected = self.rows.first().map(|row| row.path.clone());
+        }
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.rows.iter().position(|row| &row.path == selected)
+    }
+
+    fn scroll_to_selection(&self) {
+        if let Some(index) = self.selected_index() {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Center);
+        }
+    }
+
+    fn select_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(row) = self.rows.get(index) {
+            self.selected = Some(row.path.clone());
+            self.scroll.scroll_to_item(index, ScrollStrategy::Top);
+            cx.notify();
+        }
+    }
+
+    fn toggle(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(project) = &mut self.project {
+            project.toggle(path);
+        }
+        self.rebuild();
+        cx.notify();
+    }
+
+    fn activate(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let is_dir = self.project.as_ref().is_some_and(|p| p.is_directory(path));
+        if is_dir {
+            self.toggle(path, cx);
+        } else {
+            cx.emit(ProjectViewEvent::OpenFile(path.to_owned()));
+        }
+    }
+
+    /// Handles tree navigation keys. Returns whether the key was used.
+    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let m = &event.keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.shift {
+            return false;
+        }
+        let Some(index) = self.selected_index() else {
+            return false;
+        };
+        let row = self.rows[index].clone();
+        match event.keystroke.key.as_str() {
+            "up" => self.select_index(index.saturating_sub(1), cx),
+            "down" => self.select_index((index + 1).min(self.rows.len() - 1), cx),
+            "home" => self.select_index(0, cx),
+            "end" => self.select_index(self.rows.len() - 1, cx),
+            "pageup" => self.select_index(index.saturating_sub(10), cx),
+            "pagedown" => self.select_index((index + 10).min(self.rows.len() - 1), cx),
+            "right" if row.kind == EntryKind::Directory => {
+                if row.expanded {
+                    self.select_index((index + 1).min(self.rows.len() - 1), cx);
+                } else {
+                    self.toggle(&row.path, cx);
+                }
+            }
+            "left" => {
+                if row.kind == EntryKind::Directory && row.expanded && row.depth > 0 {
+                    self.toggle(&row.path, cx);
+                } else if let Some(parent) = (0..index)
+                    .rev()
+                    .find(|&i| self.rows[i].depth + 1 == row.depth)
+                {
+                    self.select_index(parent, cx);
+                } else if row.kind == EntryKind::Directory && row.expanded {
+                    self.toggle(&row.path, cx);
+                }
+            }
+            "enter" => self.activate(&row.path, cx),
+            _ => return false,
+        }
+        true
+    }
+
+    fn render_row(
+        &self,
+        index: usize,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::gpui::AnyElement {
+        let ui = &self.theme.ui;
+        let Some(row) = self.rows.get(index) else {
+            return div().into_any_element();
+        };
+        let selected = self.selected.as_ref() == Some(&row.path);
+        let is_dir = row.kind == EntryKind::Directory;
+        let chevron = match (is_dir, row.expanded) {
+            (true, true) => "v",
+            (true, false) => ">",
+            (false, _) => "",
+        };
+        let path = row.path.clone();
+        let chevron_path = row.path.clone();
+        let mut label = row.name.clone();
+        if row.depth == 0
+            && let Some(parent) = row.path.parent()
+        {
+            label = format!("{label}   {}", parent.display());
+        }
+        let mut element = div()
+            .id(SharedString::from(format!("row-{index}")))
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(metrics::TREE_ROW_HEIGHT))
+            .w_full()
+            .pl(px(4.0 + row.depth as f32 * INDENT))
+            .whitespace_nowrap()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.selected = Some(path.clone());
+                    if event.click_count >= 2 {
+                        let target = path.clone();
+                        this.activate(&target, cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("chevron-{index}")))
+                    .w(px(INDENT))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                            window.focus(&this.focus, cx);
+                            this.selected = Some(chevron_path.clone());
+                            let target = chevron_path.clone();
+                            this.toggle(&target, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(chevron),
+            )
+            .child(label);
+        let foreground = if row.ignored {
+            ui.menu_disabled_foreground
+        } else {
+            ui.tree_foreground
+        };
+        element = element.text_color(color(foreground));
+        if selected {
+            if focused {
+                element = element
+                    .bg(color(ui.selection_background))
+                    .text_color(color(ui.selection_foreground));
+            } else {
+                element = element.bg(color(ui.hover_background));
+            }
+        }
+        element.into_any_element()
+    }
+}
+
+impl Render for ProjectView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ui = &self.theme.ui;
+        let root = div()
+            .id("project-view")
+            .size_full()
+            .bg(color(ui.tree_background))
+            .text_color(color(ui.tree_foreground))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if this.key_down(event, cx) {
+                    cx.stop_propagation();
+                }
+            }));
+        if self.project.is_none() {
+            return root
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(color(ui.menu_disabled_foreground))
+                .child("No project open. Use File | Open.")
+                .into_any_element();
+        }
+        let focused = self.focus.contains_focused(window, cx);
+        let count = self.rows.len();
+        root.py(px(4.0))
+            .child(
+                uniform_list(
+                    "project-rows",
+                    count,
+                    cx.processor(
+                        move |this: &mut ProjectView,
+                              range: std::ops::Range<usize>,
+                              _window,
+                              cx| {
+                            range
+                                .map(|index| this.render_row(index, focused, cx))
+                                .collect::<Vec<_>>()
+                        },
+                    ),
+                )
+                .track_scroll(&self.scroll)
+                .size_full(),
+            )
+            .into_any_element()
+    }
+}

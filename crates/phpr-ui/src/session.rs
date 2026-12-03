@@ -33,6 +33,23 @@ impl Session {
         self.settings.window
     }
 
+    /// The most recently opened project directories, newest first.
+    pub(crate) fn recent_projects(&self) -> Vec<String> {
+        self.settings
+            .recent_projects()
+            .iter()
+            .map(|project| project.path.clone())
+            .collect()
+    }
+
+    /// Records a project as the most recently opened one.
+    pub(crate) fn add_recent_project(&mut self, path: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        self.settings.add_recent_project(path, now);
+    }
+
     pub(crate) fn set_layout(&mut self, layout: LayoutState) {
         self.settings.layout = layout;
     }
@@ -146,6 +163,15 @@ mod tests {
             },
         );
         layout
+    }
+
+    #[test]
+    fn recent_projects_are_newest_first_without_duplicates() {
+        let mut session = Session::new(Settings::default(), None);
+        session.add_recent_project("/work/a");
+        session.add_recent_project("/work/b");
+        session.add_recent_project("/work/a");
+        assert_eq!(session.recent_projects(), ["/work/a", "/work/b"]);
     }
 
     #[test]

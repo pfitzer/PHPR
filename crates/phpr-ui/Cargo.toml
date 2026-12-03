@@ -12,6 +12,7 @@ publish.workspace = true
 gpui-kit.workspace = true
 phpr-editor.workspace = true
 phpr-keymap.workspace = true
+phpr-project.workspace = true
 phpr-settings.workspace = true
 phpr-syntax.workspace = true
 serde.workspace = true

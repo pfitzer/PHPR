@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui_kit::gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
+use gpui_kit::gpui::{AnyElement, AnyView, IntoElement, ParentElement, Styled, div};
 use phpr_settings::{LayoutState, ToolWindowState};
 
 use crate::metrics;
@@ -112,9 +112,18 @@ impl ToolWindow for PlaceholderToolWindow {
     }
 }
 
-/// The Project tool window with a sample tree until the project view exists.
-#[derive(Debug, Clone, Copy)]
-pub struct ProjectToolWindow;
+/// The Project tool window. It shows `view` (the file tree) or, without one, its title.
+#[derive(Clone)]
+pub struct ProjectToolWindow {
+    view: Option<AnyView>,
+}
+
+impl ProjectToolWindow {
+    /// Creates the tool window around the view of the file tree.
+    pub fn new(view: Option<AnyView>) -> ProjectToolWindow {
+        ProjectToolWindow { view }
+    }
+}
 
 impl ToolWindow for ProjectToolWindow {
     fn id(&self) -> &str {
@@ -139,31 +148,18 @@ impl ToolWindow for ProjectToolWindow {
         Some("ActivateProjectToolWindow")
     }
     fn content(&self, theme: &Theme) -> AnyElement {
-        let ui = &theme.ui;
-        let row = |indent: f32, text: &'static str, selected: bool| {
-            let mut row = div()
-                .h(px(metrics::TREE_ROW_HEIGHT))
+        match &self.view {
+            Some(view) => view.clone().into_any_element(),
+            None => div()
+                .size_full()
                 .flex()
                 .items_center()
-                .pl(px(8.0 + indent))
-                .child(text);
-            if selected {
-                row = row
-                    .bg(color(ui.selection_background))
-                    .text_color(color(ui.selection_foreground));
-            }
-            row
-        };
-        div()
-            .size_full()
-            .bg(color(ui.tree_background))
-            .text_color(color(ui.tree_foreground))
-            .py(px(4.0))
-            .child(row(0.0, "v  PHPR", false))
-            .child(row(16.0, "v  src", false))
-            .child(row(32.0, "index.php", true))
-            .child(row(16.0, "composer.json", false))
-            .into_any_element()
+                .justify_center()
+                .bg(color(theme.ui.tree_background))
+                .text_color(color(theme.ui.menu_disabled_foreground))
+                .child("Project")
+                .into_any_element(),
+        }
     }
 }
 
@@ -177,8 +173,9 @@ pub(crate) const ACTIVATE_ACTIONS: [&str; 6] = [
     "ActivateVersionControlToolWindow",
 ];
 
-/// PhpStorm's default tool windows (only the Project window has content so far).
-pub fn builtin() -> Vec<Box<dyn ToolWindow>> {
+/// PhpStorm's default tool windows. `project` is the view of the Project window; the other windows
+/// have no content yet.
+pub fn builtin(project: Option<AnyView>) -> Vec<Box<dyn ToolWindow>> {
     let placeholder = |id, title, label, anchor, default_size, action| {
         Box::new(PlaceholderToolWindow {
             id,
@@ -190,7 +187,7 @@ pub fn builtin() -> Vec<Box<dyn ToolWindow>> {
         }) as Box<dyn ToolWindow>
     };
     vec![
-        Box::new(ProjectToolWindow),
+        Box::new(ProjectToolWindow::new(project)),
         placeholder(
             "Commit",
             "Commit",
@@ -488,7 +485,7 @@ mod tests {
     use super::*;
 
     fn windows() -> ToolWindows {
-        ToolWindows::new(builtin(), &LayoutState::default())
+        ToolWindows::new(builtin(None), &LayoutState::default())
     }
 
     #[test]
@@ -638,7 +635,7 @@ mod tests {
             tool_windows: tool_windows.to_state(),
             status_bar: true,
         };
-        let restored = ToolWindows::new(builtin(), &layout);
+        let restored = ToolWindows::new(builtin(None), &layout);
         assert!(restored.is_visible("Terminal"));
         assert!(!restored.is_visible("Project"));
         assert_eq!(restored.size("Terminal", 1000.0), 333.0);
@@ -664,7 +661,7 @@ mod tests {
                 },
             );
         }
-        let tool_windows = ToolWindows::new(builtin(), &layout);
+        let tool_windows = ToolWindows::new(builtin(None), &layout);
         assert!(tool_windows.is_visible("Commit"));
         assert!(!tool_windows.is_visible("Structure"));
         assert_eq!(

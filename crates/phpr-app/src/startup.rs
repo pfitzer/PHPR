@@ -46,7 +46,7 @@ fn resolve(cli: CliOptions, mut settings: Settings, store: Option<SettingsStore>
         theme,
         settings,
         store,
-        open_file: cli.file,
+        open_path: cli.file,
     }
 }
 
