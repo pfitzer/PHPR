@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 gpui-kit.workspace = true
+phpr-editor.workspace = true
 phpr-keymap.workspace = true
 phpr-settings.workspace = true
 phpr-syntax.workspace = true

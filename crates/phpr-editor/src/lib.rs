@@ -11,7 +11,9 @@ mod buffer;
 mod document;
 mod error;
 mod history;
+mod layout;
 mod line_ending;
+mod movement;
 mod selection;
 
 /// Name of this crate, used in diagnostics and log targets.
@@ -21,7 +23,12 @@ pub use buffer::{Buffer, Position};
 pub use document::Document;
 pub use error::EditError;
 pub use history::History;
+pub use layout::{
+    DEFAULT_TAB_WIDTH, LineSlice, Scroll, char_at_visual_column, gutter_digits, slice_line,
+    visual_column,
+};
 pub use line_ending::{LineEnding, normalize_line_endings};
+pub use movement::Movement;
 pub use selection::{Selection, Selections};
 
 #[cfg(test)]

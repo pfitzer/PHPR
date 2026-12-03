@@ -203,6 +203,22 @@ impl Buffer {
         Ok(range.end - range.start)
     }
 
+    /// Converts a char offset to UTF-16 code units (for platform text input). Offsets beyond the
+    /// end are clamped.
+    #[must_use]
+    pub fn char_to_utf16(&self, offset: usize) -> usize {
+        self.rope
+            .char_to_utf16_cu(offset.min(self.rope.len_chars()))
+    }
+
+    /// Converts UTF-16 code units to a char offset. Offsets beyond the end are clamped; an offset
+    /// inside a surrogate pair maps to the char that contains it.
+    #[must_use]
+    pub fn utf16_to_char(&self, units: usize) -> usize {
+        self.rope
+            .utf16_cu_to_char(units.min(self.rope.len_utf16_cu()))
+    }
+
     /// Converts a char offset to a line/column position.
     ///
     /// # Errors
@@ -259,6 +275,15 @@ impl Buffer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn utf16_offsets_count_surrogate_pairs() {
+        let buf = Buffer::from_text("a😀b");
+        assert_eq!(buf.char_to_utf16(0), 0);
+        assert_eq!(buf.char_to_utf16(2), 3);
+        assert_eq!(buf.char_to_utf16(99), 4);
+        assert_eq!(buf.utf16_to_char(3), 2);
+        assert_eq!(buf.utf16_to_char(99), 3);
+    }
     #[test]
     fn empty_buffer_has_one_empty_line() {
         let buf = Buffer::new();

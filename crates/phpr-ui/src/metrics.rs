@@ -44,3 +44,5 @@ pub const MENU_POPUP_MIN_WIDTH: f32 = 240.0;
 pub const BOTTOM_PANEL_HEIGHT: f32 = 240.0;
 /// Thickness of the draggable edge of a tool window.
 pub const RESIZE_HANDLE_SIZE: f32 = 4.0;
+/// Space above the first text line of the editor.
+pub const EDITOR_TEXT_TOP_PADDING: f32 = 4.0;

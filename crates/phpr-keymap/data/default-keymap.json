@@ -639,6 +639,181 @@
       ]
     },
     {
+      "action": "EditorLeft",
+      "shortcuts": [
+        "LEFT"
+      ]
+    },
+    {
+      "action": "EditorRight",
+      "shortcuts": [
+        "RIGHT"
+      ]
+    },
+    {
+      "action": "EditorUp",
+      "shortcuts": [
+        "UP"
+      ]
+    },
+    {
+      "action": "EditorDown",
+      "shortcuts": [
+        "DOWN"
+      ]
+    },
+    {
+      "action": "EditorLeftWithSelection",
+      "shortcuts": [
+        "shift LEFT"
+      ]
+    },
+    {
+      "action": "EditorRightWithSelection",
+      "shortcuts": [
+        "shift RIGHT"
+      ]
+    },
+    {
+      "action": "EditorUpWithSelection",
+      "shortcuts": [
+        "shift UP"
+      ]
+    },
+    {
+      "action": "EditorDownWithSelection",
+      "shortcuts": [
+        "shift DOWN"
+      ]
+    },
+    {
+      "action": "EditorLineStart",
+      "shortcuts": [
+        "HOME"
+      ]
+    },
+    {
+      "action": "EditorLineEnd",
+      "shortcuts": [
+        "END"
+      ]
+    },
+    {
+      "action": "EditorLineStartWithSelection",
+      "shortcuts": [
+        "shift HOME"
+      ]
+    },
+    {
+      "action": "EditorLineEndWithSelection",
+      "shortcuts": [
+        "shift END"
+      ]
+    },
+    {
+      "action": "EditorTextStart",
+      "shortcuts": [
+        "control HOME"
+      ]
+    },
+    {
+      "action": "EditorTextEnd",
+      "shortcuts": [
+        "control END"
+      ]
+    },
+    {
+      "action": "EditorTextStartWithSelection",
+      "shortcuts": [
+        "control shift HOME"
+      ]
+    },
+    {
+      "action": "EditorTextEndWithSelection",
+      "shortcuts": [
+        "control shift END"
+      ]
+    },
+    {
+      "action": "EditorPreviousWord",
+      "shortcuts": [
+        "control LEFT"
+      ]
+    },
+    {
+      "action": "EditorNextWord",
+      "shortcuts": [
+        "control RIGHT"
+      ]
+    },
+    {
+      "action": "EditorPreviousWordWithSelection",
+      "shortcuts": [
+        "control shift LEFT"
+      ]
+    },
+    {
+      "action": "EditorNextWordWithSelection",
+      "shortcuts": [
+        "control shift RIGHT"
+      ]
+    },
+    {
+      "action": "EditorPageUp",
+      "shortcuts": [
+        "PAGE_UP"
+      ]
+    },
+    {
+      "action": "EditorPageDown",
+      "shortcuts": [
+        "PAGE_DOWN"
+      ]
+    },
+    {
+      "action": "EditorPageUpWithSelection",
+      "shortcuts": [
+        "shift PAGE_UP"
+      ]
+    },
+    {
+      "action": "EditorPageDownWithSelection",
+      "shortcuts": [
+        "shift PAGE_DOWN"
+      ]
+    },
+    {
+      "action": "EditorBackSpace",
+      "shortcuts": [
+        "BACK_SPACE",
+        "shift BACK_SPACE"
+      ]
+    },
+    {
+      "action": "EditorEnter",
+      "shortcuts": [
+        "ENTER"
+      ]
+    },
+    {
+      "action": "EditorTab",
+      "shortcuts": [
+        "TAB"
+      ]
+    },
+    {
+      "action": "EditorScrollUp",
+      "shortcuts": [
+        "control UP"
+      ]
+    },
+    {
+      "action": "EditorScrollDown",
+      "shortcuts": [
+        "control DOWN"
+      ]
+    },
+    {
       "action": "CopyPaths",
       "shortcuts": [
         "control shift C"

@@ -1,23 +1,22 @@
 //! The main window: menu bar, tool window stripes, project panel, editor tabs, status bar.
 //!
-//! This is the static skeleton of the PhpStorm window layout. The buttons, tabs and tree rows are
-//! placeholders (letters instead of icons, sample code instead of an opened file); behavior
-//! comes with the tickets for the project view, editor view and action system.
+//! The buttons, tabs and tree rows are placeholders (letters instead of icons, a fixed tab row);
+//! the editor area shows the real [`EditorView`].
 
-use std::ops::Range;
+use std::path::PathBuf;
 
 use gpui_kit::gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, FontStyle, FontWeight, HighlightStyle,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgba,
+    StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
 use phpr_settings::LayoutState;
-use phpr_syntax::{PhpSyntax, SyntaxTheme};
 
 mod menu_bar;
 
+use crate::editor_view::{EDITOR_ACTIONS, EditorView, SAMPLE_PHP};
 use crate::metrics;
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
@@ -37,22 +36,10 @@ struct ResizeDrag {
 /// Font family of the editor and code samples.
 pub const EDITOR_FONT: &str = "JetBrains Mono";
 
-/// Sample file shown until the editor view exists.
-const SAMPLE_PHP: &str = "<?php\n\nnamespace App;\n\n/** Greets a user. */\nfunction greet(string $name): string\n{\n    // Build the message\n    $count = 3;\n    return \"Hello, {$name}! \" . $count;\n}\n";
-
-/// Index of the sample line that carries the caret.
-const CARET_LINE: usize = 8;
-
-/// A line of the sample file with its highlight ranges (relative to the line).
-struct SampleLine {
-    text: SharedString,
-    highlights: Vec<(Range<usize>, HighlightStyle)>,
-}
-
 /// The main window view.
 pub struct MainWindow {
     theme: Theme,
-    sample: Vec<SampleLine>,
+    editor: Entity<EditorView>,
     shortcuts: Shortcuts,
     focus: FocusHandle,
     main_menu: MainMenu,
@@ -72,10 +59,19 @@ impl MainWindow {
         theme: Theme,
         kind: ThemeKind,
         session: Session,
+        file: Option<(PathBuf, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sample = sample_lines(&kind.syntax_theme());
+        let (path, text) = match file {
+            Some((path, text)) => (Some(path), text),
+            None => (None, SAMPLE_PHP.to_owned()),
+        };
+        let editor_theme = theme.clone();
+        let editor = cx.new(|cx| EditorView::new(editor_theme, kind, &text, path, cx));
+        cx.observe(&editor, |_this, _editor, cx| cx.notify())
+            .detach();
+        window.focus(&editor.read(cx).focus_handle(cx), cx);
         let mut shortcuts = Shortcuts::new().unwrap_or_else(|err| {
             // The data is embedded and covered by tests, so this is not expected to happen.
             tracing::error!(%err, "failed to load the action catalog or keymap; shortcuts are disabled");
@@ -105,7 +101,7 @@ impl MainWindow {
         });
         Self {
             theme,
-            sample,
+            editor,
             shortcuts,
             session,
             focus: cx.focus_handle(),
@@ -129,25 +125,34 @@ impl MainWindow {
         self.session.save();
     }
 
-    /// Tells the shortcut handler where the focus is after the tool windows changed.
-    fn sync_focus(&mut self) {
+    /// Tells the shortcut handler where the focus is after the tool windows changed, and moves the
+    /// keyboard focus between the editor and the window root (which stands in for tool windows).
+    fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match self.tool_windows.active() {
             None => Focus::Editor,
             Some("Project") => Focus::ProjectView,
             Some(_) => Focus::ToolWindow,
         };
         self.shortcuts.set_focus(focus);
+        let target = if focus == Focus::Editor {
+            self.editor.read(cx).focus_handle(cx)
+        } else {
+            self.focus.clone()
+        };
+        if !target.is_focused(window) {
+            window.focus(&target, cx);
+        }
     }
 
     /// Runs `change` on the tool windows, then updates the focus context and saves the layout.
     fn change_tool_windows(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut ToolWindows),
     ) {
         change(&mut self.tool_windows);
-        self.sync_focus();
+        self.sync_focus(window, cx);
         self.persist(window);
         cx.notify();
     }
@@ -208,13 +213,17 @@ impl MainWindow {
                         tracing::warn!(%err, "failed to update the Status Bar toggle");
                     }
                 }
+                other if EDITOR_ACTIONS.contains(&other) => {
+                    self.editor
+                        .update(cx, |editor, cx| editor.perform(other, cx));
+                }
                 other => match self.tool_windows.id_for_action(other).map(str::to_owned) {
                     Some(id) => self.tool_windows.toggle(&id),
                     None => tracing::debug!(action = other, "window action without behavior"),
                 },
             }
         }
-        self.sync_focus();
+        self.sync_focus(window, cx);
         // The layout may have changed; keep the file current without waiting for the window to close.
         self.persist(window);
         cx.notify();
@@ -425,7 +434,7 @@ impl MainWindow {
         }
     }
 
-    fn tab(&self, title: &'static str, selected: bool) -> impl IntoElement {
+    fn tab(&self, title: String, selected: bool) -> impl IntoElement {
         let ui = &self.theme.ui;
         let hover = color(ui.tab_hover_background);
         let mut tab = div()
@@ -447,39 +456,10 @@ impl MainWindow {
         tab
     }
 
-    fn editor_area(&self) -> impl IntoElement {
+    fn editor_area(&self, cx: &Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
         let editor = &self.theme.editor;
-        let lines = self.sample.iter().enumerate().map(|(index, line)| {
-            let on_caret = index == CARET_LINE;
-            let number_color = if on_caret {
-                editor.line_numbers_caret_row
-            } else {
-                editor.line_numbers
-            };
-            let mut gutter_cell = div()
-                .h(px(metrics::EDITOR_LINE_HEIGHT))
-                .flex()
-                .items_center()
-                .justify_end()
-                .pr(px(12.0))
-                .text_color(color(number_color))
-                .child(format!("{}", index + 1));
-            let mut text_cell = div()
-                .h(px(metrics::EDITOR_LINE_HEIGHT))
-                .flex()
-                .items_center()
-                .pl(px(8.0))
-                .whitespace_nowrap()
-                .child(StyledText::new(line.text.clone()).with_highlights(line.highlights.clone()));
-            if on_caret {
-                text_cell = text_cell.bg(color(editor.caret_row));
-                gutter_cell = gutter_cell.bg(color(editor.gutter_background));
-            }
-            (gutter_cell, text_cell)
-        });
-        let (gutter_cells, text_cells): (Vec<_>, Vec<_>) = lines.unzip();
-
+        let title = self.editor.read(cx).title();
         div()
             .flex()
             .flex_col()
@@ -494,43 +474,29 @@ impl MainWindow {
                     .bg(color(ui.tab_bar_background))
                     .border_b_1()
                     .border_color(color(ui.tab_border))
-                    .child(self.tab("index.php", true))
-                    .child(self.tab("composer.json", false)),
+                    .child(self.tab(title, true)),
             )
             .child(
                 div()
-                    .flex()
-                    .flex_row()
                     .flex_1()
+                    .min_h(px(0.0))
                     .bg(color(editor.background))
                     .text_color(color(editor.foreground))
                     .font_family(EDITOR_FONT)
                     .text_size(px(metrics::EDITOR_FONT_SIZE))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .w(px(metrics::GUTTER_WIDTH))
-                            .pt(px(4.0))
-                            .bg(color(editor.gutter_background))
-                            .children(gutter_cells),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .pt(px(4.0))
-                            .children(text_cells),
-                    ),
+                    .child(self.editor.clone()),
             )
     }
 
-    fn status_bar(&self) -> impl IntoElement {
+    fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
+        let editor = self.editor.read(cx);
+        let position = editor.caret_position();
+        let caret = format!("{}:{}", position.line + 1, position.column + 1);
+        let line_ending = editor.line_ending_label();
+        let title = editor.title();
         let hover = color(ui.status_bar_hover_background);
-        let widget = move |text: &'static str| {
+        let widget = move |text: String| {
             div()
                 .id(SharedString::from(format!("status-{text}")))
                 .h_full()
@@ -558,17 +524,17 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .px(px(8.0))
-                    .child("PHPR  >  src  >  index.php"),
+                    .child(format!("PHPR  >  {title}")),
             )
             .child(
                 div()
                     .h_full()
                     .flex()
                     .items_center()
-                    .child(widget("9:17"))
-                    .child(widget("LF"))
-                    .child(widget("UTF-8"))
-                    .child(widget("4 spaces")),
+                    .child(widget(caret))
+                    .child(widget(line_ending.to_owned()))
+                    .child(widget("UTF-8".to_owned()))
+                    .child(widget("4 spaces".to_owned())),
             )
     }
 }
@@ -590,7 +556,7 @@ impl Render for MainWindow {
                     }
                 }),
             )
-            .child(self.editor_area());
+            .child(self.editor_area(cx));
         let mut center = div()
             .flex()
             .flex_col()
@@ -686,7 +652,7 @@ impl Render for MainWindow {
             .child(menu_bar)
             .child(body);
         if self.show_status_bar {
-            root = root.child(self.status_bar());
+            root = root.child(self.status_bar(cx));
         }
         root
     }
@@ -695,91 +661,4 @@ impl Render for MainWindow {
 /// Converts a theme color to a GPUI color.
 pub(crate) fn color(color: Color) -> gpui_kit::gpui::Rgba {
     rgba(color.to_rgba_u32())
-}
-
-/// Highlights the sample file line by line with the syntax colors of `theme`.
-fn sample_lines(theme: &SyntaxTheme) -> Vec<SampleLine> {
-    let mut syntax = match PhpSyntax::new() {
-        Ok(syntax) => syntax,
-        Err(err) => {
-            tracing::warn!(%err, "syntax highlighting unavailable; showing plain text");
-            return plain_lines();
-        }
-    };
-    if let Err(err) = syntax.set_text(SAMPLE_PHP) {
-        tracing::warn!(%err, "failed to parse the sample; showing plain text");
-        return plain_lines();
-    }
-
-    let mut lines = Vec::new();
-    let mut start = 0;
-    for text in SAMPLE_PHP.split_inclusive('\n') {
-        let end = start + text.trim_end_matches('\n').len();
-        let spans = syntax.highlights(start..end).unwrap_or_default();
-        let highlights = spans
-            .into_iter()
-            .map(|span| {
-                let style = theme.style(span.group);
-                (
-                    span.range.start - start..span.range.end - start,
-                    HighlightStyle {
-                        color: Some(rgba(style_rgba(style.foreground.to_hex())).into()),
-                        font_weight: style.bold.then_some(FontWeight::BOLD),
-                        font_style: style.italic.then_some(FontStyle::Italic),
-                        ..HighlightStyle::default()
-                    },
-                )
-            })
-            .collect();
-        lines.push(SampleLine {
-            text: SharedString::from(text.trim_end_matches('\n').to_owned()),
-            highlights,
-        });
-        start += text.len();
-    }
-    lines
-}
-
-/// `0xRRGGBB` to the `0xRRGGBBAA` format of `rgba()` (opaque).
-const fn style_rgba(rgb: u32) -> u32 {
-    (rgb << 8) | 0xFF
-}
-
-fn plain_lines() -> Vec<SampleLine> {
-    SAMPLE_PHP
-        .lines()
-        .map(|text| SampleLine {
-            text: SharedString::from(text.to_owned()),
-            highlights: Vec::new(),
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sample_has_a_caret_line_and_highlights() {
-        let lines = sample_lines(&ThemeKind::Darcula.syntax_theme());
-        assert!(lines.len() > CARET_LINE);
-        assert!(lines.iter().any(|line| !line.highlights.is_empty()));
-        assert_eq!(lines[0].text.as_ref(), "<?php");
-    }
-
-    #[test]
-    fn highlight_ranges_stay_inside_their_line() {
-        for line in sample_lines(&ThemeKind::Light.syntax_theme()) {
-            for (range, _) in &line.highlights {
-                assert!(range.end <= line.text.len(), "{range:?} in {:?}", line.text);
-                assert!(line.text.is_char_boundary(range.start));
-                assert!(line.text.is_char_boundary(range.end));
-            }
-        }
-    }
-
-    #[test]
-    fn rgba_conversion_is_opaque() {
-        assert_eq!(style_rgba(0xCC7832), 0xCC7832FF);
-    }
 }
