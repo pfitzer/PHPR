@@ -42,3 +42,17 @@ indexing, latency and accuracy of go to declaration (class references and `$this
 calls), completion hit rates and the working set of the server. The results of the run behind the
 ADR are in `spikes/php-intelligence/results/`. One question of the set is a false positive of the
 question generator (a class name inside a doc comment) that every candidate answers with nothing.
+
+### Extended evaluation (ticket #69)
+
+A small fixture project with fixed expectations for generics, PHPDoc types, traits, magic members,
+common type narrowing and a `vendor/` dependency (`make_fixtures.py`, `fixture_questions.json`).
+CI runs it against the pinned backend:
+
+```
+python spikes/php-intelligence/eval_fixtures.py <phpantom_lsp> [--vendor-classes 20000] [--json out.json]
+```
+
+It exits with 1 if an expected answer is missing, or if a question listed in `fixture_gaps.json`
+(known gaps, currently none) passes. `--vendor-classes` adds generated classes to `vendor/` to see
+how the time to the first answer grows. Results: `docs/parity/php-intelligence.md`.
