@@ -54,5 +54,5 @@ python spikes/php-intelligence/eval_fixtures.py <phpantom_lsp> [--vendor-classes
 ```
 
 It exits with 1 if an expected answer is missing, or if a question listed in `fixture_gaps.json`
-(known gaps, currently none) passes. `--vendor-classes` adds generated classes to `vendor/` to see
+(known gaps) passes. `--vendor-classes` adds generated classes to `vendor/` to see
 how the time to the first answer grows. Results: `docs/parity/php-intelligence.md`.

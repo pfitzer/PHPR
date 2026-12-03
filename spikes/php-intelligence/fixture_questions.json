@@ -259,7 +259,7 @@
   "file": "src/Aliased.php",
   "line": "// trait-alias",
   "at": "traitGreet()",
-  "expect_file": "src/Greets.php",
-  "expect_line": "function greet("
+  "expect_file": "src/Aliased.php",
+  "expect_line": "greet as protected traitGreet;"
  }
 ]

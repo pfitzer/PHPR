@@ -1,1 +1,3 @@
-{}
+{
+ "def-trait-alias": "PhpStorm goes to the alias in the use block, phpantom_lsp 1.1.0 to the trait method"
+}
