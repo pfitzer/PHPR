@@ -1,6 +1,6 @@
 # ADR 0003: WSL projects run inside the distribution
 
-- Status: **Proposed**
+- Status: **Accepted** (maintainer, 2026-12-03)
 - Ticket: #83
 - Date: 2026-12-03
 
@@ -54,7 +54,7 @@ Not measured: a cold distribution, file watching inside WSL, running the PHP int
 4. **Remote backend process** with an own protocol, as in Remote Development. Most capable, by far
    the largest effort.
 
-## Decision (proposed)
+## Decision
 
 Option 2.
 
