@@ -21,8 +21,15 @@ const FULL_TEXT_LIMIT: usize = 64 * 1024;
 /// How long a message stays in the status bar.
 const MESSAGE_DURATION: Duration = Duration::from_secs(6);
 
-/// How long Go to Declaration waits for the server.
-const DECLARATION_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long Go to Declaration waits for the answer of the worker, which gives up on its own
+/// after `phpr_lsp::REQUEST_TIMEOUT`.
+const DECLARATION_TIMEOUT: Duration = Duration::from_secs(130);
+
+/// After this long without an answer the status bar says that the window is waiting.
+const BUSY_AFTER: Duration = Duration::from_secs(1);
+
+/// The status bar text while the server has not answered.
+const BUSY_TEXT: &str = "Waiting for the language server (it may still be indexing the project)...";
 
 /// Where a Go to Declaration request came from.
 struct Source {
@@ -149,6 +156,27 @@ impl MainWindow {
         .detach();
     }
 
+    /// Shows a message that stays until [`Self::clear_busy`].
+    fn show_busy(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.message_seq += 1;
+        self.message = Some((self.message_seq, text.to_owned()));
+        self.busy_message = Some(self.message_seq);
+        cx.notify();
+    }
+
+    /// Removes the message of [`Self::show_busy`], unless another message replaced it.
+    fn clear_busy(&mut self, cx: &mut Context<Self>) {
+        if let Some(seq) = self.busy_message.take()
+            && self
+                .message
+                .as_ref()
+                .is_some_and(|(shown, _)| *shown == seq)
+        {
+            self.message = None;
+            cx.notify();
+        }
+    }
+
     /// `Navigate | Declaration or Usages` (Ctrl+B, Ctrl+click): goes to the declaration of the
     /// symbol at `at`, or at the caret.
     pub(super) fn go_to_declaration(
@@ -180,6 +208,18 @@ impl MainWindow {
         let reply = handle.definition(path.clone(), line, character);
         self.nav_seq += 1;
         let seq = self.nav_seq;
+        self.clear_busy(cx);
+        self.waiting_nav = Some(seq);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(BUSY_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.waiting_nav == Some(seq) {
+                    this.show_busy(BUSY_TEXT, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
         let source = Source { path, line, word };
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx
@@ -190,6 +230,8 @@ impl MainWindow {
                 if this.nav_seq != seq {
                     return;
                 }
+                this.waiting_nav = None;
+                this.clear_busy(cx);
                 match answer {
                     Ok(Ok(targets)) => this.apply_declarations(targets, &source, window, cx),
                     Ok(Err(err)) => {

@@ -2,6 +2,8 @@
 //! blocking.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -11,8 +13,10 @@ use crate::error::LspError;
 use crate::navigation::Location;
 use crate::server::LanguageServer;
 
-/// How long the server gets to answer a navigation request.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the server gets to answer a navigation request. The first answer of a big project
+/// waits for the index of the server (about 44 s measured on a network share), so this is
+/// generous; shutting down does not wait for it.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How often the worker looks at the notifications of the server when it has nothing to do.
 const IDLE_INTERVAL: Duration = Duration::from_millis(200);
@@ -48,6 +52,7 @@ enum Command {
 #[derive(Debug)]
 pub struct ServerHandle {
     commands: Option<Sender<Command>>,
+    closing: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -58,11 +63,14 @@ impl ServerHandle {
     /// Returns an error if the thread cannot be started.
     pub fn spawn(server: LanguageServer) -> std::io::Result<ServerHandle> {
         let (commands, inbox) = mpsc::channel();
+        let closing = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&closing);
         let thread = std::thread::Builder::new()
             .name("phpr-lsp-worker".into())
-            .spawn(move || run(server, &inbox))?;
+            .spawn(move || run(server, &inbox, &flag))?;
         Ok(ServerHandle {
             commands: Some(commands),
+            closing,
             thread: Some(thread),
         })
     }
@@ -116,7 +124,9 @@ impl ServerHandle {
 
 impl Drop for ServerHandle {
     fn drop(&mut self) {
-        // Closing the channel ends the worker, which shuts the server down.
+        // Closing the channel ends the worker, which shuts the server down; a request that is
+        // still waiting for an answer is given up.
+        self.closing.store(true, Ordering::SeqCst);
         self.commands = None;
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
@@ -126,10 +136,10 @@ impl Drop for ServerHandle {
     }
 }
 
-fn run(mut server: LanguageServer, inbox: &Receiver<Command>) {
+fn run(mut server: LanguageServer, inbox: &Receiver<Command>, closing: &AtomicBool) {
     loop {
         match inbox.recv_timeout(IDLE_INTERVAL) {
-            Ok(command) => execute(&mut server, command),
+            Ok(command) => execute(&mut server, command, closing),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
@@ -148,7 +158,7 @@ fn drain_notifications(server: &LanguageServer) {
     }
 }
 
-fn execute(server: &mut LanguageServer, command: Command) {
+fn execute(server: &mut LanguageServer, command: Command, closing: &AtomicBool) {
     match command {
         Command::Start => {
             if let Err(err) = server.start() {
@@ -181,7 +191,9 @@ fn execute(server: &mut LanguageServer, command: Command) {
             character,
             reply,
         } => {
-            let result = server.definition(&path, line, character, REQUEST_TIMEOUT);
+            let result = server.definition(&path, line, character, REQUEST_TIMEOUT, || {
+                !closing.load(Ordering::SeqCst)
+            });
             // The receiver is gone if the user moved on.
             let _ = reply.send(result);
         }

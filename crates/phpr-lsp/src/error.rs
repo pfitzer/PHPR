@@ -30,6 +30,10 @@ pub enum LspError {
     /// The server did not answer in time; the request was cancelled.
     #[error("the language server did not answer in time")]
     Timeout,
+    /// The caller stopped waiting (the language server is being shut down); the request was
+    /// cancelled.
+    #[error("the request to the language server was cancelled")]
+    Cancelled,
     /// The connection to the server is closed (the server exited or crashed).
     #[error("the connection to the language server is closed")]
     Closed,

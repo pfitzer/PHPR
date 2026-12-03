@@ -108,6 +108,10 @@ pub struct MainWindow {
     intelligence: Option<ServerHandle>,
     /// Identifies the latest Go to Declaration request.
     nav_seq: u64,
+    /// The request that the language server has not answered yet.
+    waiting_nav: Option<u64>,
+    /// The number of the status bar message that says the window waits for the server.
+    busy_message: Option<u64>,
     /// The declarations offered by the open chooser popup; empty for other popups.
     declaration_targets: Vec<Location>,
     /// The declarations shown in the chooser, in list order.
@@ -219,6 +223,8 @@ impl MainWindow {
             pending_goto_lsp: None,
             intelligence: None,
             nav_seq: 0,
+            waiting_nav: None,
+            busy_message: None,
             declaration_targets: Vec::new(),
             popup_choices: Vec::new(),
             message: None,

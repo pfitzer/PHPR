@@ -36,6 +36,11 @@ the default keymap and `ActionsBundle` of the local installation.
 - `Ctrl+click` (`Cmd+click` on macOS) navigates without moving the caret.
 - Messages appear in the status bar for six seconds (PhpStorm uses a balloon):
   `Cannot find declaration to go to`, `PHP intelligence is not available`, errors of the server.
+- While the server has not answered, the status bar says after one second "Waiting for the language
+  server (it may still be indexing the project)..."; the message goes away with the answer. The wait
+  ends after 120 s with an error. The first answer on a big project or a network share can take
+  about 45 s (measured on a WSL project). Closing the project or the window gives up a waiting
+  request instead of waiting for it.
 - Only PHP files (`.php`, `.phtml`, `.inc`, `.php3`-`.php7`, `.phps`) are sent to the server, and
   only while a project is open; the server is started when the project opens.
 
@@ -47,6 +52,8 @@ the default keymap and `ActionsBundle` of the local installation.
 - The chooser has the plain list of the Go to File popup (no icons, no symbol names or containing
   class); the server's answer only has file positions.
 - Go to Declaration does not record a position for Back/Forward yet.
+- PhpStorm shows an indexing progress in the status bar; `phpantom_lsp` reports no progress, so
+  PHPR can only say that it is waiting, not how far the server is.
 - For classes the caret lands where the server reports the declaration (the start of the
   `interface`/`class` line in the tested case), PhpStorm puts it on the name; methods land on the
   method name.
