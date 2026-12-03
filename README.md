@@ -39,6 +39,7 @@ PHPR is a Cargo workspace:
 | `phpr-ui` | Windowing, theming, widgets (GPUI), PhpStorm look and feel |
 | `phpr-editor` | Text buffer (rope), selections, undo/redo |
 | `phpr-syntax` | PHP parsing and highlighting (tree-sitter) |
+| `phpr-keymap` | Action system and the PhpStorm default keymap |
 | `phpr-project` | Project model |
 
 Design decisions are recorded as [ADRs](docs/adr/), measured PhpStorm reference behavior in

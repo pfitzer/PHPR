@@ -1,0 +1,784 @@
+{
+  "actions": [
+    {
+      "id": "SaveAll",
+      "group": "File",
+      "text": "_Save All",
+      "description": "Save all files and settings"
+    },
+    {
+      "id": "Synchronize",
+      "group": "File",
+      "text": "Reload All from Disk",
+      "description": "Detect all externally changed files and reload them from the disk"
+    },
+    {
+      "id": "NewElement",
+      "group": "File",
+      "text": "_New…",
+      "description": "Create a new class, interface, file, or directory"
+    },
+    {
+      "id": "ShowSettings",
+      "group": "File",
+      "text": "Se_ttings…",
+      "description": "Open the settings dialog"
+    },
+    {
+      "id": "ShowProjectStructureSettings",
+      "group": "File",
+      "text": "Project Structure…",
+      "description": "Configure project structure"
+    },
+    {
+      "id": "CloseContent",
+      "group": "File",
+      "text": "_Close Tab",
+      "description": "Close currently focused content"
+    },
+    {
+      "id": "CloseActiveTab",
+      "group": "File",
+      "text": "Cl_ose Active Tab",
+      "description": "Close the active tool window tab"
+    },
+    {
+      "id": "$Undo",
+      "group": "Edit",
+      "text": "Undo",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "$Redo",
+      "group": "Edit",
+      "text": "Redo",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "$Cut",
+      "group": "Edit",
+      "text": "Cu_t",
+      "description": "Cut to clipboard"
+    },
+    {
+      "id": "$Copy",
+      "group": "Edit",
+      "text": "_Copy",
+      "description": "Copy to clipboard"
+    },
+    {
+      "id": "$Paste",
+      "group": "Edit",
+      "text": "_Paste",
+      "description": "Paste from clipboard"
+    },
+    {
+      "id": "$Delete",
+      "group": "Edit",
+      "text": "_Delete",
+      "description": "Delete the selected item"
+    },
+    {
+      "id": "$SelectAll",
+      "group": "Edit",
+      "text": "Select _All",
+      "description": "Select all"
+    },
+    {
+      "id": "PasteMultiple",
+      "group": "Edit",
+      "text": "Past_e from History…",
+      "description": "Paste from recent clipboards",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorPasteSimple",
+      "group": "Edit",
+      "text": "Paste as P_lain Text",
+      "description": "Paste without formatting, auto-import, literal escaping, etc.",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorDuplicate",
+      "group": "Edit",
+      "text": "Duplicate Line or Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorDeleteLine",
+      "group": "Edit",
+      "text": "Delete Line",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorDeleteToWordStart",
+      "group": "Edit",
+      "text": "Delete to Word Start",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorDeleteToWordEnd",
+      "group": "Edit",
+      "text": "Delete to Word End",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorJoinLines",
+      "group": "Edit",
+      "text": "Join Lines",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorToggleCase",
+      "group": "Edit",
+      "text": "Toggle Case",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorSelectWord",
+      "group": "Edit",
+      "text": "Extend Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorUnSelectWord",
+      "group": "Edit",
+      "text": "Shrink Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorStartNewLine",
+      "group": "Edit",
+      "text": "Start New Line",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorStartNewLineBefore",
+      "group": "Edit",
+      "text": "Start New Line Before Current",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorCompleteStatement",
+      "group": "Edit",
+      "text": "Complete Current Statement",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CommentByLineComment",
+      "group": "Edit",
+      "text": "Comment with _Line Comment",
+      "description": "Comment/uncomment the current line or selected block with line comments",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CommentByBlockComment",
+      "group": "Edit",
+      "text": "Comment with _Block Comment",
+      "description": "Comment/uncomment code with block comments",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ReformatCode",
+      "group": "Edit",
+      "text": "_Reformat Code",
+      "description": "Reformat code",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "OptimizeImports",
+      "group": "Edit",
+      "text": "Optimi_ze Imports",
+      "description": "Remove unused imports and reorder/reorganize imports",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "AutoIndentLines",
+      "group": "Edit",
+      "text": "_Auto-Indent Lines",
+      "description": "Indent the current line or selected block according to the code style settings",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorIndentSelection",
+      "group": "Edit",
+      "text": "Indent Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorUnindentSelection",
+      "group": "Edit",
+      "text": "Unindent Line or Selection",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MoveLineUp",
+      "group": "Edit",
+      "text": "Move Line _Up",
+      "description": "Move selected lines one line up",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MoveLineDown",
+      "group": "Edit",
+      "text": "Move Line Do_wn",
+      "description": "Move selected lines one line down",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MoveStatementUp",
+      "group": "Edit",
+      "text": "Move Statement _Up",
+      "description": "Move selected statements one line up",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MoveStatementDown",
+      "group": "Edit",
+      "text": "Move Statement Do_wn",
+      "description": "Move selected statements one line down",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorAddCaretPerSelectedLine",
+      "group": "Edit",
+      "text": "Add Carets to Ends of Selected Lines",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SelectNextOccurrence",
+      "group": "Edit",
+      "text": "Add Selection for Next Occurrence",
+      "description": "Set multiple cursors by adding the next occurrence of the current word to the selection.",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "UnselectPreviousOccurrence",
+      "group": "Edit",
+      "text": "Unselect Occurrence",
+      "description": "Remove the current occurrence of the word from the selection.",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SelectAllOccurrences",
+      "group": "Edit",
+      "text": "Select All Occurrences",
+      "description": "Set multiple cursors by adding all occurrences of the current word to the selection.",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorToggleColumnMode",
+      "group": "Edit",
+      "text": "Column Selection _Mode",
+      "description": "Toggle column selection mode in the current editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Find",
+      "group": "Edit",
+      "text": "_Find…",
+      "description": "Find a string in the active editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "FindNext",
+      "group": "Edit",
+      "text": "Find _Next / Move to Next Occurrence",
+      "description": "Repeat the last Find/Replace operation or move to the next occurrence of the selected text",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "FindPrevious",
+      "group": "Edit",
+      "text": "Find Pre_vious / Move to Previous Occurrence",
+      "description": "Repeat the last Find/Replace operation in the reverse direction, or moving to the previous occurrence of the selected text",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Replace",
+      "group": "Edit",
+      "text": "_Replace…",
+      "description": "Replace a string in the active editor with another string",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "FindInPath",
+      "group": "Edit",
+      "text": "Find in Files…",
+      "description": "Find a string in multiple files",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ReplaceInPath",
+      "group": "Edit",
+      "text": "Repl_ace in Files…",
+      "description": "Replace a string in multiple files with another string",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "FindWordAtCaret",
+      "group": "Edit",
+      "text": "Next Occurrence of the Word at Caret",
+      "description": "Find the next occurrence of the word at caret",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandRegion",
+      "group": "Edit",
+      "text": "E_xpand",
+      "description": "Expand the folding region at the caret",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CollapseRegion",
+      "group": "Edit",
+      "text": "_Collapse",
+      "description": "Collapse the folding region at the caret",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandAllRegions",
+      "group": "Edit",
+      "text": "_Expand All",
+      "description": "Expand all folding regions (in selection)",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CollapseAllRegions",
+      "group": "Edit",
+      "text": "Collapse _All",
+      "description": "Collapse all folding regions (in selection)",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandRegionRecursively",
+      "group": "Edit",
+      "text": "Expand _Recursively",
+      "description": "Expand block at caret recursively",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "CollapseRegionRecursively",
+      "group": "Edit",
+      "text": "Coll_apse Recursively",
+      "description": "Collapse block at caret recursively",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ExpandAllToLevel1",
+      "group": "Edit",
+      "text": "_1",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "GotoFile",
+      "group": "Navigate",
+      "text": "Go to File…",
+      "description": "Quickly navigate to a file by name"
+    },
+    {
+      "id": "GotoClass",
+      "group": "Navigate",
+      "text": "Go to Class…",
+      "description": "Quickly navigate to a class by name"
+    },
+    {
+      "id": "GotoSymbol",
+      "group": "Navigate",
+      "text": "Go to Symbol…",
+      "description": "Quickly navigate to any symbol by name"
+    },
+    {
+      "id": "GotoAction",
+      "group": "Navigate",
+      "text": "_Find Action…",
+      "description": "Quickly navigate to an action by name"
+    },
+    {
+      "id": "SearchEverywhere",
+      "group": "Navigate",
+      "text": "Search Everywhere",
+      "description": "Searches for classes, files, tool windows, action, and preferences"
+    },
+    {
+      "id": "GotoLine",
+      "group": "Navigate",
+      "text": "Go to Line:Column…",
+      "description": "Navigate to a line (and/or column) in the editor by its number"
+    },
+    {
+      "id": "GotoDeclaration",
+      "group": "Navigate",
+      "text": "Go to Declaration or Usages",
+      "description": "Navigate to the declaration of the symbol at caret or show its usages"
+    },
+    {
+      "id": "GotoTypeDeclaration",
+      "group": "Navigate",
+      "text": "Go to Type Declaration",
+      "description": "Navigate to the declaration of the symbol's type at caret"
+    },
+    {
+      "id": "GotoImplementation",
+      "group": "Navigate",
+      "text": "Go to I_mplementation(s)",
+      "description": "Navigate to the implementation(s) of the selected class or method"
+    },
+    {
+      "id": "GotoSuperMethod",
+      "group": "Navigate",
+      "text": "Go to Super Method",
+      "description": "Navigate to the declaration of a method that the current method overrides or implements"
+    },
+    {
+      "id": "FileStructurePopup",
+      "group": "Navigate",
+      "text": "F_ile Structure",
+      "description": "Show a popup with a structure of the current file for quick navigation"
+    },
+    {
+      "id": "ShowUsages",
+      "group": "Navigate",
+      "text": "_Show Usages",
+      "description": "Show usages of the symbol at caret"
+    },
+    {
+      "id": "FindUsages",
+      "group": "Navigate",
+      "text": "Find _Usages",
+      "description": "Find usages of the symbol at caret",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "Back",
+      "group": "Navigate",
+      "text": "_Back",
+      "description": "Undo the last navigation operation"
+    },
+    {
+      "id": "Forward",
+      "group": "Navigate",
+      "text": "For_ward",
+      "description": "Redo last undone navigation operation"
+    },
+    {
+      "id": "RecentFiles",
+      "group": "Navigate",
+      "text": "Rece_nt Files",
+      "description": "Show the list of recently viewed files"
+    },
+    {
+      "id": "RecentLocations",
+      "group": "Navigate",
+      "text": "Recent Locations",
+      "description": "Show the list of recently viewed/changed locations"
+    },
+    {
+      "id": "JumpToLastChange",
+      "group": "Navigate",
+      "text": "Last Edit L_ocation",
+      "description": "Move through the most recent change points"
+    },
+    {
+      "id": "NextTab",
+      "group": "Navigate",
+      "text": "Select Ne_xt Tab",
+      "description": "Activate next tab"
+    },
+    {
+      "id": "PreviousTab",
+      "group": "Navigate",
+      "text": "Se_lect Previous Tab",
+      "description": "Activate the previous tab"
+    },
+    {
+      "id": "ToggleBookmark",
+      "group": "Navigate",
+      "text": "Toggle _Bookmark",
+      "description": ""
+    },
+    {
+      "id": "ShowBookmarks",
+      "group": "Navigate",
+      "text": "Show Bookmarks…",
+      "description": ""
+    },
+    {
+      "id": "GotoNextError",
+      "group": "Navigate",
+      "text": "_Next Highlighted Error",
+      "description": "Navigate to the next highlighted error in the active editor"
+    },
+    {
+      "id": "GotoPreviousError",
+      "group": "Navigate",
+      "text": "_Previous Highlighted Error",
+      "description": "Navigate to the previously highlighted error in the active editor"
+    },
+    {
+      "id": "MethodDown",
+      "group": "Navigate",
+      "text": "N_ext Method",
+      "description": "Navigate to the next method in the active editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "MethodUp",
+      "group": "Navigate",
+      "text": "Prev_ious Method",
+      "description": "Navigate to the previous method in the active editor",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "EditorMatchBrace",
+      "group": "Navigate",
+      "text": "Move Caret to Matching Brace",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "SelectIn",
+      "group": "Navigate",
+      "text": "Se_lect In…",
+      "description": "Select the current class or method in any view",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "NextEditorTab",
+      "group": "Navigate",
+      "text": "Select Next Tab in Multi-Editor File",
+      "description": ""
+    },
+    {
+      "id": "PreviousEditorTab",
+      "group": "Navigate",
+      "text": "Select Previous Tab in Multi-Editor File",
+      "description": ""
+    },
+    {
+      "id": "ShowNavBar",
+      "group": "Navigate",
+      "text": "_Navigation Bar",
+      "description": "Show the navigation bar"
+    },
+    {
+      "id": "ActivateProjectToolWindow",
+      "group": "Navigate",
+      "text": "Activate _Project Tool Window",
+      "description": "Show and focus the Project tool window"
+    },
+    {
+      "id": "HideAllWindows",
+      "group": "Navigate",
+      "text": "Hide All _Tool Windows",
+      "description": "Hide all tool windows"
+    },
+    {
+      "id": "JumpToLastWindow",
+      "group": "Navigate",
+      "text": "_Jump to Last Tool Window",
+      "description": "Activate the last focused tool window"
+    },
+    {
+      "id": "GotoRelated",
+      "group": "Navigate",
+      "text": "_Related Symbol…",
+      "description": "Navigate to one of the related or linked symbols"
+    },
+    {
+      "id": "ActivateStructureToolWindow",
+      "group": "Window",
+      "text": "Activate _Structure Tool Window",
+      "description": "Show and focus the Structure tool window"
+    },
+    {
+      "id": "ActivateFindToolWindow",
+      "group": "Window",
+      "text": "Activate _Find Tool Window",
+      "description": "Show and focus the Find tool window"
+    },
+    {
+      "id": "ActivateTerminalToolWindow",
+      "group": "Window",
+      "text": "Activate _Terminal Tool Window",
+      "description": "Show and focus the Terminal tool window"
+    },
+    {
+      "id": "ActivateVersionControlToolWindow",
+      "group": "Window",
+      "text": "Activate _Version Control Tool Window",
+      "description": "Show and focus the Version Control tool window"
+    },
+    {
+      "id": "ActivateCommitToolWindow",
+      "group": "Window",
+      "text": "Activate _Commit Tool Window",
+      "description": "Show and focus the Commit tool window"
+    },
+    {
+      "id": "ActivateServicesToolWindow",
+      "group": "Window",
+      "text": "Activate _Services Tool Window",
+      "description": "Show and focus the Services tool window"
+    },
+    {
+      "id": "ActivateProblemsViewToolWindow",
+      "group": "Window",
+      "text": "Activate _Problems Tool Window",
+      "description": "Show and focus the Problems tool window"
+    },
+    {
+      "id": "ActivateDebugToolWindow",
+      "group": "Window",
+      "text": "Activate _Debug Tool Window",
+      "description": "Show and focus the Debug tool window"
+    },
+    {
+      "id": "ActivateRunToolWindow",
+      "group": "Window",
+      "text": "Activate _Run Tool Window",
+      "description": "Show and focus the Run tool window"
+    },
+    {
+      "id": "ActivateFavoritesToolWindow",
+      "group": "Window",
+      "text": "Activate _Favorites Tool Window",
+      "description": "Show and focus the Favorites tool window"
+    },
+    {
+      "id": "ActivateBookmarksToolWindow",
+      "group": "Window",
+      "text": "Activate _Bookmarks Tool Window",
+      "description": "Show and focus the Bookmarks tool window"
+    },
+    {
+      "id": "HideActiveWindow",
+      "group": "Window",
+      "text": "Hi_de Active Tool Window",
+      "description": "Hide the active tool window"
+    },
+    {
+      "id": "ResizeToolWindowLeft",
+      "group": "Window",
+      "text": "Stretch to Left",
+      "description": "Resize an active tool window to the left"
+    }
+  ]
+}

@@ -5,6 +5,7 @@
 
 mod app;
 pub mod metrics;
+mod shortcuts;
 mod theme;
 mod window;
 
@@ -12,6 +13,7 @@ mod window;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use app::{AppOptions, run};
+pub use shortcuts::{Shortcuts, keystroke_from_gpui, newly_pressed};
 pub use theme::{Color, EditorColors, Theme, ThemeError, ThemeKind, UiColors};
 pub use window::{EDITOR_FONT, MainWindow};
 
