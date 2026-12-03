@@ -30,6 +30,11 @@ impl Session {
         usize::try_from(self.settings.editor.highlight_limit_bytes).unwrap_or(usize::MAX)
     }
 
+    /// Whether modified files are saved when the window loses the focus.
+    pub(crate) fn save_on_frame_deactivation(&self) -> bool {
+        self.settings.editor.save_on_frame_deactivation
+    }
+
     pub(crate) fn layout(&self) -> LayoutState {
         self.settings.layout.clone()
     }

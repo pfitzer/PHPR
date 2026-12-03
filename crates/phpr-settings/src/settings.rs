@@ -118,12 +118,15 @@ pub const DEFAULT_HIGHLIGHT_LIMIT_BYTES: u64 = 2_500_000;
 pub struct EditorSettings {
     /// Files larger than this many bytes are shown without syntax highlighting.
     pub highlight_limit_bytes: u64,
+    /// Save modified files when the window loses the focus (PhpStorm's default).
+    pub save_on_frame_deactivation: bool,
 }
 
 impl Default for EditorSettings {
     fn default() -> EditorSettings {
         EditorSettings {
             highlight_limit_bytes: DEFAULT_HIGHLIGHT_LIMIT_BYTES,
+            save_on_frame_deactivation: true,
         }
     }
 }

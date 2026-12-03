@@ -10,7 +10,6 @@ use gpui_kit::gpui::{
 
 use phpr_settings::{Settings, SettingsStore};
 
-use crate::editor_view::read_text_file;
 use crate::session::{self, Session};
 use crate::theme::{Theme, ThemeError, ThemeKind};
 use crate::window::{MainWindow, StartTarget};
@@ -40,20 +39,13 @@ pub struct AppOptions {
     pub open_path: Option<PathBuf>,
 }
 
-/// Decides what to open at start. A file is read here, before the event loop starts, so a large
-/// file does not block a running window.
+/// Decides what to open at start.
 fn start_target(options: &AppOptions, session: &Session) -> StartTarget {
     if let Some(path) = &options.open_path {
         if path.is_dir() {
             return StartTarget::Project(path.clone());
         }
-        return match read_text_file(path) {
-            Ok(text) => StartTarget::File(path.clone(), text),
-            Err(err) => {
-                tracing::error!(%err, "failed to open the file");
-                StartTarget::Empty
-            }
-        };
+        return StartTarget::File(path.clone());
     }
     session
         .recent_projects()

@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+chardetng.workspace = true
+encoding_rs.workspace = true
 ignore.workspace = true
 notify.workspace = true
 thiserror.workspace = true
