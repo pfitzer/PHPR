@@ -26,7 +26,7 @@ impl Session {
     }
 
     pub(crate) fn layout(&self) -> LayoutState {
-        self.settings.layout
+        self.settings.layout.clone()
     }
 
     pub(crate) fn window(&self) -> Option<WindowState> {
@@ -102,6 +102,8 @@ pub(crate) fn display_rect(bounds: Bounds<Pixels>) -> DisplayRect {
 
 #[cfg(test)]
 mod tests {
+    use phpr_settings::ToolWindowState;
+
     use super::*;
 
     #[test]
@@ -131,16 +133,28 @@ mod tests {
         assert!(!window_state(&WindowBounds::Fullscreen(rect)).maximized);
     }
 
+    fn hidden_project() -> LayoutState {
+        let mut layout = LayoutState {
+            status_bar: false,
+            ..LayoutState::default()
+        };
+        layout.tool_windows.insert(
+            "Project".to_owned(),
+            ToolWindowState {
+                visible: false,
+                size: Some(310.0),
+            },
+        );
+        layout
+    }
+
     #[test]
     fn session_without_store_never_fails() {
         let mut session = Session::new(Settings::default(), None);
-        session.set_layout(LayoutState {
-            project_panel: false,
-            status_bar: true,
-        });
+        session.set_layout(hidden_project());
         session.save();
         session.save_throttled();
-        assert!(!session.layout().project_panel);
+        assert!(!session.layout().tool_windows["Project"].visible);
     }
 
     #[test]
@@ -148,21 +162,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("phpr-ui-session-{}", std::process::id()));
         let store = SettingsStore::new(dir.join("settings.json"));
         let mut session = Session::new(Settings::default(), Some(store.clone()));
-        session.set_layout(LayoutState {
-            project_panel: false,
-            status_bar: false,
-        });
+        session.set_layout(hidden_project());
         let rect = Bounds::new(point(px(10.0), px(20.0)), size(px(900.0), px(600.0)));
         session.set_window(&WindowBounds::Maximized(rect));
         session.save();
         let loaded = store.load().settings;
-        assert_eq!(
-            loaded.layout,
-            LayoutState {
-                project_panel: false,
-                status_bar: false
-            }
-        );
+        assert_eq!(loaded.layout, hidden_project());
         assert_eq!(
             loaded.window,
             Some(WindowState {

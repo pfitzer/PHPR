@@ -8,14 +8,19 @@ pub mod metrics;
 mod session;
 mod shortcuts;
 mod theme;
+mod tool_window;
 mod window;
 
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use app::{AppOptions, run};
-pub use shortcuts::{Shortcuts, keystroke_from_gpui, newly_pressed};
+pub use shortcuts::{Focus, Shortcuts, keystroke_from_gpui, newly_pressed};
 pub use theme::{Color, EditorColors, Theme, ThemeError, ThemeKind, UiColors};
+pub use tool_window::{
+    Anchor, PlaceholderToolWindow, ProjectToolWindow, ToolWindow, ToolWindows,
+    builtin as builtin_tool_windows,
+};
 pub use window::{EDITOR_FONT, MainWindow};
 
 #[cfg(test)]

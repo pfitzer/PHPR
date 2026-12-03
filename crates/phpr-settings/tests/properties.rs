@@ -2,7 +2,11 @@
 
 use std::fs;
 
-use phpr_settings::{LayoutState, LoadNotice, Settings, SettingsStore, WindowState};
+use std::collections::BTreeMap;
+
+use phpr_settings::{
+    LayoutState, LoadNotice, Settings, SettingsStore, ToolWindowState, WindowState,
+};
 use proptest::prelude::*;
 
 fn window() -> impl Strategy<Value = WindowState> {
@@ -22,19 +26,28 @@ fn window() -> impl Strategy<Value = WindowState> {
         })
 }
 
+fn tool_windows() -> impl Strategy<Value = BTreeMap<String, ToolWindowState>> {
+    prop::collection::btree_map(
+        "[A-Za-z]{1,12}",
+        (any::<bool>(), proptest::option::of(50.0f32..2000.0))
+            .prop_map(|(visible, size)| ToolWindowState { visible, size }),
+        0..8,
+    )
+}
+
 fn settings() -> impl Strategy<Value = Settings> {
     (
         proptest::option::of("[a-z]{1,10}"),
         proptest::option::of(window()),
-        (any::<bool>(), any::<bool>()),
+        (tool_windows(), any::<bool>()),
         prop::collection::vec(("[ -~]{1,40}", any::<u32>()), 0..20),
     )
-        .prop_map(|(theme, window, (project_panel, status_bar), recent)| {
+        .prop_map(|(theme, window, (tool_windows, status_bar), recent)| {
             let mut settings = Settings {
                 theme,
                 window,
                 layout: LayoutState {
-                    project_panel,
+                    tool_windows,
                     status_bar,
                 },
                 ..Settings::default()

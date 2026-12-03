@@ -40,3 +40,7 @@ pub const MENU_POPUP_PADDING: f32 = 6.0;
 pub const MENU_POPUP_RADIUS: f32 = 8.0;
 /// Minimum width of a popup menu (placeholder).
 pub const MENU_POPUP_MIN_WIDTH: f32 = 240.0;
+/// Default height of a bottom tool window (placeholder).
+pub const BOTTOM_PANEL_HEIGHT: f32 = 240.0;
+/// Thickness of the draggable edge of a tool window.
+pub const RESIZE_HANDLE_SIZE: f32 = 4.0;

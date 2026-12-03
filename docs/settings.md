@@ -21,12 +21,16 @@ The file is `settings.json`.
   "version": 1,
   "theme": "light",
   "window": { "x": 640.0, "y": 296.0, "width": 1280.0, "height": 800.0, "maximized": false },
-  "layout": { "project_panel": true, "status_bar": true },
+  "layout": {
+    "tool_windows": { "Project": { "visible": true, "size": 260.0 }, "Terminal": { "visible": false, "size": null } },
+    "status_bar": true
+  },
   "recent_projects": [{ "path": "/work/app", "last_opened": 1796000000 }]
 }
 ```
 
 - Unknown fields are ignored and missing fields use defaults.
+- `layout.tool_windows` holds `visible` and `size` (width, or height for bottom windows) per tool window id; a window that is not listed uses its defaults.
 - `theme`: set when the theme is chosen explicitly (`--theme` / `PHPR_THEME`); otherwise the saved
   value, then Darcula.
 - `window`: logical pixels; for a maximized window the restore bounds. A rectangle that is tiny, not
@@ -44,5 +48,5 @@ The file is `settings.json`.
 - **Migration hook:** `MIGRATIONS` is the list of functions that upgrade format version `n` to `n + 1`
   (empty while the format is at version 1). To change the format, bump `CURRENT_VERSION` and append a
   migration; tests cover the chain.
-- **When the UI saves:** when the layout changes (Project tool window, status bar), on window moves and
+- **When the UI saves:** when the layout changes (tool windows, their sizes, status bar), on window moves and
   resizes (at most once per second) and when the window closes or Exit runs.

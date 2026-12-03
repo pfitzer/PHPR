@@ -1,5 +1,7 @@
 //! The settings data model with defaults, and the recent projects list.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The current settings format version. Bump it together with a migration in the store.
@@ -68,12 +70,22 @@ impl WindowState {
     }
 }
 
-/// Which parts of the window layout are visible.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The saved state of one tool window.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ToolWindowState {
+    /// Whether the tool window is shown.
+    pub visible: bool,
+    /// The width (left/right) or height (bottom) in logical pixels; `None` means the default.
+    pub size: Option<f32>,
+}
+
+/// Which parts of the window layout are visible and how large the tool windows are.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayoutState {
-    /// The Project tool window.
-    pub project_panel: bool,
+    /// Tool windows by id (`Project`, `Terminal`, ...). Ids that are not listed use the defaults
+    /// of the tool window.
+    pub tool_windows: BTreeMap<String, ToolWindowState>,
     /// The status bar.
     pub status_bar: bool,
 }
@@ -81,7 +93,7 @@ pub struct LayoutState {
 impl Default for LayoutState {
     fn default() -> LayoutState {
         LayoutState {
-            project_panel: true,
+            tool_windows: BTreeMap::new(),
             status_bar: true,
         }
     }
