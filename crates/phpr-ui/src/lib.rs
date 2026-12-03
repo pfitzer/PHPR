@@ -5,6 +5,7 @@
 
 mod app;
 pub mod metrics;
+mod session;
 mod shortcuts;
 mod theme;
 mod window;

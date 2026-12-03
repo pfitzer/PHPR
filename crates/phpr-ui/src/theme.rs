@@ -199,6 +199,15 @@ pub enum ThemeKind {
 }
 
 impl ThemeKind {
+    /// The name used on the command line and in the settings file.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Darcula => "darcula",
+            Self::Light => "light",
+        }
+    }
+
     /// The syntax highlighting colors that belong to this theme.
     #[must_use]
     pub const fn syntax_theme(self) -> SyntaxTheme {
@@ -260,6 +269,13 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_names_round_trip() {
+        for kind in [ThemeKind::Darcula, ThemeKind::Light] {
+            assert_eq!(kind.name().parse::<ThemeKind>().unwrap(), kind);
+        }
+    }
 
     #[test]
     fn parses_rgb_and_rgba_colors() {

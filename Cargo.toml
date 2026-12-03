@@ -13,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
+phpr-settings = { path = "crates/phpr-settings" }
 phpr-keymap = { path = "crates/phpr-keymap" }
 phpr-syntax = { path = "crates/phpr-syntax" }
 phpr-ui = { path = "crates/phpr-ui" }

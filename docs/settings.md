@@ -1,0 +1,48 @@
+# Settings storage
+
+Implemented in `crates/phpr-settings` (ticket #24). PHPR uses its own format and never reads or writes
+JetBrains files (PhpStorm keeps global settings in `options/*.xml` and project settings in `.idea/`).
+
+## Location
+
+| Platform | Directory |
+|---|---|
+| Windows | `%APPDATA%\PHPR` |
+| macOS | `~/Library/Application Support/PHPR` |
+| Linux | `$XDG_CONFIG_HOME/phpr`, else `~/.config/phpr` |
+
+`PHPR_CONFIG_DIR` overrides the directory on every platform (useful for tests and portable installs).
+The file is `settings.json`.
+
+## Content (format version 1)
+
+```json
+{
+  "version": 1,
+  "theme": "light",
+  "window": { "x": 640.0, "y": 296.0, "width": 1280.0, "height": 800.0, "maximized": false },
+  "layout": { "project_panel": true, "status_bar": true },
+  "recent_projects": [{ "path": "/work/app", "last_opened": 1796000000 }]
+}
+```
+
+- Unknown fields are ignored and missing fields use defaults.
+- `theme`: set when the theme is chosen explicitly (`--theme` / `PHPR_THEME`); otherwise the saved
+  value, then Darcula.
+- `window`: logical pixels; for a maximized window the restore bounds. A rectangle that is tiny, not
+  finite, or not reachable on any current display (for example a disconnected monitor) is ignored and
+  the window opens centered.
+- `recent_projects`: newest first, no duplicates, at most 50 entries. API: `Settings::add_recent_project`,
+  `remove_recent_project`, `recent_projects` (used by the welcome screen later).
+
+## Behavior
+
+- **Saving is atomic:** write to `settings.json.tmp`, `fsync`, rename over the old file.
+- **Loading never fails.** A missing file gives defaults. A file that is not valid, has the wrong shape, is
+  unreadable, or was written by a newer format version is moved to `settings.json.corrupt-<unix time>`
+  (never overwritten) and defaults are used; a warning is logged.
+- **Migration hook:** `MIGRATIONS` is the list of functions that upgrade format version `n` to `n + 1`
+  (empty while the format is at version 1). To change the format, bump `CURRENT_VERSION` and append a
+  migration; tests cover the chain.
+- **When the UI saves:** when the layout changes (Project tool window, status bar), on window moves and
+  resizes (at most once per second) and when the window closes or Exit runs.

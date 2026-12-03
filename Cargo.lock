@@ -5264,6 +5264,7 @@ name = "phpr-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "phpr-settings",
  "phpr-syntax",
  "phpr-ui",
  "tracing",
@@ -5295,6 +5296,17 @@ name = "phpr-project"
 version = "0.1.0"
 
 [[package]]
+name = "phpr-settings"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "phpr-syntax"
 version = "0.1.0"
 dependencies = [
@@ -5312,6 +5324,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "phpr-keymap",
+ "phpr-settings",
  "phpr-syntax",
  "serde",
  "serde_json",
