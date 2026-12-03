@@ -78,7 +78,7 @@ jobs:
         with:
           manifest-path: backend/Cargo.toml
           command: check advisories bans licenses sources
-          arguments: --config ${{ github.workspace }}/deny.toml
+          arguments: --config deny.toml
 
   notices:
     name: Third-party notices
