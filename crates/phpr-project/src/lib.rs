@@ -12,6 +12,7 @@ mod file;
 mod ignore_rules;
 mod index;
 mod matcher;
+mod search;
 mod tree;
 mod vfs;
 mod watcher;
@@ -24,6 +25,10 @@ pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file
 pub use ignore_rules::IgnoreRules;
 pub use index::{FileIndex, Hit, IndexedFile};
 pub use matcher::{Match, Pattern};
+pub use search::{
+    CompiledQuery, FileMatches, LineMatch, MAX_MATCHES, SearchError, SearchEvent, SearchFile,
+    SearchHandle, SearchQuery, replace_in_file, start_search,
+};
 pub use tree::{Project, Row};
 pub use vfs::{DirEntry, EntryKind, OsFs, Vfs};
 pub use watcher::ProjectWatcher;

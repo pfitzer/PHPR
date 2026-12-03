@@ -19,7 +19,7 @@ Reference: PhpStorm 2026.3 (New UI arrangement of the stripes), action ids and s
 
 ## Registered windows
 
-`Project` (left, shown by default, shows the file tree, see `project-view.md`), `Commit`, `Structure` (left), `Terminal`, `Problems`, `Git`
+`Project` (left, shown by default, shows the file tree, see `project-view.md`), `Commit`, `Structure` (left), `Terminal`, `Find` (search results, see `find-in-files.md`), `Problems`, `Git`
 (bottom), `Database`, `Notifications` (right, no activate action). The others show
 their title until their own tickets.
 

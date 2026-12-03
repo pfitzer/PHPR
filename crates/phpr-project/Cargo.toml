@@ -13,6 +13,7 @@ chardetng.workspace = true
 encoding_rs.workspace = true
 ignore.workspace = true
 notify.workspace = true
+regex.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

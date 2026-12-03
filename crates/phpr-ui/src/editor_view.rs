@@ -20,6 +20,7 @@ use phpr_editor::{
     DEFAULT_TAB_WIDTH, Document, EditError, Movement, Position, Scroll, char_at_visual_column,
     visual_column,
 };
+use phpr_project::CompiledQuery;
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
 use phpr_syntax::{SyntaxTheme, SyntaxWorker, TextEdit};
 
@@ -881,6 +882,46 @@ impl EditorView {
         };
         let result = self.document.insert_text(&text);
         self.edited(result, cx);
+    }
+
+    /// The text selected in the editor (the first selection), for prefilling dialogs. Only a
+    /// single-line selection counts.
+    pub(crate) fn selected_text(&self) -> Option<String> {
+        let selection = self.document.selections().primary();
+        let text = self.document.buffer().slice(selection.range()).ok()?;
+        (!text.is_empty() && !text.contains(['\n', '\r']) && text.chars().count() < 200)
+            .then_some(text)
+    }
+
+    /// Replaces every match of `query` as one undo step. Returns how many were replaced.
+    pub(crate) fn replace_matches(
+        &mut self,
+        query: &CompiledQuery,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        if self.read_only {
+            return 0;
+        }
+        let text = self.document.buffer().text();
+        let found = query.replacements(&text, replacement);
+        if found.is_empty() {
+            return 0;
+        }
+        let buffer = self.document.buffer();
+        let edits: Vec<(Range<usize>, String)> = found
+            .into_iter()
+            .map(|(range, text)| {
+                (
+                    buffer.byte_to_char(range.start)..buffer.byte_to_char(range.end),
+                    text,
+                )
+            })
+            .collect();
+        let count = edits.len();
+        let result = self.document.replace_ranges(edits);
+        self.edited(result, cx);
+        count
     }
 
     /// Whether the file changed on disk while the document has unsaved changes.

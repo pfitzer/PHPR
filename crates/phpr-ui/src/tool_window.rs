@@ -66,6 +66,8 @@ pub trait ToolWindow {
 /// A tool window that has no content yet: it shows its title in the middle.
 #[derive(Debug, Clone)]
 pub struct PlaceholderToolWindow {
+    /// The content; without one the window shows its title.
+    pub view: Option<AnyView>,
     /// See [`ToolWindow::id`].
     pub id: &'static str,
     /// See [`ToolWindow::title`].
@@ -100,6 +102,9 @@ impl ToolWindow for PlaceholderToolWindow {
         self.action
     }
     fn content(&self, theme: &Theme) -> AnyElement {
+        if let Some(view) = &self.view {
+            return view.clone().into_any_element();
+        }
         div()
             .size_full()
             .flex()
@@ -164,20 +169,31 @@ impl ToolWindow for ProjectToolWindow {
 }
 
 /// The ids of the actions that toggle the built-in tool windows.
-pub(crate) const ACTIVATE_ACTIONS: [&str; 6] = [
+pub(crate) const ACTIVATE_ACTIONS: [&str; 7] = [
     "ActivateProjectToolWindow",
     "ActivateCommitToolWindow",
     "ActivateStructureToolWindow",
     "ActivateTerminalToolWindow",
+    "ActivateFindToolWindow",
     "ActivateProblemsViewToolWindow",
     "ActivateVersionControlToolWindow",
 ];
 
-/// PhpStorm's default tool windows. `project` is the view of the Project window; the other windows
-/// have no content yet.
-pub fn builtin(project: Option<AnyView>) -> Vec<Box<dyn ToolWindow>> {
+/// The views of the tool windows that have content.
+#[derive(Clone, Default)]
+pub struct ToolWindowViews {
+    /// The Project window.
+    pub project: Option<AnyView>,
+    /// The Find window.
+    pub find: Option<AnyView>,
+}
+
+/// PhpStorm's default tool windows. The windows without a view show their title.
+pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
+    let ToolWindowViews { project, find } = views;
     let placeholder = |id, title, label, anchor, default_size, action| {
         Box::new(PlaceholderToolWindow {
+            view: None,
             id,
             title,
             label,
@@ -212,6 +228,15 @@ pub fn builtin(project: Option<AnyView>) -> Vec<Box<dyn ToolWindow>> {
             metrics::BOTTOM_PANEL_HEIGHT,
             Some("ActivateTerminalToolWindow"),
         ),
+        Box::new(PlaceholderToolWindow {
+            view: find,
+            id: "Find",
+            title: "Find",
+            label: "Fd",
+            anchor: Anchor::Bottom,
+            default_size: metrics::BOTTOM_PANEL_HEIGHT,
+            action: Some("ActivateFindToolWindow"),
+        }),
         placeholder(
             "Problems",
             "Problems",
@@ -485,7 +510,7 @@ mod tests {
     use super::*;
 
     fn windows() -> ToolWindows {
-        ToolWindows::new(builtin(None), &LayoutState::default())
+        ToolWindows::new(builtin(ToolWindowViews::default()), &LayoutState::default())
     }
 
     #[test]
@@ -635,7 +660,7 @@ mod tests {
             tool_windows: tool_windows.to_state(),
             status_bar: true,
         };
-        let restored = ToolWindows::new(builtin(None), &layout);
+        let restored = ToolWindows::new(builtin(ToolWindowViews::default()), &layout);
         assert!(restored.is_visible("Terminal"));
         assert!(!restored.is_visible("Project"));
         assert_eq!(restored.size("Terminal", 1000.0), 333.0);
@@ -661,7 +686,7 @@ mod tests {
                 },
             );
         }
-        let tool_windows = ToolWindows::new(builtin(None), &layout);
+        let tool_windows = ToolWindows::new(builtin(ToolWindowViews::default()), &layout);
         assert!(tool_windows.is_visible("Commit"));
         assert!(!tool_windows.is_visible("Structure"));
         assert_eq!(
