@@ -142,9 +142,12 @@ impl Element for EditorElement {
         let font = text_style.font();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
         let font_id = window.text_system().resolve_font(&font);
+        // The advance of `0`, i.e. the distance between two columns. `ch_width` would be the
+        // width of the ink of the `0`, which is about a quarter narrower and put the caret,
+        // selections and mouse columns off the text (#72).
         let char_width = window
             .text_system()
-            .ch_width(font_id, font_size)
+            .ch_advance(font_id, font_size)
             .map_or(f32::from(font_size) * 0.6, f32::from);
         let line_height = metrics::EDITOR_LINE_HEIGHT;
 
