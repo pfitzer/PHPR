@@ -54,8 +54,10 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
             ..WindowOptions::default()
         };
         let kind = options.theme;
-        let opened = gpui_kit::open_window(window_options, cx, move |_window, cx| {
-            cx.new(|_cx| MainWindow::new(theme, kind))
+        let opened = gpui_kit::open_window(window_options, cx, move |window, cx| {
+            let view = cx.new(|cx| MainWindow::new(theme, kind, cx));
+            view.read(cx).focus_handle().clone().focus(window, cx);
+            view
         });
         if let Err(err) = opened {
             tracing::error!(%err, "failed to open the main window");

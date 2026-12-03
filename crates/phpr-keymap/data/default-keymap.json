@@ -1,0 +1,648 @@
+{
+  "name": "$default",
+  "platform": "windows-linux",
+  "bindings": [
+    {
+      "action": "SaveAll",
+      "shortcuts": [
+        "control S"
+      ]
+    },
+    {
+      "action": "Synchronize",
+      "shortcuts": [
+        "control alt Y"
+      ]
+    },
+    {
+      "action": "NewElement",
+      "shortcuts": [
+        "alt INSERT"
+      ]
+    },
+    {
+      "action": "ShowSettings",
+      "shortcuts": [
+        "control alt S"
+      ]
+    },
+    {
+      "action": "ShowProjectStructureSettings",
+      "shortcuts": [
+        "control alt shift S"
+      ]
+    },
+    {
+      "action": "CloseContent",
+      "shortcuts": [
+        "control F4"
+      ]
+    },
+    {
+      "action": "CloseActiveTab",
+      "shortcuts": [
+        "control shift F4"
+      ]
+    },
+    {
+      "action": "$Undo",
+      "shortcuts": [
+        "control Z",
+        "alt BACK_SPACE"
+      ]
+    },
+    {
+      "action": "$Redo",
+      "shortcuts": [
+        "control shift Z",
+        "alt shift BACK_SPACE"
+      ]
+    },
+    {
+      "action": "$Cut",
+      "shortcuts": [
+        "control X",
+        "shift DELETE"
+      ]
+    },
+    {
+      "action": "$Copy",
+      "shortcuts": [
+        "control C",
+        "control INSERT"
+      ]
+    },
+    {
+      "action": "$Paste",
+      "shortcuts": [
+        "control V",
+        "shift INSERT"
+      ]
+    },
+    {
+      "action": "$Delete",
+      "shortcuts": [
+        "DELETE"
+      ]
+    },
+    {
+      "action": "$SelectAll",
+      "shortcuts": [
+        "control A"
+      ]
+    },
+    {
+      "action": "PasteMultiple",
+      "shortcuts": [
+        "control shift V",
+        "control shift INSERT"
+      ]
+    },
+    {
+      "action": "EditorPasteSimple",
+      "shortcuts": [
+        "control alt shift V"
+      ]
+    },
+    {
+      "action": "EditorDuplicate",
+      "shortcuts": [
+        "control D"
+      ]
+    },
+    {
+      "action": "EditorDeleteLine",
+      "shortcuts": [
+        "control Y"
+      ]
+    },
+    {
+      "action": "EditorDeleteToWordStart",
+      "shortcuts": [
+        "control BACK_SPACE"
+      ]
+    },
+    {
+      "action": "EditorDeleteToWordEnd",
+      "shortcuts": [
+        "control DELETE"
+      ]
+    },
+    {
+      "action": "EditorJoinLines",
+      "shortcuts": [
+        "control shift J"
+      ]
+    },
+    {
+      "action": "EditorToggleCase",
+      "shortcuts": [
+        "control shift U"
+      ]
+    },
+    {
+      "action": "EditorSelectWord",
+      "shortcuts": [
+        "control W"
+      ]
+    },
+    {
+      "action": "EditorUnSelectWord",
+      "shortcuts": [
+        "control shift W"
+      ]
+    },
+    {
+      "action": "EditorStartNewLine",
+      "shortcuts": [
+        "shift ENTER"
+      ]
+    },
+    {
+      "action": "EditorStartNewLineBefore",
+      "shortcuts": [
+        "control alt ENTER"
+      ]
+    },
+    {
+      "action": "EditorCompleteStatement",
+      "shortcuts": [
+        "control shift ENTER"
+      ]
+    },
+    {
+      "action": "CommentByLineComment",
+      "shortcuts": [
+        "control SLASH",
+        "control DIVIDE"
+      ]
+    },
+    {
+      "action": "CommentByBlockComment",
+      "shortcuts": [
+        "control shift SLASH",
+        "control shift DIVIDE"
+      ]
+    },
+    {
+      "action": "ReformatCode",
+      "shortcuts": [
+        "control alt L"
+      ]
+    },
+    {
+      "action": "OptimizeImports",
+      "shortcuts": [
+        "control alt O"
+      ]
+    },
+    {
+      "action": "AutoIndentLines",
+      "shortcuts": [
+        "control alt I"
+      ]
+    },
+    {
+      "action": "EditorIndentSelection",
+      "shortcuts": [
+        "TAB"
+      ]
+    },
+    {
+      "action": "EditorUnindentSelection",
+      "shortcuts": [
+        "shift TAB"
+      ]
+    },
+    {
+      "action": "MoveLineUp",
+      "shortcuts": [
+        "alt shift UP"
+      ]
+    },
+    {
+      "action": "MoveLineDown",
+      "shortcuts": [
+        "alt shift DOWN"
+      ]
+    },
+    {
+      "action": "MoveStatementUp",
+      "shortcuts": [
+        "control shift UP"
+      ]
+    },
+    {
+      "action": "MoveStatementDown",
+      "shortcuts": [
+        "control shift DOWN"
+      ]
+    },
+    {
+      "action": "EditorAddCaretPerSelectedLine",
+      "shortcuts": [
+        "shift alt G"
+      ]
+    },
+    {
+      "action": "SelectNextOccurrence",
+      "shortcuts": [
+        "alt J"
+      ]
+    },
+    {
+      "action": "UnselectPreviousOccurrence",
+      "shortcuts": [
+        "alt shift J"
+      ]
+    },
+    {
+      "action": "SelectAllOccurrences",
+      "shortcuts": [
+        "control alt shift J"
+      ]
+    },
+    {
+      "action": "EditorToggleColumnMode",
+      "shortcuts": [
+        "alt shift INSERT"
+      ]
+    },
+    {
+      "action": "Find",
+      "shortcuts": [
+        "control F",
+        "alt F3"
+      ]
+    },
+    {
+      "action": "FindNext",
+      "shortcuts": [
+        "F3",
+        "control L"
+      ]
+    },
+    {
+      "action": "FindPrevious",
+      "shortcuts": [
+        "shift F3",
+        "control shift L"
+      ]
+    },
+    {
+      "action": "Replace",
+      "shortcuts": [
+        "control R"
+      ]
+    },
+    {
+      "action": "FindInPath",
+      "shortcuts": [
+        "control shift F"
+      ]
+    },
+    {
+      "action": "ReplaceInPath",
+      "shortcuts": [
+        "control shift R"
+      ]
+    },
+    {
+      "action": "FindWordAtCaret",
+      "shortcuts": [
+        "control F3"
+      ]
+    },
+    {
+      "action": "ExpandRegion",
+      "shortcuts": [
+        "control ADD",
+        "control EQUALS"
+      ]
+    },
+    {
+      "action": "CollapseRegion",
+      "shortcuts": [
+        "control SUBTRACT",
+        "control MINUS"
+      ]
+    },
+    {
+      "action": "ExpandAllRegions",
+      "shortcuts": [
+        "control shift ADD",
+        "control shift EQUALS"
+      ]
+    },
+    {
+      "action": "CollapseAllRegions",
+      "shortcuts": [
+        "control shift SUBTRACT",
+        "control shift MINUS"
+      ]
+    },
+    {
+      "action": "ExpandRegionRecursively",
+      "shortcuts": [
+        "control alt ADD",
+        "control alt EQUALS"
+      ]
+    },
+    {
+      "action": "CollapseRegionRecursively",
+      "shortcuts": [
+        "control alt SUBTRACT",
+        "control alt MINUS"
+      ]
+    },
+    {
+      "action": "ExpandAllToLevel1",
+      "shortcuts": [
+        "control shift MULTIPLY, 1",
+        "control shift MULTIPLY, NUMPAD1"
+      ]
+    },
+    {
+      "action": "GotoFile",
+      "shortcuts": [
+        "control shift N"
+      ]
+    },
+    {
+      "action": "GotoClass",
+      "shortcuts": [
+        "control N"
+      ]
+    },
+    {
+      "action": "GotoSymbol",
+      "shortcuts": [
+        "control shift alt N"
+      ]
+    },
+    {
+      "action": "GotoAction",
+      "shortcuts": [
+        "control shift A"
+      ]
+    },
+    {
+      "action": "SearchEverywhere",
+      "shortcuts": [
+        "double shift"
+      ]
+    },
+    {
+      "action": "GotoLine",
+      "shortcuts": [
+        "control G"
+      ]
+    },
+    {
+      "action": "GotoDeclaration",
+      "shortcuts": [
+        "control B"
+      ]
+    },
+    {
+      "action": "GotoTypeDeclaration",
+      "shortcuts": [
+        "control shift B"
+      ]
+    },
+    {
+      "action": "GotoImplementation",
+      "shortcuts": [
+        "control alt B"
+      ]
+    },
+    {
+      "action": "GotoSuperMethod",
+      "shortcuts": [
+        "control U"
+      ]
+    },
+    {
+      "action": "FileStructurePopup",
+      "shortcuts": [
+        "control F12"
+      ]
+    },
+    {
+      "action": "ShowUsages",
+      "shortcuts": [
+        "control alt F7"
+      ]
+    },
+    {
+      "action": "FindUsages",
+      "shortcuts": [
+        "alt F7"
+      ]
+    },
+    {
+      "action": "Back",
+      "shortcuts": [
+        "control alt LEFT"
+      ]
+    },
+    {
+      "action": "Forward",
+      "shortcuts": [
+        "control alt RIGHT"
+      ]
+    },
+    {
+      "action": "RecentFiles",
+      "shortcuts": [
+        "control E"
+      ]
+    },
+    {
+      "action": "RecentLocations",
+      "shortcuts": [
+        "control shift E"
+      ]
+    },
+    {
+      "action": "JumpToLastChange",
+      "shortcuts": [
+        "control shift BACK_SPACE"
+      ]
+    },
+    {
+      "action": "NextTab",
+      "shortcuts": [
+        "alt RIGHT"
+      ]
+    },
+    {
+      "action": "PreviousTab",
+      "shortcuts": [
+        "alt LEFT"
+      ]
+    },
+    {
+      "action": "ToggleBookmark",
+      "shortcuts": [
+        "F11"
+      ]
+    },
+    {
+      "action": "ShowBookmarks",
+      "shortcuts": [
+        "shift F11"
+      ]
+    },
+    {
+      "action": "GotoNextError",
+      "shortcuts": [
+        "F2"
+      ]
+    },
+    {
+      "action": "GotoPreviousError",
+      "shortcuts": [
+        "shift F2"
+      ]
+    },
+    {
+      "action": "MethodDown",
+      "shortcuts": [
+        "alt DOWN"
+      ]
+    },
+    {
+      "action": "MethodUp",
+      "shortcuts": [
+        "alt UP"
+      ]
+    },
+    {
+      "action": "EditorMatchBrace",
+      "shortcuts": [
+        "control shift M"
+      ]
+    },
+    {
+      "action": "SelectIn",
+      "shortcuts": [
+        "alt F1"
+      ]
+    },
+    {
+      "action": "NextEditorTab",
+      "shortcuts": [
+        "alt shift RIGHT"
+      ]
+    },
+    {
+      "action": "PreviousEditorTab",
+      "shortcuts": [
+        "alt shift LEFT"
+      ]
+    },
+    {
+      "action": "ShowNavBar",
+      "shortcuts": [
+        "alt HOME"
+      ]
+    },
+    {
+      "action": "ActivateProjectToolWindow",
+      "shortcuts": [
+        "alt 1"
+      ]
+    },
+    {
+      "action": "HideAllWindows",
+      "shortcuts": [
+        "control shift F12"
+      ]
+    },
+    {
+      "action": "JumpToLastWindow",
+      "shortcuts": [
+        "F12"
+      ]
+    },
+    {
+      "action": "GotoRelated",
+      "shortcuts": [
+        "control alt HOME"
+      ]
+    },
+    {
+      "action": "ActivateStructureToolWindow",
+      "shortcuts": [
+        "alt 7"
+      ]
+    },
+    {
+      "action": "ActivateFindToolWindow",
+      "shortcuts": [
+        "alt 3"
+      ]
+    },
+    {
+      "action": "ActivateTerminalToolWindow",
+      "shortcuts": [
+        "alt F12"
+      ]
+    },
+    {
+      "action": "ActivateVersionControlToolWindow",
+      "shortcuts": [
+        "alt 9"
+      ]
+    },
+    {
+      "action": "ActivateCommitToolWindow",
+      "shortcuts": [
+        "alt 0"
+      ]
+    },
+    {
+      "action": "ActivateServicesToolWindow",
+      "shortcuts": [
+        "alt 8"
+      ]
+    },
+    {
+      "action": "ActivateProblemsViewToolWindow",
+      "shortcuts": [
+        "alt 6"
+      ]
+    },
+    {
+      "action": "ActivateDebugToolWindow",
+      "shortcuts": [
+        "alt 5"
+      ]
+    },
+    {
+      "action": "ActivateRunToolWindow",
+      "shortcuts": [
+        "alt 4"
+      ]
+    },
+    {
+      "action": "ActivateBookmarksToolWindow",
+      "shortcuts": [
+        "alt 2"
+      ]
+    },
+    {
+      "action": "HideActiveWindow",
+      "shortcuts": [
+        "shift ESCAPE"
+      ]
+    },
+    {
+      "action": "ResizeToolWindowLeft",
+      "shortcuts": [
+        "control alt shift LEFT"
+      ]
+    }
+  ]
+}

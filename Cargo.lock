@@ -5281,6 +5281,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "phpr-keymap"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "phpr-project"
 version = "0.1.0"
 
@@ -5301,6 +5311,7 @@ name = "phpr-ui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "phpr-keymap",
  "phpr-syntax",
  "serde",
  "serde_json",

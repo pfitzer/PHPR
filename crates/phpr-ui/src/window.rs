@@ -7,12 +7,14 @@
 use std::ops::Range;
 
 use gpui_kit::gpui::{
-    AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, StyledText, Window, div, px, rgba,
+    AnyElement, Context, FocusHandle, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
+    IntoElement, KeyDownEvent, ModifiersChangedEvent, ParentElement, Render, SharedString, Styled,
+    StyledText, Window, div, px, rgba,
 };
 use phpr_syntax::{PhpSyntax, SyntaxTheme};
 
 use crate::metrics;
+use crate::shortcuts::Shortcuts;
 use crate::theme::{Color, Theme, ThemeKind};
 
 /// Font family of the editor and code samples.
@@ -45,14 +47,30 @@ struct SampleLine {
 pub struct MainWindow {
     theme: Theme,
     sample: Vec<SampleLine>,
+    shortcuts: Shortcuts,
+    focus: FocusHandle,
 }
 
 impl MainWindow {
     /// Creates the window view for `theme`.
-    #[must_use]
-    pub fn new(theme: Theme, kind: ThemeKind) -> Self {
+    pub fn new(theme: Theme, kind: ThemeKind, cx: &mut Context<Self>) -> Self {
         let sample = sample_lines(&kind.syntax_theme());
-        Self { theme, sample }
+        let shortcuts = Shortcuts::new().unwrap_or_else(|err| {
+            // The data is embedded and covered by tests, so this is not expected to happen.
+            tracing::error!(%err, "failed to load the action catalog or keymap; shortcuts are disabled");
+            Shortcuts::empty()
+        });
+        Self {
+            theme,
+            sample,
+            shortcuts,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// The focus handle of the window root; it receives the keyboard shortcuts.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
     fn menu_bar(&self) -> impl IntoElement {
@@ -328,9 +346,18 @@ impl MainWindow {
 }
 
 impl Render for MainWindow {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
         div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, _cx| {
+                this.shortcuts.on_key_down(&event.keystroke);
+            }))
+            .on_modifiers_changed(cx.listener(
+                |this, event: &ModifiersChangedEvent, _window, _cx| {
+                    this.shortcuts.on_modifiers_changed(&event.modifiers);
+                },
+            ))
             .size_full()
             .flex()
             .flex_col()
