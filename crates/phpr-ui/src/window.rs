@@ -198,8 +198,10 @@ impl MainWindow {
     ) {
         let theme = self.theme.clone();
         let kind = self.kind;
+        let highlight_limit = self.session.highlight_limit();
         let shown = path.clone();
-        let editor = cx.new(|cx| EditorView::new(theme, kind, text, Some(path), cx));
+        let editor =
+            cx.new(|cx| EditorView::new(theme, kind, text, Some(path), highlight_limit, cx));
         cx.observe(&editor, |_this, _editor, cx| cx.notify())
             .detach();
         self.editors.push(editor);
@@ -720,16 +722,17 @@ impl MainWindow {
 
     fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
-        let (caret, line_ending, title) = match self.active_editor().map(|e| e.read(cx)) {
+        let (caret, line_ending, title, notice) = match self.active_editor().map(|e| e.read(cx)) {
             Some(editor) => {
                 let position = editor.caret_position();
                 (
                     format!("{}:{}", position.line + 1, position.column + 1),
                     editor.line_ending_label().to_owned(),
                     editor.file_name(),
+                    editor.highlight_notice().map(str::to_owned),
                 )
             }
-            None => (String::new(), String::new(), String::new()),
+            None => (String::new(), String::new(), String::new(), None),
         };
         let project = self
             .project_view
@@ -778,6 +781,7 @@ impl MainWindow {
                     .h_full()
                     .flex()
                     .items_center()
+                    .children(notice.map(widget))
                     .child(widget(caret))
                     .child(widget(line_ending))
                     .child(widget("UTF-8".to_owned()))

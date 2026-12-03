@@ -16,7 +16,29 @@ Reference: PhpStorm 2026.3 default settings and keymap (`keymaps/$default.xml`);
 | Scrolling | Mouse wheel, `Ctrl+Up/Down` (`EditorScrollUp/Down`), scrolls until the last line is at the top | same; `Shift`+wheel scrolls horizontally |
 | Caret visibility | Scrolls to keep the caret in view after every move/edit | same (vertical and horizontal) |
 | Long lines | Fine | Only the visible columns are shaped: a 1.3 MB single line scrolls and accepts typing |
-| Large files | Fine | Only the visible lines are shaped: a 19 MB file with 200,000 lines scrolls; syntax colors are off above 256 KB until highlighting runs off the UI thread (#28) |
+| Large files | Fine; above 2.5 MB code insight (including highlighting) is reduced | Only the visible lines are shaped: a 19 MB file with 200,000 lines scrolls. Above the size limit (see below) there is no syntax tree |
+| Syntax colors | Computed in the background | See "Syntax highlighting" |
+
+## Syntax highlighting
+
+- Text appears immediately as plain text; colors arrive asynchronously from `SyntaxWorker` (a
+  thread per open file, `phpr-syntax`).
+- The view asks for the colors of the visible lines plus 60 lines on each side whenever a visible
+  line has none, and after every edit.
+- Edits reach the worker as incremental byte edits: `Document` records every change of the text
+  (`track_changes`/`take_changes`, byte offsets valid in sequence, including undo and redo), the
+  view forwards them. Multi-byte text is covered by a property test that replays the changes on a
+  copy of the text.
+- Answers are matched to the text revision: an answer for an older text is dropped and the visible
+  lines are requested again; a worker whose revision does not match (it rejected an edit) is
+  restarted.
+- Until the answer arrives the old colors stay: lines below an edit move with it, colors behind
+  the caret in the edited line shift, and lines that were replaced show plain text.
+- Size limit: files above 2.5 MB (PhpStorm's limit; `editor.highlight_limit_bytes` in
+  `settings.json`) get no syntax tree and the status bar shows "Syntax highlighting off: file too
+  large". The check runs on every change, so a file that grows past or shrinks below the limit
+  switches the mode. A file below the limit but with a 1.3 MB single line is highlighted.
+- A lexer-only highlighter for large files (the ticket's alternative) is not implemented.
 
 ## Navigation and editing (actions from the default keymap)
 
@@ -59,7 +81,8 @@ Save As, opening from a project and reload on external changes belong to ticket 
 - Mouse selection does not scroll when the pointer leaves the view.
 - Multiple carets can be painted and edited, but there is no shortcut to add them yet.
 - Double-width tab stops for mixed indentation, indent guides, current-line brace matching.
-- Highlighting is synchronous for documents up to 256 KB (#28).
+- Highlighting latency and the 4 ms/keystroke budget were not measured (benchmarks in #11 only cover
+  the spike).
 - Interim line height (20 px) and gutter paddings are placeholders (#38).
 - Manual checks still open: IME composition (Japanese/Chinese), HiDPI scaling, screen reader
   (#11, #39).

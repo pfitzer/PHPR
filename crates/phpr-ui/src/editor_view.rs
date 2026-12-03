@@ -20,21 +20,19 @@ use phpr_editor::{
     DEFAULT_TAB_WIDTH, Document, EditError, Movement, Position, Scroll, char_at_visual_column,
     visual_column,
 };
-use phpr_syntax::{PhpSyntax, SyntaxTheme};
+use phpr_syntax::{SyntaxTheme, SyntaxWorker, TextEdit};
 
 use crate::metrics;
 use crate::theme::{Theme, ThemeKind};
 
 mod element;
+mod highlight;
 
 use element::EditorElement;
+use highlight::LineCache;
 
 /// The key context of the editor.
 pub(crate) const KEY_CONTEXT: &str = "Editor";
-
-/// Documents larger than this are shown without syntax colors until highlighting runs off the UI
-/// thread (ticket #28).
-const HIGHLIGHT_LIMIT_BYTES: usize = 256 * 1024;
 
 /// Blink interval of the caret (PhpStorm: 500 ms).
 const CARET_BLINK: Duration = Duration::from_millis(500);
@@ -138,58 +136,29 @@ pub(crate) fn write_text_file(path: &Path, text: &str) -> Result<(), EditorFileE
     })
 }
 
-/// Syntax colors for small documents: the parsed text and the byte offset of every line.
-struct Highlighter {
-    syntax: PhpSyntax,
-    line_starts: Vec<usize>,
-    theme: SyntaxTheme,
+/// Lines requested before and after the visible ones, so that scrolling finds colors ready.
+const HIGHLIGHT_MARGIN: usize = 60;
+
+/// State of syntax highlighting.
+enum Highlighting {
+    /// Colors come from the syntax worker.
+    Active(Box<SyntaxState>),
+    /// The file is larger than the limit: no syntax tree, plain text.
+    TooLarge,
+    /// The worker could not be started.
+    Unavailable,
 }
 
-impl Highlighter {
-    fn new(theme: SyntaxTheme, text: &str) -> Option<Highlighter> {
-        let mut syntax = match PhpSyntax::new() {
-            Ok(syntax) => syntax,
-            Err(err) => {
-                tracing::warn!(%err, "syntax highlighting unavailable");
-                return None;
-            }
-        };
-        syntax.set_text(text).ok()?;
-        Some(Highlighter {
-            syntax,
-            line_starts: line_starts(text),
-            theme,
-        })
-    }
-
-    fn update(&mut self, text: &str) -> bool {
-        if self.syntax.set_text(text).is_err() {
-            return false;
-        }
-        self.line_starts = line_starts(text);
-        true
-    }
-}
-
-/// The byte offset of the start of every line; `\n`, `\r\n` and `\r` end a line (as in the buffer).
-fn line_starts(text: &str) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    let mut starts = vec![0];
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\n' => starts.push(i + 1),
-            b'\r' => {
-                if bytes.get(i + 1) == Some(&b'\n') {
-                    i += 1;
-                }
-                starts.push(i + 1);
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    starts
+/// The worker and what is known about its results.
+struct SyntaxState {
+    worker: SyntaxWorker,
+    /// The revision the worker has after processing everything sent so far.
+    revision: u64,
+    cache: LineCache,
+    /// A request is on its way.
+    in_flight: bool,
+    /// The lines whose colors are needed next.
+    wanted: Option<Range<usize>>,
 }
 
 /// What the last paint measured; mouse input and the IME need it.
@@ -214,8 +183,11 @@ pub(crate) struct EditorView {
     scroll_left: f32,
     focus: FocusHandle,
     theme: Theme,
-    highlighter: Option<Highlighter>,
+    highlighting: Highlighting,
+    highlight_limit: usize,
     syntax_theme: SyntaxTheme,
+    /// The lines shown by the last paint.
+    visible_lines: Range<usize>,
     /// The text range (chars) the input method is composing.
     marked: Option<Range<usize>>,
     layout: Option<LayoutInfo>,
@@ -235,18 +207,23 @@ impl EditorView {
         kind: ThemeKind,
         text: &str,
         path: Option<PathBuf>,
+        highlight_limit: usize,
         cx: &mut Context<Self>,
     ) -> EditorView {
         let syntax_theme = kind.syntax_theme();
+        let mut document = Document::from_text(text);
+        document.track_changes();
         let mut view = EditorView {
-            document: Document::from_text(text),
+            document,
             goal_column: None,
             scroll_top: 0.0,
             scroll_left: 0.0,
             focus: cx.focus_handle(),
             theme,
-            highlighter: None,
+            highlighting: Highlighting::TooLarge,
+            highlight_limit,
             syntax_theme,
+            visible_lines: 0..0,
             marked: None,
             layout: None,
             selecting: false,
@@ -256,7 +233,7 @@ impl EditorView {
             modified: false,
             reveal_caret: false,
         };
-        view.rehighlight(text);
+        view.start_highlighting();
         view.start_blinking(cx);
         view
     }
@@ -341,18 +318,181 @@ impl EditorView {
         }
     }
 
-    fn rehighlight(&mut self, text: &str) {
-        if self.document.buffer().len_bytes() > HIGHLIGHT_LIMIT_BYTES {
-            self.highlighter = None;
+    /// Starts the syntax worker for the current text, or notes why there is none. The text is
+    /// shown as plain text until the first answer arrives.
+    fn start_highlighting(&mut self) {
+        if self.document.buffer().len_bytes() > self.highlight_limit {
+            self.highlighting = Highlighting::TooLarge;
             return;
         }
-        match &mut self.highlighter {
-            Some(highlighter) => {
-                if !highlighter.update(text) {
-                    self.highlighter = None;
+        self.highlighting = match SyntaxWorker::spawn() {
+            Ok(worker) => match worker.set_text(self.document.buffer().text()) {
+                Ok(()) => Highlighting::Active(Box::new(SyntaxState {
+                    worker,
+                    revision: 1,
+                    cache: LineCache::default(),
+                    in_flight: false,
+                    wanted: None,
+                })),
+                Err(err) => {
+                    tracing::warn!(%err, "syntax worker stopped");
+                    Highlighting::Unavailable
+                }
+            },
+            Err(err) => {
+                tracing::warn!(%err, "syntax highlighting unavailable");
+                Highlighting::Unavailable
+            }
+        };
+    }
+
+    /// Feeds the changes since the last call to the syntax worker.
+    fn sync_syntax(&mut self) {
+        let changes = self.document.take_changes();
+        let too_large = self.document.buffer().len_bytes() > self.highlight_limit;
+        match &mut self.highlighting {
+            Highlighting::Active(state) if !too_large => {
+                for change in &changes {
+                    state.cache.apply_change(change);
+                    let sent = match change {
+                        phpr_editor::TextChange::Replace {
+                            start, end, text, ..
+                        } => state.worker.edit(TextEdit {
+                            start: *start,
+                            end: *end,
+                            new_text: text.clone(),
+                        }),
+                        phpr_editor::TextChange::Reset => {
+                            // A reset is a new text; the revision continues from the worker's.
+                            state.worker.set_text(self.document.buffer().text())
+                        }
+                    };
+                    if sent.is_err() {
+                        self.highlighting = Highlighting::Unavailable;
+                        return;
+                    }
+                    state.revision += 1;
+                }
+                state.wanted = Some(self.visible_lines.clone());
+            }
+            Highlighting::Active(_) => self.highlighting = Highlighting::TooLarge,
+            Highlighting::TooLarge if !too_large => self.start_highlighting(),
+            _ => {}
+        }
+    }
+
+    /// Asks the worker for the colors of the visible lines if they are not known yet.
+    pub(crate) fn note_visible_lines(&mut self, lines: Range<usize>, cx: &mut Context<Self>) {
+        self.visible_lines = lines.clone();
+        if let Highlighting::Active(state) = &mut self.highlighting {
+            if state.wanted.is_none() && !state.cache.contains_all(lines.clone()) {
+                state.wanted = Some(lines);
+            }
+            if state.wanted.is_some() && !state.in_flight {
+                self.request_highlights(cx);
+            }
+        }
+    }
+
+    /// Sends the pending request. The answer is applied when it arrives, if the text did not
+    /// change in between.
+    fn request_highlights(&mut self, cx: &mut Context<Self>) {
+        let total = self.document.buffer().len_lines();
+        let Highlighting::Active(state) = &mut self.highlighting else {
+            return;
+        };
+        let Some(wanted) = state.wanted.take() else {
+            return;
+        };
+        let first = wanted.start.saturating_sub(HIGHLIGHT_MARGIN).min(total);
+        let last = (wanted.end + HIGHLIGHT_MARGIN).min(total);
+        if first >= last {
+            return;
+        }
+        let buffer = self.document.buffer();
+        let start = buffer
+            .line_start(first)
+            .map_or(0, |offset| buffer.char_to_byte(offset));
+        let end = if last < total {
+            buffer
+                .line_start(last)
+                .map_or(0, |offset| buffer.char_to_byte(offset))
+        } else {
+            buffer.len_bytes()
+        };
+        let receiver = match state.worker.request_highlights(start..end) {
+            Ok(receiver) => receiver,
+            Err(err) => {
+                tracing::warn!(%err, "syntax worker stopped");
+                self.highlighting = Highlighting::Unavailable;
+                return;
+            }
+        };
+        let sent_revision = state.revision;
+        state.in_flight = true;
+        cx.spawn(async move |this, cx| {
+            let answer = cx.background_spawn(async move { receiver.recv() }).await;
+            this.update(cx, |this, cx| {
+                this.apply_highlights(answer.ok(), sent_revision, first..last, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_highlights(
+        &mut self,
+        answer: Option<Result<phpr_syntax::HighlightResponse, phpr_syntax::SyntaxError>>,
+        sent_revision: u64,
+        lines: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let buffer = self.document.buffer();
+        let Highlighting::Active(state) = &mut self.highlighting else {
+            return;
+        };
+        state.in_flight = false;
+        match answer {
+            Some(Ok(response)) if response.revision == sent_revision => {
+                if state.revision == sent_revision {
+                    let line_bytes = |line: usize| {
+                        let start = buffer
+                            .line_start(line)
+                            .map_or(0, |offset| buffer.char_to_byte(offset));
+                        let end = buffer
+                            .line_range(line)
+                            .map_or(start, |range| buffer.char_to_byte(range.end));
+                        start..end
+                    };
+                    state.cache.fill(lines, line_bytes, &response.spans);
+                    cx.notify();
+                } else {
+                    // The text changed meanwhile: ask again for what is on screen.
+                    state.wanted = Some(self.visible_lines.clone());
                 }
             }
-            None => self.highlighter = Highlighter::new(self.syntax_theme.clone(), text),
+            Some(Ok(response)) => {
+                // The worker's text is not the one we think it is (it rejected an edit): start
+                // over with a fresh worker.
+                tracing::warn!(
+                    expected = sent_revision,
+                    got = response.revision,
+                    "syntax worker out of sync; restarting it"
+                );
+                self.start_highlighting();
+            }
+            Some(Err(err)) => tracing::warn!(%err, "highlighting failed"),
+            None => self.highlighting = Highlighting::Unavailable,
+        }
+        self.note_visible_lines(self.visible_lines.clone(), cx);
+    }
+
+    /// A note for the status bar when syntax highlighting is limited.
+    pub(crate) fn highlight_notice(&self) -> Option<&'static str> {
+        match self.highlighting {
+            Highlighting::Active(_) => None,
+            Highlighting::TooLarge => Some("Syntax highlighting off: file too large"),
+            Highlighting::Unavailable => Some("Syntax highlighting unavailable"),
         }
     }
 
@@ -360,12 +500,8 @@ impl EditorView {
     fn text_changed(&mut self, cx: &mut Context<Self>) {
         self.goal_column = None;
         self.modified = true;
-        if self.document.buffer().len_bytes() <= HIGHLIGHT_LIMIT_BYTES {
-            let text = self.document.buffer().text();
-            self.rehighlight(&text);
-        } else {
-            self.highlighter = None;
-        }
+        self.sync_syntax();
+        self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
     }
 
@@ -772,31 +908,25 @@ impl EditorView {
         self.caret_visible
     }
 
-    /// The syntax color groups of a line as byte ranges relative to the line start.
+    /// The syntax colors of a line as byte ranges relative to the line start (empty while the
+    /// worker has not answered for this line).
     pub(crate) fn line_highlights(
         &self,
         line: usize,
-        line_bytes: usize,
     ) -> Vec<(Range<usize>, phpr_syntax::TextStyle)> {
-        let Some(highlighter) = &self.highlighter else {
+        let Highlighting::Active(state) = &self.highlighting else {
             return Vec::new();
         };
-        let Some(&start) = highlighter.line_starts.get(line) else {
-            return Vec::new();
-        };
-        let spans = highlighter
-            .syntax
-            .highlights(start..start + line_bytes)
-            .unwrap_or_default();
-        spans
-            .into_iter()
-            .map(|span| {
-                (
-                    span.range.start.saturating_sub(start)..span.range.end.saturating_sub(start),
-                    highlighter.theme.style(span.group),
-                )
+        state
+            .cache
+            .get(line)
+            .map(|spans| {
+                spans
+                    .iter()
+                    .map(|(range, group)| (range.clone(), self.syntax_theme.style(*group)))
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default()
     }
 }
 
@@ -958,13 +1088,6 @@ impl Render for EditorView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn line_starts_follow_the_buffer_line_breaks() {
-        assert_eq!(line_starts("a\nb\r\nc\rd"), vec![0, 2, 5, 7]);
-        assert_eq!(line_starts(""), vec![0]);
-        assert_eq!(line_starts("a\n"), vec![0, 2]);
-    }
 
     #[test]
     fn every_editor_action_is_in_the_catalog() {

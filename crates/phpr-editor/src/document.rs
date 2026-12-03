@@ -22,6 +22,27 @@ impl Edit {
     }
 }
 
+/// A change of the document text as the syntax layer sees it: UTF-8 byte offsets, valid for the
+/// text right before the change (changes are applied one after another).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextChange {
+    /// The bytes `start..end` were replaced by `text`.
+    Replace {
+        /// First replaced byte.
+        start: usize,
+        /// End of the replaced bytes (exclusive).
+        end: usize,
+        /// The new text.
+        text: String,
+        /// Line of `start` and the byte column of `start` in it (before the change).
+        start_at: (usize, usize),
+        /// Line of `end` and the byte column of `end` in it (before the change).
+        end_at: (usize, usize),
+    },
+    /// The whole text changed (e.g. the line endings were converted).
+    Reset,
+}
+
 /// A text document with multiple carets, selections and undo/redo.
 ///
 /// Editing methods apply to every selection at once (multi-caret editing) and are recorded in the
@@ -34,6 +55,8 @@ pub struct Document {
     history: History,
     depth: usize,
     pending: Option<Transaction>,
+    /// Changes since the last [`Document::take_changes`]; `None` while tracking is off.
+    changes: Option<Vec<TextChange>>,
 }
 
 impl Document {
@@ -49,6 +72,56 @@ impl Document {
         Self {
             buffer: Buffer::from_text(text),
             ..Self::default()
+        }
+    }
+
+    /// Starts recording [`TextChange`]s. Call [`Document::take_changes`] regularly, the log grows
+    /// until it is taken.
+    pub fn track_changes(&mut self) {
+        self.changes.get_or_insert_with(Vec::new);
+    }
+
+    /// The changes since the last call, in the order they were applied. Empty while tracking is
+    /// off.
+    pub fn take_changes(&mut self) -> Vec<TextChange> {
+        self.changes
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// The line of a char offset and its byte column in that line.
+    fn line_and_byte_column(&self, offset: usize) -> (usize, usize) {
+        let Ok(position) = self.buffer.offset_to_position(offset) else {
+            return (0, 0);
+        };
+        let line_start = self
+            .buffer
+            .line_start(position.line)
+            .map_or(0, |start| self.buffer.char_to_byte(start));
+        (position.line, self.buffer.char_to_byte(offset) - line_start)
+    }
+
+    /// Replaces a char range of the buffer and records the change.
+    fn replace_in_buffer(&mut self, range: Range<usize>, text: &str) -> Result<(), EditError> {
+        if self.changes.is_some() {
+            let start = self.buffer.char_to_byte(range.start);
+            let end = self.buffer.char_to_byte(range.end);
+            let start_at = self.line_and_byte_column(range.start);
+            let end_at = self.line_and_byte_column(range.end);
+            self.buffer.replace(range, text)?;
+            if let Some(changes) = &mut self.changes {
+                changes.push(TextChange::Replace {
+                    start,
+                    end,
+                    text: text.to_owned(),
+                    start_at,
+                    end_at,
+                });
+            }
+            Ok(())
+        } else {
+            self.buffer.replace(range, text)
         }
     }
 
@@ -211,7 +284,7 @@ impl Document {
         };
         for change in txn.changes.iter().rev() {
             let end = change.start + change.inserted_chars;
-            self.buffer.replace(change.start..end, &change.removed)?;
+            self.replace_in_buffer(change.start..end, &change.removed)?;
         }
         self.selections = txn.before.clamped(self.buffer.len_chars());
         self.history.restore_redo(txn);
@@ -228,7 +301,7 @@ impl Document {
         };
         for change in &txn.changes {
             let end = change.start + change.removed_chars;
-            self.buffer.replace(change.start..end, &change.inserted)?;
+            self.replace_in_buffer(change.start..end, &change.inserted)?;
         }
         self.selections = txn.after.clamped(self.buffer.len_chars());
         self.history.restore_undo(txn);
@@ -249,6 +322,9 @@ impl Document {
             })
             .collect();
         self.buffer.convert_line_endings(ending);
+        if let Some(changes) = &mut self.changes {
+            changes.push(TextChange::Reset);
+        }
         let items = positions
             .into_iter()
             .filter_map(|(anchor, head)| {
@@ -298,7 +374,7 @@ impl Document {
         let mut changes = Vec::with_capacity(edits.len());
         for edit in edits.iter().rev().filter(|e| !e.is_noop()) {
             let removed = self.buffer.slice(edit.range.clone())?;
-            self.buffer.replace(edit.range.clone(), &edit.text)?;
+            self.replace_in_buffer(edit.range.clone(), &edit.text)?;
             changes.push(Change::new(edit.range.start, removed, edit.text.clone()));
         }
 
@@ -402,6 +478,85 @@ fn place_carets(edits: &[Edit]) -> Selections {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Applies recorded changes to a copy of the old text, as the syntax worker does.
+    fn replay(old: &str, changes: &[TextChange], new: &str) -> String {
+        let mut text = old.to_owned();
+        for change in changes {
+            match change {
+                TextChange::Replace {
+                    start,
+                    end,
+                    text: t,
+                    ..
+                } => text.replace_range(*start..*end, t),
+                TextChange::Reset => return new.to_owned(),
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn changes_are_not_recorded_unless_tracking() {
+        let mut doc = Document::from_text("abc");
+        doc.insert_text("x").expect("insert");
+        assert!(doc.take_changes().is_empty());
+    }
+
+    #[test]
+    fn recorded_changes_reproduce_the_text_with_multibyte_chars() {
+        let old = "a\u{e9}b\n\u{20ac}c\n\u{1f600}d";
+        let mut doc = Document::from_text(old);
+        doc.track_changes();
+        doc.set_selections(Selections::carets([2, 5, 9]));
+        doc.insert_text("\u{e4}\u{e4}").expect("multi caret insert");
+        doc.delete_backward().expect("backspace");
+        doc.replace_ranges(vec![(0..1, "XY".to_owned()), (3..5, String::new())])
+            .expect("replace");
+        let changes = doc.take_changes();
+        assert!(!changes.is_empty());
+        assert_eq!(
+            replay(old, &changes, &doc.buffer().text()),
+            doc.buffer().text()
+        );
+        // Undo and redo are changes too.
+        let after = doc.buffer().text();
+        doc.undo().expect("undo");
+        doc.undo().expect("undo");
+        let undone = doc.buffer().text();
+        assert_eq!(replay(&after, &doc.take_changes(), &undone), undone);
+        doc.redo().expect("redo");
+        let redone = doc.buffer().text();
+        assert_eq!(replay(&undone, &doc.take_changes(), &redone), redone);
+        assert!(doc.take_changes().is_empty());
+    }
+
+    #[test]
+    fn changes_carry_line_and_byte_column() {
+        let mut doc = Document::from_text("ab\n\u{e9}cd\nef");
+        doc.track_changes();
+        // Replace "d\ne" (line 1 byte column 4 to line 2 byte column 1).
+        doc.replace_ranges(vec![(5..8, "X".to_owned())])
+            .expect("replace");
+        assert_eq!(
+            doc.take_changes(),
+            vec![TextChange::Replace {
+                start: 6,
+                end: 9,
+                text: "X".to_owned(),
+                start_at: (1, 3),
+                end_at: (2, 1),
+            }]
+        );
+    }
+
+    #[test]
+    fn converting_line_endings_resets() {
+        let mut doc = Document::from_text("a\nb");
+        doc.track_changes();
+        doc.convert_line_endings(LineEnding::CrLf);
+        assert_eq!(doc.take_changes(), vec![TextChange::Reset]);
+    }
     use crate::Position;
 
     fn doc_with_carets(text: &str, carets: &[usize]) -> Document {
