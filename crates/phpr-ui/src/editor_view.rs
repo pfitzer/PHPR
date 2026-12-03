@@ -17,8 +17,8 @@ use gpui_kit::gpui::{
     ScrollEvent, Styled, UTF16Selection, Window, div, point, px, size,
 };
 use phpr_editor::{
-    DEFAULT_TAB_WIDTH, Document, EditError, Movement, Position, Scroll, char_at_visual_column,
-    visual_column,
+    DEFAULT_TAB_WIDTH, Document, EditError, Movement, Position, Scroll, Selections,
+    char_at_visual_column, visual_column,
 };
 use phpr_project::CompiledQuery;
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
@@ -41,7 +41,9 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 41] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 43] = [
+    "EditorSelectWord",
+    "EditorUnSelectWord",
     "CodeCompletion",
     "EditorLeft",
     "EditorRight",
@@ -192,6 +194,8 @@ pub(crate) struct EditorView {
     lsp_changes: Vec<phpr_editor::TextChange>,
     /// The open completion list.
     completion: Option<crate::completion::Completion>,
+    /// The selections before each `Extend Selection`, each with the result it led to.
+    extensions: Vec<(Selections, Selections)>,
 }
 
 /// What the editor asks the window to do.
@@ -247,6 +251,7 @@ impl EditorView {
             center_caret: false,
             lsp_changes: Vec::new(),
             completion: None,
+            extensions: Vec::new(),
         };
         view.start_highlighting();
         view.start_blinking(cx);
@@ -586,6 +591,7 @@ impl EditorView {
     /// Called after every change of the text.
     fn text_changed(&mut self, cx: &mut Context<Self>) {
         self.goal_column = None;
+        self.extensions.clear();
         self.sync_syntax();
         self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
@@ -840,6 +846,8 @@ impl EditorView {
             return true;
         }
         match action {
+            "EditorSelectWord" => self.extend_selection(cx),
+            "EditorUnSelectWord" => self.shrink_selection(cx),
             "CodeCompletion" => {
                 cx.emit(EditorViewEvent::CompletionRequested { explicit: true });
             }
@@ -889,6 +897,36 @@ impl EditorView {
             _ => return false,
         }
         true
+    }
+
+    /// `Extend Selection` (Ctrl+W), without the syntax tree.
+    fn extend_selection(&mut self, cx: &mut Context<Self>) {
+        let before = self.document.selections().clone();
+        let items = before
+            .iter()
+            .map(|&selection| match self.document.extended(selection) {
+                Ok(Some(larger)) => larger,
+                _ => selection,
+            })
+            .collect();
+        let after = Selections::new(items, before.primary_index());
+        if after != before {
+            self.document.set_selections(after.clone());
+            self.extensions.push((before, after));
+        }
+        self.activity(cx);
+    }
+
+    /// `Shrink Selection` (Ctrl+Shift+W): back through the extensions, as long as nothing else
+    /// changed the selection in between.
+    fn shrink_selection(&mut self, cx: &mut Context<Self>) {
+        match self.extensions.pop() {
+            Some((before, after)) if after == *self.document.selections() => {
+                self.document.set_selections(before);
+            }
+            _ => self.extensions.clear(),
+        }
+        self.activity(cx);
     }
 
     fn edited(&mut self, result: Result<impl Sized, EditError>, cx: &mut Context<Self>) {
