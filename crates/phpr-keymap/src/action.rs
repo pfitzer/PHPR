@@ -110,6 +110,8 @@ pub struct Action {
     pub description: String,
     /// Flags that must all be set for the action to be enabled.
     pub requires: Vec<ContextFlag>,
+    /// The checked state of a toggle action (`None` for ordinary actions).
+    pub toggled: Option<bool>,
     predicate: Option<Predicate>,
     handler: Option<Handler>,
 }
@@ -136,6 +138,7 @@ impl Action {
             mnemonic,
             description: description.to_owned(),
             requires: Vec::new(),
+            toggled: None,
             predicate: None,
             handler: None,
         }
@@ -159,7 +162,7 @@ impl Action {
 }
 
 /// Splits `_Save All` into (`Save All`, `Some('S')`).
-fn split_mnemonic(text: &str) -> (String, Option<char>) {
+pub(crate) fn split_mnemonic(text: &str) -> (String, Option<char>) {
     match text.find('_') {
         Some(index) => {
             let mut rest = text[index + 1..].chars();
@@ -284,6 +287,26 @@ impl ActionRegistry {
     pub fn is_enabled(&self, id: &ActionId, context: &Context) -> bool {
         self.get(id)
             .is_some_and(|action| action.is_enabled(context))
+    }
+
+    /// Whether the action is enabled in `context` and a feature has attached a handler to it.
+    /// Menus show actions without a handler as unavailable.
+    pub fn is_available(&self, id: &ActionId, context: &Context) -> bool {
+        self.get(id)
+            .is_some_and(|action| action.handler.is_some() && action.is_enabled(context))
+    }
+
+    /// Sets the checked state of a toggle action (`None` makes it an ordinary action).
+    ///
+    /// # Errors
+    /// Returns [`DispatchError::Unknown`] if the action is not registered.
+    pub fn set_toggled(
+        &mut self,
+        id: &ActionId,
+        toggled: Option<bool>,
+    ) -> Result<(), DispatchError> {
+        self.action_mut(id)?.toggled = toggled;
+        Ok(())
     }
 
     /// Attaches the handler that performs the action.

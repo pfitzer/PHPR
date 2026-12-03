@@ -8,10 +8,13 @@ use std::ops::Range;
 
 use gpui_kit::gpui::{
     AnyElement, Context, FocusHandle, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, KeyDownEvent, ModifiersChangedEvent, ParentElement, Render, SharedString, Styled,
-    StyledText, Window, div, px, rgba,
+    IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement,
+    Render, SharedString, Styled, StyledText, Window, div, px, rgba,
 };
+use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
 use phpr_syntax::{PhpSyntax, SyntaxTheme};
+
+mod menu_bar;
 
 use crate::metrics;
 use crate::shortcuts::Shortcuts;
@@ -19,11 +22,6 @@ use crate::theme::{Color, Theme, ThemeKind};
 
 /// Font family of the editor and code samples.
 pub const EDITOR_FONT: &str = "JetBrains Mono";
-
-/// Top-level menus of the PhpStorm main menu bar.
-const MENUS: [&str; 11] = [
-    "File", "Edit", "View", "Navigate", "Code", "Refactor", "Run", "Tools", "Git", "Window", "Help",
-];
 
 /// Tool window buttons (placeholder letters until the icon set exists): top left, bottom left,
 /// right.
@@ -49,6 +47,13 @@ pub struct MainWindow {
     sample: Vec<SampleLine>,
     shortcuts: Shortcuts,
     focus: FocusHandle,
+    main_menu: MainMenu,
+    navigator: MenuNavigator,
+    /// Alt went down and nothing else happened since: releasing it activates the menu bar.
+    alt_pending: bool,
+    alt_held: bool,
+    show_project_panel: bool,
+    show_status_bar: bool,
 }
 
 impl MainWindow {
@@ -60,44 +65,55 @@ impl MainWindow {
             tracing::error!(%err, "failed to load the action catalog or keymap; shortcuts are disabled");
             Shortcuts::empty()
         });
+        let main_menu = MainMenu::builtin().unwrap_or_else(|err| {
+            tracing::error!(%err, "failed to load the main menu; the menu bar is empty");
+            MainMenu { menus: Vec::new() }
+        });
         Self {
             theme,
             sample,
             shortcuts,
             focus: cx.focus_handle(),
+            main_menu,
+            navigator: MenuNavigator::new(),
+            alt_pending: false,
+            alt_held: false,
+            show_project_panel: true,
+            show_status_bar: true,
         }
+    }
+
+    /// Runs an action chosen from a menu or typed as a shortcut, then applies the window actions
+    /// it queued.
+    fn perform(&mut self, action: &ActionId, window: &mut Window, cx: &mut Context<Self>) {
+        self.shortcuts.perform(action);
+        self.apply_performed(window, cx);
+    }
+
+    /// Applies the actions whose handlers ran since the last call.
+    fn apply_performed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        for action in self.shortcuts.take_performed() {
+            match action.as_str() {
+                "Exit" => cx.quit(),
+                "ShowSettings" => tracing::info!("Settings are not implemented yet"),
+                "ActivateProjectToolWindow" => self.show_project_panel = !self.show_project_panel,
+                "HideAllWindows" => self.show_project_panel = false,
+                "ViewStatusBar" => {
+                    self.show_status_bar = !self.show_status_bar;
+                    let state = Some(self.show_status_bar);
+                    if let Err(err) = self.shortcuts.registry_mut().set_toggled(&action, state) {
+                        tracing::warn!(%err, "failed to update the Status Bar toggle");
+                    }
+                }
+                other => tracing::debug!(action = other, "window action without behavior"),
+            }
+        }
+        cx.notify();
     }
 
     /// The focus handle of the window root; it receives the keyboard shortcuts.
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
-    }
-
-    fn menu_bar(&self) -> impl IntoElement {
-        let ui = &self.theme.ui;
-        let hover = color(ui.hover_background);
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .flex_none()
-            .h(px(metrics::MENU_BAR_HEIGHT))
-            .px(px(8.0))
-            .bg(color(ui.menu_bar_background))
-            .text_color(color(ui.menu_bar_foreground))
-            .border_b_1()
-            .border_color(color(ui.menu_bar_border))
-            .children(MENUS.iter().map(move |title| {
-                div()
-                    .id(SharedString::from(format!("menu-{title}")))
-                    .px(px(10.0))
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.0))
-                    .hover(move |style| style.bg(hover))
-                    .child(*title)
-            }))
     }
 
     fn stripe_button(&self, label: &'static str, selected: bool) -> AnyElement {
@@ -348,35 +364,72 @@ impl MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
-        div()
+        let menu_bar = self.menu_bar(cx);
+        let mut body = div().flex().flex_row().flex_1().min_h(px(0.0));
+        body = body.child(self.stripe(&STRIPE_LEFT_TOP, &STRIPE_LEFT_BOTTOM));
+        if self.show_project_panel {
+            body = body.child(self.project_panel());
+        }
+        body = body
+            .child(self.editor_area())
+            .child(self.stripe(&[], &STRIPE_RIGHT));
+        let mut root = div()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, _cx| {
-                this.shortcuts.on_key_down(&event.keystroke);
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.alt_pending = false;
+                if this.menu_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.shortcuts.on_key_down(&event.keystroke).is_some() {
+                    this.apply_performed(window, cx);
+                }
             }))
-            .on_modifiers_changed(cx.listener(
-                |this, event: &ModifiersChangedEvent, _window, _cx| {
-                    this.shortcuts.on_modifiers_changed(&event.modifiers);
-                },
-            ))
+            .on_modifiers_changed(
+                cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                    let alt = event.modifiers.alt;
+                    let only_alt = alt
+                        && !event.modifiers.control
+                        && !event.modifiers.shift
+                        && !event.modifiers.platform;
+                    if alt && !this.alt_held {
+                        this.alt_pending = only_alt;
+                    } else if !alt && this.alt_held && this.alt_pending {
+                        this.navigator.alt_pressed();
+                        this.alt_pending = false;
+                        cx.notify();
+                    }
+                    this.alt_held = alt;
+                    if this
+                        .shortcuts
+                        .on_modifiers_changed(&event.modifiers)
+                        .is_some()
+                    {
+                        this.apply_performed(window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
+                    if this.navigator.is_active() {
+                        this.navigator.close_all();
+                        cx.notify();
+                    }
+                }),
+            )
             .size_full()
             .flex()
             .flex_col()
             .bg(color(ui.background))
             .text_color(color(ui.foreground))
             .text_size(px(metrics::UI_FONT_SIZE))
-            .child(self.menu_bar())
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .child(self.stripe(&STRIPE_LEFT_TOP, &STRIPE_LEFT_BOTTOM))
-                    .child(self.project_panel())
-                    .child(self.editor_area())
-                    .child(self.stripe(&[], &STRIPE_RIGHT)),
-            )
-            .child(self.status_bar())
+            .child(menu_bar)
+            .child(body);
+        if self.show_status_bar {
+            root = root.child(self.status_bar());
+        }
+        root
     }
 }
 

@@ -13,8 +13,9 @@ fn every_bound_action_is_in_the_catalog() {
 
 #[test]
 fn default_keymap_has_no_conflicts() {
+    let registry = ActionRegistry::builtin().expect("catalog");
     let keymap = Keymap::default_keymap().expect("keymap");
-    let conflicts = keymap.conflicts();
+    let conflicts = keymap.conflicts(&registry);
     assert!(conflicts.is_empty(), "conflicts: {conflicts:?}");
 }
 

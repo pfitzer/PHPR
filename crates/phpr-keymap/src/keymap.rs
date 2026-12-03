@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::action::{ActionId, ActionRegistry};
+use crate::action::{ActionId, ActionRegistry, ContextFlag};
 use crate::error::LoadError;
 use crate::shortcut::Shortcut;
 
@@ -156,8 +156,10 @@ impl Keymap {
     }
 
     /// Finds shortcuts bound to several actions and single strokes that are also the first stroke
-    /// of a sequence (the resolver could not decide between them).
-    pub fn conflicts(&self) -> Vec<Conflict> {
+    /// of a sequence (the resolver could not decide between them). Actions that require different
+    /// focus targets (editor, project view, tool window) never conflict: PhpStorm binds e.g.
+    /// `Ctrl+D` to `EditorDuplicate` in the editor and to `CompareTwoFiles` in the project view.
+    pub fn conflicts(&self, registry: &ActionRegistry) -> Vec<Conflict> {
         let mut by_shortcut: Vec<(Shortcut, Vec<ActionId>)> = Vec::new();
         for binding in &self.bindings {
             match by_shortcut.iter_mut().find(|(s, _)| *s == binding.shortcut) {
@@ -171,10 +173,20 @@ impl Keymap {
         }
         let mut conflicts: Vec<Conflict> = by_shortcut
             .iter()
-            .filter(|(_, actions)| actions.len() > 1)
-            .map(|(shortcut, actions)| Conflict {
-                shortcut: *shortcut,
-                actions: actions.clone(),
+            .filter_map(|(shortcut, actions)| {
+                let overlapping: Vec<ActionId> = actions
+                    .iter()
+                    .filter(|a| {
+                        actions
+                            .iter()
+                            .any(|b| a != &b && can_overlap(registry, a, b))
+                    })
+                    .cloned()
+                    .collect();
+                (overlapping.len() > 1).then_some(Conflict {
+                    shortcut: *shortcut,
+                    actions: overlapping,
+                })
             })
             .collect();
         for (shortcut, actions) in &by_shortcut {
@@ -220,6 +232,29 @@ impl Keymap {
             }
         }
         map
+    }
+}
+
+/// The focus targets that exclude each other: only one of them has the keyboard focus.
+const FOCUS_FLAGS: [ContextFlag; 3] = [
+    ContextFlag::EditorFocused,
+    ContextFlag::ToolWindowFocused,
+    ContextFlag::ProjectViewFocused,
+];
+
+/// Whether two actions can be enabled at the same time.
+fn can_overlap(registry: &ActionRegistry, a: &ActionId, b: &ActionId) -> bool {
+    let (Some(a), Some(b)) = (registry.get(a), registry.get(b)) else {
+        return true;
+    };
+    let focus = |action: &crate::action::Action| {
+        FOCUS_FLAGS
+            .into_iter()
+            .find(|f| action.requires.contains(f))
+    };
+    match (focus(a), focus(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
     }
 }
 
@@ -276,7 +311,13 @@ mod tests {
                {"action":"D","shortcuts":["ctrl K, ctrl C"]},
                {"action":"E","shortcuts":["ctrl E"]}"#,
         );
-        let conflicts = km.conflicts();
+        let mut registry = ActionRegistry::new();
+        for id in ["A", "B", "C", "D", "E"] {
+            registry
+                .register(crate::action::Action::new(id, "G", id, ""))
+                .expect("register");
+        }
+        let conflicts = km.conflicts(&registry);
         assert_eq!(conflicts.len(), 2);
         assert_eq!(
             conflicts[0].actions,
@@ -286,6 +327,40 @@ mod tests {
             conflicts[1].actions,
             vec![ActionId::new("C"), ActionId::new("D")]
         );
+    }
+
+    #[test]
+    fn different_focus_targets_do_not_conflict() {
+        let km = keymap(
+            r#"{"action":"A","shortcuts":["ctrl D"]},{"action":"B","shortcuts":["ctrl D"]},{"action":"C","shortcuts":["ctrl D"]}"#,
+        );
+        let mut registry = ActionRegistry::new();
+        let editor =
+            crate::action::Action::new("A", "G", "A", "").requiring(ContextFlag::EditorFocused);
+        let tree = crate::action::Action::new("B", "G", "B", "")
+            .requiring(ContextFlag::ProjectViewFocused);
+        let anywhere = crate::action::Action::new("C", "G", "C", "");
+        for action in [editor, tree, anywhere] {
+            registry.register(action).expect("register");
+        }
+        // A and B are exclusive, but C is enabled everywhere and overlaps with both.
+        let conflicts = km.conflicts(&registry);
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].actions.len(), 3);
+
+        let mut registry = ActionRegistry::new();
+        for (id, flag) in [
+            ("A", ContextFlag::EditorFocused),
+            ("B", ContextFlag::ProjectViewFocused),
+        ] {
+            registry
+                .register(crate::action::Action::new(id, "G", id, "").requiring(flag))
+                .expect("register");
+        }
+        let km = keymap(
+            r#"{"action":"A","shortcuts":["ctrl D"]},{"action":"B","shortcuts":["ctrl D"]}"#,
+        );
+        assert!(km.conflicts(&registry).is_empty());
     }
 
     #[test]

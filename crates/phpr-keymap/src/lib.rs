@@ -8,6 +8,8 @@ mod action;
 mod error;
 mod key;
 mod keymap;
+mod menu;
+mod navigator;
 mod resolver;
 mod shortcut;
 
@@ -18,5 +20,7 @@ pub use action::{
 pub use error::{DispatchError, LoadError, ParseError};
 pub use key::{Key, Keystroke, Modifier, Modifiers, NamedKey};
 pub use keymap::{Binding, Conflict, Keymap, Platform};
+pub use menu::{MainMenu, Menu, MenuItem};
+pub use navigator::{MenuHost, MenuNavigator, RegistryHost, is_item_available};
 pub use resolver::{DoubleModifierDetector, KeymapResolver, Resolution};
 pub use shortcut::Shortcut;

@@ -1,0 +1,574 @@
+{
+  "menus": [
+    {
+      "id": "FileMenu",
+      "text": "_File",
+      "items": [
+        "OpenFile",
+        "AttachProject",
+        {
+          "id": "$LRU",
+          "text": "_Recent Projects",
+          "items": [
+            "ManageRecentProjects"
+          ]
+        },
+        "CloseProject",
+        "CloseAllProjects",
+        "CloseOtherProjects",
+        "-",
+        "ShowSettings",
+        "ShowPlugins",
+        {
+          "id": "FilePropertiesGroup",
+          "text": "File Properties",
+          "items": [
+            "ChangeFileEncodingAction",
+            "AssociateWithFileType",
+            "ToggleReadOnlyAttribute"
+          ]
+        },
+        "-",
+        "SaveAll",
+        "Synchronize",
+        "InvalidateCaches",
+        "-",
+        {
+          "id": "ExportImportGroup",
+          "text": "Manage IDE Settings",
+          "items": [
+            "ImportSettings",
+            "ExportSettings",
+            "-",
+            "RestoreDefaultSettings"
+          ]
+        },
+        "-",
+        {
+          "id": "FileExportGroup",
+          "text": "Export",
+          "items": [
+            "ExportToHTML"
+          ]
+        },
+        "Print",
+        "TogglePowerSave",
+        "-",
+        "Exit"
+      ]
+    },
+    {
+      "id": "EditMenu",
+      "text": "_Edit",
+      "items": [
+        "$Undo",
+        "$Redo",
+        "-",
+        "$Cut",
+        "$Copy",
+        "CopyPaths",
+        {
+          "id": "PasteGroup",
+          "text": "Paste",
+          "items": [
+            "$Paste",
+            "PasteMultiple",
+            "EditorPasteSimple"
+          ]
+        },
+        "$Delete",
+        "-",
+        "ToggleFindInSelection",
+        {
+          "id": "FindMenuGroup",
+          "text": "_Find",
+          "items": [
+            "Find",
+            "Replace",
+            "FindNext",
+            "FindPrevious",
+            "SelectAllOccurrences",
+            "SelectNextOccurrence",
+            "UnselectPreviousOccurrence",
+            "ToggleFindInSelection",
+            "ToggleScrollToResultsDuringTypingAction",
+            "-",
+            "FindWordAtCaret",
+            "FindPrevWordAtCaret",
+            "-",
+            "FindInPath",
+            "ReplaceInPath"
+          ]
+        },
+        "-",
+        "EditorToggleColumnMode",
+        "$SelectAll",
+        "EditorAddCaretPerSelectedLine",
+        "-",
+        "EditorToggleCase",
+        "EditorJoinLines",
+        "EditorDuplicate",
+        "FillParagraph",
+        "EditorSortLines",
+        "EditorReverseLines",
+        "EditorTranspose",
+        "-",
+        "EditorUnindentSelection",
+        {
+          "id": "ConvertIndentsGroup",
+          "text": "Convert Indents",
+          "items": [
+            "ConvertIndentsToSpaces",
+            "ConvertIndentsToTabs"
+          ]
+        },
+        "-",
+        {
+          "id": "Macros",
+          "text": "Macro_s",
+          "items": [
+            "PlaybackLastMacro",
+            "StartStopMacroRecording",
+            "EditMacros",
+            "PlaySavedMacrosAction"
+          ]
+        },
+        "-",
+        "EmojiAndSymbols"
+      ]
+    },
+    {
+      "id": "ViewMenu",
+      "text": "_View",
+      "items": [
+        {
+          "id": "ToolWindowsGroup",
+          "text": "Tool _Windows",
+          "items": [
+            "ActivateProjectToolWindow",
+            "ActivateCommitToolWindow",
+            "ActivateStructureToolWindow",
+            "ActivateBookmarksToolWindow",
+            "ActivateFavoritesToolWindow",
+            "-",
+            "ActivateRunToolWindow",
+            "ActivateDebugToolWindow",
+            "ActivateProblemsViewToolWindow",
+            "ActivateFindToolWindow",
+            "ActivateServicesToolWindow",
+            "ActivateTerminalToolWindow",
+            "ActivateVersionControlToolWindow"
+          ]
+        },
+        {
+          "id": "ViewAppearanceGroup",
+          "text": "_Appearance",
+          "items": [
+            "TogglePresentationMode",
+            "ToggleDistractionFreeMode",
+            "ToggleFullScreen",
+            "ToggleZenMode",
+            "-",
+            "ToggleCompactMode",
+            "SwitchIdeScaleAction",
+            "-",
+            "ViewMainMenu",
+            "ViewNewToolbarAction",
+            "ViewObsoleteToolbarAction",
+            "ViewToolButtons",
+            "ViewStatusBar"
+          ]
+        },
+        "EditSource",
+        "OpenInRightSplit",
+        "ViewSource",
+        "-",
+        "RecentFilesFallback",
+        "SwitcherRecentEditedChangedToggleCheckBoxFallback",
+        "SwitcherIterateItemsFallback",
+        "RecentChangedFilesFallback",
+        "RecentLocations",
+        "-",
+        "CompareTwoFiles",
+        "CompareFileWithEditor",
+        "CompareClipboardWithSelection",
+        "-",
+        "QuickChangeScheme",
+        {
+          "id": "EditorToggleActions",
+          "text": "Active Editor",
+          "items": [
+            "EditorToggleUseSoftWraps",
+            "-",
+            "EditorToggleShowWhitespaces",
+            "EditorToggleShowLineNumbers",
+            "EditorToggleShowGutterIcons",
+            "EditorToggleShowIndentLines",
+            "-",
+            "EditorIncreaseFontSize",
+            "EditorDecreaseFontSize"
+          ]
+        },
+        "-",
+        "EditorIncreaseFontSizeGlobal",
+        "EditorDecreaseFontSizeGlobal",
+        "EditorResetFontSizeGlobal",
+        "ToggleFocusMode",
+        "-",
+        {
+          "id": "EditorBidiTextDirection",
+          "text": "Bidi Text Base Direction",
+          "items": [
+            "EditorSetContentBasedBidiTextDirection",
+            "EditorSetLtrBidiTextDirection",
+            "EditorSetRtlBidiTextDirection"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "GoToMenu",
+      "text": "_Navigate",
+      "items": [
+        "Back",
+        "Forward",
+        "-",
+        "SearchEverywhere",
+        "-",
+        "GotoFile",
+        "GotoLine",
+        "-",
+        "GotoNextError",
+        "GotoPreviousError",
+        "JumpToLastChange",
+        "JumpToNextChange",
+        "-",
+        {
+          "id": "NavigateInFileGroup",
+          "text": "Navigate in File",
+          "items": [
+            "MethodDown",
+            "MethodUp",
+            "-",
+            "NextTemplateParameter",
+            "PrevTemplateParameter",
+            "GotoCustomRegion"
+          ]
+        },
+        "PreviousOccurence",
+        "NextOccurence"
+      ]
+    },
+    {
+      "id": "CodeMenu",
+      "text": "_Code",
+      "items": [
+        "OverrideMethods",
+        "ImplementMethods",
+        "Generate",
+        "-",
+        "InspectCode",
+        "CodeCleanup",
+        {
+          "id": "AnalyzeActionsPopup",
+          "text": "Analyze Code",
+          "items": [
+            "SilentCodeCleanup",
+            "PopupHector",
+            "ViewOfflineInspection",
+            "-",
+            "SliceBackward",
+            "SliceForward"
+          ]
+        },
+        "Unscramble",
+        "-",
+        "InsertLiveTemplate",
+        "SaveAsTemplate",
+        "-",
+        "SurroundWith",
+        "Unwrap",
+        "-",
+        {
+          "id": "FoldingGroup",
+          "text": "Folding",
+          "items": [
+            "ExpandRegion",
+            "ExpandRegionRecursively",
+            "ExpandAllRegions",
+            "-",
+            "CollapseRegion",
+            "CollapseRegionRecursively",
+            "CollapseAllRegions",
+            "-",
+            {
+              "id": "ExpandToLevel",
+              "text": "Expand to L_evel",
+              "items": [
+                "ExpandToLevel1",
+                "ExpandToLevel2",
+                "ExpandToLevel3",
+                "ExpandToLevel4",
+                "ExpandToLevel5"
+              ]
+            },
+            {
+              "id": "ExpandAllToLevel",
+              "text": "Expand All to _Level",
+              "items": [
+                "ExpandAllToLevel1",
+                "ExpandAllToLevel2",
+                "ExpandAllToLevel3",
+                "ExpandAllToLevel4",
+                "ExpandAllToLevel5"
+              ]
+            },
+            "-",
+            "ExpandDocComments",
+            "CollapseDocComments",
+            "-",
+            "ExpandCollapseToggleAction",
+            "-",
+            "CollapseSelection",
+            "CollapseBlock"
+          ]
+        },
+        "-",
+        "CommentByLineComment",
+        "CommentByBlockComment",
+        "ReformatCode",
+        "ShowReformatFileDialog",
+        "AutoIndentLines",
+        "OptimizeImports",
+        "RearrangeCode",
+        "-",
+        "MoveStatementDown",
+        "MoveStatementUp",
+        "MoveElementLeft",
+        "MoveElementRight",
+        "MoveLineDown",
+        "MoveLineUp"
+      ]
+    },
+    {
+      "id": "RefactoringMenu",
+      "text": "_Refactor",
+      "items": [
+        "Refactorings.QuickListPopupAction",
+        "RenameElement",
+        "ChangeSignature",
+        "-",
+        {
+          "id": "IntroduceActionsGroup",
+          "text": "E_xtract/Introduce",
+          "items": [
+            "IntroduceVariable",
+            "IntroduceConstant",
+            "IntroduceField",
+            "IntroduceParameter",
+            "-",
+            "IntroduceParameterObject",
+            "-",
+            "ExtractMethod",
+            "-",
+            "ExtractClass",
+            "ExtractInclude",
+            "ExtractInterface",
+            "ExtractSuperclass",
+            "ExtractModule"
+          ]
+        },
+        "Inline",
+        "-",
+        "Move",
+        "CopyElement",
+        "SafeDelete",
+        "-",
+        "MembersPullUp",
+        "MemberPushDown",
+        "InvertBoolean"
+      ]
+    },
+    {
+      "id": "RunMenu",
+      "text": "R_un",
+      "items": [
+        "ChooseRunConfiguration",
+        "ChooseDebugConfiguration",
+        "editRunConfigurations",
+        "-",
+        "Stop",
+        "StopBackgroundProcesses",
+        "ShowLiveRunConfigurations"
+      ]
+    },
+    {
+      "id": "ToolsMenu",
+      "text": "_Tools",
+      "items": []
+    },
+    {
+      "id": "VcsGroups",
+      "text": "_Git",
+      "items": []
+    },
+    {
+      "id": "WindowMenu",
+      "text": "_Window",
+      "items": [
+        "MinimizeCurrentWindow",
+        "ZoomCurrentWindow",
+        "MoveWindowBuiltinDisplayAction",
+        {
+          "id": "LayoutsGroup",
+          "text": "Tool Window _Layouts",
+          "items": [
+            "RestoreFactoryDefaultLayout",
+            "-",
+            "RestoreDefaultLayout",
+            "StoreDefaultLayout",
+            "StoreNewLayout"
+          ]
+        },
+        "-",
+        {
+          "id": "ActiveToolwindowGroup",
+          "text": "Active Tool Window",
+          "items": [
+            "HideActiveWindow",
+            "HideSideWindows",
+            "HideBottomWindows",
+            "HideAllWindows",
+            "PinToolwindowTab",
+            "JumpToLastWindow",
+            "DockToolWindow",
+            "-",
+            "NextTab",
+            "PreviousTab",
+            "CloseActiveTab",
+            "TW.CloseOtherTabs",
+            "TW.CloseAllTabs",
+            "-",
+            "TW.SplitRight",
+            "TW.SplitAndMoveRight",
+            "TW.SplitDown",
+            "TW.SplitAndMoveDown",
+            "TW.Unsplit",
+            "TW.MoveToNextSplitter",
+            "TW.MoveToPreviousSplitter",
+            "-",
+            "ToggleContentUiTypeMode",
+            "ShowContent",
+            {
+              "id": "ResizeToolWindowGroup",
+              "text": "Resize",
+              "items": [
+                "ResizeToolWindowLeft",
+                "ResizeToolWindowRight",
+                "ResizeToolWindowUp",
+                "ResizeToolWindowDown"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "EditorTabsGroup",
+          "text": "Editor _Tabs",
+          "items": [
+            "NextTab",
+            "PreviousTab",
+            "PinActiveEditorTab",
+            "KeepTabOpen",
+            "TabList",
+            "-",
+            "CloseContent",
+            "CloseAllEditorsButActive",
+            "CloseAllEditors",
+            "CloseAllUnpinnedEditors",
+            "CloseAllToTheLeft",
+            "CloseAllToTheRight",
+            "CloseAllReadonly",
+            "-",
+            "ReopenClosedTab",
+            "SplitVertically",
+            "MoveTabRight",
+            "SplitHorizontally",
+            "MoveTabDown",
+            "StretchSplitToTop",
+            "StretchSplitToLeft",
+            "StretchSplitToBottom",
+            "StretchSplitToRight",
+            "ChangeSplitOrientation",
+            "Unsplit",
+            "UnsplitAll",
+            "NextSplitter",
+            "PrevSplitter",
+            "-",
+            "ConfigureEditorTabs"
+          ]
+        },
+        {
+          "id": "Notifications",
+          "text": "Notifications",
+          "items": [
+            "CloseFirstNotification",
+            "CloseAllNotifications"
+          ]
+        },
+        {
+          "id": "BackgroundTasks",
+          "text": "Processes",
+          "items": [
+            "ShowProcessWindow",
+            "AutoShowProcessWindow"
+          ]
+        },
+        "-",
+        "NextProjectWindow",
+        "PreviousProjectWindow",
+        "MergeAllWindowsAction"
+      ]
+    },
+    {
+      "id": "HelpMenu",
+      "text": "_Help",
+      "items": [
+        "GotoAction",
+        "-",
+        "HelpTopics",
+        "-",
+        "OnlineDocAction",
+        "Help.JetBrainsTV",
+        "Help.KeymapReference",
+        "-",
+        "TechnicalSupport",
+        "ReportProblem",
+        "SendFeedback",
+        "-",
+        "ShowLog",
+        "CollectZippedLogs",
+        "-",
+        {
+          "id": "HelpDiagnosticTools",
+          "text": "Diagnostic Tools",
+          "items": [
+            "Performance.ActivityMonitor",
+            "Performance.DumpThreads",
+            "-",
+            "LogDebugConfigure",
+            "BrowseSpecialPaths",
+            "CollectTroubleshootingInformation",
+            "ResetWindowsDefenderNotification"
+          ]
+        },
+        "performancePlugin.ShowMemoryDialogAction",
+        "EditCustomProperties",
+        "EditCustomVmOptions",
+        "DeleteOldAppDirs",
+        "-",
+        "CheckForUpdate",
+        "About"
+      ]
+    }
+  ]
+}

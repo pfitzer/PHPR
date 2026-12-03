@@ -73,6 +73,11 @@ color and must be checked against PhpStorm.
 | `ui.selection_background` | `#4B6EAF` | `#2675BF` | `*.selectionBackground` (Darcula: `os.windows`) |
 | `ui.selection_foreground` | `#DEDEDE` | `#FFFFFF` | `*.selectionForeground` |
 | `ui.border`, `menu_bar_border`, `tab_border` | `#515151` | `#D1D1D1` | `MenuBar.borderColor`, `Separator.separatorColor` (Light: `grey09`, `EditorTabs.borderColor`) |
+| `ui.popup_background` | `#3C3F41` | `#FFFFFF` | `PopupMenu.translucentBackground` / `Popup.background` |
+| `ui.popup_border` | `#616161` | `#ABABAB` | `Popup.borderColor` (Light: `grey05`) |
+| `ui.menu_separator` | `#515151` | `#D9D9D9` | `Menu.separatorColor` (Light: `lightBorder` = `grey11`) |
+| `ui.menu_accelerator_foreground` | `#BCBCBC` | `#808080` | `MenuItem.acceleratorForeground` (Light: `grey02`) |
+| `ui.menu_disabled_foreground` | `#777777` | `#8C8C8C` | `MenuItem.disabledForeground` (Light: `disabledForeground` = `grey03`) |
 | `ui.hover_background` | `#4C5052` | `#DFDFDF` | `ActionButton.hoverBackground` |
 | `ui.pressed_background` | `#5C6164` | `#D1D1D1` | `ActionButton.pressedBackground` |
 | `ui.stripe_button_hover_background` | `#4C5052` (derived) | `#55555528` | Light: `ToolWindow.Button.hoverBackground` |

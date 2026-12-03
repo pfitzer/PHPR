@@ -543,12 +543,6 @@
       ]
     },
     {
-      "action": "ShowNavBar",
-      "shortcuts": [
-        "alt HOME"
-      ]
-    },
-    {
       "action": "ActivateProjectToolWindow",
       "shortcuts": [
         "alt 1"
@@ -642,6 +636,357 @@
       "action": "ResizeToolWindowLeft",
       "shortcuts": [
         "control alt shift LEFT"
+      ]
+    },
+    {
+      "action": "CopyPaths",
+      "shortcuts": [
+        "control shift C"
+      ]
+    },
+    {
+      "action": "ToggleFindInSelection",
+      "shortcuts": [
+        "control alt E"
+      ]
+    },
+    {
+      "action": "FindPrevWordAtCaret",
+      "shortcuts": [
+        "control shift F3"
+      ]
+    },
+    {
+      "action": "EditSource",
+      "shortcuts": [
+        "F4"
+      ]
+    },
+    {
+      "action": "OpenInRightSplit",
+      "shortcuts": [
+        "shift ENTER"
+      ]
+    },
+    {
+      "action": "ViewSource",
+      "shortcuts": [
+        "control ENTER"
+      ]
+    },
+    {
+      "action": "CompareTwoFiles",
+      "shortcuts": [
+        "control D"
+      ]
+    },
+    {
+      "action": "QuickChangeScheme",
+      "shortcuts": [
+        "control BACK_QUOTE"
+      ]
+    },
+    {
+      "action": "EditorIncreaseFontSizeGlobal",
+      "shortcuts": [
+        "alt shift PERIOD"
+      ]
+    },
+    {
+      "action": "EditorDecreaseFontSizeGlobal",
+      "shortcuts": [
+        "alt shift COMMA"
+      ]
+    },
+    {
+      "action": "GotoCustomRegion",
+      "shortcuts": [
+        "control alt PERIOD"
+      ]
+    },
+    {
+      "action": "PreviousOccurence",
+      "shortcuts": [
+        "control alt UP"
+      ]
+    },
+    {
+      "action": "NextOccurence",
+      "shortcuts": [
+        "control alt DOWN"
+      ]
+    },
+    {
+      "action": "OverrideMethods",
+      "shortcuts": [
+        "control O"
+      ]
+    },
+    {
+      "action": "ImplementMethods",
+      "shortcuts": [
+        "control I"
+      ]
+    },
+    {
+      "action": "Generate",
+      "shortcuts": [
+        "alt INSERT"
+      ]
+    },
+    {
+      "action": "PopupHector",
+      "shortcuts": [
+        "ctrl alt shift H"
+      ]
+    },
+    {
+      "action": "InsertLiveTemplate",
+      "shortcuts": [
+        "control J"
+      ]
+    },
+    {
+      "action": "SurroundWith",
+      "shortcuts": [
+        "control alt T"
+      ]
+    },
+    {
+      "action": "Unwrap",
+      "shortcuts": [
+        "control shift DELETE"
+      ]
+    },
+    {
+      "action": "ExpandToLevel1",
+      "shortcuts": [
+        "control MULTIPLY, 1",
+        "control MULTIPLY, NUMPAD1"
+      ]
+    },
+    {
+      "action": "ExpandToLevel2",
+      "shortcuts": [
+        "control MULTIPLY, 2",
+        "control MULTIPLY, NUMPAD2"
+      ]
+    },
+    {
+      "action": "ExpandToLevel3",
+      "shortcuts": [
+        "control MULTIPLY, 3",
+        "control MULTIPLY, NUMPAD3"
+      ]
+    },
+    {
+      "action": "ExpandToLevel4",
+      "shortcuts": [
+        "control MULTIPLY, 4",
+        "control MULTIPLY, NUMPAD4"
+      ]
+    },
+    {
+      "action": "ExpandToLevel5",
+      "shortcuts": [
+        "control MULTIPLY, 5",
+        "control MULTIPLY, NUMPAD5"
+      ]
+    },
+    {
+      "action": "ExpandAllToLevel2",
+      "shortcuts": [
+        "control shift MULTIPLY, 2",
+        "control shift MULTIPLY, NUMPAD2"
+      ]
+    },
+    {
+      "action": "ExpandAllToLevel3",
+      "shortcuts": [
+        "control shift MULTIPLY, 3",
+        "control shift MULTIPLY, NUMPAD3"
+      ]
+    },
+    {
+      "action": "ExpandAllToLevel4",
+      "shortcuts": [
+        "control shift MULTIPLY, 4",
+        "control shift MULTIPLY, NUMPAD4"
+      ]
+    },
+    {
+      "action": "ExpandAllToLevel5",
+      "shortcuts": [
+        "control shift MULTIPLY, 5",
+        "control shift MULTIPLY, NUMPAD5"
+      ]
+    },
+    {
+      "action": "CollapseSelection",
+      "shortcuts": [
+        "control PERIOD"
+      ]
+    },
+    {
+      "action": "CollapseBlock",
+      "shortcuts": [
+        "control shift PERIOD"
+      ]
+    },
+    {
+      "action": "ShowReformatFileDialog",
+      "shortcuts": [
+        "control shift alt L"
+      ]
+    },
+    {
+      "action": "MoveElementLeft",
+      "shortcuts": [
+        "control alt shift LEFT"
+      ]
+    },
+    {
+      "action": "MoveElementRight",
+      "shortcuts": [
+        "control alt shift RIGHT"
+      ]
+    },
+    {
+      "action": "Refactorings.QuickListPopupAction",
+      "shortcuts": [
+        "control alt shift T"
+      ]
+    },
+    {
+      "action": "RenameElement",
+      "shortcuts": [
+        "shift F6"
+      ]
+    },
+    {
+      "action": "ChangeSignature",
+      "shortcuts": [
+        "control F6"
+      ]
+    },
+    {
+      "action": "IntroduceVariable",
+      "shortcuts": [
+        "control alt V"
+      ]
+    },
+    {
+      "action": "IntroduceConstant",
+      "shortcuts": [
+        "control alt C"
+      ]
+    },
+    {
+      "action": "IntroduceField",
+      "shortcuts": [
+        "control alt F"
+      ]
+    },
+    {
+      "action": "IntroduceParameter",
+      "shortcuts": [
+        "control alt P"
+      ]
+    },
+    {
+      "action": "ExtractMethod",
+      "shortcuts": [
+        "control alt M"
+      ]
+    },
+    {
+      "action": "Inline",
+      "shortcuts": [
+        "control alt N"
+      ]
+    },
+    {
+      "action": "Move",
+      "shortcuts": [
+        "F6"
+      ]
+    },
+    {
+      "action": "CopyElement",
+      "shortcuts": [
+        "F5"
+      ]
+    },
+    {
+      "action": "SafeDelete",
+      "shortcuts": [
+        "alt DELETE"
+      ]
+    },
+    {
+      "action": "ChooseRunConfiguration",
+      "shortcuts": [
+        "alt shift F10"
+      ]
+    },
+    {
+      "action": "ChooseDebugConfiguration",
+      "shortcuts": [
+        "alt shift F9"
+      ]
+    },
+    {
+      "action": "Stop",
+      "shortcuts": [
+        "control F2"
+      ]
+    },
+    {
+      "action": "StopBackgroundProcesses",
+      "shortcuts": [
+        "control shift F2"
+      ]
+    },
+    {
+      "action": "RestoreDefaultLayout",
+      "shortcuts": [
+        "shift F12"
+      ]
+    },
+    {
+      "action": "ShowContent",
+      "shortcuts": [
+        "alt DOWN"
+      ]
+    },
+    {
+      "action": "ResizeToolWindowRight",
+      "shortcuts": [
+        "control alt shift RIGHT"
+      ]
+    },
+    {
+      "action": "ResizeToolWindowUp",
+      "shortcuts": [
+        "control alt shift UP"
+      ]
+    },
+    {
+      "action": "ResizeToolWindowDown",
+      "shortcuts": [
+        "control alt shift DOWN"
+      ]
+    },
+    {
+      "action": "NextProjectWindow",
+      "shortcuts": [
+        "control alt CLOSE_BRACKET"
+      ]
+    },
+    {
+      "action": "PreviousProjectWindow",
+      "shortcuts": [
+        "control alt OPEN_BRACKET"
       ]
     }
   ]
