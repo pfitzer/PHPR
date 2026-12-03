@@ -14,15 +14,17 @@ use gpui_kit::gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
+use phpr_lsp::{Location, ServerHandle};
 use phpr_project::{
     FileIndex, LoadedFile, Pattern, Project, SearchEvent, SearchFile, SearchHandle, SearchQuery,
     read_file, replace_in_file, start_search,
 };
 use phpr_settings::LayoutState;
 
+mod intelligence;
 mod menu_bar;
 
-use crate::editor_view::{EDITOR_ACTIONS, EditorView};
+use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
 use crate::find_view::{FindView, FindViewEvent};
 use crate::metrics;
@@ -100,6 +102,19 @@ pub struct MainWindow {
     search: Option<SearchHandle>,
     /// A line to go to once the file is open.
     pending_goto: Option<(PathBuf, usize, Option<usize>)>,
+    /// A language server position to go to once the file is open (line, UTF-16 column).
+    pending_goto_lsp: Option<(PathBuf, u32, u32)>,
+    /// The language server of the open project.
+    intelligence: Option<ServerHandle>,
+    /// Identifies the latest Go to Declaration request.
+    nav_seq: u64,
+    /// The declarations offered by the open chooser popup; empty for other popups.
+    declaration_targets: Vec<Location>,
+    /// The declarations shown in the chooser, in list order.
+    popup_choices: Vec<Location>,
+    /// A message in the status bar and the number that identifies it.
+    message: Option<(u64, String)>,
+    message_seq: u64,
     show_status_bar: bool,
     session: Session,
 }
@@ -149,6 +164,7 @@ impl MainWindow {
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |this, cx| {
                 this.save_all_now(cx);
+                this.intelligence = None;
                 this.persist(window);
             })
             .ok();
@@ -200,6 +216,13 @@ impl MainWindow {
             last_replacement: String::new(),
             search: None,
             pending_goto: None,
+            pending_goto_lsp: None,
+            intelligence: None,
+            nav_seq: 0,
+            declaration_targets: Vec::new(),
+            popup_choices: Vec::new(),
+            message: None,
+            message_seq: 0,
             show_status_bar: layout.status_bar,
         };
         // PhpStorm saves when the application loses the focus.
@@ -446,8 +469,13 @@ impl MainWindow {
         if self.popup.is_some() {
             return;
         }
+        self.show_popup("Go to File", window, cx);
+    }
+
+    /// Opens the popup list with `title`; its content comes from `refresh_popup`.
+    fn show_popup(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         let theme = self.theme.clone();
-        let popup = cx.new(|cx| PopupList::new(theme, "Go to File", cx));
+        let popup = cx.new(|cx| PopupList::new(theme, title, cx));
         cx.subscribe_in(
             &popup,
             window,
@@ -466,12 +494,22 @@ impl MainWindow {
 
     fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = None;
+        self.declaration_targets.clear();
+        self.popup_choices.clear();
         self.search_seq += 1;
         self.sync_focus(window, cx);
         cx.notify();
     }
 
     fn confirm_popup(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.declaration_targets.is_empty() {
+            let Some(target) = self.popup_choices.get(index).cloned() else {
+                return;
+            };
+            self.close_popup(window, cx);
+            self.navigate_to(&target, window, cx);
+            return;
+        }
         let Some(path) = self.popup_files.get(index).cloned() else {
             return;
         };
@@ -503,6 +541,10 @@ impl MainWindow {
     /// Fills the popup for its current query: the recent files for an empty one, else the best
     /// matches from the index, computed on a background thread.
     fn refresh_popup(&mut self, cx: &mut Context<Self>) {
+        if !self.declaration_targets.is_empty() {
+            self.refresh_declaration_popup(cx);
+            return;
+        }
         let Some(popup) = self.popup.clone() else {
             return;
         };
@@ -629,6 +671,7 @@ impl MainWindow {
         self.project_view
             .update(cx, |view, cx| view.set_project(project, cx));
         self.start_file_index(PathBuf::from(&root), cx);
+        self.start_intelligence(Path::new(&root), cx);
         self.session.add_recent_project(&root);
         self.session.save();
         self.update_window_title(window, cx);
@@ -706,8 +749,17 @@ impl MainWindow {
         let highlight_limit = self.session.highlight_limit();
         let shown = path.clone();
         let editor = cx.new(|cx| EditorView::new(theme, kind, file, path, highlight_limit, cx));
-        cx.observe(&editor, |_this, _editor, cx| cx.notify())
-            .detach();
+        cx.observe(&editor, |this, editor, cx| {
+            cx.notify();
+            this.sync_changes(&editor, cx);
+        })
+        .detach();
+        cx.subscribe_in(&editor, window, |this, editor, event, window, cx| {
+            let EditorViewEvent::GotoDeclarationAt(position) = event;
+            this.go_to_declaration(editor, Some(*position), window, cx);
+        })
+        .detach();
+        self.sync_open(&editor, cx);
         self.editors.push(editor);
         let index = self.editors.len() - 1;
         self.project_view
@@ -717,6 +769,9 @@ impl MainWindow {
     }
 
     fn apply_pending_goto(&mut self, cx: &mut Context<Self>) {
+        if self.apply_pending_lsp_goto(cx) {
+            return;
+        }
         let Some((path, line, column)) = self.pending_goto.take() else {
             return;
         };
@@ -757,6 +812,9 @@ impl MainWindow {
         }
         let closing = self.editors.remove(index);
         closing.update(cx, |editor, cx| editor.save(cx));
+        if let Some(path) = closing.read(cx).path() {
+            self.sync_close(path);
+        }
         self.active_tab = match self.active_tab {
             _ if self.editors.is_empty() => None,
             Some(active) if active > index => Some(active - 1),
@@ -919,6 +977,7 @@ impl MainWindow {
             match action.as_str() {
                 "Exit" => {
                     self.save_all_now(cx);
+                    self.intelligence = None;
                     self.persist(window);
                     cx.quit();
                 }
@@ -934,6 +993,11 @@ impl MainWindow {
                 }
                 "OpenFile" => self.open_dialog(window, cx),
                 "GotoFile" => self.open_go_to_file(window, cx),
+                "GotoDeclaration" => {
+                    if let Some(editor) = self.active_editor().cloned() {
+                        self.go_to_declaration(&editor, None, window, cx);
+                    }
+                }
                 "FindInPath" => self.open_find_dialog(FindMode::Find, window, cx),
                 "ReplaceInPath" => self.open_find_dialog(FindMode::Replace, window, cx),
                 "SaveAll" => self.save_all(cx),
@@ -1289,6 +1353,11 @@ impl MainWindow {
                     None,
                 ),
             };
+        let notice = self
+            .message
+            .as_ref()
+            .map(|(_, text)| text.clone())
+            .or(notice);
         let project = self
             .project_view
             .read(cx)

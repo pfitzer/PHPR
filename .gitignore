@@ -6,3 +6,4 @@
 /spikes/*/target
 /spikes/**/target
 __pycache__/
+/backend/target

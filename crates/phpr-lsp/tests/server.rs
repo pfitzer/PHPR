@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use phpr_editor::TextChange;
-use phpr_lsp::{LanguageServer, LspError, ServerCommand, ServerProcess};
+use phpr_lsp::{LanguageServer, LspError, ServerCommand, ServerHandle, ServerProcess};
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -102,6 +102,13 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                         &mut server_out,
                         &json!({"jsonrpc": "2.0", "id": message["id"],
                             "result": {"launch": launch, "echo": message["params"]}}),
+                    ),
+                    "textDocument/definition" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": [{
+                            "uri": "file:///project/Target.php",
+                            "range": {"start": message["params"]["position"],
+                                      "end": message["params"]["position"]}}]}),
                     ),
                     "test/crash" => return,
                     "shutdown" => write_message(
@@ -248,6 +255,50 @@ fn full_sync_sends_the_whole_text() {
     assert_eq!(change["contentChanges"], json!([{"text": "xabc"}]));
     assert_eq!(log.find(1, "textDocument/didSave").len(), 1);
     assert_eq!(log.find(1, "textDocument/didClose").len(), 1);
+}
+
+#[test]
+fn definition_returns_the_locations_of_the_server() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let found = server
+        .definition(Path::new("/project/a.php"), 4, 7, WAIT)
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, PathBuf::from("/project/Target.php"));
+    assert_eq!((found[0].line, found[0].character), (4, 7));
+    let sent = &log.find(1, "textDocument/definition")[0];
+    assert_eq!(sent["textDocument"]["uri"], "file:///project/a.php");
+}
+
+#[test]
+fn the_handle_orders_changes_before_requests() {
+    let log = Arc::new(Log::default());
+    let handle = ServerHandle::spawn(server(&log, 2)).unwrap();
+    let file = PathBuf::from("/project/a.php");
+    handle.open(file.clone(), "abc".to_owned());
+    handle.change(
+        file.clone(),
+        vec![TextChange::Replace {
+            start: 0,
+            end: 0,
+            text: "x".into(),
+            start_at: (0, 0),
+            end_at: (0, 0),
+        }],
+        None,
+    );
+    let answer = handle.definition(file.clone(), 0, 1);
+    let found = answer.recv_timeout(WAIT).unwrap().unwrap();
+    assert_eq!(found[0].path, PathBuf::from("/project/Target.php"));
+    let methods = log.methods(1);
+    let position = |name: &str| methods.iter().position(|m| m == name).unwrap();
+    assert!(position("textDocument/didOpen") < position("textDocument/didChange"));
+    assert!(position("textDocument/didChange") < position("textDocument/definition"));
+    handle.close(file);
+    drop(handle);
+    // Dropping the handle shut the server down.
+    assert!(log.methods(1).contains(&"shutdown".to_owned()));
 }
 
 #[test]

@@ -74,8 +74,8 @@ impl DocumentSync {
         }
     }
 
-    /// Records changes of an open document. `current_text` is only called if the whole text has
-    /// to be sent (full synchronization, `Reset`, or offsets that do not fit the tracked text).
+    /// Records changes of an open document. `current_text` is only called if the tracked text
+    /// cannot follow (`Reset`, or offsets that do not fit it).
     /// Returns `None` if nothing has to be sent.
     pub fn change(
         &mut self,
@@ -85,20 +85,26 @@ impl DocumentSync {
     ) -> Option<Outgoing> {
         let kind = self.kind;
         let tracked = self.documents.get_mut(uri)?;
-        if changes.is_empty() || kind == SyncKind::None {
+        if changes.is_empty() {
             return None;
         }
-        let ranges = if kind == SyncKind::Incremental {
-            apply_incremental(&mut tracked.text, changes)
-        } else {
-            None
-        };
+        // The tracked text always follows the changes, so that a full-sync server gets it
+        // without asking the editor and a restarted server gets the current text.
+        let applied = apply_incremental(&mut tracked.text, changes);
         tracked.version += 1;
-        let content_changes = if let Some(ranges) = ranges {
-            ranges
-        } else {
-            tracked.text = current_text();
-            vec![json!({"text": tracked.text})]
+        if kind == SyncKind::None {
+            if applied.is_none() {
+                tracked.text = current_text();
+            }
+            return None;
+        }
+        let content_changes = match applied {
+            Some(ranges) if kind == SyncKind::Incremental => ranges,
+            Some(_) => vec![json!({"text": tracked.text})],
+            None => {
+                tracked.text = current_text();
+                vec![json!({"text": tracked.text})]
+            }
         };
         Some(Outgoing {
             method: "textDocument/didChange",
@@ -274,12 +280,12 @@ mod tests {
     }
 
     #[test]
-    fn full_sync_always_sends_the_text() {
+    fn full_sync_sends_the_tracked_text() {
         let mut sync = DocumentSync::new();
         sync.set_kind(SyncKind::Full);
         sync.open(URI, "abc");
         let change = replace(0, 0, "x", (0, 0), (0, 0));
-        let out = sync.change(URI, &[change], || "xabc".to_owned()).unwrap();
+        let out = sync.change(URI, &[change], || unreachable!()).unwrap();
         assert_eq!(out.params["contentChanges"], json!([{"text": "xabc"}]));
     }
 
@@ -294,6 +300,8 @@ mod tests {
         sync.open(URI, "abc");
         sync.set_kind(SyncKind::None);
         assert!(sync.change(URI, &[change], String::new).is_none());
+        // The tracked text still followed the change.
+        assert_eq!(sync.reopen_all()[0].params["textDocument"]["text"], "xabc");
         assert!(sync.change(URI, &[], String::new).is_none());
         assert!(sync.save("file:///other.php").is_none());
         assert!(sync.close("file:///other.php").is_none());

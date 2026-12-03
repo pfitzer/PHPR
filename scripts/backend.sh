@@ -13,7 +13,7 @@
 # for the stubs.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-build_dir="$root/target/backend-build"
+build_dir="$root/backend/target"
 exe=phpantom_lsp
 case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) exe=phpantom_lsp.exe ;; esac
 

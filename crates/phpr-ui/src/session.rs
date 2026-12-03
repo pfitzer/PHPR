@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
-use phpr_settings::{DisplayRect, LayoutState, Settings, SettingsStore, WindowState};
+use phpr_settings::{
+    DisplayRect, IntelligenceSettings, LayoutState, Settings, SettingsStore, WindowState,
+};
 
 /// Minimum time between two saves triggered by window moves and resizes.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
@@ -33,6 +35,11 @@ impl Session {
     /// Whether modified files are saved when the window loses the focus.
     pub(crate) fn save_on_frame_deactivation(&self) -> bool {
         self.settings.editor.save_on_frame_deactivation
+    }
+
+    /// The language intelligence settings.
+    pub(crate) fn intelligence(&self) -> IntelligenceSettings {
+        self.settings.intelligence.clone()
     }
 
     pub(crate) fn layout(&self) -> LayoutState {
