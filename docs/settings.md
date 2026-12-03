@@ -32,6 +32,8 @@ The file is `settings.json`.
 - Unknown fields are ignored and missing fields use defaults.
 - `editor.highlight_limit_bytes` (default 2,500,000): files above this size are shown without syntax highlighting.
 - `editor.save_on_frame_deactivation` (default `true`): modified files are saved when the window loses the focus.
+- `intelligence.backend` (`phpantom` default, or `custom`): the language server that provides PHP intelligence (ADR 0002). `phpantom` is the bundled `phpantom_lsp` next to the `phpr` executable.
+- `intelligence.command` (default empty): program and arguments of a `custom` backend that speaks LSP over stdio, e.g. `["node", "server.js", "--stdio"]`.
 - `layout.tool_windows` holds `visible` and `size` (width, or height for bottom windows) per tool window id; a window that is not listed uses its defaults.
 - `theme`: set when the theme is chosen explicitly (`--theme` / `PHPR_THEME`); otherwise the saved
   value, then Darcula.

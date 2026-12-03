@@ -1,0 +1,309 @@
+//! Integration tests of the supervised server against an in-process fake server that speaks
+//! the protocol over pipes, plus an optional test against a real backend.
+
+#![allow(clippy::unwrap_used, reason = "test code")]
+
+use std::io::{BufRead, BufReader, Write, pipe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use phpr_editor::TextChange;
+use phpr_lsp::{LanguageServer, LspError, ServerCommand, ServerProcess};
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+fn read_message(reader: &mut impl BufRead) -> Option<Value> {
+    let mut length = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length: ") {
+            length = value.parse().ok()?;
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+fn write_message(writer: &mut impl Write, message: &Value) {
+    let body = serde_json::to_vec(message).unwrap();
+    write!(writer, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
+    writer.write_all(&body).unwrap();
+    writer.flush().unwrap();
+}
+
+/// What the fake servers received, across restarts.
+#[derive(Default)]
+struct Log {
+    /// `(launch number, method, params)`.
+    messages: Mutex<Vec<(usize, String, Value)>>,
+}
+
+impl Log {
+    fn methods(&self, launch: usize) -> Vec<String> {
+        self.messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(l, ..)| *l == launch)
+            .map(|(_, method, _)| method.clone())
+            .collect()
+    }
+
+    fn find(&self, launch: usize, method: &str) -> Vec<Value> {
+        self.messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(l, m, _)| *l == launch && m == method)
+            .map(|(.., params)| params.clone())
+            .collect()
+    }
+}
+
+/// A launcher whose servers answer `initialize` and `test/echo`. The server of launch number
+/// `crash_on` (1-based) exits when it receives `test/crash`.
+fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
+    let launches = Arc::new(AtomicUsize::new(0));
+    Box::new(move || {
+        let launch = launches.fetch_add(1, Ordering::SeqCst) + 1;
+        let (client_in, mut server_out) = pipe().unwrap();
+        let (server_in, client_out) = pipe().unwrap();
+        let log = Arc::clone(&log);
+        std::thread::spawn(move || {
+            let mut input = BufReader::new(server_in);
+            while let Some(message) = read_message(&mut input) {
+                let method = message["method"].as_str().unwrap_or_default().to_owned();
+                log.messages.lock().unwrap().push((
+                    launch,
+                    method.clone(),
+                    message["params"].clone(),
+                ));
+                match method.as_str() {
+                    "initialize" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                        "capabilities": {
+                            "textDocumentSync": {"openClose": true, "change": sync_kind},
+                            "definitionProvider": true,
+                        }}}),
+                    ),
+                    "test/echo" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"],
+                            "result": {"launch": launch, "echo": message["params"]}}),
+                    ),
+                    "test/crash" => return,
+                    "shutdown" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": null}),
+                    ),
+                    "exit" => return,
+                    _ => {}
+                }
+            }
+        });
+        ServerProcess::from_streams(client_in, client_out)
+    })
+}
+
+fn server(log: &Arc<Log>, sync_kind: u64) -> LanguageServer {
+    LanguageServer::with_launcher(
+        fake_launcher(Arc::clone(log), sync_kind),
+        Path::new("/project"),
+    )
+}
+
+fn echo(server: &mut LanguageServer) -> Result<Value, LspError> {
+    server.request("test/echo", json!(1))?.wait(WAIT)
+}
+
+#[test]
+fn starts_lazily_and_answers_requests() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    assert!(!server.is_running());
+    let answer = echo(&mut server).unwrap();
+    assert_eq!(answer["launch"], 1);
+    assert!(server.is_running());
+    assert!(server.capabilities().unwrap().definition);
+    let init = &log.find(1, "initialize")[0];
+    assert_eq!(init["rootUri"], "file:///project");
+    assert_eq!(
+        init["capabilities"]["general"]["positionEncodings"],
+        json!(["utf-16"])
+    );
+    assert_eq!(log.methods(1)[1], "initialized");
+    server.shutdown();
+    assert!(!server.is_running());
+}
+
+#[test]
+fn restarts_after_a_crash_and_reopens_documents() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let file = PathBuf::from("/project/a.php");
+    server.open_document(&file, "<?php\n").unwrap();
+    let edit = TextChange::Replace {
+        start: 5,
+        end: 5,
+        text: " //".into(),
+        start_at: (0, 5),
+        end_at: (0, 5),
+    };
+    server
+        .document_changed(&file, &[edit], || unreachable!())
+        .unwrap();
+    // A round trip proves that the fake server processed everything sent before.
+    echo(&mut server).unwrap();
+    assert_eq!(log.find(1, "textDocument/didChange").len(), 1);
+    // Crash the server.
+    let _ = server.request("test/crash", Value::Null);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!server.is_running());
+    // The next request starts launch 2, which gets the document with the edited text.
+    assert_eq!(echo(&mut server).unwrap()["launch"], 2);
+    let reopened = log.find(2, "textDocument/didOpen");
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0]["textDocument"]["text"], "<?php //\n");
+    assert_eq!(reopened[0]["textDocument"]["version"], 2);
+}
+
+#[test]
+fn a_change_that_triggers_a_restart_is_not_sent_twice() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let file = PathBuf::from("/project/a.php");
+    server.open_document(&file, "abc").unwrap();
+    let _ = server.request("test/crash", Value::Null);
+    std::thread::sleep(Duration::from_millis(300));
+    let edit = TextChange::Replace {
+        start: 0,
+        end: 0,
+        text: "x".into(),
+        start_at: (0, 0),
+        end_at: (0, 0),
+    };
+    server
+        .document_changed(&file, &[edit], || unreachable!())
+        .unwrap();
+    echo(&mut server).unwrap();
+    assert!(log.find(2, "textDocument/didChange").is_empty());
+    assert_eq!(
+        log.find(2, "textDocument/didOpen")[0]["textDocument"]["text"],
+        "xabc"
+    );
+}
+
+#[test]
+fn stops_restarting_a_server_that_keeps_crashing() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let mut result = Ok(Value::Null);
+    for _ in 0..8 {
+        result = echo(&mut server);
+        if result.is_err() {
+            break;
+        }
+        let _ = server.request("test/crash", Value::Null);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(
+        matches!(result, Err(LspError::RestartLimit(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn full_sync_sends_the_whole_text() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 1);
+    let file = PathBuf::from("/project/a.php");
+    server.open_document(&file, "abc").unwrap();
+    let edit = TextChange::Replace {
+        start: 0,
+        end: 0,
+        text: "x".into(),
+        start_at: (0, 0),
+        end_at: (0, 0),
+    };
+    server
+        .document_changed(&file, &[edit], || "xabc".to_owned())
+        .unwrap();
+    server.document_saved(&file).unwrap();
+    server.close_document(&file).unwrap();
+    // Drain the server by round-tripping a request, then inspect.
+    echo(&mut server).unwrap();
+    let change = &log.find(1, "textDocument/didChange")[0];
+    assert_eq!(change["contentChanges"], json!([{"text": "xabc"}]));
+    assert_eq!(log.find(1, "textDocument/didSave").len(), 1);
+    assert_eq!(log.find(1, "textDocument/didClose").len(), 1);
+}
+
+#[test]
+fn a_missing_program_is_reported() {
+    let mut server = LanguageServer::new(
+        ServerCommand::new("phpr-no-such-server-binary"),
+        Path::new("/project"),
+    );
+    assert!(matches!(server.start(), Err(LspError::Spawn { .. })));
+}
+
+/// Runs against a real backend when `PHPR_TEST_LSP_BACKEND` names its executable (for example
+/// the `phpantom_lsp` binary): go to definition of a class in a tiny project.
+#[test]
+fn real_backend_resolves_a_class() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-real-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let target = root.join("Foo.php");
+    std::fs::write(
+        &target,
+        "<?php\nclass Foo { public function bar(): void {} }\n",
+    )
+    .unwrap();
+    let user = root.join("User.php");
+    let text = "<?php\nrequire_once 'Foo.php';\n$x = new Foo();\n";
+    std::fs::write(&user, text).unwrap();
+
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server
+        .open_document(
+            &target,
+            "<?php\nclass Foo { public function bar(): void {} }\n",
+        )
+        .unwrap();
+    server.open_document(&user, text).unwrap();
+    let params = json!({
+        "textDocument": {"uri": phpr_lsp::path_to_uri(&user)},
+        "position": {"line": 2, "character": 11},
+    });
+    let mut found = false;
+    for _ in 0..40 {
+        let answer = server
+            .request("textDocument/definition", params.clone())
+            .unwrap()
+            .wait(WAIT)
+            .unwrap();
+        if answer.to_string().contains("Foo.php") {
+            found = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(found, "the backend did not resolve `Foo`");
+}

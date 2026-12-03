@@ -5303,6 +5303,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "phpr-lsp"
+version = "0.1.0"
+dependencies = [
+ "phpr-editor",
+ "phpr-settings",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "phpr-project"
 version = "0.1.0"
 dependencies = [

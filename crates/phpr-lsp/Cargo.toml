@@ -1,0 +1,19 @@
+[package]
+name = "phpr-lsp"
+description = "Language Server Protocol client: process supervision, JSON-RPC transport and document synchronization. UI-independent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+phpr-editor.workspace = true
+phpr-settings.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -131,6 +131,27 @@ impl Default for EditorSettings {
     }
 }
 
+/// The language server that provides PHP intelligence (ADR 0002).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    /// The bundled `phpantom_lsp`.
+    #[default]
+    Phpantom,
+    /// A server started from [`IntelligenceSettings::command`].
+    Custom,
+}
+
+/// Settings of the language intelligence.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntelligenceSettings {
+    /// Which backend to start.
+    pub backend: Backend,
+    /// Program and arguments of a custom backend (speaking LSP over stdio).
+    pub command: Vec<String>,
+}
+
 /// All persisted user settings. Unknown fields are ignored and missing fields fall back to their
 /// defaults, so older and slightly newer files stay readable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,6 +167,8 @@ pub struct Settings {
     pub layout: LayoutState,
     /// Editor behavior.
     pub editor: EditorSettings,
+    /// Language intelligence.
+    pub intelligence: IntelligenceSettings,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
 }
@@ -158,6 +181,7 @@ impl Default for Settings {
             window: None,
             layout: LayoutState::default(),
             editor: EditorSettings::default(),
+            intelligence: IntelligenceSettings::default(),
             recent_projects: Vec::new(),
         }
     }
