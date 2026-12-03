@@ -4,6 +4,8 @@
 //! [`EditorView`] per open file, the Project tool window shows the file tree of the open project.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::gpui::{
     AnyElement, AnyView, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, Focusable,
@@ -12,13 +14,14 @@ use gpui_kit::gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
-use phpr_project::{LoadedFile, Project, read_file};
+use phpr_project::{FileIndex, LoadedFile, Pattern, Project, read_file};
 use phpr_settings::LayoutState;
 
 mod menu_bar;
 
 use crate::editor_view::{EDITOR_ACTIONS, EditorView};
 use crate::metrics;
+use crate::popup_list::{PopupEvent, PopupItem, PopupList};
 use crate::project_view::{ProjectView, ProjectViewEvent};
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
@@ -69,6 +72,20 @@ pub struct MainWindow {
     drag: Option<ResizeDrag>,
     /// Files that are being read.
     opening: std::collections::HashSet<PathBuf>,
+    /// The files of the open project, for Go to File.
+    file_index: Option<Arc<FileIndex>>,
+    /// The open popup (Go to File), if any.
+    popup: Option<Entity<PopupList>>,
+    /// The files shown in the popup, in list order.
+    popup_files: Vec<PathBuf>,
+    /// Line and column typed after the name in the popup.
+    popup_position: (Option<usize>, Option<usize>),
+    /// Identifies the latest search, so that answers to older queries are dropped.
+    search_seq: u64,
+    /// Files in the order they were last shown, most recent first.
+    recent_files: Vec<PathBuf>,
+    /// A line to go to once the file is open.
+    pending_goto: Option<(PathBuf, usize, Option<usize>)>,
     show_status_bar: bool,
     session: Session,
 }
@@ -140,6 +157,13 @@ impl MainWindow {
             tool_windows: ToolWindows::new(tool_window::builtin(Some(project_any)), &layout),
             drag: None,
             opening: std::collections::HashSet::new(),
+            file_index: None,
+            popup: None,
+            popup_files: Vec::new(),
+            popup_position: (None, None),
+            search_seq: 0,
+            recent_files: Vec::new(),
+            pending_goto: None,
             show_status_bar: layout.status_bar,
         };
         // PhpStorm saves when the application loses the focus.
@@ -155,6 +179,156 @@ impl MainWindow {
             StartTarget::File(path) => this.open_file(&path, window, cx),
         }
         this
+    }
+
+    /// `Navigate | Go to File...`: a popup that finds project files by name.
+    fn open_go_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup.is_some() {
+            return;
+        }
+        let theme = self.theme.clone();
+        let popup = cx.new(|cx| PopupList::new(theme, "Go to File", cx));
+        cx.subscribe_in(
+            &popup,
+            window,
+            |this, _popup, event, window, cx| match event {
+                PopupEvent::QueryChanged(_) => this.refresh_popup(cx),
+                PopupEvent::Confirmed(index) => this.confirm_popup(*index, window, cx),
+                PopupEvent::Dismissed => this.close_popup(window, cx),
+            },
+        )
+        .detach();
+        self.popup = Some(popup);
+        self.refresh_popup(cx);
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = None;
+        self.search_seq += 1;
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    fn confirm_popup(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.popup_files.get(index).cloned() else {
+            return;
+        };
+        let (line, column) = self.popup_position;
+        self.close_popup(window, cx);
+        self.pending_goto = line.map(|line| (path.clone(), line, column));
+        self.open_file(&path, window, cx);
+    }
+
+    /// How much a file gains for having been shown recently.
+    fn recency_boost(recent: &[PathBuf], path: &Path) -> i32 {
+        recent
+            .iter()
+            .position(|recent| recent == path)
+            .map_or(0, |position| {
+                60 - 5 * i32::try_from(position.min(10)).unwrap_or(10)
+            })
+    }
+
+    /// The text for a file in the list: its name, and its directory for context.
+    fn popup_item(name: &str, directory: &str, highlights: Vec<usize>) -> PopupItem {
+        PopupItem {
+            title: name.to_owned(),
+            detail: directory.to_owned(),
+            highlights,
+        }
+    }
+
+    /// Fills the popup for its current query: the recent files for an empty one, else the best
+    /// matches from the index, computed on a background thread.
+    fn refresh_popup(&mut self, cx: &mut Context<Self>) {
+        let Some(popup) = self.popup.clone() else {
+            return;
+        };
+        let query = popup.read(cx).query();
+        let pattern = Pattern::parse(&query);
+        self.popup_position = (pattern.line, pattern.column);
+        self.search_seq += 1;
+        let seq = self.search_seq;
+        let root = self.project_view.read(cx).project_root();
+        let relative = move |path: &Path| -> (String, String) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let directory = root
+                .as_deref()
+                .and_then(|root| path.parent()?.strip_prefix(root).ok())
+                .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            (name, directory)
+        };
+        if pattern.is_empty() {
+            let files: Vec<PathBuf> = self.recent_files.clone();
+            let items = files
+                .iter()
+                .map(|path| {
+                    let (name, directory) = relative(path);
+                    Self::popup_item(&name, &directory, Vec::new())
+                })
+                .collect();
+            self.popup_files = files;
+            popup.update(cx, |popup, cx| {
+                popup.set_status(Some("No recent files".to_owned()), cx);
+                popup.set_items(items, cx);
+            });
+            return;
+        }
+        let Some(index) = self.file_index.clone() else {
+            popup.update(cx, |popup, cx| {
+                popup.set_status(Some("No project open".to_owned()), cx);
+                popup.set_items(Vec::new(), cx);
+            });
+            self.popup_files.clear();
+            return;
+        };
+        if !index.is_ready() {
+            popup.update(cx, |popup, cx| {
+                popup.set_status(Some("Indexing the project...".to_owned()), cx);
+                popup.set_items(Vec::new(), cx);
+            });
+            self.popup_files.clear();
+            return;
+        }
+        let recent = self.recent_files.clone();
+        cx.spawn(async move |this, cx| {
+            let hits = cx
+                .background_spawn(async move {
+                    index.search(&query, 100, |path| Self::recency_boost(&recent, path))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.search_seq != seq {
+                    return;
+                }
+                let Some(popup) = this.popup.clone() else {
+                    return;
+                };
+                this.popup_files = hits.iter().map(|hit| hit.file.path.clone()).collect();
+                let items = hits
+                    .iter()
+                    .map(|hit| {
+                        Self::popup_item(
+                            &hit.file.name,
+                            &hit.file.directory,
+                            hit.matched.positions.clone(),
+                        )
+                    })
+                    .collect();
+                popup.update(cx, |popup, cx| {
+                    popup.set_status(Some("No matching files".to_owned()), cx);
+                    popup.set_items(items, cx);
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Saves every file with unsaved changes before the application ends.
@@ -194,10 +368,27 @@ impl MainWindow {
         let root = project.root().to_string_lossy().into_owned();
         self.project_view
             .update(cx, |view, cx| view.set_project(project, cx));
+        self.start_file_index(PathBuf::from(&root), cx);
         self.session.add_recent_project(&root);
         self.session.save();
         self.update_window_title(window, cx);
         cx.notify();
+    }
+
+    /// Starts indexing the project's files in the background; an open Go to File popup refreshes
+    /// when the first scan is done.
+    fn start_file_index(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let index = Arc::new(FileIndex::spawn(root));
+        self.file_index = Some(Arc::clone(&index));
+        cx.spawn(async move |this, cx| {
+            while !index.is_ready() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+            }
+            this.update(cx, |this, cx| this.refresh_popup(cx)).ok();
+        })
+        .detach();
     }
 
     /// Opens a file or directory chosen by the user or given on the command line.
@@ -216,7 +407,10 @@ impl MainWindow {
             .iter()
             .position(|editor| editor.read(cx).path() == Some(path));
         match existing {
-            Some(index) => self.activate_tab(index, window, cx),
+            Some(index) => {
+                self.activate_tab(index, window, cx);
+                self.apply_pending_goto(cx);
+            }
             None => {
                 if !self.opening.insert(path.to_owned()) {
                     return;
@@ -259,6 +453,20 @@ impl MainWindow {
         self.project_view
             .update(cx, |view, cx| view.reveal(&shown, cx));
         self.activate_tab(index, window, cx);
+        self.apply_pending_goto(cx);
+    }
+
+    fn apply_pending_goto(&mut self, cx: &mut Context<Self>) {
+        let Some((path, line, column)) = self.pending_goto.take() else {
+            return;
+        };
+        if let Some(editor) = self
+            .editors
+            .iter()
+            .find(|editor| editor.read(cx).path() == Some(path.as_path()))
+        {
+            editor.update(cx, |editor, cx| editor.goto(line, column, cx));
+        }
     }
 
     /// Shows the tab and moves the focus into its editor.
@@ -267,6 +475,11 @@ impl MainWindow {
             return;
         }
         self.active_tab = Some(index);
+        if let Some(path) = self.editors[index].read(cx).path().map(Path::to_owned) {
+            self.recent_files.retain(|recent| *recent != path);
+            self.recent_files.insert(0, path);
+            self.recent_files.truncate(50);
+        }
         self.tool_windows.deactivate();
         self.sync_focus(window, cx);
         self.update_window_title(window, cx);
@@ -349,6 +562,12 @@ impl MainWindow {
     /// Tells the shortcut handler where the focus is after the tool windows changed, and moves the
     /// keyboard focus between the editor and the window root (which stands in for tool windows).
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(popup) = &self.popup {
+            self.shortcuts.set_focus(Focus::Popup);
+            let target = popup.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+            return;
+        }
         let focus = match self.tool_windows.active() {
             None => Focus::Editor,
             Some("Project") => Focus::ProjectView,
@@ -361,7 +580,7 @@ impl MainWindow {
                 |editor| editor.read(cx).focus_handle(cx),
             ),
             Focus::ProjectView => self.project_view.read(cx).focus_handle(cx),
-            Focus::ToolWindow => self.focus.clone(),
+            Focus::ToolWindow | Focus::Popup => self.focus.clone(),
         };
         if !target.is_focused(window) {
             // Move the focus after the current event is dispatched: the target may not be in the
@@ -447,6 +666,7 @@ impl MainWindow {
                     }
                 }
                 "OpenFile" => self.open_dialog(window, cx),
+                "GotoFile" => self.open_go_to_file(window, cx),
                 "SaveAll" => self.save_all(cx),
                 "CloseContent" | "CloseActiveTab" => {
                     if let Some(index) = self.active_tab {
@@ -970,6 +1190,28 @@ impl Render for MainWindow {
             .child(body);
         if self.show_status_bar {
             root = root.child(self.status_bar(cx));
+        }
+        if let Some(popup) = &self.popup {
+            // The backdrop closes the popup when it is clicked; the popup stops the click itself.
+            root = root.child(
+                div()
+                    .id("popup-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .items_start()
+                    .pt(px(96.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                            this.close_popup(window, cx);
+                        }),
+                    )
+                    .child(popup.clone()),
+            );
         }
         root
     }

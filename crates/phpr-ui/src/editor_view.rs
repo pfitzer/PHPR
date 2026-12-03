@@ -183,6 +183,8 @@ pub(crate) struct EditorView {
     save_error: Option<String>,
     /// Where the caret has to be revealed after the next paint.
     reveal_caret: bool,
+    /// Scroll so that the caret line is in the middle after the next paint.
+    center_caret: bool,
 }
 
 impl EditorView {
@@ -223,6 +225,7 @@ impl EditorView {
             busy: false,
             save_error: None,
             reveal_caret: false,
+            center_caret: false,
         };
         view.start_highlighting();
         view.start_blinking(cx);
@@ -575,10 +578,19 @@ impl EditorView {
         };
         let position = self.caret_position();
         let view_height = f32::from(layout.bounds.size.height);
-        let scroll = Scroll {
-            top: self.scroll_top,
-        }
-        .revealing(position.line, layout.line_height, view_height);
+        let scroll = if std::mem::take(&mut self.center_caret) {
+            let middle = position.line as f32 * layout.line_height - view_height / 2.0
+                + layout.line_height / 2.0;
+            Scroll {
+                top: middle.max(0.0),
+            }
+            .scrolled(0.0, self.document.buffer().len_lines(), layout.line_height)
+        } else {
+            Scroll {
+                top: self.scroll_top,
+            }
+            .revealing(position.line, layout.line_height, view_height)
+        };
         self.scroll_top = scroll.top;
         let text_width = f32::from(layout.bounds.size.width) - layout.text_left;
         let caret_x = self.caret_visual_column() as f32 * layout.char_width;
@@ -589,6 +601,21 @@ impl EditorView {
             self.scroll_left = caret_x + layout.char_width + margin - text_width;
         }
         self.reveal_caret = false;
+    }
+
+    /// Moves the caret to a 1-based line and column (as typed in `Go to File`: `Foo.php:12:5`) and
+    /// shows it in the middle of the view. A line beyond the end goes to the last line.
+    pub(crate) fn goto(&mut self, line: usize, column: Option<usize>, cx: &mut Context<Self>) {
+        let last = self.document.buffer().len_lines().saturating_sub(1);
+        let position = Position::new(
+            line.saturating_sub(1).min(last),
+            column.unwrap_or(1).saturating_sub(1),
+        );
+        let result = self.document.set_caret_at(position);
+        self.report(result);
+        self.goal_column = None;
+        self.center_caret = true;
+        self.activity(cx);
     }
 
     /// Takes the pending "reveal the caret" request.

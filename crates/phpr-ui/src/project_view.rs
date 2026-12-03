@@ -115,6 +115,13 @@ impl ProjectView {
         cx.notify();
     }
 
+    /// The root directory of the open project.
+    pub(crate) fn project_root(&self) -> Option<PathBuf> {
+        self.project
+            .as_ref()
+            .map(|project| project.root().to_owned())
+    }
+
     /// The name of the open project.
     pub(crate) fn project_name(&self) -> Option<&str> {
         self.project.as_ref().map(Project::name)

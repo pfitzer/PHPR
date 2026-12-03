@@ -5307,9 +5307,11 @@ name = "phpr-project"
 version = "0.1.0"
 dependencies = [
  "chardetng",
+ "criterion",
  "encoding_rs",
  "ignore",
  "notify",
+ "proptest",
  "thiserror 2.0.21",
  "tracing",
 ]
