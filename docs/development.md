@@ -41,7 +41,9 @@ macOS support becomes a goal.
 
 ## Third-party notices
 
-`THIRD_PARTY_NOTICES.md` is generated and checked in CI. Regenerate it after changing dependencies:
+`THIRD_PARTY_NOTICES.md` is generated. CI verifies that generation succeeds, i.e. that every dependency
+has an accepted license (the output differs slightly between Windows and Linux, so CI does not diff
+it). Regenerate the file after changing dependencies and before every release:
 
 ```
 cargo install cargo-about --locked --features cli
