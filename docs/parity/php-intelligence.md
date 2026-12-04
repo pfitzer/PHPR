@@ -36,8 +36,6 @@ Later answers stay around a millisecond. PHPR says that it is waiting (#77), but
 
 ## Known gaps
 
-- Completing a class in a file with a `namespace` does not add the `use` import (#81, observed in
-  #68).
 - Go to declaration on a trait alias (`greet as protected traitGreet`): PhpStorm goes to the alias
   in the `use` block, the backend to the trait method (listed in `fixture_gaps.json`).
 - Completion order differs for magic members, see below.

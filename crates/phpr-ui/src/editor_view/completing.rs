@@ -151,6 +151,14 @@ impl EditorView {
         let Some(item) = completion.selected_item() else {
             return;
         };
+        let mut item = item.clone();
+        // The server leaves some imports out; add what the class still needs.
+        let text = self.document.buffer().text();
+        if let Some(fix) = crate::auto_import::missing_import(&text, completion.line, &item) {
+            item.insert = fix.insert;
+            item.caret = fix.caret;
+            item.additional.extend(fix.edit);
+        }
         let buffer = self.document.buffer();
         let head = self.document.selections().primary().head;
         let Ok(start) = buffer.position_to_offset(Position {

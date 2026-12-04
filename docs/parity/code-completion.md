@@ -33,12 +33,19 @@ with a running PhpStorm.
 - "No suggestions" appears in the status bar if there is nothing to offer.
 - A Ctrl shortcut (without Alt) that PHPR uses no longer types a character as well.
 
+## Imports
+
+- The server sends the `use` import for most classes, with an alias if the name is taken.
+- It omits it when the class is in a **sub-namespace of the file's namespace** (observed with
+  `phpantom_lsp` 1.1.0; #81 corrects the wider claim made in #68). PHPR adds it then: sorted among
+  the `use` lines, or below the `namespace`. If another import already has the name, the fully
+  qualified name is inserted instead.
+
 ## Known deviations
 
 - No popup while typing; only `Ctrl+Space`.
-- **Imports are often missing:** `phpantom_lsp` 1.1.0 sends the `use` import for a class completed
-  in a file without a namespace, but did not in files with a `namespace` (observed with a small
-  project). There the inserted short name has to be imported by hand.
+- Imports: no setting for it, no choice between `use` and a fully qualified name, and the import is
+  placed alphabetically without regard to PhpStorm's sorting settings.
 - No documentation preview next to the list.
 - Letters instead of icons; no emphasis of the matched characters.
 - No camel-hump ranking like PhpStorm's; no second `Ctrl+Space` for more results.
@@ -48,6 +55,7 @@ with a running PhpStorm.
 
 - `crates/phpr-lsp/src/completion.rs`: reading answers, order, edits, imports, snippets.
 - `crates/phpr-ui/src/completion.rs`: start of the word, filtering, selection.
+- `crates/phpr-ui/src/auto_import.rs`: placement, duplicates, same namespace, trait uses, clashes.
 - ADR 0002 class-name benchmark against the bundled server (Symfony, 60 queries): 59 in the
   top 20.
 - Manual (Windows, Light theme): `Ctrl+Space` after `$h->`, narrowing by typing, accepting with
