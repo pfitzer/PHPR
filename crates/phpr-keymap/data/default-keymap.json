@@ -153,6 +153,12 @@
       ]
     },
     {
+      "action": "EditorSplitLine",
+      "shortcuts": [
+        "control ENTER"
+      ]
+    },
+    {
       "action": "EditorStartNewLine",
       "shortcuts": [
         "shift ENTER"

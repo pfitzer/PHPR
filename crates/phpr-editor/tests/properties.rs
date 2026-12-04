@@ -1,6 +1,6 @@
 //! Property-based tests for the buffer and the document.
 
-use phpr_editor::{Buffer, Document, EditError, Movement, Selection, Selections};
+use phpr_editor::{Buffer, CommentLanguage, Document, EditError, Movement, Selection, Selections};
 use proptest::prelude::*;
 
 /// Text over a small alphabet that exercises multi-byte chars and all line break kinds.
@@ -254,5 +254,58 @@ proptest! {
             prop_assert!(steps <= len + 4);
         }
         prop_assert_eq!(selection.end() - selection.start(), len);
+    }
+}
+
+proptest! {
+    /// Line and comment actions work with any carets and each is undone in one step.
+    #[test]
+    fn line_actions_are_one_undo_step(
+        initial in text(),
+        carets in proptest::collection::vec((0usize..60, 0usize..60), 1..4),
+        action in 0usize..11,
+    ) {
+        let mut document = Document::from_text(&initial);
+        // Half of them are plain carets.
+        let items = carets
+            .iter()
+            .map(|&(a, b)| Selection::new(if a % 2 == 0 { b } else { a }, b))
+            .collect();
+        document.set_selections(Selections::new(items, 0));
+        match action {
+            0 => document.duplicate(),
+            1 => document.delete_lines(),
+            2 => document.move_lines(false),
+            3 => document.move_lines(true),
+            4 => document.join_lines(),
+            5 => document.split_line(),
+            6 => document.start_new_line("    "),
+            7 => document.toggle_case(),
+            8 => document.toggle_line_comment(CommentLanguage::Php),
+            9 => document.toggle_line_comment(CommentLanguage::Html),
+            _ => document.toggle_block_comment(CommentLanguage::Php),
+        }
+        .unwrap();
+        let len = document.buffer().len_chars();
+        prop_assert!(document.selections().iter().all(|s| s.end() <= len));
+        if document.history().can_undo() {
+            document.undo().unwrap();
+            prop_assert!(!document.history().can_undo());
+        }
+        prop_assert_eq!(document.buffer().text(), initial);
+    }
+
+    /// Moving a line down and up again restores the text.
+    #[test]
+    fn moving_down_and_up_is_the_identity(initial in "[ab
+]{0,30}", at in 0usize..30) {
+        let mut document = Document::from_text(&initial);
+        document.set_selections(Selections::caret(at));
+        let line = document.primary_lines().unwrap().first;
+        if line + 1 < document.buffer().len_lines() {
+            document.move_lines(true).unwrap();
+            document.move_lines(false).unwrap();
+            prop_assert_eq!(document.buffer().text(), initial);
+        }
     }
 }

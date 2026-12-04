@@ -287,6 +287,31 @@ impl Document {
         self.apply_edits(edits, EditKind::Other)
     }
 
+    /// Applies non-overlapping replacements as one change and takes the selections afterwards
+    /// from `after`, which sees the new text.
+    pub(crate) fn apply_replacements(
+        &mut self,
+        edits: Vec<(Range<usize>, String)>,
+        kind: EditKind,
+        after: impl FnOnce(&Buffer) -> Selections,
+    ) -> Result<(), EditError> {
+        let edits: Vec<Edit> = edits
+            .into_iter()
+            .map(|(range, text)| Edit {
+                range,
+                text,
+                primary: false,
+            })
+            .collect();
+        // Moving a line past an equal one changes no text but still moves the carets.
+        if edits.iter().all(Edit::is_noop) {
+            let selections = after(&self.buffer);
+            self.set_selections(selections);
+            return Ok(());
+        }
+        self.apply_edits_selecting(edits, kind, |_, buffer| after(buffer))
+    }
+
     /// Runs `f` and records all edits made inside as a single undo step.
     ///
     /// Transactions can be nested; only the outermost one creates an undo step.
@@ -392,7 +417,16 @@ impl Document {
         }
     }
 
-    fn apply_edits(&mut self, mut edits: Vec<Edit>, kind: EditKind) -> Result<(), EditError> {
+    fn apply_edits(&mut self, edits: Vec<Edit>, kind: EditKind) -> Result<(), EditError> {
+        self.apply_edits_selecting(edits, kind, |edits, _| place_carets(edits))
+    }
+
+    fn apply_edits_selecting(
+        &mut self,
+        mut edits: Vec<Edit>,
+        kind: EditKind,
+        select: impl FnOnce(&[Edit], &Buffer) -> Selections,
+    ) -> Result<(), EditError> {
         edits.sort_by_key(|e| (e.range.start, e.range.end));
         let edits = merge_deletions(edits)?;
         self.validate(&edits)?;
@@ -409,7 +443,7 @@ impl Document {
             changes.push(Change::new(edit.range.start, removed, edit.text.clone()));
         }
 
-        let after = place_carets(&edits);
+        let after = select(&edits, &self.buffer).clamped(self.buffer.len_chars());
         self.selections = after.clone();
         self.record(Transaction {
             id: 0,

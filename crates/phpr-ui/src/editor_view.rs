@@ -17,12 +17,12 @@ use gpui_kit::gpui::{
     ScrollEvent, Styled, UTF16Selection, Window, div, point, px, size,
 };
 use phpr_editor::{
-    DEFAULT_TAB_WIDTH, Document, EditError, Movement, Position, Scroll, Selections,
-    char_at_visual_column, visual_column,
+    CommentLanguage, DEFAULT_TAB_WIDTH, Document, EditError, LineBlock, Movement, Position, Scroll,
+    Selections, char_at_visual_column, visual_column,
 };
 use phpr_project::CompiledQuery;
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
-use phpr_syntax::{SyntaxTheme, SyntaxWorker, TextEdit};
+use phpr_syntax::{StatementMove, SyntaxTheme, SyntaxWorker, TextEdit, statement_move};
 
 use crate::metrics;
 use crate::theme::{Theme, ThemeKind};
@@ -41,7 +41,7 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 43] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 54] = [
     "EditorSelectWord",
     "EditorUnSelectWord",
     "CodeCompletion",
@@ -85,6 +85,17 @@ pub(crate) const EDITOR_ACTIONS: [&str; 43] = [
     "SaveAll",
     "Synchronize",
     "EditorDeleteLine",
+    "EditorDuplicate",
+    "MoveLineUp",
+    "MoveLineDown",
+    "MoveStatementUp",
+    "MoveStatementDown",
+    "EditorJoinLines",
+    "EditorSplitLine",
+    "EditorStartNewLine",
+    "CommentByLineComment",
+    "CommentByBlockComment",
+    "EditorToggleCase",
 ];
 
 /// How often the file on disk is checked for changes.
@@ -109,12 +120,26 @@ fn is_editing_action(action: &str) -> bool {
             | "EditorTab"
             | "EditorIndentSelection"
             | "EditorDeleteLine"
+            | "EditorDuplicate"
+            | "MoveLineUp"
+            | "MoveLineDown"
+            | "MoveStatementUp"
+            | "MoveStatementDown"
+            | "EditorJoinLines"
+            | "EditorSplitLine"
+            | "EditorStartNewLine"
+            | "CommentByLineComment"
+            | "CommentByBlockComment"
+            | "EditorToggleCase"
             | "$Undo"
             | "$Redo"
             | "$Cut"
             | "$Paste"
     )
 }
+
+/// The largest file `Move Statement` parses; larger ones move lines.
+const STATEMENT_PARSE_LIMIT: usize = 512 * 1024;
 
 /// Lines requested before and after the visible ones, so that scrolling finds colors ready.
 const HIGHLIGHT_MARGIN: usize = 60;
@@ -869,6 +894,44 @@ impl EditorView {
                 self.edited(result, cx);
             }
             "EditorDeleteLine" => self.delete_line(cx),
+            "EditorDuplicate" => {
+                let result = self.document.duplicate();
+                self.edited(result, cx);
+            }
+            "MoveLineUp" | "MoveLineDown" => {
+                let result = self.document.move_lines(action == "MoveLineDown");
+                self.edited(result, cx);
+            }
+            "MoveStatementUp" | "MoveStatementDown" => {
+                let result = self.move_statement(action == "MoveStatementDown");
+                self.edited(result, cx);
+            }
+            "EditorJoinLines" => {
+                let result = self.document.join_lines();
+                self.edited(result, cx);
+            }
+            "EditorSplitLine" => {
+                let result = self.document.split_line();
+                self.edited(result, cx);
+            }
+            "EditorStartNewLine" => {
+                let result = self.document.start_new_line(&" ".repeat(DEFAULT_TAB_WIDTH));
+                self.edited(result, cx);
+            }
+            "CommentByLineComment" | "CommentByBlockComment" => {
+                if let Some(language) = self.comment_language() {
+                    let result = if action == "CommentByLineComment" {
+                        self.document.toggle_line_comment(language)
+                    } else {
+                        self.document.toggle_block_comment(language)
+                    };
+                    self.edited(result, cx);
+                }
+            }
+            "EditorToggleCase" => {
+                let result = self.document.toggle_case();
+                self.edited(result, cx);
+            }
             "$Undo" => {
                 let result = self.document.undo().map(|_| ());
                 self.edited(result, cx);
@@ -950,20 +1013,36 @@ impl EditorView {
     }
 
     fn delete_line(&mut self, cx: &mut Context<Self>) {
-        let buffer = self.document.buffer();
-        let line = self.caret_position().line;
-        let Ok(start) = buffer.line_start(line) else {
-            return;
-        };
-        let end = if line + 1 < buffer.len_lines() {
-            buffer.line_start(line + 1).unwrap_or(start)
-        } else {
-            buffer.len_chars()
-        };
-        let result = self
-            .document
-            .replace_ranges(vec![(start..end, String::new())]);
+        let result = self.document.delete_lines();
         self.edited(result, cx);
+    }
+
+    /// The comment syntax of the file; a text without a file is taken for PHP.
+    fn comment_language(&self) -> Option<CommentLanguage> {
+        match &self.path {
+            Some(path) => CommentLanguage::from_extension(path.extension()?.to_str()?),
+            None => Some(CommentLanguage::Php),
+        }
+    }
+
+    /// `Move Statement`: past the neighbor statement in PHP, else like `Move Line`.
+    fn move_statement(&mut self, down: bool) -> Result<(), EditError> {
+        let buffer = self.document.buffer();
+        // The file is parsed right here, so only up to a size that takes no noticeable time.
+        if self.comment_language() == Some(CommentLanguage::Php)
+            && buffer.len_bytes() <= STATEMENT_PARSE_LIMIT
+        {
+            let lines = self.document.primary_lines()?;
+            match statement_move(&buffer.text(), lines.first, lines.last, down) {
+                StatementMove::Swap { upper, lower } => {
+                    let block = |(first, last)| LineBlock { first, last };
+                    return self.document.swap_line_blocks(block(upper), block(lower));
+                }
+                StatementMove::Blocked => return Ok(()),
+                StatementMove::NotAStatement => {}
+            }
+        }
+        self.document.move_lines(down)
     }
 
     /// The text to copy: the selections joined by line breaks; without a selection the whole line.

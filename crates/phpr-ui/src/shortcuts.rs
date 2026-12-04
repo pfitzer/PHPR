@@ -301,6 +301,28 @@ mod tests {
     }
 
     #[test]
+    fn line_action_shortcuts_resolve() {
+        let mut shortcuts = Shortcuts::new().expect("embedded data");
+        for (stroke, action) in [
+            ("ctrl-y", "EditorDeleteLine"),
+            ("alt-shift-up", "MoveLineUp"),
+            ("ctrl-shift-down", "MoveStatementDown"),
+            ("ctrl-shift-j", "EditorJoinLines"),
+            ("ctrl-enter", "EditorSplitLine"),
+            ("shift-enter", "EditorStartNewLine"),
+            ("ctrl-/", "CommentByLineComment"),
+            ("ctrl-shift-/", "CommentByBlockComment"),
+            ("ctrl-shift-u", "EditorToggleCase"),
+        ] {
+            assert_eq!(
+                shortcuts.on_key_down(&gpui_stroke(stroke)),
+                Some(ActionId::new(action)),
+                "{stroke}"
+            );
+        }
+    }
+
+    #[test]
     fn window_actions_are_queued_when_performed() {
         let shortcuts = Shortcuts::new().expect("embedded data");
         assert!(shortcuts.take_performed().is_empty());

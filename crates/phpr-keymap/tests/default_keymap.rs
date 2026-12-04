@@ -16,13 +16,15 @@ fn default_keymap_has_no_conflicts() {
     let registry = ActionRegistry::builtin().expect("catalog");
     let keymap = Keymap::default_keymap().expect("keymap");
     // PhpStorm binds Tab to `EditorTab` and `EditorIndentSelection`; the enabled state (a
-    // selection spanning lines) decides which one runs. That is a known, intended overlap.
+    // selection spanning lines) decides which one runs. Ctrl+Enter is `EditorSplitLine` in the
+    // editor and `ViewSource` for a selected item elsewhere. Both are known, intended overlaps.
     let conflicts: Vec<_> = keymap
         .conflicts(&registry)
         .into_iter()
         .filter(|c| {
             let ids: Vec<&str> = c.actions.iter().map(|a| a.as_str()).collect();
             ids != ["EditorIndentSelection", "EditorTab"]
+                && ids != ["EditorSplitLine", "ViewSource"]
         })
         .collect();
     assert!(conflicts.is_empty(), "conflicts: {conflicts:?}");
