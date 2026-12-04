@@ -184,6 +184,15 @@
       ]
     },
     {
+      "id": "EditorSplitLine",
+      "group": "Edit",
+      "text": "Split Line",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
       "id": "EditorStartNewLine",
       "group": "Edit",
       "text": "Start New Line",

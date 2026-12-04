@@ -8,11 +8,13 @@
 //! (multiple carets, column selection) and an undo/redo [`History`] with transaction grouping.
 
 mod buffer;
+mod comment;
 mod document;
 mod error;
 mod history;
 mod layout;
 mod line_ending;
+mod lines;
 mod movement;
 mod selection;
 
@@ -20,6 +22,7 @@ mod selection;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use buffer::{Buffer, Position};
+pub use comment::CommentLanguage;
 pub use document::{Document, TextChange};
 pub use error::EditError;
 pub use history::History;
@@ -28,6 +31,7 @@ pub use layout::{
     visual_column,
 };
 pub use line_ending::{LineEnding, normalize_line_endings};
+pub use lines::LineBlock;
 pub use movement::Movement;
 pub use selection::{Selection, Selections};
 
