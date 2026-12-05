@@ -186,6 +186,8 @@ pub struct EditorColors {
     pub selection_background: Color,
     /// Indent guide lines.
     pub indent_guide: Color,
+    /// Background of the matches of a search in the file.
+    pub search_match: Color,
 }
 
 /// Which built-in theme to use.

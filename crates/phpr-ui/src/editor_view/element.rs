@@ -220,6 +220,23 @@ impl Element for EditorElement {
             if on_caret && primary.is_empty() {
                 under_text.push(fill(row, hsla(editor.caret_row)));
             }
+            // Matches of a search.
+            let len = line_range.end - line_range.start;
+            for found in view.matches_in(&line_range) {
+                let from = found.start.max(line_range.start) - line_range.start;
+                let to = found
+                    .end
+                    .min(line_range.end)
+                    .saturating_sub(line_range.start);
+                let v0 = visual_column(&text, from.min(len), tab_width);
+                let v1 = visual_column(&text, to.min(len), tab_width);
+                let x0 = text_origin_x + px(v0 as f32 * char_width);
+                let x1 = text_origin_x + px(v1 as f32 * char_width);
+                under_text.push(fill(
+                    Bounds::new(point(x0, top), size(x1 - x0, px(line_height))),
+                    hsla(editor.search_match),
+                ));
+            }
             // Selections.
             for selection in document.selections().iter().filter(|s| !s.is_empty()) {
                 if selection.start() > line_range.end || selection.end() <= line_range.start {

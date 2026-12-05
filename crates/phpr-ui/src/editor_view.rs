@@ -31,9 +31,12 @@ use crate::theme::{Theme, ThemeKind};
 mod completing;
 mod element;
 mod highlight;
+mod searching;
 
 use element::EditorElement;
 use highlight::LineCache;
+pub(crate) use searching::MAX_MATCHES;
+use searching::SearchState;
 
 /// The key context of the editor.
 pub(crate) const KEY_CONTEXT: &str = "Editor";
@@ -211,6 +214,8 @@ pub(crate) struct EditorView {
     selecting: Option<Drag>,
     /// Dragging with the left button selects a rectangle (`Column Selection Mode`).
     column_mode: bool,
+    /// The search of the `Find` bar.
+    search: Option<SearchState>,
     caret_visible: bool,
     last_activity: Instant,
     path: Option<PathBuf>,
@@ -299,6 +304,7 @@ impl EditorView {
             layout: None,
             selecting: None,
             column_mode: false,
+            search: None,
             caret_visible: true,
             last_activity: Instant::now(),
             path: Some(path),
@@ -658,6 +664,7 @@ impl EditorView {
 
     /// Called after every change of the text.
     fn text_changed(&mut self, cx: &mut Context<Self>) {
+        self.refresh_search();
         self.goal_column = None;
         self.extensions.clear();
         self.sync_syntax();
