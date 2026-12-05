@@ -1,6 +1,7 @@
-//! Installing the Linux build of the bundled backend into a WSL distribution (ADR 0003).
+//! Installing the Linux programs PHPR ships (the language server, the file watcher) into a WSL
+//! distribution (ADR 0003).
 //!
-//! The binary goes to `$XDG_CACHE_HOME/phpr/backend/<tag>/` (usually `~/.cache`) of the
+//! A binary goes to `$XDG_CACHE_HOME/phpr/<folder>/<tag>/` (usually `~/.cache`) of the
 //! distribution's user. The tag names its content, so an update installs next to the old one,
 //! which is then removed.
 
@@ -8,11 +9,11 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Why the backend could not be installed.
+/// Why a program could not be installed.
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
     /// The Linux binary next to PHPR cannot be read.
-    #[error("cannot read the Linux language server {path}: {source}")]
+    #[error("cannot read the Linux program {path}: {source}")]
     Binary {
         /// The binary.
         path: String,
@@ -31,7 +32,7 @@ pub enum InstallError {
         message: String,
     },
     /// The bundled build does not fit the processor of the distribution.
-    #[error("the language server is built for x86_64, the distribution {distro} runs on {machine}")]
+    #[error("the program is built for x86_64, the distribution {distro} runs on {machine}")]
     Machine {
         /// The distribution.
         distro: String,
@@ -41,13 +42,13 @@ pub enum InstallError {
 }
 
 /// Prints the processor, whether the binary is there and its path. `$1` is the tag, `$2` an
-/// optional cache directory.
+/// optional cache directory, `$3` the folder and `$4` the file name.
 const LOCATE: &str = r#"
 set -eu
-dir="${2:-${XDG_CACHE_HOME:-$HOME/.cache}}/phpr/backend/$1"
+dir="${2:-${XDG_CACHE_HOME:-$HOME/.cache}}/phpr/$3/$1"
 uname -m
-if [ -x "$dir/phpantom_lsp" ]; then echo present; else echo missing; fi
-printf '%s\n' "$dir/phpantom_lsp"
+if [ -x "$dir/$4" ]; then echo present; else echo missing; fi
+printf '%s\n' "$dir/$4"
 "#;
 
 /// Writes standard input to `$1` if it has `$2` bytes, and removes other versions.
@@ -93,6 +94,18 @@ fn text(output: &[u8]) -> String {
     }
 }
 
+/// Keeps Windows from opening a console window for `command`.
+pub(crate) fn hidden(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // CREATE_NO_WINDOW
+        command.creation_flags(0x0800_0000);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 /// Runs a program in the distribution with `input` on its standard input and returns its output.
 fn run(distro: &str, args: &[&str], input: &[u8]) -> Result<String, InstallError> {
     let mut command = Command::new("wsl.exe");
@@ -102,12 +115,7 @@ fn run(distro: &str, args: &[&str], input: &[u8]) -> Result<String, InstallError
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        // CREATE_NO_WINDOW
-        command.creation_flags(0x0800_0000);
-    }
+    hidden(&mut command);
     let mut child = command.spawn().map_err(InstallError::Wsl)?;
     // A program that does not read its input closes the pipe; its result decides.
     if let Some(mut stdin) = child.stdin.take()
@@ -129,15 +137,25 @@ fn run(distro: &str, args: &[&str], input: &[u8]) -> Result<String, InstallError
     Ok(text(&output.stdout))
 }
 
-/// Makes sure the backend `binary` is installed in `distro` and returns its path there. `cache`
-/// replaces the user's cache directory. This starts the distribution if needed and may take
-/// seconds, so it is not for the UI thread.
+/// A program PHPR installs: its folder below `phpr/` and its file name there.
+#[derive(Debug, Clone, Copy)]
+pub struct Program<'a> {
+    /// The folder.
+    pub folder: &'a str,
+    /// The file name.
+    pub name: &'a str,
+}
+
+/// Makes sure `binary` is installed in `distro` and returns its path there. `cache` replaces the
+/// user's cache directory. The program must answer `--version`. This starts the distribution if
+/// needed and may take seconds, so it is not for the UI thread.
 ///
 /// # Errors
 /// If the binary cannot be read, WSL cannot be used, the processor does not fit, or the
 /// installed program does not run.
-pub fn install_backend(
+pub fn install(
     distro: &str,
+    program: &Program<'_>,
     binary: &Path,
     cache: Option<&str>,
 ) -> Result<String, InstallError> {
@@ -148,7 +166,16 @@ pub fn install_backend(
     let tag = tag(&bytes);
     let found = run(
         distro,
-        &["sh", "-c", LOCATE, "sh", &tag, cache.unwrap_or_default()],
+        &[
+            "sh",
+            "-c",
+            LOCATE,
+            "sh",
+            &tag,
+            cache.unwrap_or_default(),
+            program.folder,
+            program.name,
+        ],
         &[],
     )?;
     let mut lines = found.lines();
@@ -168,7 +195,7 @@ pub fn install_backend(
     if state != "present" {
         let size = bytes.len().to_string();
         run(distro, &["sh", "-c", WRITE, "sh", path, &size], &bytes)?;
-        tracing::info!(distro, path, "installed the language server in WSL");
+        tracing::info!(distro, path, "installed in WSL");
     }
     // The program must start, also when it was already there.
     run(distro, &[path, "--version"], &[])?;

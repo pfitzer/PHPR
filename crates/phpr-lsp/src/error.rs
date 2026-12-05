@@ -9,7 +9,7 @@ use crate::connection::ResponseError;
 pub enum LspError {
     /// The backend could not be installed into the WSL distribution.
     #[error(transparent)]
-    Install(#[from] crate::wsl::InstallError),
+    Install(#[from] phpr_project::InstallError),
     /// The server process could not be started.
     #[error("cannot start the language server `{program}`: {source}")]
     Spawn {

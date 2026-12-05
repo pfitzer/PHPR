@@ -24,19 +24,19 @@ the same directory as `phpr` in the package, together with `THIRD_PARTY_NOTICES.
 scripts/backend.sh linux        # needs Docker
 ```
 
-builds the same pinned sources for Linux x86_64 in an Alpine container (`rust:1.100-alpine`). The
+builds the same pinned sources (and PHPR's file watcher for WSL, see `docs/development.md`) for Linux x86_64 in an Alpine container (`rust:1.100-alpine`). The
 result is linked statically against musl, so it needs no library of the distribution, and is put
 next to `phpr` as `phpantom_lsp-linux-x86_64`. The build downloads the image, the crates and the
 stubs; crates and compiled output are kept in the Docker volumes `phpr-backend-registry` and
 `phpr-backend-target`.
 
-`phpr_lsp::install_backend` installs it into a distribution under
+`phpr_project::install_in_wsl` installs it into a distribution under
 `~/.cache/phpr/backend/<tag>/` (`$XDG_CACHE_HOME` if set), once per content: an update goes next
 to the old version, which is then removed. The program is started once to check that it runs. Only
 x86_64 distributions are supported. Test against a real distribution:
 
 ```
-PHPR_TEST_WSL_DISTRO=Ubuntu-24.04 PHPR_TEST_LINUX_BACKEND=target/release/phpantom_lsp-linux-x86_64   cargo test -p phpr-lsp --test wsl_install
+PHPR_TEST_WSL_DISTRO=Ubuntu-24.04 PHPR_TEST_LINUX_BACKEND=target/release/phpantom_lsp-linux-x86_64   cargo test -p phpr-project --test wsl_install
 ```
 
 ## Projects in WSL

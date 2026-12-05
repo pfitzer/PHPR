@@ -66,6 +66,17 @@ unless it is named:
 PHPR_TEST_WSL_DISTRO=Ubuntu-24.04 cargo test -p phpr-project --test wsl
 ```
 
+Windows cannot watch the share of a distribution. PHPR therefore runs a small watcher of its own
+inside it (`phpr-wsl-watch`, built by `scripts/backend.sh linux` and installed like the language
+server). The file index watches the project without its ignored directories, the Project tree the
+expanded ones; the watcher ends when PHPR closes its input. Without the binary a warning is logged
+and changes show after reopening. Test:
+
+```
+PHPR_TEST_WSL_DISTRO=Ubuntu-24.04 PHPR_TEST_LINUX_WATCHER=target/release/phpr-wsl-watch-linux-x86_64 \
+  cargo test -p phpr-project --test wsl_watch
+```
+
 ## System libraries
 
 The UI (GPUI) needs system packages on Linux. CI installs them; locally on Debian/Ubuntu:

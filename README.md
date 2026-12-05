@@ -72,7 +72,7 @@ cargo run -- --theme light     # IntelliJ Light; also PHPR_THEME=light
 PHPR_LOG=debug cargo run       # log filter
 ```
 
-For projects inside WSL (opened through `\\wsl.localhost\...`) also build the Linux language server
+For projects inside WSL (opened through `\\wsl.localhost\...`) also build the Linux programs (language server and file watcher)
 with `scripts/backend.sh linux` (needs Docker); it then runs inside the distribution.
 
 Without the first step PHPR runs, but without completion and navigation

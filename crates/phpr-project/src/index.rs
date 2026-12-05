@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -12,8 +12,10 @@ use std::time::Duration;
 use notify::{RecursiveMode, Watcher};
 
 use crate::ignore_rules::IgnoreRules;
+use crate::location::{Location, WslPath};
 use crate::matcher::{Match, Pattern};
 use crate::vfs::{EntryKind, OsFs, Vfs};
+use crate::wsl_watch::{Helper, Report, Watch};
 
 /// Directory names that are never indexed.
 const HIDDEN_NAMES: [&str; 1] = [".git"];
@@ -161,34 +163,25 @@ impl Drop for FileIndex {
 }
 
 fn run(shared: &Shared, root: &Path, vfs: &dyn Vfs, watch: bool) {
+    // Watching starts before the scan, so that nothing that changes while it runs is missed.
+    // Windows cannot watch the share of a distribution; a helper inside it does.
+    let started = watch.then(|| match Location::of(root) {
+        Location::Wsl(project) => {
+            watch_wsl(&project, root).map(|(helper, events)| (Source::Wsl(helper), events))
+        }
+        Location::Local => {
+            watch_local(root).map(|(watcher, events)| (Source::Local(watcher), events))
+        }
+    });
     let mut found = Vec::new();
     scan_directory(vfs, root, root, &IgnoreRules::none(), 0, &mut found);
     if let Ok(mut files) = shared.files.write() {
         *files = found;
     }
     shared.ready.store(true, Ordering::Release);
-    if !watch {
+    let Some((source, receiver)) = started.flatten() else {
         return;
-    }
-    let (sender, receiver) = channel::<PathBuf>();
-    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if let Ok(event) = event {
-            for path in event.paths {
-                let _ = sender.send(path);
-            }
-        }
-    });
-    let mut watcher = match watcher {
-        Ok(watcher) => watcher,
-        Err(err) => {
-            tracing::warn!(%err, "the file index will not follow changes");
-            return;
-        }
     };
-    if let Err(err) = watcher.watch(root, RecursiveMode::Recursive) {
-        tracing::warn!(%err, "the file index will not follow changes");
-        return;
-    }
     while !shared.stop.load(Ordering::Acquire) {
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(first) => {
@@ -206,6 +199,57 @@ fn run(shared: &Shared, root: &Path, vfs: &dyn Vfs, watch: bool) {
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+    // Ends the watching.
+    drop(source);
+}
+
+/// What keeps the events coming.
+enum Source {
+    Local(#[expect(dead_code, reason = "held to keep watching")] notify::RecommendedWatcher),
+    Wsl(#[expect(dead_code, reason = "held to keep watching")] Helper),
+}
+
+fn watch_local(root: &Path) -> Option<(notify::RecommendedWatcher, Receiver<PathBuf>)> {
+    let (sender, receiver) = channel::<PathBuf>();
+    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if let Ok(event) = event {
+            for path in event.paths {
+                // The index is gone when nobody receives.
+                let _ = sender.send(path);
+            }
+        }
+    });
+    let started = watcher.and_then(|mut watcher| {
+        watcher.watch(root, RecursiveMode::Recursive)?;
+        Ok(watcher)
+    });
+    match started {
+        Ok(watcher) => Some((watcher, receiver)),
+        Err(err) => {
+            tracing::warn!(%err, "the file index will not follow changes");
+            None
+        }
+    }
+}
+
+fn watch_wsl(project: &WslPath, root: &Path) -> Option<(Helper, Receiver<PathBuf>)> {
+    let (reports, incoming) = channel::<Report>();
+    let helper = Helper::start(project, reports)?;
+    helper.send(&Watch::Tree(root));
+    let (sender, receiver) = channel::<PathBuf>();
+    std::thread::Builder::new()
+        .name("phpr-index-wsl".to_owned())
+        .spawn(move || {
+            for report in incoming {
+                if let Report::Changed(path) = report
+                    && sender.send(path).is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .ok()?;
+    Some((helper, receiver))
 }
 
 /// The directory whose listing an event concerns.
