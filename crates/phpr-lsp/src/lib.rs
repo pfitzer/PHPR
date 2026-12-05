@@ -18,6 +18,7 @@ pub mod process;
 pub mod server;
 pub mod sync;
 pub mod uri;
+mod wsl;
 
 pub use capabilities::{ServerCapabilities, SyncKind, client_capabilities};
 pub use client::LanguageClient;
@@ -30,3 +31,4 @@ pub use process::{ServerCommand, ServerProcess};
 pub use server::{LanguageServer, Launcher};
 pub use sync::{DocumentSync, Outgoing};
 pub use uri::{path_to_uri, uri_to_path};
+pub use wsl::{InstallError, install_backend};

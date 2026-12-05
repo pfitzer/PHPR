@@ -106,6 +106,15 @@ jobs:
           export PHPR_TEST_LSP_BACKEND="$(scripts/backend.sh path)"
           test -x "$PHPR_TEST_LSP_BACKEND"
           cargo test -p phpr-lsp --all-features
+      - name: Build the static Linux backend for WSL
+        shell: bash
+        run: scripts/backend.sh linux
+      - name: The Linux backend needs no libraries
+        shell: bash
+        run: |
+          binary=target/release/phpantom_lsp-linux-x86_64
+          file "$binary" | tee /dev/stderr | grep -qE "statically linked|static-pie linked"
+          docker run --rm -v "$PWD/$binary:/phpantom_lsp:ro" debian:stable-slim /phpantom_lsp --version
       - name: Evaluate the backend on the fixture questions
         shell: bash
         run: python spikes/php-intelligence/eval_fixtures.py "$(scripts/backend.sh path)"
