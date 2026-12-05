@@ -11,7 +11,6 @@ use gpui_kit::gpui::{
 use phpr_settings::Settings;
 
 use super::{FileStatus, MainWindow, StartTarget};
-use crate::project_view::ProjectViewEvent;
 use crate::session::Session;
 use crate::theme::{Theme, ThemeKind};
 
@@ -655,13 +654,14 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "terminal folder", "<?php\n", Settings::default(), true);
     let folder = ui.dir.join("sub folder");
     std::fs::create_dir_all(&folder).unwrap();
-    let project_view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
-    let target = folder.clone();
+    let window = ui.window.clone();
     ui.cx.update(|_, cx| {
-        project_view.update(cx, |_, cx| {
-            cx.emit(ProjectViewEvent::OpenInTerminal(target));
+        window.update(cx, |this, cx| {
+            this.open_project_menu(folder.clone(), Point::default(), cx);
         });
     });
+    // `Open In | Terminal` by keyboard.
+    ui.keys("down down down down right down enter");
     ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
@@ -1113,4 +1113,41 @@ fn the_bottom_tool_window_spans_the_width_and_can_be_nearly_as_high(cx: &mut Tes
     // The window is 700 px high.
     assert!(bottom.size.height > px(480.0), "{bottom:?}");
     assert!(bottom.top() > px(40.0), "{bottom:?}");
+}
+
+#[gpui_kit::test]
+fn the_project_menu_opens_by_keyboard_and_searches_the_folder(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "project menu", "<?php\n", Settings::default(), true);
+    std::fs::create_dir_all(ui.dir.join("src")).unwrap();
+    let state = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            (w.context_menu.is_some(), w.find_dialog.is_some())
+        })
+    };
+    // Focus the Project view, as clicking into it does.
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.change_tool_windows(w, cx, |tools| tools.activate("Project"));
+        });
+    });
+    ui.cx.run_until_parked();
+    ui.keys("shift-f10");
+    assert_eq!(state(&ui), (true, false));
+    // Escape closes it again.
+    ui.keys("escape");
+    assert_eq!(state(&ui), (false, false));
+    // The first entry is `Find in Files`.
+    let folder = ui.dir.join("src");
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_project_menu(folder.clone(), Point::default(), cx);
+        });
+    });
+    ui.keys("down enter");
+    assert_eq!(state(&ui), (false, true));
+    let mask = ui.window.read_with(&ui.cx, |w, cx| {
+        w.find_dialog.as_ref().map(|d| d.read(cx).file_mask())
+    });
+    assert_eq!(mask.as_deref(), Some("src/**"));
 }

@@ -67,6 +67,11 @@ impl Focusable for FindDialog {
 }
 
 impl FindDialog {
+    #[cfg(test)]
+    pub(crate) fn file_mask(&self) -> String {
+        self.fields[MASK].text()
+    }
+
     /// Creates the dialog. `last` holds the options and mask of the previous search; `text` is the
     /// text to search for (the selection of the editor, or the previous text).
     pub(crate) fn new(

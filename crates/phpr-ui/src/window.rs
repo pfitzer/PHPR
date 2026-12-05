@@ -21,6 +21,7 @@ use phpr_project::{
 };
 use phpr_settings::LayoutState;
 
+mod context_menu;
 mod git_status;
 mod intelligence;
 mod menu_bar;
@@ -115,6 +116,8 @@ pub struct MainWindow {
     focus: FocusHandle,
     main_menu: MainMenu,
     navigator: MenuNavigator,
+    /// The open context menu.
+    context_menu: Option<context_menu::ContextMenu>,
     /// Identifies the latest hovered menu row.
     menu_hover_seq: u64,
     /// Alt went down and nothing else happened since: releasing it activates the menu bar.
@@ -214,8 +217,8 @@ impl MainWindow {
             window,
             |this, _view, event, window, cx| match event {
                 ProjectViewEvent::OpenFile(path) => this.open_file(path, window, cx),
-                ProjectViewEvent::OpenInTerminal(directory) => {
-                    this.open_terminal_in(directory.clone(), window, cx);
+                ProjectViewEvent::ContextMenu(path, position) => {
+                    this.open_project_menu(path.clone(), *position, cx);
                 }
             },
         )
@@ -334,6 +337,7 @@ impl MainWindow {
             focus,
             main_menu,
             navigator: MenuNavigator::new(),
+            context_menu: None,
             menu_hover_seq: 0,
             alt_pending: false,
             alt_held: false,
@@ -1852,6 +1856,12 @@ impl Render for MainWindow {
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Also for keys a child consumes: Alt+key must not open the menu bar.
                 this.alt_pending = false;
+                // An open context menu takes the keys before the view under it.
+                if this.context_menu.is_some() {
+                    this.menu_key_down(event, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 // The modal question comes before everything else.
                 if this.trust_key_down(event, window, cx) {
                     cx.stop_propagation();
@@ -1929,6 +1939,7 @@ impl Render for MainWindow {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
+                    this.close_context_menu(cx);
                     if this.navigator.is_active() {
                         this.navigator.close_all();
                         cx.notify();
@@ -2016,7 +2027,8 @@ impl Render for MainWindow {
         if self.push_dialog.is_some() {
             root = root.key_context(PUSH_CONTEXT);
         }
-        root.children(self.push_overlay(cx))
+        root.children(self.context_menu_overlay(cx))
+            .children(self.push_overlay(cx))
             .children(self.trust_overlay(cx))
     }
 }
