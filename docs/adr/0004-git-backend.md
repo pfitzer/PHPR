@@ -68,9 +68,14 @@ executable*).
 Proposed: **option 1, the `git` command line**, for everything that reads or changes a repository.
 
 - A `phpr-vcs` crate runs `git` with machine-readable output, off the UI thread, and is the only
-  place that does. A setting holds the path of the executable; the default is `git` from `PATH`.
-- For WSL projects it runs the distribution's `git` through the same "run a command there"
-  mechanism as ADR 0003; no Git operation reads a WSL repository over the share.
+  place that does. A setting holds the path of the executable, per system (Windows and each
+  distribution separately); the default is `git` from the `PATH` of that system. Configuration,
+  hooks, signing and credentials are therefore those of that system.
+- **PHPR always uses the `git` of the system on which the code lies** (maintainer requirement).
+  For code in a WSL distribution that is the `git` of exactly this distribution (the one named in
+  the project path, not the default one), run through the same "run a command there" mechanism as
+  ADR 0003. There is **no fallback** to the Windows `git` or to another distribution: if `git` is
+  missing there, PHPR says so and offers no Git functions for the project.
 - Live gutter markers must not start a process per keystroke: `phpr-vcs` reads the staged text of
   a file once and compares it with the editor buffer in memory.
 - Git is only run in projects the user trusts: repository configuration can make Git execute
