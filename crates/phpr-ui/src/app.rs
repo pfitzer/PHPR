@@ -4,8 +4,8 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gpui_kit::gpui::{
-    AppContext as _, Bounds, KeyBinding, NoAction, TitlebarOptions, WindowBounds, WindowOptions,
-    px, size,
+    App, AppContext as _, Bounds, KeyBinding, NoAction, TitlebarOptions, WindowBounds,
+    WindowOptions, px, size,
 };
 
 use phpr_settings::{Settings, SettingsStore};
@@ -57,6 +57,21 @@ fn start_target(options: &AppOptions, session: &Session) -> StartTarget {
         .map_or(StartTarget::Empty, StartTarget::Project)
 }
 
+/// The widget library binds Tab and Ctrl+C at the window root. The editor and the dialogs handle
+/// keys themselves through the PhpStorm keymap, so those bindings must not apply inside them.
+pub(crate) fn bind_keys(cx: &mut App) {
+    let contexts = [
+        crate::editor_view::KEY_CONTEXT,
+        crate::find_dialog::KEY_CONTEXT,
+    ];
+    for context in contexts {
+        cx.bind_keys(
+            ["tab", "shift-tab", "ctrl-c", "cmd-c"]
+                .map(|keys| KeyBinding::new(keys, NoAction, Some(context))),
+        );
+    }
+}
+
 /// Opens the main window and runs the UI event loop until the window is closed.
 ///
 /// # Errors
@@ -70,18 +85,7 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
     let application = gpui_kit::application().with_assets(crate::icons::PhprAssets);
     application.run(move |cx| {
         gpui_kit::init(cx);
-        // The widget library binds Tab and Ctrl+C at the window root. The editor handles keys
-        // itself through the PhpStorm keymap, so those bindings must not apply inside it.
-        cx.bind_keys([
-            KeyBinding::new("tab", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
-            KeyBinding::new("shift-tab", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
-            KeyBinding::new("ctrl-c", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
-            KeyBinding::new("cmd-c", NoAction, Some(crate::editor_view::KEY_CONTEXT)),
-            KeyBinding::new("tab", NoAction, Some(crate::find_dialog::KEY_CONTEXT)),
-            KeyBinding::new("shift-tab", NoAction, Some(crate::find_dialog::KEY_CONTEXT)),
-            KeyBinding::new("ctrl-c", NoAction, Some(crate::find_dialog::KEY_CONTEXT)),
-            KeyBinding::new("cmd-c", NoAction, Some(crate::find_dialog::KEY_CONTEXT)),
-        ]);
+        bind_keys(cx);
         let fonts = FONTS.iter().map(|data| Cow::Borrowed(*data)).collect();
         if let Err(err) = cx.text_system().add_fonts(fonts) {
             tracing::warn!(%err, "failed to register JetBrains Mono");

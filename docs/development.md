@@ -30,6 +30,32 @@ The license allowlist and source rules live in `deny.toml`. A new license must b
 maintainer before it is added. MPL-2.0 (file-level copyleft) is allowed, as PHPR is open source
 (maintainer decision, ticket #5); GPL/LGPL/AGPL are not.
 
+## UI tests
+
+`crates/phpr-ui/src/window/ui_tests.rs` drives the main window without a screen (GPUI's test
+platform): keys go through the keymap, text through the text input, mouse events through hit
+testing. They run with `cargo test`. Add one for every user-visible interaction.
+
+The test platform differs from the real one in two ways to keep in mind: it measures text with a
+stand-in text system, so only relative positions (`Ui::point_of`) are meaningful, and its simulated
+keystrokes would also type a line break or tab, so `Ui::keys` sends key events only.
+
+### Screenshot comparison
+
+GPUI cannot render images without a window on Windows, so this is a separate, opt-in check of the
+real application:
+
+```
+cargo build
+python scripts/ui-screenshots.py             # compare with tests-ui/reference/
+python scripts/ui-screenshots.py --update    # after an intended visual change
+```
+
+It needs Pillow, opens a PHPR window twice (without taking the focus) and compares both themes.
+The pictures depend on display scale and graphics driver: references only fit the machine setup
+they were made on (currently the maintainer's, at 100% scale). Commit updated references together
+with the change that caused them and look at them first. They show PHPR only.
+
 ## System libraries
 
 The UI (GPUI) needs system packages on Linux. CI installs them; locally on Debian/Ubuntu:
