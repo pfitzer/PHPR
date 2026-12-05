@@ -7,6 +7,7 @@
 //! The main entry point is [`Document`], which combines a [`Buffer`], a set of [`Selections`]
 //! (multiple carets, column selection) and an undo/redo [`History`] with transaction grouping.
 
+mod brackets;
 mod buffer;
 mod carets;
 mod comment;

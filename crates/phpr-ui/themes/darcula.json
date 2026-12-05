@@ -46,6 +46,9 @@
     "line_numbers_caret_row": "#A4A3A3",
     "selection_background": "#214283",
     "indent_guide": "#373737",
-    "search_match": "#32593D"
+    "search_match": "#32593D",
+    "right_margin": "#393939",
+    "whitespace": "#505050",
+    "matched_brace": "#3B514D"
   }
 }

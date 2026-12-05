@@ -3,14 +3,15 @@
 use std::ops::Range;
 
 use gpui_kit::gpui::{
-    App, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity, Font, FontStyle,
-    FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, Window, fill, point, px, relative, rgba,
-    size,
+    App, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity, Font, FontFeatures,
+    FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels,
+    Point, ShapedLine, SharedString, Style, TextAlign, TextRun, Window, fill, point, px, relative,
+    rgba, size,
 };
 use phpr_editor::{LineSlice, Scroll, gutter_digits, slice_line, visual_column};
 use phpr_syntax::TextStyle;
 
+use super::decorations::{blank_indent, guide_columns, indent_columns, whitespace};
 use super::{EditorView, LayoutInfo};
 use crate::metrics;
 use crate::theme::Color;
@@ -141,7 +142,11 @@ impl Element for EditorElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let text_style = window.text_style();
-        let font = text_style.font();
+        let mut font = text_style.font();
+        let appearance = self.view.read(cx).appearance();
+        if !appearance.ligatures {
+            font.features = FontFeatures::disable_ligatures();
+        }
         let font_size = text_style.font_size.to_pixels(window.rem_size());
         let font_id = window.text_system().resolve_font(&font);
         // The advance of `0`, i.e. the distance between two columns. `ch_width` would be the
@@ -151,10 +156,15 @@ impl Element for EditorElement {
             .text_system()
             .ch_advance(font_id, font_size)
             .map_or(f32::from(font_size) * 0.6, f32::from);
-        let line_height = metrics::EDITOR_LINE_HEIGHT;
+        let line_height = self.view.read(cx).text_line_height();
 
         let total_lines = self.view.read(cx).document().buffer().len_lines();
-        let gutter_width = gutter_digits(total_lines) as f32 * char_width + 2.0 * GUTTER_PADDING;
+        let digits = if appearance.show_line_numbers {
+            gutter_digits(total_lines)
+        } else {
+            0
+        };
+        let gutter_width = digits as f32 * char_width + 2.0 * GUTTER_PADDING;
         let text_left = gutter_width + TEXT_LEFT_PADDING;
         self.view.update(cx, |view, _cx| {
             view.set_layout(LayoutInfo {
@@ -207,6 +217,20 @@ impl Element for EditorElement {
         let mut lines = Vec::new();
         let mut gutter_lines = Vec::new();
         let mut under_gutter = Vec::new();
+        let margin = usize::from(appearance.right_margin);
+        if margin > 0 {
+            let x = text_origin_x + px(margin as f32 * char_width);
+            under_text.push(fill(
+                Bounds::new(point(x, bounds.top()), size(px(1.0), bounds.size.height)),
+                hsla(editor.right_margin),
+            ));
+        }
+        let indent_of = |line: usize| {
+            buffer
+                .line_text(line)
+                .ok()
+                .and_then(|text| indent_columns(&text, tab_width))
+        };
         for line in visible.clone() {
             let top = line_top(line);
             let Ok(text) = buffer.line_text(line) else {
@@ -222,6 +246,54 @@ impl Element for EditorElement {
             );
             if on_caret && primary.is_empty() {
                 under_text.push(fill(row, hsla(editor.caret_row)));
+            }
+            if appearance.show_indent_guides {
+                let indent = indent_columns(&text, tab_width).unwrap_or_else(|| {
+                    // The nearest lines with text, within a screen.
+                    let above = (line.saturating_sub(100)..line).rev().find_map(indent_of);
+                    let below = (line + 1..(line + 100).min(total_lines)).find_map(indent_of);
+                    blank_indent(above, below)
+                });
+                for column in guide_columns(indent, view.indent_size()) {
+                    let x = text_origin_x + px(column as f32 * char_width);
+                    under_text.push(fill(
+                        Bounds::new(point(x, top), size(px(1.0), px(line_height))),
+                        hsla(editor.indent_guide),
+                    ));
+                }
+            }
+            // The bracket pair at the caret.
+            if let Some((open, close)) = view.matched_braces() {
+                for at in [open, close] {
+                    if (line_range.start..line_range.end).contains(&at) {
+                        let column = visual_column(&text, at - line_range.start, tab_width);
+                        let x = text_origin_x + px(column as f32 * char_width);
+                        under_text.push(fill(
+                            Bounds::new(point(x, top), size(px(char_width), px(line_height))),
+                            hsla(editor.matched_brace),
+                        ));
+                    }
+                }
+            }
+            if appearance.show_whitespaces {
+                for (column, width, tab) in whitespace(&text, tab_width) {
+                    if column + width < first_visual || column > first_visual + cells {
+                        continue;
+                    }
+                    let x = column as f32 * char_width;
+                    let (left, wide) = if tab {
+                        (x + 2.0, width as f32 * char_width - 4.0)
+                    } else {
+                        (x + char_width / 2.0 - 1.0, 2.0)
+                    };
+                    under_text.push(fill(
+                        Bounds::new(
+                            point(text_origin_x + px(left), top + px(line_height / 2.0)),
+                            size(px(wide), px(if tab { 1.0 } else { 2.0 })),
+                        ),
+                        hsla(editor.whitespace),
+                    ));
+                }
             }
             // Matches of a search.
             let len = line_range.end - line_range.start;
@@ -301,6 +373,9 @@ impl Element for EditorElement {
                 ));
             }
             // Line number.
+            if !appearance.show_line_numbers {
+                continue;
+            }
             let number = (line + 1).to_string();
             let number_color = if on_caret {
                 editor.line_numbers_caret_row

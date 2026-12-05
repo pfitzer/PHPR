@@ -120,6 +120,20 @@ pub struct EditorSettings {
     pub highlight_limit_bytes: u64,
     /// Save modified files when the window loses the focus (PhpStorm's default).
     pub save_on_frame_deactivation: bool,
+    /// Size of the editor font in pixels.
+    pub font_size: u8,
+    /// Distance of the lines in percent of the normal one.
+    pub line_spacing_percent: u16,
+    /// Draw font ligatures.
+    pub ligatures: bool,
+    /// Mark spaces and tabs.
+    pub show_whitespaces: bool,
+    /// Draw indent guides.
+    pub show_indent_guides: bool,
+    /// Show line numbers.
+    pub show_line_numbers: bool,
+    /// The column of the right margin line; 0 draws none.
+    pub right_margin: u16,
 }
 
 impl Default for EditorSettings {
@@ -127,6 +141,13 @@ impl Default for EditorSettings {
         EditorSettings {
             highlight_limit_bytes: DEFAULT_HIGHLIGHT_LIMIT_BYTES,
             save_on_frame_deactivation: true,
+            font_size: 13,
+            line_spacing_percent: 100,
+            ligatures: false,
+            show_whitespaces: false,
+            show_indent_guides: true,
+            show_line_numbers: true,
+            right_margin: 120,
         }
     }
 }
