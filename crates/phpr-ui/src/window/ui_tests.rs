@@ -11,6 +11,7 @@ use gpui_kit::gpui::{
 use phpr_settings::Settings;
 
 use super::{MainWindow, StartTarget};
+use crate::project_view::ProjectViewEvent;
 use crate::session::Session;
 use crate::theme::{Theme, ThemeKind};
 
@@ -501,8 +502,11 @@ fn resting_on_another_row_closes_the_submenu(cx: &mut TestAppContext) {
 
 /// The terminal shows the output of a real shell.
 fn terminal_text(ui: &Ui) -> String {
-    ui.window
-        .read_with(&ui.cx, |w, cx| w.terminal.read(cx).text().join(""))
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.terminals
+            .active()
+            .map_or_else(String::new, |tab| tab.view.read(cx).text().join(""))
+    })
 }
 
 #[gpui_kit::test]
@@ -510,12 +514,7 @@ fn the_terminal_starts_in_the_project_and_gets_the_keys(cx: &mut TestAppContext)
     let mut ui = Ui::start(cx, "terminal dir", "<?php\n", Settings::default(), true);
     ui.keys("alt-f12");
     ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
-    let directory = ui.window.read_with(&ui.cx, |w, cx| {
-        w.terminal
-            .read(cx)
-            .directory()
-            .map(std::path::Path::to_owned)
-    });
+    let directory = terminal_directory(&ui);
     let root = ui
         .window
         .read_with(&ui.cx, |w, cx| w.project_view.read(cx).project_root());
@@ -550,4 +549,106 @@ fn the_terminal_closes_when_the_shell_exits(cx: &mut TestAppContext) {
             .read_with(&ui.cx, |w, _| !w.tool_windows.is_visible("Terminal"))
     });
     assert_eq!(terminal_text(&ui), "");
+}
+
+fn terminal_tabs(ui: &Ui) -> (Vec<String>, usize) {
+    ui.window.read_with(&ui.cx, |w, _| w.terminals.names())
+}
+
+fn terminal_directory(ui: &Ui) -> Option<std::path::PathBuf> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        let tab = w.terminals.active()?;
+        tab.view.read(cx).directory().map(std::path::Path::to_owned)
+    })
+}
+
+#[gpui_kit::test]
+fn terminal_tabs_open_switch_and_close(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "terminal tabs", "<?php\n", Settings::default(), true);
+    let names = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+    ui.keys("alt-f12");
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    let project = terminal_directory(&ui);
+
+    ui.keys("ctrl-shift-t");
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    assert_eq!(terminal_tabs(&ui), (names(&["Local", "Local (2)"]), 1));
+    // Every new tab starts in the project directory.
+    assert_eq!(terminal_directory(&ui), project);
+
+    ui.keys("alt-left");
+    assert_eq!(terminal_tabs(&ui).1, 0);
+    ui.keys("alt-right");
+    assert_eq!(terminal_tabs(&ui).1, 1);
+
+    // Closing one keeps the tool window, and its name is free again.
+    ui.keys("alt-left ctrl-f4");
+    assert_eq!(terminal_tabs(&ui), (names(&["Local (2)"]), 0));
+    ui.keys("ctrl-shift-t");
+    assert_eq!(terminal_tabs(&ui), (names(&["Local (2)", "Local"]), 1));
+
+    // A shell that exits closes its own tab only.
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.type_text("exit");
+    ui.keys("enter");
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_millis(20));
+        terminal_tabs(ui).0.len() == 1
+    });
+    ui.keys("ctrl-f4");
+    assert_eq!(terminal_tabs(&ui).0.len(), 0);
+    let visible = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Terminal"));
+    assert!(!visible);
+}
+
+#[gpui_kit::test]
+fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "terminal folder", "<?php\n", Settings::default(), true);
+    let folder = ui.dir.join("sub folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project_view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let target = folder.clone();
+    ui.cx.update(|_, cx| {
+        project_view.update(cx, |_, cx| {
+            cx.emit(ProjectViewEvent::OpenInTerminal(target));
+        });
+    });
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    assert_eq!(terminal_directory(&ui), Some(folder));
+    assert_eq!(terminal_tabs(&ui).0.len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_terminal_tab_can_be_renamed(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "terminal rename",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    ui.keys("alt-f12");
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    let window = ui.window.clone();
+    let rename = |ui: &mut Ui| {
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| this.start_rename(0, w, cx));
+        });
+        ui.cx.run_until_parked();
+    };
+    // Typing replaces the old name; the keys do not reach the shell.
+    rename(&mut ui);
+    ui.keys("a->a p->p i->i enter");
+    assert_eq!(terminal_tabs(&ui).0, ["api"]);
+    assert!(!terminal_text(&ui).contains("api"));
+    // Escape keeps the name.
+    rename(&mut ui);
+    ui.keys("x->x escape");
+    assert_eq!(terminal_tabs(&ui).0, ["api"]);
+    // Afterwards the shell has the keys again.
+    ui.type_text("echo back");
+    ui.wait(|ui| terminal_text(ui).contains("echo back"));
 }

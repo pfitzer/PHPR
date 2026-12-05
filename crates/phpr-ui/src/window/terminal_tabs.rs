@@ -1,0 +1,360 @@
+//! The tabs of the Terminal tool window: one session each, shown in the header.
+
+use std::path::PathBuf;
+
+use gpui_kit::gpui::{
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, EntityId, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
+
+use super::{MainWindow, color, home_directory};
+use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::text_field::TextField;
+
+/// PhpStorm's name of a local terminal tab.
+const DEFAULT_NAME: &str = "Local";
+
+/// One tab.
+pub(super) struct TerminalTab {
+    pub(super) name: String,
+    pub(super) view: Entity<TerminalView>,
+    /// Where its shell starts.
+    directory: PathBuf,
+}
+
+/// A tab name being edited.
+struct Rename {
+    index: usize,
+    field: TextField,
+    /// Nothing was edited yet: typing replaces the name, as with a selected text.
+    fresh: bool,
+}
+
+/// The tabs and which of them is shown.
+#[derive(Default)]
+pub(super) struct TerminalTabs {
+    tabs: Vec<TerminalTab>,
+    active: usize,
+    rename: Option<Rename>,
+}
+
+impl TerminalTabs {
+    pub(super) fn active(&self) -> Option<&TerminalTab> {
+        self.tabs.get(self.active)
+    }
+
+    pub(super) fn is_renaming(&self) -> bool {
+        self.rename.is_some()
+    }
+
+    /// The tab names and the index of the shown one.
+    #[cfg(test)]
+    pub(super) fn names(&self) -> (Vec<String>, usize) {
+        let names = self.tabs.iter().map(|tab| tab.name.clone()).collect();
+        (names, self.active)
+    }
+
+    /// `Local`, then `Local (2)` and so on: the first one that is free.
+    fn free_name(&self) -> String {
+        std::iter::once(DEFAULT_NAME.to_owned())
+            .chain((2..).map(|n| format!("{DEFAULT_NAME} ({n})")))
+            .find(|name| self.tabs.iter().all(|tab| &tab.name != name))
+            .unwrap_or_else(|| DEFAULT_NAME.to_owned())
+    }
+
+    fn remove(&mut self, index: usize) -> Option<TerminalTab> {
+        if index >= self.tabs.len() {
+            return None;
+        }
+        self.rename = None;
+        let tab = self.tabs.remove(index);
+        // The shown tab stays; closing it shows its right neighbor, or the new last one.
+        if index < self.active {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        Some(tab)
+    }
+}
+
+impl MainWindow {
+    /// The project directory, without a project the home directory.
+    fn terminal_directory(&self, cx: &Context<Self>) -> PathBuf {
+        self.project_view
+            .read(cx)
+            .project_root()
+            .or_else(home_directory)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn add_terminal_tab(
+        &mut self,
+        directory: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let theme = self.theme.clone();
+        let view = cx.new(|cx| TerminalView::new(theme, cx));
+        cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
+            TerminalEvent::Exited => {
+                this.close_terminal_view(view.entity_id(), window, cx);
+            }
+        })
+        .detach();
+        let name = self.terminals.free_name();
+        self.terminals.rename = None;
+        self.terminals.tabs.push(TerminalTab {
+            name,
+            view,
+            directory,
+        });
+        self.terminals.active = self.terminals.tabs.len() - 1;
+    }
+
+    /// Gives a visible Terminal tool window a tab and starts the shell of the shown one.
+    pub(super) fn sync_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tool_windows.is_visible("Terminal") {
+            return;
+        }
+        if self.terminals.tabs.is_empty() {
+            let directory = self.terminal_directory(cx);
+            self.add_terminal_tab(directory, window, cx);
+        }
+        let shell = self.session.terminal_shell();
+        if let Some(tab) = self.terminals.active() {
+            let directory = tab.directory.clone();
+            tab.view
+                .update(cx, |view, cx| view.open(directory, shell, cx));
+        }
+        // The tool window shows the active session.
+        let view = self.terminals.active().map(|tab| tab.view.clone().into());
+        self.tool_windows.set_view("Terminal", view);
+    }
+
+    /// Shows the tool window with the shown tab focused.
+    fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_tool_windows(window, cx, |tool_windows| {
+            tool_windows.show("Terminal");
+            tool_windows.activate("Terminal");
+        });
+    }
+
+    /// `+`: another shell, in the project directory.
+    pub(super) fn new_terminal_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = self.terminal_directory(cx);
+        self.open_terminal_in(directory, window, cx);
+    }
+
+    /// `Open in Terminal`: a new tab in `directory`.
+    pub(super) fn open_terminal_in(
+        &mut self,
+        directory: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_terminal_tab(directory, window, cx);
+        self.show_terminal(window, cx);
+    }
+
+    fn select_terminal_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index < self.terminals.tabs.len() {
+            if self.terminals.active != index {
+                self.terminals.rename = None;
+            }
+            self.terminals.active = index;
+            self.show_terminal(window, cx);
+        }
+    }
+
+    /// Ends the shell of a tab; the last one takes the tool window with it.
+    fn close_terminal_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.terminals.remove(index) else {
+            return;
+        };
+        tab.view.update(cx, TerminalView::close);
+        if self.terminals.tabs.is_empty() {
+            self.tool_windows.set_view("Terminal", None);
+            self.change_tool_windows(window, cx, |tool_windows| tool_windows.hide("Terminal"));
+        } else {
+            self.sync_focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn close_terminal_view(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self
+            .terminals
+            .tabs
+            .iter()
+            .position(|tab| tab.view.entity_id() == id);
+        if let Some(index) = index {
+            self.close_terminal_tab(index, window, cx);
+        }
+    }
+
+    /// Ends all shells (another project, or the application closes).
+    pub(super) fn close_all_terminals(&mut self, cx: &mut Context<Self>) {
+        for tab in std::mem::take(&mut self.terminals).tabs {
+            tab.view.update(cx, TerminalView::close);
+        }
+        self.tool_windows.set_view("Terminal", None);
+    }
+
+    /// The keys of the tabs while the terminal has the focus. Returns whether the key was one.
+    pub(super) fn terminal_tab_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.terminals.is_renaming() {
+            self.rename_key_down(event, window, cx);
+            return true;
+        }
+        let focused = self
+            .terminals
+            .active()
+            .is_some_and(|tab| tab.view.read(cx).focus_handle(cx).is_focused(window));
+        if !focused {
+            return false;
+        }
+        let key = event.keystroke.key.as_str();
+        let m = event.keystroke.modifiers;
+        let count = self.terminals.tabs.len();
+        let active = self.terminals.active;
+        match key {
+            "t" if m.control && m.shift && !m.alt => self.new_terminal_tab(window, cx),
+            "f4" if m.control && !m.shift && !m.alt => self.close_terminal_tab(active, window, cx),
+            // With one tab the keys are the shell's.
+            "left" | "right" if m.alt && !m.control && !m.shift && count > 1 => {
+                let step = if key == "right" { 1 } else { count - 1 };
+                self.select_terminal_tab((active + step) % count, window, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn start_rename(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.terminals.tabs.get(index) else {
+            return;
+        };
+        self.terminals.rename = Some(Rename {
+            index,
+            field: TextField::with_text(&tab.name),
+            fresh: true,
+        });
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    fn rename_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(rename) = &mut self.terminals.rename else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            "enter" => {
+                let name = rename.field.text().trim().to_owned();
+                let index = rename.index;
+                if let Some(tab) = self.terminals.tabs.get_mut(index)
+                    && !name.is_empty()
+                {
+                    tab.name = name;
+                }
+                self.terminals.rename = None;
+                self.sync_focus(window, cx);
+            }
+            "escape" => {
+                self.terminals.rename = None;
+                self.sync_focus(window, cx);
+            }
+            _ => {
+                let m = event.keystroke.modifiers;
+                if rename.fresh && !m.control && event.keystroke.key_char.is_some() {
+                    rename.field = TextField::new();
+                }
+                rename.fresh = false;
+                rename.field.handle_key(event, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The tabs and `+` behind the title of the tool window.
+    pub(super) fn terminal_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ui = &self.theme.ui;
+        let hover = color(ui.hover_background);
+        let selected = color(ui.tab_selected_background);
+        let mut header = div().flex().flex_row().items_center().gap(px(4.0));
+        for (index, tab) in self.terminals.tabs.iter().enumerate() {
+            let label: AnyElement = match &self.terminals.rename {
+                Some(rename) if rename.index == index => {
+                    let (before, after) = rename.field.split();
+                    div()
+                        .flex()
+                        .flex_row()
+                        .child(SharedString::from(before))
+                        .child(div().w(px(1.0)).h(px(14.0)).bg(color(ui.foreground)))
+                        .child(SharedString::from(after))
+                        .into_any_element()
+                }
+                _ => SharedString::from(tab.name.clone()).into_any_element(),
+            };
+            let mut element = div()
+                .id(SharedString::from(format!("terminal-tab-{index}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .rounded(px(4.0))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    this.select_terminal_tab(index, window, cx);
+                    if event.click_count() >= 2 {
+                        this.start_rename(index, window, cx);
+                    }
+                }))
+                .child(label)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("close-terminal-tab-{index}")))
+                        .px(px(3.0))
+                        .rounded(px(4.0))
+                        .hover(move |style| style.bg(hover))
+                        .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.close_terminal_tab(index, window, cx);
+                        }))
+                        .child("\u{00d7}"),
+                );
+            if index == self.terminals.active {
+                element = element.bg(selected);
+            }
+            header = header.child(element);
+        }
+        header
+            .child(
+                div()
+                    .id("new-terminal-tab")
+                    .px(px(7.0))
+                    .rounded(px(4.0))
+                    .hover(move |style| style.bg(hover))
+                    .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                        this.new_terminal_tab(window, cx);
+                    }))
+                    .child("+"),
+            )
+            .into_any_element()
+    }
+}

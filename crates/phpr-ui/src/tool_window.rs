@@ -59,6 +59,8 @@ pub trait ToolWindow {
     }
     /// The panel content below the header.
     fn content(&self, theme: &Theme) -> AnyElement;
+    /// Replaces the view shown as content; windows that cannot change ignore it.
+    fn set_view(&mut self, _view: Option<AnyView>) {}
 }
 
 /// A tool window that has no content yet: it shows its title in the middle.
@@ -93,6 +95,9 @@ impl ToolWindow for PlaceholderToolWindow {
     }
     fn activate_action(&self) -> Option<&str> {
         self.action
+    }
+    fn set_view(&mut self, view: Option<AnyView>) {
+        self.view = view;
     }
     fn content(&self, theme: &Theme) -> AnyElement {
         if let Some(view) = &self.view {
@@ -328,6 +333,13 @@ impl ToolWindows {
             }
         }
         tool_windows
+    }
+
+    /// Replaces the content of the window with `id`.
+    pub fn set_view(&mut self, id: &str, view: Option<AnyView>) {
+        if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
+            window.set_view(view);
+        }
     }
 
     /// The registered tool windows in registration (= stripe) order.

@@ -28,6 +28,7 @@ mod places;
 mod search;
 mod search_everywhere;
 mod tab_bar;
+mod terminal_tabs;
 #[cfg(test)]
 mod ui_tests;
 
@@ -41,7 +42,6 @@ use crate::search_bar::SearchBar;
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
 use crate::tabs::{CloseSet, Tabs};
-use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::theme::{Color, Theme, ThemeKind};
 use crate::tool_window::{self, Anchor, ToolWindowViews, ToolWindows};
 
@@ -122,8 +122,8 @@ pub struct MainWindow {
     recent_files: Vec<PathBuf>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
-    /// The Terminal tool window.
-    terminal: Entity<TerminalView>,
+    /// The sessions of the Terminal tool window.
+    terminals: terminal_tabs::TerminalTabs,
     /// The open Find in Files dialog, if any.
     find_dialog: Option<Entity<FindDialog>>,
     /// The options and text of the last search, offered again by the next dialog.
@@ -173,10 +173,16 @@ impl MainWindow {
         let focus = cx.focus_handle();
         let project_theme = theme.clone();
         let project_view = cx.new(|cx| ProjectView::new(project_theme, cx));
-        cx.subscribe_in(&project_view, window, |this, _view, event, window, cx| {
-            let ProjectViewEvent::OpenFile(path) = event;
-            this.open_file(path, window, cx);
-        })
+        cx.subscribe_in(
+            &project_view,
+            window,
+            |this, _view, event, window, cx| match event {
+                ProjectViewEvent::OpenFile(path) => this.open_file(path, window, cx),
+                ProjectViewEvent::OpenInTerminal(directory) => {
+                    this.open_terminal_in(directory.clone(), window, cx);
+                }
+            },
+        )
         .detach();
         window.focus(&focus, cx);
         let mut shortcuts = Shortcuts::new().unwrap_or_else(|err| {
@@ -220,7 +226,7 @@ impl MainWindow {
             view.update(cx, |this, cx| {
                 this.save_all_now(cx);
                 this.stop_intelligence();
-                this.terminal.update(cx, TerminalView::close);
+                this.close_all_terminals(cx);
                 this.persist(window);
             })
             .ok();
@@ -240,23 +246,8 @@ impl MainWindow {
             },
         )
         .detach();
-        let terminal_theme = theme.clone();
-        let terminal = cx.new(|cx| TerminalView::new(terminal_theme, cx));
-        cx.subscribe_in(
-            &terminal,
-            window,
-            |this, _view, event, window, cx| match event {
-                // PhpStorm closes the tab, and with the last one the tool window.
-                TerminalEvent::Exited => {
-                    this.change_tool_windows(window, cx, |tool_windows| {
-                        tool_windows.hide("Terminal");
-                    });
-                }
-            },
-        )
-        .detach();
         let views = ToolWindowViews {
-            terminal: Some(terminal.clone().into()),
+            terminal: None,
             project: Some(project_view.clone().into()),
             find: Some(find_view.clone().into()),
         };
@@ -293,7 +284,7 @@ impl MainWindow {
             search_seq: 0,
             recent_files: Vec::new(),
             find_view,
-            terminal,
+            terminals: terminal_tabs::TerminalTabs::default(),
             find_dialog: None,
             last_find: SearchQuery::default(),
             last_replacement: String::new(),
@@ -323,7 +314,7 @@ impl MainWindow {
             StartTarget::File(path) => this.open_file(&path, window, cx),
         }
         // The layout may show the terminal already.
-        this.sync_terminal(cx);
+        this.sync_terminal(window, cx);
         this
     }
 
@@ -779,8 +770,8 @@ impl MainWindow {
         self.start_file_index(PathBuf::from(&root), cx);
         self.start_intelligence(Path::new(&root), cx);
         // A shell of the previous project ends; a visible terminal starts again in the new one.
-        self.terminal.update(cx, TerminalView::close);
-        self.sync_terminal(cx);
+        self.close_all_terminals(cx);
+        self.sync_terminal(window, cx);
         self.session.add_recent_project(&root);
         self.session.save();
         self.update_window_title(window, cx);
@@ -1034,30 +1025,8 @@ impl MainWindow {
 
     /// Tells the shortcut handler where the focus is after the tool windows changed, and moves the
     /// keyboard focus between the editor and the window root (which stands in for tool windows).
-    /// Starts the shell of a visible Terminal tool window, in the project directory.
-    fn sync_terminal(&mut self, cx: &mut Context<Self>) {
-        if !self.tool_windows.is_visible("Terminal") {
-            return;
-        }
-        let directory = self
-            .project_view
-            .read(cx)
-            .project_root()
-            .or_else(home_directory)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let shell = self.session.terminal_shell();
-        self.terminal
-            .update(cx, |terminal, cx| terminal.open(directory, shell, cx));
-    }
-
-    /// Ends the shell and hides the tool window (the close button of its tab).
-    fn close_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.terminal.update(cx, TerminalView::close);
-        self.change_tool_windows(window, cx, |tool_windows| tool_windows.hide("Terminal"));
-    }
-
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_terminal(cx);
+        self.sync_terminal(window, cx);
         let overlay = match (&self.popup, &self.find_dialog) {
             (Some(popup), _) => Some(popup.read(cx).focus_handle(cx)),
             (None, Some(dialog)) => Some(dialog.read(cx).focus_handle(cx)),
@@ -1091,8 +1060,15 @@ impl MainWindow {
             Focus::ToolWindow if self.tool_windows.active() == Some("Find") => {
                 self.find_view.read(cx).focus_handle(cx)
             }
-            Focus::ToolWindow if self.tool_windows.active() == Some("Terminal") => {
-                self.terminal.read(cx).focus_handle(cx)
+            // While a tab is renamed the window takes the keys.
+            Focus::ToolWindow
+                if self.tool_windows.active() == Some("Terminal")
+                    && !self.terminals.is_renaming() =>
+            {
+                self.terminals.active().map_or_else(
+                    || self.focus.clone(),
+                    |tab| tab.view.read(cx).focus_handle(cx),
+                )
             }
             Focus::ToolWindow | Focus::Popup => self.focus.clone(),
         };
@@ -1172,7 +1148,7 @@ impl MainWindow {
                 "Exit" => {
                     self.save_all_now(cx);
                     self.stop_intelligence();
-                    self.terminal.update(cx, TerminalView::close);
+                    self.close_all_terminals(cx);
                     self.persist(window);
                     cx.quit();
                 }
@@ -1379,7 +1355,7 @@ impl MainWindow {
                     .items_center()
                     .gap(px(10.0))
                     .child(tool_window.title().to_owned())
-                    .children((id == "Terminal").then(|| self.terminal_tab(cx))),
+                    .children((id == "Terminal").then(|| self.terminal_header(cx))),
             )
             .child(
                 div()
@@ -1445,33 +1421,6 @@ impl MainWindow {
                 .child(panel),
         };
         Some(element.into_any_element())
-    }
-
-    /// The tab of the terminal session in the header.
-    fn terminal_tab(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ui = &self.theme.ui;
-        let hover = color(ui.hover_background);
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
-            .bg(color(ui.tab_selected_background))
-            .child("Local")
-            .child(
-                div()
-                    .id("close-terminal-tab")
-                    .px(px(3.0))
-                    .rounded(px(4.0))
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
-                        this.close_terminal(window, cx);
-                    }))
-                    .child("\u{00d7}"),
-            )
-            .into_any_element()
     }
 
     /// The draggable edge between a tool window and the editor.
@@ -1662,9 +1611,13 @@ impl Render for MainWindow {
                 // A click anywhere settles the menus; no waiting switch may follow it.
                 this.menu_hover_seq += 1;
             }))
-            .capture_key_down(cx.listener(|this, _event: &KeyDownEvent, _window, _cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Also for keys a child consumes: Alt+key must not open the menu bar.
                 this.alt_pending = false;
+                // Before the shell and the IDE shortcuts see them.
+                if this.terminal_tab_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.alt_pending = false;
@@ -1680,7 +1633,10 @@ impl Render for MainWindow {
                     return;
                 }
                 // The shell gets its keys; AltGr combinations must not run actions.
-                if this.terminal.read(cx).focus_handle(cx).is_focused(window)
+                if this
+                    .terminals
+                    .active()
+                    .is_some_and(|tab| tab.view.read(cx).focus_handle(cx).is_focused(window))
                     && !crate::terminal_view::keeps_ide_shortcut(&event.keystroke)
                 {
                     return;
