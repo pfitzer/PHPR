@@ -24,6 +24,7 @@ use phpr_settings::LayoutState;
 mod intelligence;
 mod menu_bar;
 mod paste_history;
+mod search;
 mod tab_bar;
 
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
@@ -32,6 +33,7 @@ use crate::find_view::{FindView, FindViewEvent};
 use crate::metrics;
 use crate::popup_list::{PopupEvent, PopupItem, PopupList};
 use crate::project_view::{ProjectView, ProjectViewEvent};
+use crate::search_bar::SearchBar;
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
 use crate::tabs::{CloseSet, Tabs};
@@ -71,6 +73,12 @@ pub struct MainWindow {
     tabs: Tabs<Entity<EditorView>>,
     tab_scroll: ScrollHandle,
     switcher: Option<tab_bar::Switcher>,
+    /// The `Find` / `Replace` bar of one editor.
+    search_bar: Option<Entity<SearchBar>>,
+    /// The bar was just opened and gets the focus.
+    focus_search_bar: bool,
+    /// Texts searched for in files, newest first.
+    search_history: Vec<String>,
     /// The selected row of the open `Paste from History` chooser.
     paste_history: Option<usize>,
     /// Whether Shift was held at the last key press (`Ctrl+Shift+Tab` goes backwards).
@@ -207,6 +215,9 @@ impl MainWindow {
             tab_scroll: ScrollHandle::new(),
             switcher: None,
             paste_history: None,
+            search_bar: None,
+            focus_search_bar: false,
+            search_history: Vec::new(),
             shift_held: false,
             project_view,
             shortcuts,
@@ -920,6 +931,14 @@ impl MainWindow {
             window.defer(cx, move |window, cx| window.focus(&target, cx));
             return;
         }
+        if std::mem::take(&mut self.focus_search_bar)
+            && let Some(bar) = &self.search_bar
+        {
+            self.shortcuts.set_focus(Focus::Editor);
+            let target = bar.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+            return;
+        }
         let focus = match self.tool_windows.active() {
             None => Focus::Editor,
             Some("Project") => Focus::ProjectView,
@@ -937,7 +956,12 @@ impl MainWindow {
             }
             Focus::ToolWindow | Focus::Popup => self.focus.clone(),
         };
-        if !target.is_focused(window) {
+        // The focus stays in the search bar of the editor.
+        let in_search_bar = focus == Focus::Editor
+            && self
+                .active_search_bar(cx)
+                .is_some_and(|bar| bar.read(cx).focus_handle(cx).is_focused(window));
+        if !target.is_focused(window) && !in_search_bar {
             // Move the focus after the current event is dispatched: the target may not be in the
             // element tree yet (a tab that was just opened).
             window.defer(cx, move |window, cx| window.focus(&target, cx));
@@ -1029,6 +1053,10 @@ impl MainWindow {
                     }
                 }
                 "PasteMultiple" => self.open_paste_history(cx),
+                "Find" => self.open_search_bar(false, window, cx),
+                "Replace" => self.open_search_bar(true, window, cx),
+                "FindNext" => self.find_again(true, window, cx),
+                "FindPrevious" => self.find_again(false, window, cx),
                 "FindInPath" => self.open_find_dialog(FindMode::Find, window, cx),
                 "ReplaceInPath" => self.open_find_dialog(FindMode::Replace, window, cx),
                 "SaveAll" => self.save_all(cx),
@@ -1299,6 +1327,7 @@ impl MainWindow {
             .flex_1()
             .min_w(px(0.0))
             .child(self.tab_bar(cx))
+            .children(self.active_search_bar(cx).cloned())
             .child(body)
     }
 

@@ -11,7 +11,11 @@ use phpr_keymap::{
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 22] = [
+const WINDOW_ACTIONS: [&str; 26] = [
+    "Find",
+    "Replace",
+    "FindNext",
+    "FindPrevious",
     "PasteMultiple",
     "NextTab",
     "PreviousTab",
@@ -307,6 +311,10 @@ mod tests {
         for (stroke, action) in [
             ("shift-tab", "EditorUnindentSelection"),
             ("ctrl-shift-v", "PasteMultiple"),
+            ("ctrl-f", "Find"),
+            ("ctrl-r", "Replace"),
+            ("f3", "FindNext"),
+            ("shift-f3", "FindPrevious"),
             ("ctrl-alt-shift-v", "EditorPasteSimple"),
             ("alt-j", "SelectNextOccurrence"),
             ("alt-shift-j", "UnselectPreviousOccurrence"),

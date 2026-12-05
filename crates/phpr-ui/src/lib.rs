@@ -15,6 +15,7 @@ pub mod metrics;
 mod navigation;
 mod popup_list;
 mod project_view;
+mod search_bar;
 mod session;
 mod shortcuts;
 mod tabs;
