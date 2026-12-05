@@ -327,3 +327,67 @@ fn a_refusing_hook_commits_nothing() {
         )]
     );
 }
+
+/// A hook needs a tool the shell profile puts on the `PATH` (`~/.local/bin`, as Ubuntu's
+/// profile does) and, with `direnv` installed, one that the project's `.envrc` provides.
+/// Needs `PHPR_TEST_WSL_DISTRO`.
+#[cfg(windows)]
+#[test]
+fn hooks_in_wsl_see_the_environment_of_the_shell() {
+    let Ok(distro) = std::env::var("PHPR_TEST_WSL_DISTRO") else {
+        return;
+    };
+    let id = std::process::id();
+    let linux = format!("/tmp/phpr env {id}");
+    let tool = format!("phpr-test-tool-{id}");
+    let sh = |script: &str| {
+        let output = Command::new("wsl.exe")
+            .args([
+                "-d", &distro, "--exec", "bash", "-lic", script, "sh", &linux, &tool,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{script}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    sh(
+        r#"mkdir -p "$1/bin" "$HOME/.local/bin" && cd "$1" && git init -q -b main &&
+        git config user.name t && git config user.email t@example.com &&
+        printf '#!/bin/sh\necho ran\n' > "$HOME/.local/bin/$2" && chmod +x "$HOME/.local/bin/$2""#,
+    );
+    let direnv = sh("command -v direnv >/dev/null && echo yes || true").contains("yes");
+    let mut hook = format!("#!/bin/sh\nset -e\n{tool} >&2\n");
+    if direnv {
+        hook.push_str("phpr-envrc-tool >&2\n");
+        sh(
+            r#"cd "$1" && printf '#!/bin/sh\necho ran\n' > bin/phpr-envrc-tool &&
+            chmod +x bin/phpr-envrc-tool && echo 'PATH_add bin' > .envrc && direnv allow ."#,
+        );
+    }
+    sh(&format!(
+        r#"cd "$1" && printf '%s' '{hook}' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit &&
+        printf 'x' > 'a file.php'"#
+    ));
+
+    let share = PathBuf::from(format!(r"\\wsl.localhost\{distro}\tmp\phpr env {id}"));
+    let repository = open(&share).unwrap();
+    let new = [file("a file.php", None, true)];
+    // An `.envrc` the user has not allowed is not run, and nothing is committed without it.
+    let blocked = direnv.then(|| {
+        sh(r#"cd "$1" && direnv deny ."#);
+        let result = repository.commit(&new, "without direnv");
+        sh(r#"cd "$1" && direnv allow ."#);
+        result
+    });
+    let result = repository.commit(&new, "with hooks");
+    // The tools are removed before the result is checked, so that nothing stays behind.
+    sh(
+        r#"cd "$1" && { command -v direnv >/dev/null && direnv deny . || true; } &&
+        rm -rf "$1" "$HOME/.local/bin/$2""#,
+    );
+    if let Some(blocked) = blocked {
+        let message = blocked.unwrap_err().to_string();
+        assert!(message.contains("envrc"), "{message}");
+    }
+    result.unwrap();
+}
