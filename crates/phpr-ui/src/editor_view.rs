@@ -30,6 +30,7 @@ use crate::metrics;
 use crate::theme::{Theme, ThemeKind};
 
 mod accessibility;
+mod analyzing;
 mod completing;
 mod decorations;
 mod element;
@@ -230,8 +231,12 @@ pub(crate) struct EditorView {
     rows_cache: wrapping::Cache,
     /// The regions that can be folded, by header line.
     foldable: Vec<FoldRegion>,
-    /// Identifies the latest computation of the regions.
-    fold_revision: u64,
+    /// Identifies the latest analysis of the text.
+    analysis_revision: u64,
+    /// The bracket pairs of the syntax tree, as char offsets.
+    brackets: Vec<(usize, usize)>,
+    /// The char ranges with syntax errors.
+    errors: Vec<Range<usize>>,
     /// Header lines to fold when the regions are known.
     folds_to_restore: Vec<usize>,
     /// The bracket pair at the caret, as char offsets.
@@ -336,7 +341,9 @@ impl EditorView {
             text_revision: 0,
             rows_cache: wrapping::Cache::default(),
             foldable: Vec::new(),
-            fold_revision: 0,
+            analysis_revision: 0,
+            brackets: Vec::new(),
+            errors: Vec::new(),
             folds_to_restore: Vec::new(),
             braces: None,
             bookmarked: Vec::new(),
@@ -357,7 +364,7 @@ impl EditorView {
             extensions: Vec::new(),
         };
         view.start_highlighting();
-        view.request_fold_regions(cx);
+        view.request_analysis(cx);
         view.start_blinking(cx);
         view.start_watching_disk(cx);
         view
@@ -710,7 +717,7 @@ impl EditorView {
         self.goal_column = None;
         self.extensions.clear();
         self.sync_syntax();
-        self.request_fold_regions(cx);
+        self.request_analysis(cx);
         self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
         self.refresh_completion(cx);
@@ -722,11 +729,7 @@ impl EditorView {
         self.last_activity = Instant::now();
         self.reveal_caret = true;
         self.reveal_folded_carets();
-        // Like highlighting, this is left out for very large files.
-        self.braces = self
-            .language()
-            .filter(|_| self.document.buffer().len_bytes() <= self.highlight_limit)
-            .and_then(|language| self.document.matching_brackets(language));
+        self.update_braces();
         cx.notify();
     }
 
@@ -956,6 +959,17 @@ impl EditorView {
         ) else {
             return;
         };
+        // A click on a mark of the error stripe goes there.
+        if let Some(layout) = self.layout
+            && event.button == MouseButton::Left
+            && f32::from(layout.bounds.right() - event.position.x) <= element::STRIPE_WIDTH
+        {
+            let y = f32::from(event.position.y - layout.bounds.top());
+            if let Some(line) = self.mark_line_at(y, f32::from(layout.bounds.size.height)) {
+                self.goto(line + 1, None, cx);
+                return;
+            }
+        }
         // The fold marks are at the right edge of the gutter.
         if let Some(layout) = self.layout {
             let x = f32::from(event.position.x - layout.bounds.left());

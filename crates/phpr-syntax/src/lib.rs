@@ -10,6 +10,7 @@
 //! - [`SyntaxTheme`] maps [`HighlightGroup`]s to colors and font styles of PhpStorm's color
 //!   schemes (see `docs/parity/php-highlighting.md`).
 
+mod analysis;
 mod error;
 mod folding;
 mod group;
@@ -21,8 +22,8 @@ mod worker;
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
+pub use analysis::{Analysis, analyze};
 pub use error::SyntaxError;
-pub use folding::fold_regions;
 pub use group::{HighlightGroup, HighlightSpan};
 pub use php::{PhpSyntax, TextEdit};
 pub use statement::{StatementMove, statement_move};

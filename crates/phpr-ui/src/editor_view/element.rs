@@ -17,6 +17,9 @@ use super::{EditorView, LayoutInfo};
 use crate::metrics;
 use crate::theme::Color;
 
+/// The width of the error stripe at the right edge.
+pub(super) const STRIPE_WIDTH: f32 = 12.0;
+
 /// How far left of the text the fold marks start.
 pub(super) const FOLD_MARK_OFFSET: f32 = 14.0;
 
@@ -50,6 +53,8 @@ pub(super) struct PrepaintState {
     lines: Vec<(Point<Pixels>, ShapedLine)>,
     carets: Vec<PaintQuad>,
     gutter_lines: Vec<(Point<Pixels>, ShapedLine)>,
+    /// The marks of the error stripe, painted over the scrollbar.
+    stripe: Vec<PaintQuad>,
     /// Bookmark marks, painted on the gutter background.
     marks: Vec<PaintQuad>,
     scrollbar: Option<PaintQuad>,
@@ -363,6 +368,28 @@ impl Element for EditorElement {
                     hsla(editor.selection_background),
                 ));
             }
+            // Syntax errors are underlined; a missing token gets a short line.
+            for error in view.syntax_errors() {
+                let end = error.end.max(error.start + 1);
+                if error.start > line_range.end || end <= line_range.start {
+                    continue;
+                }
+                let from = error.start.max(line_range.start) - line_range.start;
+                let to = end.min(line_range.end + past_end) - line_range.start;
+                let len = line_range.end - line_range.start;
+                let v0 = visual_column(&text, from.min(len), tab_width);
+                let v1 = visual_column(&text, to.min(len), tab_width).max(v0 + 1);
+                under_text.push(fill(
+                    Bounds::new(
+                        point(
+                            text_origin_x + px(v0 as f32 * char_width),
+                            top + px(line_height - 2.0),
+                        ),
+                        size(px((v1 - v0) as f32 * char_width), px(1.0)),
+                    ),
+                    hsla(editor.error),
+                ));
+            }
             // Text composed by the input method is underlined.
             if let Some(marked) = marked
                 .as_ref()
@@ -487,6 +514,26 @@ impl Element for EditorElement {
             }
         }
 
+        let stripe = view
+            .stripe_marks()
+            .into_iter()
+            .map(|mark| {
+                let y = view.stripe_y(mark.line, view_height - 3.0);
+                let color = if mark.error {
+                    editor.error
+                } else {
+                    editor.search_match
+                };
+                fill(
+                    Bounds::new(
+                        point(bounds.right() - px(STRIPE_WIDTH), bounds.top() + px(y)),
+                        size(px(STRIPE_WIDTH), px(3.0)),
+                    ),
+                    hsla(color),
+                )
+            })
+            .collect();
+
         // Scrollbar thumb.
         let max_top = Scroll::max_top(total_rows, line_height);
         let scrollbar = (max_top > 0.0).then(|| {
@@ -523,6 +570,7 @@ impl Element for EditorElement {
             carets,
             gutter_lines,
             marks: under_gutter,
+            stripe,
             scrollbar,
             line_height: px(line_height),
         }
@@ -576,6 +624,9 @@ impl Element for EditorElement {
         }
         if let Some(thumb) = prepaint.scrollbar.take() {
             window.paint_quad(thumb);
+        }
+        for quad in prepaint.stripe.drain(..) {
+            window.paint_quad(quad);
         }
     }
 }

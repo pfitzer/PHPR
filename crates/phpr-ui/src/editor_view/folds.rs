@@ -1,49 +1,11 @@
-//! Code folding in the editor view: finding the regions, folding them and keeping the caret out
-//! of hidden lines.
+//! Code folding in the editor view: folding regions and keeping the caret out of hidden lines.
 
-use gpui_kit::gpui::{AppContext as _, Context};
-use phpr_editor::{CommentLanguage, FoldRegion, Position, Selection, Selections};
-use phpr_syntax::fold_regions;
+use gpui_kit::gpui::Context;
+use phpr_editor::{FoldRegion, Position, Selection, Selections};
 
 use super::{EditorView, EditorViewEvent};
 
 impl EditorView {
-    /// Computes the foldable regions of the current text on a background thread.
-    pub(super) fn request_fold_regions(&mut self, cx: &mut Context<Self>) {
-        self.fold_revision += 1;
-        let buffer = self.document.buffer();
-        if self.language() != Some(CommentLanguage::Php)
-            || buffer.len_bytes() > self.highlight_limit
-        {
-            self.foldable.clear();
-            return;
-        }
-        let text = buffer.text();
-        let revision = self.fold_revision;
-        cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_spawn(async move { fold_regions(&text) })
-                .await;
-            this.update(cx, |this, cx| {
-                if this.fold_revision != revision {
-                    return;
-                }
-                this.foldable = found
-                    .into_iter()
-                    .map(|(header, last)| FoldRegion { header, last })
-                    .collect();
-                for header in std::mem::take(&mut this.folds_to_restore) {
-                    if let Some(region) = this.region_at(header) {
-                        this.folds.fold(region);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// The foldable region that starts at `line`.
     pub(crate) fn region_at(&self, line: usize) -> Option<FoldRegion> {
         self.foldable.iter().copied().find(|r| r.header == line)
