@@ -47,6 +47,7 @@
     "selection_background": "#214283",
     "indent_guide": "#373737",
     "search_match": "#32593D",
+    "error": "#BC3F3C",
     "right_margin": "#393939",
     "whitespace": "#505050",
     "matched_brace": "#3B514D"

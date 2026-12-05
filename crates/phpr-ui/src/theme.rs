@@ -186,6 +186,8 @@ pub struct EditorColors {
     pub selection_background: Color,
     /// Indent guide lines.
     pub indent_guide: Color,
+    /// Syntax errors: the underline and the mark on the error stripe.
+    pub error: Color,
     /// The right margin line.
     pub right_margin: Color,
     /// Marks of spaces and tabs.

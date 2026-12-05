@@ -1,6 +1,6 @@
 //! Which regions of a PHP file can be folded, from the syntax tree.
 
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::Node;
 
 fn walk(node: Node<'_>, regions: &mut Vec<(usize, usize)>) {
     let start = node.start_position().row;
@@ -41,22 +41,11 @@ fn walk(node: Node<'_>, regions: &mut Vec<(usize, usize)>) {
     regions.extend(imports.filter(|(from, until)| until > from));
 }
 
-/// The foldable regions as `(header line, last hidden line)`, sorted, one per header (the
-/// largest).
-#[must_use]
-pub fn fold_regions(text: &str) -> Vec<(usize, usize)> {
-    let mut parser = Parser::new();
-    if parser
-        .set_language(&Language::from(tree_sitter_php::LANGUAGE_PHP))
-        .is_err()
-    {
-        return Vec::new();
-    }
-    let Some(tree) = parser.parse(text, None) else {
-        return Vec::new();
-    };
+/// The foldable regions below `root` as `(header line, last hidden line)`, sorted, one per
+/// header (the largest).
+pub(crate) fn regions(root: Node<'_>) -> Vec<(usize, usize)> {
     let mut regions = Vec::new();
-    walk(tree.root_node(), &mut regions);
+    walk(root, &mut regions);
     regions.sort_unstable_by_key(|&(header, last)| (header, std::cmp::Reverse(last)));
     regions.dedup_by_key(|region| region.0);
     regions
@@ -64,7 +53,7 @@ pub fn fold_regions(text: &str) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::analyze;
 
     #[test]
     fn finds_blocks_comments_and_imports() {
@@ -86,9 +75,9 @@ class D
 }
 ";
         assert_eq!(
-            fold_regions(code),
+            analyze(code).folds,
             [(1, 2), (4, 6), (8, 14), (10, 13), (11, 12)]
         );
-        assert!(fold_regions("<?php function a() {}\n").is_empty());
+        assert!(analyze("<?php function a() {}\n").folds.is_empty());
     }
 }

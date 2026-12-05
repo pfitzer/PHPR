@@ -17,6 +17,10 @@ and colors follow general knowledge and were **not compared** with PhpStorm.
 The bracket pair next to the caret is highlighted; brackets in strings and comments are ignored.
 The caret row and its line number are emphasized.
 
+PHP files are parsed in the background; the syntax tree gives the bracket pairs and the **syntax
+errors**, which are underlined and marked red on the error stripe at the right edge. Search matches
+are marked there too. A click on a mark goes to its line.
+
 With soft wrap, lines break behind the last blank that fits, else at the edge. Up, Down and Page
 Up/Down move by rows; folding works together with it.
 
@@ -25,7 +29,10 @@ Up/Down move by rows; folding works together with it.
 - Soft wrap: Home and End go to the ends of the line, not of the row; continuation rows are not
   indented and have no wrap marks; tab stops count from the start of the row.
 - Soft wrap: the rows of the whole file are computed again after every edit.
-- No error stripe on the scrollbar: there are no inspections yet.
+- The error stripe shows syntax errors and search matches only: no inspections or warnings, no
+  tooltips, no overall status icon.
+- Errors appear at once while typing (PhpStorm waits a moment). The grammar may not know the
+  newest PHP syntax.
 - The View toggles apply to all editors, not only the active one.
-- Bracket matching scans the text instead of using the syntax tree.
+- Bracket matching uses the syntax tree for PHP only; other files are scanned.
 - No settings dialog; sizes are read when PHPR starts.
