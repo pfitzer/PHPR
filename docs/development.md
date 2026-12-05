@@ -58,7 +58,7 @@ with the change that caused them and look at them first. They show PHPR only.
 
 ## WSL
 
-A path under `\wsl.localhost\<distro>\` or `\wsl$\<distro>\` is code in that distribution
+A path under `\\wsl.localhost\<distro>\` or `\\wsl$\<distro>\` is code in that distribution
 (`phpr_project::Location`, ADR 0003 and 0004). Tests that need a real distribution are skipped
 unless it is named:
 
