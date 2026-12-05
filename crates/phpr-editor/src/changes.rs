@@ -91,6 +91,85 @@ pub fn whitespace_lines(base: &str, text: &str) -> Vec<usize> {
         .collect()
 }
 
+/// One row of a side by side comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffRow {
+    /// The line of the older text on the left.
+    pub left: Option<usize>,
+    /// The line of the current text on the right.
+    pub right: Option<usize>,
+    /// The change this row belongs to; `None` for equal lines.
+    pub kind: Option<ChangeKind>,
+}
+
+/// Pairs the lines of both texts; the shorter side of a change gets empty places. A final line
+/// break does not make a row of its own.
+#[must_use]
+pub fn diff_rows(base: &str, text: &str) -> Vec<DiffRow> {
+    let count = |text: &str| {
+        let lines = lines(text);
+        lines.len() - usize::from(lines.last().is_some_and(|line| line.is_empty()))
+    };
+    let (old, new) = (count(base), count(text));
+    let mut rows = Vec::new();
+    let (mut left, mut right) = (0, 0);
+    let equal = |rows: &mut Vec<DiffRow>, left: &mut usize, right: &mut usize, until: usize| {
+        while *right < until.min(new) && *left < old {
+            rows.push(DiffRow {
+                left: Some(*left),
+                right: Some(*right),
+                kind: None,
+            });
+            *left += 1;
+            *right += 1;
+        }
+    };
+    for hunk in line_changes(base, text) {
+        equal(&mut rows, &mut left, &mut right, hunk.lines.start);
+        let kind = Some(hunk.kind());
+        let olds = hunk.base.start.min(old)..hunk.base.end.min(old);
+        let news = hunk.lines.start.min(new)..hunk.lines.end.min(new);
+        for index in 0..olds.len().max(news.len()) {
+            rows.push(DiffRow {
+                left: olds.clone().nth(index),
+                right: news.clone().nth(index),
+                kind,
+            });
+        }
+        (left, right) = (olds.end, news.end);
+    }
+    equal(&mut rows, &mut left, &mut right, new);
+    rows
+}
+
+/// The same comparison in one column: the lines of the older text of a change come first.
+#[must_use]
+pub fn unified_rows(rows: &[DiffRow]) -> Vec<DiffRow> {
+    let mut result = Vec::new();
+    let mut added = Vec::new();
+    for row in rows {
+        match row.kind {
+            None => {
+                result.append(&mut added);
+                result.push(*row);
+            }
+            Some(_) => {
+                if row.left.is_some() {
+                    result.push(DiffRow {
+                        right: None,
+                        ..*row
+                    });
+                }
+                if row.right.is_some() {
+                    added.push(DiffRow { left: None, ..*row });
+                }
+            }
+        }
+    }
+    result.append(&mut added);
+    result
+}
+
 /// The text the hunk replaced, without a final line break.
 #[must_use]
 pub fn replaced_text(base: &str, hunk: &Hunk) -> String {
@@ -159,6 +238,60 @@ mod tests {
         assert_eq!(whitespace_lines(base, text), [1, 2]);
         assert_eq!(whitespace_lines("a\n", "a  \n"), [0]);
         assert_eq!(whitespace_lines("a\n", "b\n"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn rows_pair_the_lines_of_both_sides() {
+        use ChangeKind::{Added, Deleted, Modified};
+        let rows = diff_rows(
+            "a
+b
+c
+d
+",
+            "a
+B
+B2
+c
+",
+        );
+        let pairs: Vec<_> = rows.iter().map(|r| (r.left, r.right, r.kind)).collect();
+        assert_eq!(
+            pairs,
+            [
+                (Some(0), Some(0), None),
+                (Some(1), Some(1), Some(Modified)),
+                (None, Some(2), Some(Modified)),
+                (Some(2), Some(3), None),
+                (Some(3), None, Some(Deleted)),
+            ]
+        );
+        let unified: Vec<_> = unified_rows(&rows)
+            .iter()
+            .map(|r| (r.left, r.right))
+            .collect();
+        assert_eq!(
+            unified,
+            [
+                (Some(0), Some(0)),
+                (Some(1), None),
+                (None, Some(1)),
+                (None, Some(2)),
+                (Some(2), Some(3)),
+                (Some(3), None),
+            ]
+        );
+        // A new file has only the right side.
+        let new = diff_rows(
+            "", "x
+y
+",
+        );
+        assert_eq!(new.len(), 2);
+        assert!(
+            new.iter()
+                .all(|r| r.left.is_none() && r.kind == Some(Added))
+        );
     }
 
     #[test]
