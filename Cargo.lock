@@ -5478,6 +5478,7 @@ dependencies = [
  "criterion",
  "proptest",
  "ropey 1.6.1",
+ "similar",
  "thiserror 2.0.21",
  "unicode-segmentation",
 ]

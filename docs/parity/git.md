@@ -1,4 +1,4 @@
-# Git (#125, #161, #126)
+# Git (#125, #161, #126, #127)
 
 ## Reference
 
@@ -37,6 +37,25 @@ color schemes: modified, added, untracked ("unknown"), renamed, deleted, merge c
 Not there: colored folders, a color for files Git ignores (the tree greys PHPR's own ignored
 entries as before), ahead and behind counts, and the branch popup. Deleted files are not in the
 tree. Not compared with PhpStorm side by side.
+
+## Change markers (#127)
+
+From the installed PhpStorm: the marker colors (`ADDED_LINES_COLOR`, `MODIFIED_LINES_COLOR`,
+`DELETED_LINES_COLOR`) and the shortcuts `Ctrl+Alt+Z` (`Vcs.RollbackChangedLines`) and
+`Ctrl+Alt+Shift+Down`/`Up` (`VcsShowNextChangeMarker`/`Prev`).
+
+- Marks between the line numbers and the fold marks: added and modified lines, and a short mark
+  where lines were deleted. They compare the text in the editor, saved or not, with the file in
+  the **last commit**, so staged changes stay marked.
+- A click opens a popup: previous and next change, `Rollback`, `Copy`, and the replaced lines
+  (at most 20 are shown). `Escape` or a click elsewhere closes it.
+- `Rollback` is one step of undo. `Ctrl+Alt+Z` rolls back the change at the caret.
+- No markers for files the last commit does not have (new files), files that are not UTF-8 there,
+  renamed files, and files above the highlighting size limit.
+- The committed text is read when the file is open and the commit changes (within a few seconds).
+
+Not there: `Show Diff` and the highlighting of changed words in the popup, rollback of several
+selected changes, marks on the stripe at the right. Not compared with PhpStorm side by side.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

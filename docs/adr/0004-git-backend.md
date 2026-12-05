@@ -89,6 +89,8 @@ executable*).
   no large dependency, WSL works.
 - Negative: PHPR needs an installed Git and must report clearly if it is missing or too old;
   output parsing needs tests against real repositories.
+- Changed in #127: the markers compare with the **committed** text, not the staged one, as
+  PhpStorm does without its staging area.
 - Settled in #125: the oldest supported Git is 2.15; the trust question follows PhpStorm's dialog
   (#161).
 - Open: whether to use `fsmonitor` and the untracked cache for

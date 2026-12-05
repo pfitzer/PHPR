@@ -839,3 +839,63 @@ fn the_git_status_and_branch_follow_the_repository(cx: &mut TestAppContext) {
     git(&dir, &["switch", "-q", "-c", "feature/x"]);
     wait_for(&mut ui, "feature/x", Some(FileStatus::Modified));
 }
+
+/// The lines of the changes the open editor marks.
+fn marked(ui: &Ui) -> Vec<(usize, usize)> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().map_or_else(Vec::new, |editor| {
+            let hunks = editor.read(cx).hunks();
+            hunks.iter().map(|h| (h.lines.start, h.lines.end)).collect()
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn changed_lines_are_marked_and_can_be_rolled_back(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "git markers",
+        "one\ntwo\nthree\n",
+        Settings::default(),
+        true,
+    );
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&dir.join("test.php"), w, cx));
+    });
+    ui.wait(|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.active_editor().is_some())
+    });
+    let wait_for = |ui: &mut Ui, expected: &[(usize, usize)]| {
+        ui.wait(|ui| {
+            ui.cx.executor().advance_clock(Duration::from_secs(11));
+            let read = ui.window.read_with(&ui.cx, |w, cx| {
+                w.active_editor()
+                    .is_some_and(|e| e.read(cx).base_commit().is_some())
+            });
+            read && marked(ui) == expected
+        });
+    };
+    wait_for(&mut ui, &[]);
+    // A new line after the first one.
+    ui.keys("end enter");
+    ui.type_text("new");
+    wait_for(&mut ui, &[(1, 2)]);
+    ui.keys("ctrl-alt-z");
+    assert_eq!(ui.text(), "one\ntwo\nthree\n");
+    wait_for(&mut ui, &[]);
+    // Rolling back is one step of undo.
+    ui.keys("ctrl-z");
+    assert_eq!(ui.text(), "one\nnew\ntwo\nthree\n");
+    // After a commit nothing is marked.
+    ui.keys("ctrl-s");
+    wait_for(&mut ui, &[(1, 2)]);
+    ui.wait(|_| std::fs::read_to_string(dir.join("test.php")).is_ok_and(|t| t.contains("new")));
+    git(&dir, &["commit", "-qam", "second"]);
+    wait_for(&mut ui, &[]);
+}

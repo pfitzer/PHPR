@@ -194,6 +194,12 @@ pub struct EditorColors {
     pub whitespace: Color,
     /// Background of a bracket pair at the caret.
     pub matched_brace: Color,
+    /// Gutter mark of added lines.
+    pub added_lines: Color,
+    /// Gutter mark of modified lines.
+    pub modified_lines: Color,
+    /// Gutter mark of deleted lines.
+    pub deleted_lines: Color,
     /// Background of the matches of a search in the file.
     pub search_match: Color,
 }

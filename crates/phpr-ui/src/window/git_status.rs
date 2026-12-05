@@ -78,6 +78,32 @@ impl GitState {
     }
 }
 
+/// An open file and the commit its change markers compare with.
+type OpenFile = (PathBuf, Option<String>);
+
+/// The committed text of a file; `None` if the commit does not have it.
+type Base = (PathBuf, Option<String>);
+
+/// The commit of a status; empty before the first one.
+fn commit_of(status: &Status) -> String {
+    status.branch.commit.clone().unwrap_or_default()
+}
+
+/// Reads the committed text of the files whose markers compare with another commit.
+fn read_bases(repository: &Repository, commit: &str, files: Vec<OpenFile>) -> Vec<Base> {
+    files
+        .into_iter()
+        .filter(|(_, known)| known.as_deref() != Some(commit))
+        .map(|(path, _)| {
+            let text = repository.committed_text(&path).unwrap_or_else(|err| {
+                tracing::warn!(%err, "cannot read the committed text");
+                None
+            });
+            (path, text)
+        })
+        .collect()
+}
+
 /// A failed read: the repository, if it stays open, and why.
 type Failure = (Option<Repository>, GitError);
 
@@ -100,6 +126,7 @@ impl MainWindow {
     pub(super) fn start_git(&mut self, root: &Path, cx: &mut Context<Self>) {
         self.git_generation += 1;
         self.set_git_state(GitState::default(), cx);
+        self.clear_bases(cx);
         let git = match Git::for_directory(root, &self.session.git_paths(), self.session.trusted())
         {
             Ok(git) => git,
@@ -114,9 +141,19 @@ impl MainWindow {
             let mut reported = false;
             loop {
                 let (previous, git) = (repository.take(), git.clone());
+                let Ok(open) = this.update(cx, |this, cx| this.open_files(cx)) else {
+                    break;
+                };
                 let started = Instant::now();
-                let result = cx
-                    .background_spawn(async move { read(previous, git) })
+                let (result, bases) = cx
+                    .background_spawn(async move {
+                        let result = read(previous, git);
+                        let bases = result.as_ref().map_or_else(
+                            |_| Vec::new(),
+                            |(repository, status)| read_bases(repository, &commit_of(status), open),
+                        );
+                        (result, bases)
+                    })
                     .await;
                 let took = started.elapsed();
                 let alive = this.update(cx, |this, cx| {
@@ -127,10 +164,12 @@ impl MainWindow {
                         Ok((repository, status)) => {
                             let state = GitState::new(repository.root(), status);
                             this.set_git_state(state, cx);
+                            this.set_bases(Some(commit_of(status)), &bases, cx);
                         }
                         Err(failure) => {
                             let err = &failure.1;
                             this.set_git_state(GitState::default(), cx);
+                            this.clear_bases(cx);
                             // Once per project, and not for folders without Git.
                             if !reported && !matches!(err, GitError::NotARepository(_)) {
                                 reported = true;
@@ -160,6 +199,36 @@ impl MainWindow {
             }
         })
         .detach();
+    }
+
+    fn open_files(&self, cx: &Context<Self>) -> Vec<OpenFile> {
+        self.tabs
+            .iter()
+            .filter_map(|editor| {
+                let editor = editor.read(cx);
+                let path = editor.path()?.to_owned();
+                Some((path, editor.base_commit().map(str::to_owned)))
+            })
+            .collect()
+    }
+
+    fn set_bases(&mut self, commit: Option<String>, bases: &[Base], cx: &mut Context<Self>) {
+        for (path, text) in bases {
+            for editor in self.tabs.iter() {
+                if editor.read(cx).path() == Some(path.as_path()) {
+                    let (commit, text) = (commit.clone(), text.clone());
+                    editor.update(cx, |editor, cx| editor.set_base(commit, text, cx));
+                }
+            }
+        }
+    }
+
+    fn clear_bases(&mut self, cx: &mut Context<Self>) {
+        for editor in self.tabs.iter() {
+            if editor.read(cx).base_commit().is_some() {
+                editor.update(cx, |editor, cx| editor.set_base(None, None, cx));
+            }
+        }
     }
 
     fn set_git_state(&mut self, state: GitState, cx: &mut Context<Self>) {

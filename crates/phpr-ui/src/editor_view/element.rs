@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
     Point, ShapedLine, SharedString, Style, TextAlign, TextRun, Window, fill, point, px, relative,
     rgba, size,
 };
-use phpr_editor::{LineSlice, Scroll, gutter_digits, slice_line, visual_column};
+use phpr_editor::{ChangeKind, LineSlice, Scroll, gutter_digits, slice_line, visual_column};
 use phpr_syntax::TextStyle;
 
 use super::decorations::{blank_indent, guide_columns, indent_columns, whitespace};
@@ -23,10 +23,19 @@ pub(super) const STRIPE_WIDTH: f32 = 12.0;
 /// How far left of the text the fold marks start.
 pub(super) const FOLD_MARK_OFFSET: f32 = 14.0;
 
+/// Width of a change marker.
+const CHANGE_MARKER_WIDTH: f32 = 4.0;
+
+/// Where the change markers are: between the line numbers and the fold marks of a gutter this
+/// wide. A little wider than the mark, to be easy to hit.
+pub(super) fn change_marker_zone(gutter_width: f32) -> std::ops::Range<f32> {
+    gutter_width - 11.0..gutter_width - 5.0
+}
+
 /// Space between the line numbers and the gutter edges.
 const GUTTER_PADDING: f32 = 12.0;
 /// Space between the gutter and the text.
-const TEXT_LEFT_PADDING: f32 = 8.0;
+pub(super) const TEXT_LEFT_PADDING: f32 = 8.0;
 /// Width of the caret.
 const CARET_WIDTH: f32 = 2.0;
 /// Width of the scrollbar thumb.
@@ -437,6 +446,37 @@ impl Element for EditorElement {
                 );
                 let x = text_origin_x + px(slice.first_visual as f32 * char_width);
                 lines.push((point(x, top), shaped));
+            }
+            if let Some(hunk) = view.hunk_at(line).and_then(|i| view.hunks().get(i)) {
+                let x = bounds.left() + px(change_marker_zone(gutter_width).start + 1.0);
+                let mark = match hunk.kind() {
+                    // A short mark where lines are gone, above the line behind them.
+                    ChangeKind::Deleted if first_row => Some((
+                        top,
+                        px(4.0),
+                        CHANGE_MARKER_WIDTH + 3.0,
+                        editor.deleted_lines,
+                    )),
+                    ChangeKind::Deleted => None,
+                    ChangeKind::Added => Some((
+                        top,
+                        px(line_height),
+                        CHANGE_MARKER_WIDTH,
+                        editor.added_lines,
+                    )),
+                    ChangeKind::Modified => Some((
+                        top,
+                        px(line_height),
+                        CHANGE_MARKER_WIDTH,
+                        editor.modified_lines,
+                    )),
+                };
+                if let Some((y, height, width, shade)) = mark {
+                    under_gutter.push(fill(
+                        Bounds::new(point(x, y), size(px(width), height)),
+                        hsla(shade),
+                    ));
+                }
             }
             if first_row && view.is_bookmarked(line) {
                 under_gutter.push(fill(
