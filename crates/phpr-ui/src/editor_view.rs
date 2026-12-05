@@ -22,6 +22,7 @@ use phpr_editor::{
 };
 use phpr_project::CompiledQuery;
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
+use phpr_settings::EditorSettings;
 use phpr_syntax::{StatementMove, SyntaxTheme, SyntaxWorker, TextEdit, statement_move};
 
 use crate::clipboard::ClipEntry;
@@ -29,6 +30,7 @@ use crate::metrics;
 use crate::theme::{Theme, ThemeKind};
 
 mod completing;
+mod decorations;
 mod element;
 mod highlight;
 mod searching;
@@ -214,6 +216,9 @@ pub(crate) struct EditorView {
     selecting: Option<Drag>,
     /// Dragging with the left button selects a rectangle (`Column Selection Mode`).
     column_mode: bool,
+    appearance: EditorSettings,
+    /// The bracket pair at the caret, as char offsets.
+    braces: Option<(usize, usize)>,
     /// The lines with a bookmark.
     bookmarked: Vec<usize>,
     /// The search of the `Find` bar.
@@ -307,6 +312,8 @@ impl EditorView {
             selecting: None,
             column_mode: false,
             search: None,
+            appearance: EditorSettings::default(),
+            braces: None,
             bookmarked: Vec::new(),
             caret_visible: true,
             last_activity: Instant::now(),
@@ -681,6 +688,11 @@ impl EditorView {
         self.caret_visible = true;
         self.last_activity = Instant::now();
         self.reveal_caret = true;
+        // Like highlighting, this is left out for very large files.
+        self.braces = self
+            .language()
+            .filter(|_| self.document.buffer().len_bytes() <= self.highlight_limit)
+            .and_then(|language| self.document.matching_brackets(language));
         cx.notify();
     }
 
@@ -692,7 +704,7 @@ impl EditorView {
 
     fn line_height(&self) -> f32 {
         self.layout
-            .map_or(metrics::EDITOR_LINE_HEIGHT, |l| l.line_height)
+            .map_or_else(|| self.text_line_height(), |l| l.line_height)
     }
 
     fn view_height(&self) -> f32 {
@@ -772,6 +784,33 @@ impl EditorView {
         self.goal_column = None;
         self.center_caret = true;
         self.activity(cx);
+    }
+
+    /// Applies the editor settings.
+    pub(crate) fn set_appearance(&mut self, appearance: EditorSettings, cx: &mut Context<Self>) {
+        self.appearance = appearance;
+        // The measured line height is stale.
+        self.layout = None;
+        cx.notify();
+    }
+
+    pub(crate) fn appearance(&self) -> EditorSettings {
+        self.appearance
+    }
+
+    /// The distance between two text lines.
+    pub(crate) fn text_line_height(&self) -> f32 {
+        let size = f32::from(self.appearance.font_size) / metrics::EDITOR_FONT_SIZE;
+        let spacing = f32::from(self.appearance.line_spacing_percent) / 100.0;
+        (metrics::EDITOR_LINE_HEIGHT * size * spacing).round()
+    }
+
+    pub(crate) fn indent_size(&self) -> usize {
+        self.indent.indent_size
+    }
+
+    pub(crate) fn matched_braces(&self) -> Option<(usize, usize)> {
+        self.braces
     }
 
     /// Sets the lines marked in the gutter.

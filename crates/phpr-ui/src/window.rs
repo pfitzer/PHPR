@@ -179,6 +179,19 @@ impl MainWindow {
         {
             tracing::debug!(%err, "no Status Bar action to initialize");
         }
+        let appearance = session.editor_settings();
+        for (id, on) in [
+            ("EditorToggleShowWhitespaces", appearance.show_whitespaces),
+            ("EditorToggleShowIndentLines", appearance.show_indent_guides),
+            ("EditorToggleShowLineNumbers", appearance.show_line_numbers),
+        ] {
+            if let Err(err) = shortcuts
+                .registry_mut()
+                .set_toggled(&ActionId::new(id), Some(on))
+            {
+                tracing::debug!(%err, "no View toggle to initialize");
+            }
+        }
         // Persist the window rectangle when it changes (throttled) and when it closes.
         cx.observe_window_bounds(window, |this, window, _cx| {
             this.session.set_window(&window.window_bounds());
@@ -793,9 +806,11 @@ impl MainWindow {
         let highlight_limit = self.session.highlight_limit();
         let (tab_width, indent) = self.session.code_style();
         let shown = path.clone();
+        let appearance = self.session.editor_settings();
         let editor = cx.new(|cx| {
             let mut editor = EditorView::new(theme, kind, file, path, highlight_limit, cx);
             editor.set_code_style(tab_width, indent);
+            editor.set_appearance(appearance, cx);
             editor
         });
         cx.observe(&editor, |this, editor, cx| {
@@ -897,6 +912,25 @@ impl MainWindow {
             (None, None) => "PHPR".to_owned(),
         };
         window.set_window_title(&title);
+    }
+
+    /// The `View | Active Editor` toggles; they apply to all editors and are saved.
+    fn toggle_appearance(&mut self, action: &ActionId, cx: &mut Context<Self>) {
+        let mut settings = self.session.editor_settings();
+        let value = match action.as_str() {
+            "EditorToggleShowWhitespaces" => &mut settings.show_whitespaces,
+            "EditorToggleShowIndentLines" => &mut settings.show_indent_guides,
+            _ => &mut settings.show_line_numbers,
+        };
+        *value = !*value;
+        let state = Some(*value);
+        if let Err(err) = self.shortcuts.registry_mut().set_toggled(action, state) {
+            tracing::warn!(%err, "failed to update a View toggle");
+        }
+        self.session.set_editor_settings(settings);
+        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+            editor.update(cx, |editor, cx| editor.set_appearance(settings, cx));
+        }
     }
 
     /// `File | Open...`: asks for a directory or file and opens it.
@@ -1055,6 +1089,9 @@ impl MainWindow {
                 "ShowSettings" => tracing::info!("Settings are not implemented yet"),
                 "HideAllWindows" => self.tool_windows.toggle_hide_all(),
                 "HideActiveWindow" => self.tool_windows.hide_active(),
+                "EditorToggleShowWhitespaces"
+                | "EditorToggleShowIndentLines"
+                | "EditorToggleShowLineNumbers" => self.toggle_appearance(&action, cx),
                 "ViewStatusBar" => {
                     self.show_status_bar = !self.show_status_bar;
                     let state = Some(self.show_status_bar);
@@ -1341,7 +1378,7 @@ impl MainWindow {
             .bg(color(editor.background))
             .text_color(color(editor.foreground))
             .font_family(EDITOR_FONT)
-            .text_size(px(metrics::EDITOR_FONT_SIZE));
+            .text_size(px(f32::from(self.session.editor_settings().font_size)));
         let body = match self.active_editor() {
             Some(active) => body.child(active.clone()),
             None => body

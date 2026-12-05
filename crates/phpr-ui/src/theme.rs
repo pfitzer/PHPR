@@ -186,6 +186,12 @@ pub struct EditorColors {
     pub selection_background: Color,
     /// Indent guide lines.
     pub indent_guide: Color,
+    /// The right margin line.
+    pub right_margin: Color,
+    /// Marks of spaces and tabs.
+    pub whitespace: Color,
+    /// Background of a bracket pair at the caret.
+    pub matched_brace: Color,
     /// Background of the matches of a search in the file.
     pub search_match: Color,
 }

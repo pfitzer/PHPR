@@ -1,7 +1,7 @@
 //! Persisted UI state: the window rectangle and the layout, saved through `phpr-settings`.
 
 use phpr_editor::IndentStyle;
-use phpr_settings::Bookmark;
+use phpr_settings::{Bookmark, EditorSettings};
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
@@ -53,6 +53,19 @@ impl Session {
     /// The language intelligence settings.
     pub(crate) fn intelligence(&self) -> IntelligenceSettings {
         self.settings.intelligence.clone()
+    }
+
+    /// The editor settings, with sizes brought into a usable range.
+    pub(crate) fn editor_settings(&self) -> EditorSettings {
+        let mut settings = self.settings.editor;
+        settings.font_size = settings.font_size.clamp(8, 72);
+        settings.line_spacing_percent = settings.line_spacing_percent.clamp(80, 300);
+        settings
+    }
+
+    /// Changes what the View menu toggles.
+    pub(crate) fn set_editor_settings(&mut self, settings: EditorSettings) {
+        self.settings.editor = settings;
     }
 
     pub(crate) fn bookmarks(&self) -> &[Bookmark] {
