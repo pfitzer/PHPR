@@ -3,6 +3,8 @@
 //! The behavior (which menu is open, which item is highlighted) lives in
 //! `phpr_keymap::MenuNavigator`; this module only draws it and forwards input.
 
+use std::time::Duration;
+
 use gpui_kit::gpui::{
     Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
@@ -12,6 +14,9 @@ use phpr_keymap::{ActionId, MenuHost, MenuItem, is_item_available};
 
 use super::{MainWindow, color};
 use crate::metrics;
+
+/// How long the mouse has to stay on another row before an open submenu gives way.
+const SUBMENU_SWITCH_DELAY: Duration = Duration::from_millis(300);
 
 impl MainWindow {
     /// The menu bar with the open popup (if any).
@@ -231,19 +236,14 @@ impl MainWindow {
             .text_color(fg)
             .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                 if *hovered {
-                    this.navigator.hover_item(
-                        level,
-                        index,
-                        &this.main_menu,
-                        &this.shortcuts.menu_host(),
-                    );
-                    cx.notify();
+                    this.hover_menu_item(level, index, cx);
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    this.menu_hover_seq += 1;
                     let host = this.shortcuts.menu_host();
                     let action = this
                         .navigator
@@ -260,6 +260,37 @@ impl MainWindow {
         row.children(content(self, fg))
     }
 
+    /// The mouse entered a row of popup `level`. While a submenu of that popup is open, another
+    /// row only takes over after the mouse stayed there: on the way into the submenu it may
+    /// cross rows without wanting them.
+    pub(super) fn hover_menu_item(&mut self, level: usize, index: usize, cx: &mut Context<Self>) {
+        // Any new row, also one inside the submenu, drops a switch that is still waiting.
+        self.menu_hover_seq += 1;
+        let leaves_submenu = self.navigator.visible_levels() > level + 1
+            && self.navigator.highlighted(level) != Some(index);
+        if !leaves_submenu {
+            self.apply_menu_hover(level, index, cx);
+            return;
+        }
+        let seq = self.menu_hover_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SUBMENU_SWITCH_DELAY).await;
+            this.update(cx, |this, cx| {
+                if this.menu_hover_seq == seq {
+                    this.apply_menu_hover(level, index, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_menu_hover(&mut self, level: usize, index: usize, cx: &mut Context<Self>) {
+        self.navigator
+            .hover_item(level, index, &self.main_menu, &self.shortcuts.menu_host());
+        cx.notify();
+    }
+
     /// Keyboard input while the menu bar is active. Returns whether the key was consumed.
     pub(super) fn menu_key_down(
         &mut self,
@@ -267,6 +298,9 @@ impl MainWindow {
         window: &mut gpui_kit::gpui::Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.navigator.is_active() {
+            self.menu_hover_seq += 1;
+        }
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
         let plain = !modifiers.control && !modifiers.alt && !modifiers.platform;

@@ -423,3 +423,78 @@ bbbb
     assert!(popup_titles(&ui).is_none(), "the popup opened");
     assert_eq!(ui.selections(), [(0, 13)]);
 }
+
+/// Opens `View` and the submenu `Active Editor`; returns its row.
+fn open_active_editor_menu(ui: &mut Ui) -> usize {
+    let window = ui.window.clone();
+    let row = ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            let view = w
+                .main_menu
+                .menus
+                .iter()
+                .position(|m| m.text == "View")
+                .unwrap();
+            let row = w.main_menu.menus[view]
+                .items
+                .iter()
+                .position(|item| {
+                    matches!(item, phpr_keymap::MenuItem::Submenu(m) if m.text == "Active Editor")
+                })
+                .unwrap();
+            w.navigator.click_menu(view, &w.main_menu);
+            w.hover_menu_item(0, row, cx);
+            row
+        })
+    });
+    assert_eq!(menu_levels(ui), 2, "the submenu is open");
+    row
+}
+
+fn hover(ui: &mut Ui, level: usize, index: usize) {
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| w.hover_menu_item(level, index, cx));
+    });
+}
+
+fn menu_levels(ui: &Ui) -> usize {
+    ui.window
+        .read_with(&ui.cx, |w, _| w.navigator.visible_levels())
+}
+
+#[gpui_kit::test]
+fn a_submenu_survives_the_way_across_other_rows(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "submenu-path",
+        "<?php
+",
+    );
+    let row = open_active_editor_menu(&mut ui);
+    // The mouse brushes the rows below on its way into the submenu.
+    hover(&mut ui, 0, row + 2);
+    ui.cx.executor().advance_clock(Duration::from_millis(100));
+    hover(&mut ui, 0, row + 3);
+    ui.cx.executor().advance_clock(Duration::from_millis(100));
+    assert_eq!(menu_levels(&ui), 2, "closed on the way");
+    hover(&mut ui, 1, 0);
+    ui.cx.executor().advance_clock(Duration::from_secs(2));
+    ui.cx.run_until_parked();
+    assert_eq!(menu_levels(&ui), 2, "closed after arriving");
+}
+
+#[gpui_kit::test]
+fn resting_on_another_row_closes_the_submenu(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "submenu-rest",
+        "<?php
+",
+    );
+    let row = open_active_editor_menu(&mut ui);
+    hover(&mut ui, 0, row + 2);
+    ui.cx.executor().advance_clock(Duration::from_secs(1));
+    ui.cx.run_until_parked();
+    assert_eq!(menu_levels(&ui), 1);
+}
