@@ -551,6 +551,47 @@ fn the_terminal_closes_when_the_shell_exits(cx: &mut TestAppContext) {
     assert_eq!(terminal_text(&ui), "");
 }
 
+// Fonts are measured differently from platform to platform, and system fonts can be large: the
+// buttons must stay in the window even where the menus do not fit.
+#[gpui_kit::test]
+fn the_window_buttons_stay_visible_when_the_menus_do_not_fit(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "narrow-window", "<?php\n");
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.client_decorations_for_test = true;
+        cx.notify();
+    });
+    let width = px(400.0);
+    ui.cx
+        .simulate_resize(size(width, px(crate::metrics::WINDOW_MIN_SIZE.1)));
+    ui.cx.run_until_parked();
+    for button in ["window-minimize", "window-maximize", "window-close"] {
+        let bounds = ui.cx.debug_bounds(button).unwrap();
+        assert!(
+            bounds.right() <= width,
+            "{button} ends at {:?}",
+            bounds.right()
+        );
+    }
+}
+
+// On Windows the system, not PHPR, handles the click.
+#[cfg(not(target_os = "windows"))]
+#[gpui_kit::test]
+fn the_close_button_saves_and_closes_the_window(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "close-button", "<?php\n");
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.client_decorations_for_test = true;
+        cx.notify();
+    });
+    ui.type_text("// kept\n");
+    let close = ui.cx.debug_bounds("window-close").unwrap();
+    ui.cx.simulate_click(close.center(), Modifiers::default());
+    ui.cx.run_until_parked();
+    assert!(ui.cx.cx.windows().is_empty());
+    let saved = std::fs::read_to_string(ui.dir.join("test.php")).unwrap();
+    assert_eq!(saved, "// kept\n<?php\n");
+}
+
 fn terminal_tabs(ui: &Ui) -> (Vec<String>, usize) {
     ui.window.read_with(&ui.cx, |w, _| w.terminals.names())
 }

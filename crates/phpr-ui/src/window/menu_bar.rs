@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::gpui::{
     Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, StyledText, UnderlineStyle, deferred, div, px,
+    Styled, StyledText, UnderlineStyle, deferred, div, prelude::FluentBuilder as _, px,
 };
 use phpr_keymap::{ActionId, MenuHost, MenuItem, is_item_available};
 
@@ -19,8 +19,8 @@ use crate::metrics;
 const SUBMENU_SWITCH_DELAY: Duration = Duration::from_millis(300);
 
 impl MainWindow {
-    /// The menu bar with the open popup (if any).
-    pub(super) fn menu_bar(&self, cx: &mut Context<Self>) -> Div {
+    /// The menu bar with the open popup (if any), after the `leading` elements.
+    pub(super) fn menu_bar(&self, leading: Vec<Stateful<Div>>, cx: &mut Context<Self>) -> Div {
         let ui = &self.theme.ui;
         let items: Vec<_> = self
             .main_menu
@@ -35,11 +35,14 @@ impl MainWindow {
             .items_center()
             .flex_none()
             .h(px(metrics::MENU_BAR_HEIGHT))
-            .px(px(8.0))
+            .pl(px(8.0))
+            // Window buttons of Windows sit flush with the right edge.
+            .when(!cfg!(target_os = "windows"), |bar| bar.pr(px(8.0)))
             .bg(color(ui.menu_bar_background))
             .text_color(color(ui.menu_bar_foreground))
             .border_b_1()
             .border_color(color(ui.menu_bar_border))
+            .children(leading)
             .children(items)
     }
 

@@ -6,6 +6,10 @@
 
 /// Height of the menu bar row (measured: 40 px, 43 px including the window frame).
 pub const MENU_BAR_HEIGHT: f32 = 40.0;
+
+/// Smallest width and height of the main window: the header needs room for all menus and the
+/// window buttons, which would otherwise leave the window.
+pub const WINDOW_MIN_SIZE: (f32, f32) = (760.0, 480.0);
 /// Width of a tool window stripe (measured).
 pub const STRIPE_WIDTH: f32 = 40.0;
 /// Size of a stripe button.

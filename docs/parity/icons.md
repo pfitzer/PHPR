@@ -20,6 +20,8 @@ License of every icon below: ISC (Lucide); icons derived from Feather are MIT. B
 | Git tool window           | `git-branch`            | text color             |
 | Database tool window      | `database`              | text color             |
 | Notifications tool window | `bell`                  | text color             |
+| Window minimize / close   | `minus` / `x`           | menu bar text          |
+| Window maximize / restore | `square` / `copy`       | menu bar text          |
 | Tree expanded / collapsed | `chevron-down` / `chevron-right` | muted         |
 | Folder                    | `folder`                | `#AFB1B3` / `#6E6E6E`  |
 | PHP                       | `file-code`             | `#B09CE0` / `#664DA8`  |
