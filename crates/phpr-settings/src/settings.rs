@@ -197,6 +197,16 @@ pub struct TerminalSettings {
     pub shell_path: Option<String>,
 }
 
+/// Git (`Settings | Version Control | Git`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitSettings {
+    /// `Path to Git executable` on the system PHPR runs on; `None` means `git` from the `PATH`.
+    pub path: Option<String>,
+    /// The same per WSL distribution.
+    pub wsl_paths: BTreeMap<String, String>,
+}
+
 /// The language server that provides PHP intelligence (ADR 0002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -239,6 +249,10 @@ pub struct Settings {
     pub intelligence: IntelligenceSettings,
     /// The Terminal tool window.
     pub terminal: TerminalSettings,
+    /// Git.
+    pub git: GitSettings,
+    /// Folders whose projects may run git; their subfolders included.
+    pub trusted_projects: Vec<String>,
     /// The folded header lines per file.
     pub folds: BTreeMap<String, Vec<usize>>,
     /// Bookmarks of all projects.
@@ -258,6 +272,8 @@ impl Default for Settings {
             code_style: CodeStyleSettings::default(),
             intelligence: IntelligenceSettings::default(),
             terminal: TerminalSettings::default(),
+            git: GitSettings::default(),
+            trusted_projects: Vec::new(),
             folds: BTreeMap::new(),
             bookmarks: Vec::new(),
             recent_projects: Vec::new(),
