@@ -177,3 +177,39 @@ fn a_repository_in_wsl_uses_the_git_of_the_distribution() {
     ));
     sh("rm -rf \"$1\"");
 }
+
+#[test]
+fn the_committed_text_of_a_file() {
+    let folder = Folder::new("committed");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write(
+        "src/a file.php",
+        "<?php // committed ä
+",
+    );
+    let repository = open(&folder.0.join("src")).unwrap();
+    let file = folder.0.join("src").join("a file.php");
+    // Before the first commit.
+    assert_eq!(repository.committed_text(&file).unwrap(), None);
+    folder.git(&["add", "-A"]);
+    folder.git(&["commit", "-qm", "first"]);
+    folder.write(
+        "src/a file.php",
+        "<?php // changed
+",
+    );
+    // A staged change is not committed.
+    folder.git(&["add", "-A"]);
+    assert_eq!(
+        repository.committed_text(&file).unwrap().as_deref(),
+        Some(
+            "<?php // committed ä
+"
+        )
+    );
+    folder.write("new.php", "x");
+    let new = folder.0.join("new.php");
+    assert_eq!(repository.committed_text(&new).unwrap(), None);
+    let outside = std::env::temp_dir().join("elsewhere.php");
+    assert_eq!(repository.committed_text(&outside).unwrap(), None);
+}

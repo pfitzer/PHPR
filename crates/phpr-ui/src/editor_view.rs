@@ -31,6 +31,7 @@ use crate::theme::{Theme, ThemeKind};
 
 mod accessibility;
 mod analyzing;
+mod changes;
 mod completing;
 mod decorations;
 mod element;
@@ -51,7 +52,10 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 65] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 68] = [
+    "Vcs.RollbackChangedLines",
+    "VcsShowNextChangeMarker",
+    "VcsShowPrevChangeMarker",
     "EditorSelectWord",
     "EditorUnSelectWord",
     "CodeCompletion",
@@ -136,6 +140,7 @@ fn is_editing_action(action: &str) -> bool {
     matches!(
         action,
         "EditorBackSpace"
+            | "Vcs.RollbackChangedLines"
             | "$Delete"
             | "EditorEnter"
             | "EditorTab"
@@ -231,6 +236,8 @@ pub(crate) struct EditorView {
     rows_cache: wrapping::Cache,
     /// The regions that can be folded, by header line.
     foldable: Vec<FoldRegion>,
+    /// The differences from the last commit.
+    changes: changes::Changes,
     /// Identifies the latest analysis of the text.
     analysis_revision: u64,
     /// The bracket pairs of the syntax tree, as char offsets.
@@ -341,6 +348,7 @@ impl EditorView {
             text_revision: 0,
             rows_cache: wrapping::Cache::default(),
             foldable: Vec::new(),
+            changes: changes::Changes::default(),
             analysis_revision: 0,
             brackets: Vec::new(),
             errors: Vec::new(),
@@ -718,6 +726,7 @@ impl EditorView {
         self.extensions.clear();
         self.sync_syntax();
         self.request_analysis(cx);
+        self.request_changes(cx);
         self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
         self.refresh_completion(cx);
@@ -977,6 +986,19 @@ impl EditorView {
                 return;
             }
         }
+        // A click on a change marker opens its popup.
+        if let Some(layout) = self.layout
+            && event.button == MouseButton::Left
+        {
+            let x = f32::from(event.position.x - layout.bounds.left());
+            let gutter = layout.text_left - element::TEXT_LEFT_PADDING;
+            if element::change_marker_zone(gutter).contains(&x)
+                && let Some(hunk) = self.hunk_at(position.line)
+            {
+                self.toggle_change_popup(hunk, cx);
+                return;
+            }
+        }
         // The fold marks are at the right edge of the gutter.
         if let Some(layout) = self.layout {
             let x = f32::from(event.position.x - layout.bounds.left());
@@ -1089,6 +1111,17 @@ impl EditorView {
         };
         if self.completion_action(action, cx) {
             return true;
+        }
+        match action {
+            "Vcs.RollbackChangedLines" => {
+                self.rollback_at_caret(cx);
+                return true;
+            }
+            "VcsShowNextChangeMarker" | "VcsShowPrevChangeMarker" => {
+                self.show_neighbor_change(action == "VcsShowNextChangeMarker", cx);
+                return true;
+            }
+            _ => {}
         }
         let page = self.page_lines();
         let movement = match action {
@@ -1818,6 +1851,7 @@ impl EntityInputHandler for EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let change_popup = self.change_popup(cx);
         let this: Entity<EditorView> = cx.entity();
         let popup = self.completion_popup(window, cx);
         let accessible = self.accessibility_snapshot();
@@ -1874,6 +1908,8 @@ impl Render for EditorView {
                 if this.completion.is_some() {
                     this.close_completion(cx);
                     cx.stop_propagation();
+                } else if this.close_change_popup(cx) {
+                    cx.stop_propagation();
                 } else if this.document.escape() {
                     this.activity(cx);
                     cx.stop_propagation();
@@ -1881,6 +1917,7 @@ impl Render for EditorView {
             }))
             .child(EditorElement::new(this))
             .children(popup)
+            .children(change_popup)
     }
 }
 

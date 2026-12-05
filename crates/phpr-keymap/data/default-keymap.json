@@ -3,6 +3,24 @@
   "platform": "windows-linux",
   "bindings": [
     {
+      "action": "Vcs.RollbackChangedLines",
+      "shortcuts": [
+        "control alt Z"
+      ]
+    },
+    {
+      "action": "VcsShowNextChangeMarker",
+      "shortcuts": [
+        "shift control alt DOWN"
+      ]
+    },
+    {
+      "action": "VcsShowPrevChangeMarker",
+      "shortcuts": [
+        "shift control alt UP"
+      ]
+    },
+    {
       "action": "SaveAll",
       "shortcuts": [
         "control S"

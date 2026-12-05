@@ -112,6 +112,33 @@
       ]
     },
     {
+      "id": "Vcs.RollbackChangedLines",
+      "group": "Git",
+      "text": "Rollback Lines",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "VcsShowNextChangeMarker",
+      "group": "Git",
+      "text": "Next Change",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "VcsShowPrevChangeMarker",
+      "group": "Git",
+      "text": "Previous Change",
+      "description": "",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
       "id": "EditorDuplicate",
       "group": "Edit",
       "text": "Duplicate Line or Selection",

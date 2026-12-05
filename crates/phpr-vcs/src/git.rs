@@ -204,6 +204,11 @@ impl Git {
 
     /// Runs git and returns its standard output.
     fn run(&self, args: &[&str]) -> Result<String, GitError> {
+        let bytes = self.run_bytes(args)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
         let output: Output = self.command(args).output().map_err(|err| {
             if self.system == System::Local && err.kind() == io::ErrorKind::NotFound {
                 // The directory may be what is missing.
@@ -214,7 +219,7 @@ impl Git {
             self.failed(err.to_string())
         })?;
         if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+            return Ok(output.stdout);
         }
         if self.system != System::Local && output.status.code() == Some(NOT_FOUND) {
             return Err(self.missing());
@@ -284,6 +289,38 @@ impl Repository {
     #[must_use]
     pub fn git(&self) -> &Git {
         &self.git
+    }
+
+    /// The text of a file as of the last commit. `None` if the commit does not have it (a new
+    /// file, no commit yet), if it is outside the repository or not UTF-8.
+    ///
+    /// # Errors
+    /// If git fails.
+    pub fn committed_text(&self, path: &Path) -> Result<Option<String>, GitError> {
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return Ok(None);
+        };
+        let parts: Vec<_> = relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect();
+        let object = format!("HEAD:{}", parts.join("/"));
+        match self.git.run_bytes(&["cat-file", "blob", &object]) {
+            Ok(bytes) => Ok(String::from_utf8(bytes).ok().map(|text| {
+                text.trim_start_matches(|c| u32::from(c) == 0xFEFF)
+                    .to_owned()
+            })),
+            // The messages for a path or a commit that does not exist.
+            Err(GitError::Failed { message, .. })
+                if message.contains("does not exist")
+                    || message.contains("exists on disk, but not in")
+                    || message.contains("Not a valid object name")
+                    || message.contains("invalid object name") =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// The branch and all files that differ, untracked ones included.
