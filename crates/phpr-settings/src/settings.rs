@@ -131,6 +131,18 @@ impl Default for EditorSettings {
     }
 }
 
+/// A bookmarked line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bookmark {
+    /// The file.
+    pub path: String,
+    /// The line, from 0.
+    pub line: usize,
+    /// The digit or letter to jump to it with.
+    #[serde(default)]
+    pub mnemonic: Option<char>,
+}
+
 /// How code is indented. The defaults follow PSR-12.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -193,6 +205,8 @@ pub struct Settings {
     pub code_style: CodeStyleSettings,
     /// Language intelligence.
     pub intelligence: IntelligenceSettings,
+    /// Bookmarks of all projects.
+    pub bookmarks: Vec<Bookmark>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
 }
@@ -207,6 +221,7 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             code_style: CodeStyleSettings::default(),
             intelligence: IntelligenceSettings::default(),
+            bookmarks: Vec::new(),
             recent_projects: Vec::new(),
         }
     }

@@ -214,6 +214,8 @@ pub(crate) struct EditorView {
     selecting: Option<Drag>,
     /// Dragging with the left button selects a rectangle (`Column Selection Mode`).
     column_mode: bool,
+    /// The lines with a bookmark.
+    bookmarked: Vec<usize>,
     /// The search of the `Find` bar.
     search: Option<SearchState>,
     caret_visible: bool,
@@ -305,6 +307,7 @@ impl EditorView {
             selecting: None,
             column_mode: false,
             search: None,
+            bookmarked: Vec::new(),
             caret_visible: true,
             last_activity: Instant::now(),
             path: Some(path),
@@ -769,6 +772,18 @@ impl EditorView {
         self.goal_column = None;
         self.center_caret = true;
         self.activity(cx);
+    }
+
+    /// Sets the lines marked in the gutter.
+    pub(crate) fn set_bookmarked_lines(&mut self, lines: Vec<usize>, cx: &mut Context<Self>) {
+        if self.bookmarked != lines {
+            self.bookmarked = lines;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn is_bookmarked(&self, line: usize) -> bool {
+        self.bookmarked.contains(&line)
     }
 
     /// Takes the pending "reveal the caret" request.

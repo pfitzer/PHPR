@@ -105,9 +105,10 @@ impl MainWindow {
 
     /// Sends the changes of an editor since the last call to the server.
     pub(super) fn sync_changes(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
+        let changes = editor.update(cx, |editor, _| editor.take_lsp_changes());
+        self.note_changes(editor, &changes, cx);
         let handle = self.intelligence.as_ref();
         let pending = editor.update(cx, |editor, _| {
-            let changes = editor.take_lsp_changes();
             if changes.is_empty() || handle.is_none() {
                 return None;
             }

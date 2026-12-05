@@ -625,6 +625,72 @@
       "description": ""
     },
     {
+      "id": "ToggleBookmarkWithMnemonic",
+      "group": "Navigate",
+      "text": "Toggle Bookmark with Mnemonic",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark0",
+      "group": "Navigate",
+      "text": "Go to Bookmark 0",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark1",
+      "group": "Navigate",
+      "text": "Go to Bookmark 1",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark2",
+      "group": "Navigate",
+      "text": "Go to Bookmark 2",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark3",
+      "group": "Navigate",
+      "text": "Go to Bookmark 3",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark4",
+      "group": "Navigate",
+      "text": "Go to Bookmark 4",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark5",
+      "group": "Navigate",
+      "text": "Go to Bookmark 5",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark6",
+      "group": "Navigate",
+      "text": "Go to Bookmark 6",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark7",
+      "group": "Navigate",
+      "text": "Go to Bookmark 7",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark8",
+      "group": "Navigate",
+      "text": "Go to Bookmark 8",
+      "description": ""
+    },
+    {
+      "id": "GotoBookmark9",
+      "group": "Navigate",
+      "text": "Go to Bookmark 9",
+      "description": ""
+    },
+    {
       "id": "ShowBookmarks",
       "group": "Navigate",
       "text": "Show Bookmarks…",

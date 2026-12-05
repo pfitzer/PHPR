@@ -13,6 +13,7 @@ mod find_view;
 mod icons;
 pub mod metrics;
 mod navigation;
+mod places;
 mod popup_list;
 mod project_view;
 mod search_bar;

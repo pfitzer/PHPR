@@ -45,6 +45,8 @@ pub(super) struct PrepaintState {
     lines: Vec<(Point<Pixels>, ShapedLine)>,
     carets: Vec<PaintQuad>,
     gutter_lines: Vec<(Point<Pixels>, ShapedLine)>,
+    /// Bookmark marks, painted on the gutter background.
+    marks: Vec<PaintQuad>,
     scrollbar: Option<PaintQuad>,
     line_height: Pixels,
 }
@@ -204,6 +206,7 @@ impl Element for EditorElement {
         let mut under_text = Vec::new();
         let mut lines = Vec::new();
         let mut gutter_lines = Vec::new();
+        let mut under_gutter = Vec::new();
         for line in visible.clone() {
             let top = line_top(line);
             let Ok(text) = buffer.line_text(line) else {
@@ -287,6 +290,15 @@ impl Element for EditorElement {
                 );
                 let x = text_origin_x + px(slice.first_visual as f32 * char_width);
                 lines.push((point(x, top), shaped));
+            }
+            if view.is_bookmarked(line) {
+                under_gutter.push(fill(
+                    Bounds::new(
+                        point(bounds.left() + px(2.0), top + px(4.0)),
+                        size(px(5.0), px(line_height - 8.0)),
+                    ),
+                    hsla(editor.caret),
+                ));
             }
             // Line number.
             let number = (line + 1).to_string();
@@ -374,6 +386,7 @@ impl Element for EditorElement {
             lines,
             carets,
             gutter_lines,
+            marks: under_gutter,
             scrollbar,
             line_height: px(line_height),
         }
@@ -397,6 +410,9 @@ impl Element for EditorElement {
         );
         window.paint_quad(prepaint.background.clone());
         window.paint_quad(prepaint.gutter_background.clone());
+        for quad in prepaint.marks.drain(..) {
+            window.paint_quad(quad);
+        }
         let line_height = prepaint.line_height;
         let text_mask = ContentMask {
             bounds: prepaint.text_bounds,
