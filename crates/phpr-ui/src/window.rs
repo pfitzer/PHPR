@@ -24,6 +24,7 @@ use phpr_settings::LayoutState;
 mod intelligence;
 mod menu_bar;
 mod paste_history;
+mod places;
 mod search;
 mod tab_bar;
 
@@ -73,6 +74,10 @@ pub struct MainWindow {
     tabs: Tabs<Entity<EditorView>>,
     tab_scroll: ScrollHandle,
     switcher: Option<tab_bar::Switcher>,
+    /// The navigation history.
+    places: crate::places::History,
+    /// What the open popup chooses, if it is about a place.
+    place_popup: Option<places::PlacePopup>,
     /// The `Find` / `Replace` bar of one editor.
     search_bar: Option<Entity<SearchBar>>,
     /// The bar was just opened and gets the focus.
@@ -215,6 +220,8 @@ impl MainWindow {
             tab_scroll: ScrollHandle::new(),
             switcher: None,
             paste_history: None,
+            places: crate::places::History::default(),
+            place_popup: None,
             search_bar: None,
             focus_search_bar: false,
             search_history: Vec::new(),
@@ -522,6 +529,7 @@ impl MainWindow {
 
     fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = None;
+        self.place_popup = None;
         self.declaration_targets.clear();
         self.popup_choices.clear();
         self.search_seq += 1;
@@ -530,6 +538,10 @@ impl MainWindow {
     }
 
     fn confirm_popup(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.place_popup.is_some() {
+            self.confirm_place_popup(index, window, cx);
+            return;
+        }
         if !self.declaration_targets.is_empty() {
             let Some(target) = self.popup_choices.get(index).cloned() else {
                 return;
@@ -569,6 +581,10 @@ impl MainWindow {
     /// Fills the popup for its current query: the recent files for an empty one, else the best
     /// matches from the index, computed on a background thread.
     fn refresh_popup(&mut self, cx: &mut Context<Self>) {
+        if self.place_popup.is_some() {
+            self.refresh_place_popup(cx);
+            return;
+        }
         if !self.declaration_targets.is_empty() {
             self.refresh_declaration_popup(cx);
             return;
@@ -785,6 +801,7 @@ impl MainWindow {
         cx.observe(&editor, |this, editor, cx| {
             cx.notify();
             this.sync_changes(&editor, cx);
+            this.track_place(&editor, cx);
         })
         .detach();
         cx.subscribe_in(
@@ -1053,6 +1070,19 @@ impl MainWindow {
                     }
                 }
                 "PasteMultiple" => self.open_paste_history(cx),
+                "GotoLine" => self.open_go_to_line(window, cx),
+                "Back" => self.navigate_history(false, window, cx),
+                "Forward" => self.navigate_history(true, window, cx),
+                "RecentLocations" => self.open_recent_locations(window, cx),
+                "JumpToLastChange" => self.go_to_last_edit(window, cx),
+                "ToggleBookmark" => self.toggle_bookmark_here(None, cx),
+                "ToggleBookmarkWithMnemonic" => self.choose_mnemonic(window, cx),
+                "ShowBookmarks" => self.open_bookmarks(window, cx),
+                other if other.starts_with("GotoBookmark") => {
+                    if let Some(digit) = other.chars().last() {
+                        self.go_to_mnemonic(digit, window, cx);
+                    }
+                }
                 "Find" => self.open_search_bar(false, window, cx),
                 "Replace" => self.open_search_bar(true, window, cx),
                 "FindNext" => self.find_again(true, window, cx),

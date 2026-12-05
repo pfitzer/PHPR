@@ -508,6 +508,72 @@
       ]
     },
     {
+      "action": "ToggleBookmarkWithMnemonic",
+      "shortcuts": [
+        "control F11"
+      ]
+    },
+    {
+      "action": "GotoBookmark0",
+      "shortcuts": [
+        "control 0"
+      ]
+    },
+    {
+      "action": "GotoBookmark1",
+      "shortcuts": [
+        "control 1"
+      ]
+    },
+    {
+      "action": "GotoBookmark2",
+      "shortcuts": [
+        "control 2"
+      ]
+    },
+    {
+      "action": "GotoBookmark3",
+      "shortcuts": [
+        "control 3"
+      ]
+    },
+    {
+      "action": "GotoBookmark4",
+      "shortcuts": [
+        "control 4"
+      ]
+    },
+    {
+      "action": "GotoBookmark5",
+      "shortcuts": [
+        "control 5"
+      ]
+    },
+    {
+      "action": "GotoBookmark6",
+      "shortcuts": [
+        "control 6"
+      ]
+    },
+    {
+      "action": "GotoBookmark7",
+      "shortcuts": [
+        "control 7"
+      ]
+    },
+    {
+      "action": "GotoBookmark8",
+      "shortcuts": [
+        "control 8"
+      ]
+    },
+    {
+      "action": "GotoBookmark9",
+      "shortcuts": [
+        "control 9"
+      ]
+    },
+    {
       "action": "ShowBookmarks",
       "shortcuts": [
         "shift F11"

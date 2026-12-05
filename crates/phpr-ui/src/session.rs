@@ -1,6 +1,7 @@
 //! Persisted UI state: the window rectangle and the layout, saved through `phpr-settings`.
 
 use phpr_editor::IndentStyle;
+use phpr_settings::Bookmark;
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
@@ -52,6 +53,14 @@ impl Session {
     /// The language intelligence settings.
     pub(crate) fn intelligence(&self) -> IntelligenceSettings {
         self.settings.intelligence.clone()
+    }
+
+    pub(crate) fn bookmarks(&self) -> &[Bookmark] {
+        &self.settings.bookmarks
+    }
+
+    pub(crate) fn set_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
+        self.settings.bookmarks = bookmarks;
     }
 
     pub(crate) fn layout(&self) -> LayoutState {
