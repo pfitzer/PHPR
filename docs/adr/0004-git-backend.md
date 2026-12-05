@@ -1,6 +1,6 @@
 # ADR 0004: Git backend
 
-- Status: Proposed
+- Status: Accepted
 - Ticket: #46
 - Date: 2026-12-05
 
@@ -65,7 +65,7 @@ executable*).
 
 ## Decision
 
-Proposed: **option 1, the `git` command line**, for everything that reads or changes a repository.
+**Option 1, the `git` command line**, for everything that reads or changes a repository.
 
 - A `phpr-vcs` crate runs `git` with machine-readable output, off the UI thread, and is the only
   place that does. A setting holds the path of the executable, per system (Windows and each
@@ -96,7 +96,7 @@ Proposed: **option 1, the `git` command line**, for everything that reads or cha
 
 Push, fetch and merge; repositories with submodules or LFS; Linux and macOS.
 
-## Follow-up tickets (after acceptance)
+## Follow-up tickets
 
 1. `phpr-vcs`: find and run `git`, status of a project, tests with real repositories.
 2. Status colors in the Project view and tabs; branch widget in the status bar.
