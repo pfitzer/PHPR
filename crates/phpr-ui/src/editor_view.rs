@@ -18,7 +18,7 @@ use gpui_kit::gpui::{
 };
 use phpr_editor::{
     CommentLanguage, Document, EditError, FoldRegion, Folds, GridPoint, IndentStyle, LineBlock,
-    Movement, Position, Scroll, Selections, char_at_visual_column, visual_column,
+    Movement, Position, Scroll, Selections, visual_column,
 };
 use phpr_project::CompiledQuery;
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
@@ -36,6 +36,7 @@ mod element;
 mod folds;
 mod highlight;
 mod searching;
+mod wrapping;
 
 use element::EditorElement;
 use highlight::LineCache;
@@ -224,6 +225,9 @@ pub(crate) struct EditorView {
     column_mode: bool,
     appearance: EditorSettings,
     folds: Folds,
+    /// Counts the text changes, for the rows.
+    text_revision: u64,
+    rows_cache: wrapping::Cache,
     /// The regions that can be folded, by header line.
     foldable: Vec<FoldRegion>,
     /// Identifies the latest computation of the regions.
@@ -329,6 +333,8 @@ impl EditorView {
             search: None,
             appearance: EditorSettings::default(),
             folds: Folds::default(),
+            text_revision: 0,
+            rows_cache: wrapping::Cache::default(),
             foldable: Vec::new(),
             fold_revision: 0,
             folds_to_restore: Vec::new(),
@@ -523,6 +529,9 @@ impl EditorView {
     /// Feeds the changes since the last call to the syntax worker.
     fn sync_syntax(&mut self) {
         let changes = self.document.take_changes();
+        if !changes.is_empty() {
+            self.text_revision += 1;
+        }
         for change in &changes {
             self.folds.apply_change(change);
         }
@@ -738,7 +747,7 @@ impl EditorView {
     }
 
     fn scroll_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
-        let total = self.folds.rows(self.document.buffer().len_lines());
+        let total = self.rows().len();
         let scroll = Scroll {
             top: self.scroll_top,
         }
@@ -747,13 +756,18 @@ impl EditorView {
         let char_width = self.layout.map_or(8.0, |l| l.char_width);
         let longest = self.longest_visible_line();
         let max_left = (longest as f32 * char_width).max(0.0);
+        let max_left = if self.rows().is_wrapped() {
+            0.0
+        } else {
+            max_left
+        };
         self.scroll_left = (self.scroll_left + dx).clamp(0.0, max_left);
         cx.notify();
     }
 
     /// The length in chars of the longest line in view.
     fn longest_visible_line(&self) -> usize {
-        let total = self.folds.rows(self.document.buffer().len_lines());
+        let total = self.rows().len();
         let visible = Scroll {
             top: self.scroll_top,
         }
@@ -772,30 +786,32 @@ impl EditorView {
         let position = self.caret_position();
         let view_height = f32::from(layout.bounds.size.height);
         let scroll = if std::mem::take(&mut self.center_caret) {
-            let middle = self.folds.row_of(position.line) as f32 * layout.line_height
+            let middle = self.rows().row_of(position.line, position.column) as f32
+                * layout.line_height
                 - view_height / 2.0
                 + layout.line_height / 2.0;
             Scroll {
                 top: middle.max(0.0),
             }
-            .scrolled(
-                0.0,
-                self.folds.rows(self.document.buffer().len_lines()),
-                layout.line_height,
-            )
+            .scrolled(0.0, self.rows().len(), layout.line_height)
         } else {
             Scroll {
                 top: self.scroll_top,
             }
             .revealing(
-                self.folds.row_of(position.line),
+                self.rows().row_of(position.line, position.column),
                 layout.line_height,
                 view_height,
             )
         };
         self.scroll_top = scroll.top;
         let text_width = f32::from(layout.bounds.size.width) - layout.text_left;
-        let caret_x = self.caret_visual_column() as f32 * layout.char_width;
+        // Wrapped text never scrolls sideways.
+        let caret_x = if self.rows().is_wrapped() {
+            0.0
+        } else {
+            self.caret_visual_column() as f32 * layout.char_width
+        };
         let margin = layout.char_width * 2.0;
         if caret_x < self.scroll_left {
             self.scroll_left = (caret_x - margin).max(0.0);
@@ -870,7 +886,11 @@ impl EditorView {
 
     pub(crate) fn set_layout(&mut self, layout: LayoutInfo) {
         self.layout = Some(layout);
-        let total = self.folds.rows(self.document.buffer().len_lines());
+        let rows = self.rows();
+        if rows.is_wrapped() {
+            self.scroll_left = 0.0;
+        }
+        let total = rows.len();
         self.scroll_top = self
             .scroll_top
             .clamp(0.0, Scroll::max_top(total, layout.line_height));
@@ -882,13 +902,10 @@ impl EditorView {
         let buffer = self.document.buffer();
         let y = f32::from(point.y - layout.bounds.top()) - metrics::EDITOR_TEXT_TOP_PADDING
             + self.scroll_top;
-        let row = ((y / layout.line_height).floor().max(0.0) as usize)
-            .min(self.folds.rows(buffer.len_lines()).saturating_sub(1));
-        let line = self.folds.line_of(row);
+        let row = (y / layout.line_height).floor().max(0.0) as usize;
+        let span = self.rows().span(buffer, row);
         let x = f32::from(point.x - layout.bounds.left()) - layout.text_left + self.scroll_left;
-        let text = buffer.line_text(line).ok()?;
-        let column = char_at_visual_column(&text, x / layout.char_width, self.document.tab_width());
-        Some(Position::new(line, column))
+        Some(self.position_in_row(span, x / layout.char_width))
     }
 
     // --- mouse ---
@@ -898,9 +915,17 @@ impl EditorView {
         let position = self.position_at(point)?;
         let layout = self.layout?;
         let x = f32::from(point.x - layout.bounds.left()) - layout.text_left + self.scroll_left;
+        // In a wrapped row the grid column counts from the start of the line.
+        let row = self.rows().row_of(position.line, position.column);
+        let span = self.rows().span(self.document.buffer(), row);
+        let skipped = visual_column(
+            &self.line_text(position.line),
+            span.start,
+            self.document.tab_width(),
+        );
         Some(GridPoint {
             line: position.line,
-            column: (x / layout.char_width).round().max(0.0) as usize,
+            column: skipped + (x / layout.char_width).round().max(0.0) as usize,
         })
     }
 
@@ -1074,15 +1099,17 @@ impl EditorView {
         };
         if let Some((movement, extend)) = movement {
             self.close_completion(cx);
-            let result = self
-                .document
-                .move_selections(movement, extend, &mut self.goal_column);
-            self.report(result);
-            let forward = matches!(
-                movement,
-                Down | PageDown(_) | Right | WordRight | DocumentEnd
-            );
-            self.skip_folds(forward, extend);
+            if !self.move_by_rows(movement, extend) {
+                let result = self
+                    .document
+                    .move_selections(movement, extend, &mut self.goal_column);
+                self.report(result);
+                let forward = matches!(
+                    movement,
+                    Down | PageDown(_) | Right | WordRight | DocumentEnd
+                );
+                self.skip_folds(forward, extend);
+            }
             self.marked = None;
             self.activity(cx);
             return true;
@@ -1589,10 +1616,8 @@ impl EditorView {
         let position = buffer
             .offset_to_position(offset.min(buffer.len_chars()))
             .ok()?;
-        let line = buffer.line_text(position.line).ok()?;
-        let column = visual_column(&line, position.column, self.document.tab_width());
+        let (row, column) = self.row_and_column(position);
         let x = layout.text_left + column as f32 * layout.char_width - self.scroll_left;
-        let row = self.folds.row_of(position.line);
         let y =
             metrics::EDITOR_TEXT_TOP_PADDING + row as f32 * layout.line_height - self.scroll_top;
         Some(Bounds::new(

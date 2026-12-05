@@ -181,6 +181,7 @@ impl MainWindow {
         }
         let appearance = session.editor_settings();
         for (id, on) in [
+            ("EditorToggleUseSoftWraps", appearance.soft_wrap),
             ("EditorToggleShowWhitespaces", appearance.show_whitespaces),
             ("EditorToggleShowIndentLines", appearance.show_indent_guides),
             ("EditorToggleShowLineNumbers", appearance.show_line_numbers),
@@ -928,6 +929,7 @@ impl MainWindow {
     fn toggle_appearance(&mut self, action: &ActionId, cx: &mut Context<Self>) {
         let mut settings = self.session.editor_settings();
         let value = match action.as_str() {
+            "EditorToggleUseSoftWraps" => &mut settings.soft_wrap,
             "EditorToggleShowWhitespaces" => &mut settings.show_whitespaces,
             "EditorToggleShowIndentLines" => &mut settings.show_indent_guides,
             _ => &mut settings.show_line_numbers,
@@ -1099,7 +1101,8 @@ impl MainWindow {
                 "ShowSettings" => tracing::info!("Settings are not implemented yet"),
                 "HideAllWindows" => self.tool_windows.toggle_hide_all(),
                 "HideActiveWindow" => self.tool_windows.hide_active(),
-                "EditorToggleShowWhitespaces"
+                "EditorToggleUseSoftWraps"
+                | "EditorToggleShowWhitespaces"
                 | "EditorToggleShowIndentLines"
                 | "EditorToggleShowLineNumbers" => self.toggle_appearance(&action, cx),
                 "ViewStatusBar" => {

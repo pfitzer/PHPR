@@ -1,8 +1,8 @@
 //! Property-based tests for the buffer and the document.
 
 use phpr_editor::{
-    Buffer, CommentLanguage, Document, EditError, GridPoint, IndentStyle, Movement, Selection,
-    Selections,
+    Buffer, CommentLanguage, Document, EditError, Folds, GridPoint, IndentStyle, Movement, Rows,
+    Selection, Selections,
 };
 use proptest::prelude::*;
 
@@ -381,5 +381,28 @@ y").unwrap(),
         }
         while document.undo().unwrap() {}
         prop_assert_eq!(document.buffer().text(), initial);
+    }
+}
+
+proptest! {
+    /// Every char of a wrapped document is in exactly the row that `row_of` names.
+    #[test]
+    fn wrapped_rows_cover_every_char(initial in text(), width in 1usize..12) {
+        let buffer = Buffer::from_text(&initial);
+        let rows = Rows::new(&buffer, &Folds::default(), Some(width), 4);
+        let mut expected = (0, 0);
+        for row in 0..rows.len() {
+            let span = rows.span(&buffer, row);
+            prop_assert_eq!((span.line, span.start), expected);
+            prop_assert!(span.end >= span.start);
+            prop_assert_eq!(rows.row_of(span.line, span.start), row);
+            expected = if span.last {
+                prop_assert_eq!(span.end, buffer.line_len(span.line).unwrap());
+                (span.line + 1, 0)
+            } else {
+                (span.line, span.end)
+            };
+        }
+        prop_assert_eq!(expected, (buffer.len_lines(), 0));
     }
 }

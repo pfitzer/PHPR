@@ -12,6 +12,7 @@ use phpr_editor::{LineSlice, Scroll, gutter_digits, slice_line, visual_column};
 use phpr_syntax::TextStyle;
 
 use super::decorations::{blank_indent, guide_columns, indent_columns, whitespace};
+use super::wrapping::row_text;
 use super::{EditorView, LayoutInfo};
 use crate::metrics;
 use crate::theme::Color;
@@ -183,16 +184,15 @@ impl Element for EditorElement {
 
         let visible_lines = {
             let view = self.view.read(cx);
-            let folds = view.folds();
-            let rows = Scroll {
+            let rows = view.rows();
+            let shown = Scroll {
                 top: view.scroll_offsets().0,
             }
-            .visible_lines(
-                folds.rows(total_lines),
-                line_height,
-                f32::from(bounds.size.height),
-            );
-            folds.line_of(rows.start)..folds.line_of(rows.end).min(total_lines)
+            .visible_lines(rows.len(), line_height, f32::from(bounds.size.height));
+            let buffer = view.document().buffer();
+            let first = rows.span(buffer, shown.start).line;
+            let last = rows.span(buffer, shown.end.saturating_sub(1)).line;
+            first..(last + 1).min(total_lines)
         };
         self.view
             .update(cx, |view, cx| view.note_visible_lines(visible_lines, cx));
@@ -210,21 +210,20 @@ impl Element for EditorElement {
         let first_visual = (scroll_left / char_width).floor().max(0.0) as usize;
         let cells = (text_width / char_width).ceil() as usize + 2;
         let folds = view.folds();
-        let total_rows = folds.rows(total_lines);
+        let rows = view.rows();
+        let total_rows = rows.len();
         let visible =
             Scroll { top: scroll_top }.visible_lines(total_rows, line_height, view_height);
         let visible_rows = visible.start..(visible.end + 1).min(total_rows);
-        let visible =
-            folds.line_of(visible_rows.start)..folds.line_of(visible_rows.end).min(total_lines);
 
         let primary = document.selections().primary();
-        let caret_line = buffer
-            .offset_to_position(primary.head)
-            .map_or(usize::MAX, |p| p.line);
+        let caret = buffer.offset_to_position(primary.head).ok();
+        let caret_line = caret.map_or(usize::MAX, |p| p.line);
+        let caret_row = caret.map_or(usize::MAX, |p| rows.row_of(p.line, p.column));
         let marked = view.marked_range();
         let text_origin_x = bounds.left() + px(text_left - scroll_left);
-        let line_top = |line: usize| {
-            let row = folds.row_of(line) as f32;
+        let row_top = |row: usize| {
+            let row = row as f32;
             bounds.top() + px(metrics::EDITOR_TEXT_TOP_PADDING + row * line_height - scroll_top)
         };
         let foreground = hsla(editor.foreground);
@@ -261,23 +260,28 @@ impl Element for EditorElement {
                 .ok()
                 .and_then(|text| indent_columns(&text, tab_width))
         };
-        for line in visible_rows.map(|row| folds.line_of(row)) {
-            let top = line_top(line);
-            let Ok(text) = buffer.line_text(line) else {
+        for row_index in visible_rows.clone() {
+            // A row shows a whole line or, with soft wrap, a part of it.
+            let span = rows.span(buffer, row_index);
+            let line = span.line;
+            let top = row_top(row_index);
+            let Ok(full_range) = buffer.line_range(line) else {
                 continue;
             };
-            let Ok(line_range) = buffer.line_range(line) else {
-                continue;
-            };
+            let text = row_text(buffer, span);
+            let line_range = full_range.start + span.start..full_range.start + span.end;
+            let first_row = span.start == 0;
+            // The offset behind the row still belongs to it only at the end of the line.
+            let past_end = usize::from(span.last);
             let on_caret = line == caret_line;
             let row = Bounds::new(
                 point(bounds.left() + px(gutter_width), top),
                 size(px(text_width + TEXT_LEFT_PADDING), px(line_height)),
             );
-            if on_caret && primary.is_empty() {
+            if row_index == caret_row && primary.is_empty() {
                 under_text.push(fill(row, hsla(editor.caret_row)));
             }
-            if appearance.show_indent_guides {
+            if appearance.show_indent_guides && first_row {
                 let indent = indent_columns(&text, tab_width).unwrap_or_else(|| {
                     // The nearest lines with text, within a screen.
                     let above = (line.saturating_sub(100)..line).rev().find_map(indent_of);
@@ -349,7 +353,7 @@ impl Element for EditorElement {
                 }
                 let len = line_range.end - line_range.start;
                 let from = selection.start().max(line_range.start) - line_range.start;
-                let to = selection.end().min(line_range.end + 1) - line_range.start;
+                let to = selection.end().min(line_range.end + past_end) - line_range.start;
                 let v0 = visual_column(&text, from, tab_width);
                 let v1 = visual_column(&text, to.min(len), tab_width) + usize::from(to > len);
                 let x0 = text_origin_x + px(v0 as f32 * char_width);
@@ -382,7 +386,21 @@ impl Element for EditorElement {
             // Text.
             let slice = slice_line(&text, first_visual, cells, tab_width);
             if !slice.text.is_empty() {
-                let highlights = view.line_highlights(line);
+                // The colors are byte ranges of the whole line.
+                let full = buffer.line_text(line).unwrap_or_default();
+                let from = full
+                    .char_indices()
+                    .nth(span.start)
+                    .map_or(full.len(), |(at, _)| at);
+                let highlights: Vec<_> = view
+                    .line_highlights(line)
+                    .into_iter()
+                    .filter(|(range, _)| range.end > from && range.start < from + text.len())
+                    .map(|(range, style)| {
+                        let range = range.start.saturating_sub(from)..range.end - from;
+                        (range.start..range.end.min(text.len()), style)
+                    })
+                    .collect();
                 let runs = build_runs(&slice, &highlights, &font, foreground);
                 let shaped = window.text_system().shape_line(
                     SharedString::from(slice.text.clone()),
@@ -393,7 +411,7 @@ impl Element for EditorElement {
                 let x = text_origin_x + px(slice.first_visual as f32 * char_width);
                 lines.push((point(x, top), shaped));
             }
-            if view.is_bookmarked(line) {
+            if first_row && view.is_bookmarked(line) {
                 under_gutter.push(fill(
                     Bounds::new(
                         point(bounds.left() + px(2.0), top + px(4.0)),
@@ -404,20 +422,20 @@ impl Element for EditorElement {
             }
             // The placeholder behind a folded header and the mark in the gutter.
             let folded = folds.is_folded(line);
-            if folded || view.region_at(line).is_some() {
+            if first_row && (folded || view.region_at(line).is_some()) {
                 let mark = if folded { "+" } else { "-" };
                 let shaped = shape(window, mark, editor.line_numbers);
                 let x = bounds.left() + px(text_left - FOLD_MARK_OFFSET);
                 gutter_lines.push((point(x, top), shaped));
             }
-            if folded {
+            if folded && span.last {
                 let end = visual_column(&text, text.chars().count(), tab_width);
                 let shaped = shape(window, "...", editor.line_numbers);
                 let x = text_origin_x + px((end + 1) as f32 * char_width);
                 lines.push((point(x, top), shaped));
             }
             // Line number.
-            if !appearance.show_line_numbers {
+            if !appearance.show_line_numbers || !first_row {
                 continue;
             }
             let number = (line + 1).to_string();
@@ -452,17 +470,16 @@ impl Element for EditorElement {
                 let Ok(position) = buffer.offset_to_position(selection.head) else {
                     continue;
                 };
-                if !visible.contains(&position.line) || folds.is_hidden(position.line) {
+                if folds.is_hidden(position.line) {
                     continue;
                 }
-                let text = buffer.line_text(position.line).unwrap_or_default();
-                let column = visual_column(&text, position.column, tab_width);
+                let (row, column) = view.row_and_column(position);
+                if !visible_rows.contains(&row) {
+                    continue;
+                }
                 carets.push(fill(
                     Bounds::new(
-                        point(
-                            text_origin_x + px(column as f32 * char_width),
-                            line_top(position.line),
-                        ),
+                        point(text_origin_x + px(column as f32 * char_width), row_top(row)),
                         size(px(CARET_WIDTH), px(line_height)),
                     ),
                     hsla(editor.caret),

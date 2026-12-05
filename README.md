@@ -28,7 +28,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
   (`Alt+Shift+Click`, `Alt+J`), [line-wise paste and paste history](docs/parity/clipboard.md)
   (`Ctrl+Shift+V`).
-- **View:** [code folding](docs/parity/folding.md), [indent guides, whitespace marks, right margin
+- **View:** soft wrap, [code folding](docs/parity/folding.md), [indent guides, whitespace marks, right margin
   and bracket highlighting](docs/parity/editor-appearance.md).
 - **Typing:** paired brackets and quotes, smart Enter and indentation
   ([rules](docs/parity/smart-typing.md)); duplicate, move, join, comment and other
@@ -47,7 +47,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 
 ## Not there yet
 
-Among others: soft wrap, Find Usages, refactorings, inspections and the Problems view, Search Everywhere, a
+Among others: Find Usages, refactorings, inspections and the Problems view, Search Everywhere, a
 terminal, Git integration, running, testing and debugging, a settings dialog, and WSL or Docker
 interpreters. The corresponding tool windows are empty.
 
