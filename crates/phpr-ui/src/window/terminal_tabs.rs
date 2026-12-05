@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, EntityId, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, SharedString,
+    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
 };
+use phpr_terminal::{Choice, Launch, Section, detect, menu};
 
 use super::{MainWindow, color, home_directory};
 use crate::terminal_view::{TerminalEvent, TerminalView};
@@ -21,6 +23,8 @@ pub(super) struct TerminalTab {
     pub(super) view: Entity<TerminalView>,
     /// Where its shell starts.
     directory: PathBuf,
+    /// The shell chosen in the menu; `None` is the default shell.
+    pub(super) launch: Option<Launch>,
 }
 
 /// A tab name being edited.
@@ -37,6 +41,16 @@ pub(super) struct TerminalTabs {
     tabs: Vec<TerminalTab>,
     active: usize,
     rename: Option<Rename>,
+    /// The open shell menu.
+    pub(super) menu: Option<ShellMenu>,
+    /// Looking for the installed shells for a menu to open.
+    looking: bool,
+}
+
+/// The menu next to `+`.
+pub(super) struct ShellMenu {
+    pub(super) sections: Vec<Section>,
+    position: Point<Pixels>,
 }
 
 impl TerminalTabs {
@@ -55,12 +69,12 @@ impl TerminalTabs {
         (names, self.active)
     }
 
-    /// `Local`, then `Local (2)` and so on: the first one that is free.
-    fn free_name(&self) -> String {
-        std::iter::once(DEFAULT_NAME.to_owned())
-            .chain((2..).map(|n| format!("{DEFAULT_NAME} ({n})")))
+    /// `base`, then `base (2)` and so on: the first one that is free.
+    fn free_name(&self, base: &str) -> String {
+        std::iter::once(base.to_owned())
+            .chain((2..).map(|n| format!("{base} ({n})")))
             .find(|name| self.tabs.iter().all(|tab| &tab.name != name))
-            .unwrap_or_else(|| DEFAULT_NAME.to_owned())
+            .unwrap_or_else(|| base.to_owned())
     }
 
     fn remove(&mut self, index: usize) -> Option<TerminalTab> {
@@ -91,6 +105,7 @@ impl MainWindow {
     fn add_terminal_tab(
         &mut self,
         directory: PathBuf,
+        choice: Option<Choice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -102,12 +117,14 @@ impl MainWindow {
             }
         })
         .detach();
-        let name = self.terminals.free_name();
+        let base = choice.as_ref().map_or(DEFAULT_NAME, |c| c.tab.as_str());
+        let name = self.terminals.free_name(base);
         self.terminals.rename = None;
         self.terminals.tabs.push(TerminalTab {
             name,
             view,
             directory,
+            launch: choice.map(|c| c.launch),
         });
         self.terminals.active = self.terminals.tabs.len() - 1;
     }
@@ -119,13 +136,13 @@ impl MainWindow {
         }
         if self.terminals.tabs.is_empty() {
             let directory = self.terminal_directory(cx);
-            self.add_terminal_tab(directory, window, cx);
+            self.add_terminal_tab(directory, None, window, cx);
         }
         let shell = self.session.terminal_shell();
         if let Some(tab) = self.terminals.active() {
-            let directory = tab.directory.clone();
+            let (directory, launch) = (tab.directory.clone(), tab.launch.clone());
             tab.view
-                .update(cx, |view, cx| view.open(directory, shell, cx));
+                .update(cx, |view, cx| view.open(directory, launch, shell, cx));
         }
         // The tool window shows the active session.
         let view = self.terminals.active().map(|tab| tab.view.clone().into());
@@ -153,8 +170,103 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.add_terminal_tab(directory, window, cx);
+        self.add_terminal_tab(directory, None, window, cx);
         self.show_terminal(window, cx);
+    }
+
+    /// A new tab with the shell chosen in the menu, in the project directory.
+    pub(super) fn open_chosen_shell(
+        &mut self,
+        choice: Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminals.menu = None;
+        let directory = self.terminal_directory(cx);
+        self.add_terminal_tab(directory, Some(choice), window, cx);
+        self.show_terminal(window, cx);
+    }
+
+    /// The chevron: looks for the installed shells off the UI thread, then shows the menu.
+    pub(super) fn open_shell_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.terminals.looking, true) {
+            return;
+        }
+        let directory = self.terminal_directory(cx);
+        cx.spawn(async move |this, cx| {
+            let sections = cx
+                .background_spawn(async move { menu(&directory, &detect(&directory)) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.terminals.looking = false;
+                this.terminals.menu = Some(ShellMenu { sections, position });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn shell_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shell_menu = self.terminals.menu.as_ref()?;
+        let ui = &self.theme.ui;
+        let (hover, hover_text) = (
+            color(ui.selection_background),
+            color(ui.selection_foreground),
+        );
+        let mut list = div()
+            .id("shell-menu")
+            .occlude()
+            .py(px(4.0))
+            .min_w(px(200.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(color(ui.popup_border))
+            .bg(color(ui.popup_background))
+            .text_color(color(ui.foreground))
+            .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
+                this.terminals.menu = None;
+                cx.notify();
+            }));
+        let mut number = 0;
+        for (index, section) in shell_menu.sections.iter().enumerate() {
+            if index > 0 {
+                list = list.child(div().h(px(1.0)).my(px(4.0)).bg(color(ui.menu_separator)));
+            }
+            list = list.child(
+                div()
+                    .px(px(14.0))
+                    .py(px(2.0))
+                    .text_color(color(ui.menu_disabled_foreground))
+                    .child(section.title),
+            );
+            for choice in &section.choices {
+                number += 1;
+                let chosen = choice.clone();
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("shell-choice-{number}")))
+                        .px(px(28.0))
+                        .py(px(3.0))
+                        .whitespace_nowrap()
+                        .hover(move |style| style.bg(hover).text_color(hover_text))
+                        .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                            this.open_chosen_shell(chosen.clone(), window, cx);
+                        }))
+                        .child(SharedString::from(choice.label.clone())),
+                );
+            }
+        }
+        Some(
+            deferred(
+                anchored()
+                    .position(shell_menu.position)
+                    .snap_to_window()
+                    .child(list),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 
     fn select_terminal_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -208,6 +320,11 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.terminals.menu.is_some() && event.keystroke.key == "escape" {
+            self.terminals.menu = None;
+            cx.notify();
+            return true;
+        }
         if self.terminals.is_renaming() {
             self.rename_key_down(event, window, cx);
             return true;
@@ -355,6 +472,23 @@ impl MainWindow {
                     }))
                     .child("+"),
             )
+            .child(
+                div()
+                    .id("choose-shell")
+                    .px(px(4.0))
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .hover(move |style| style.bg(hover))
+                    .on_click(cx.listener(|this, event: &ClickEvent, _window, cx| {
+                        this.open_shell_menu(event.position(), cx);
+                    }))
+                    .child(crate::icons::icon(
+                        IconName::ChevronDown,
+                        crate::icons::SMALL_ICON_SIZE,
+                        color(ui.foreground),
+                    )),
+            )
+            .children(self.shell_menu(cx))
             .into_any_element()
     }
 }

@@ -12,7 +12,9 @@ use gpui_kit::gpui::{
     TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, outline, point,
     px, size,
 };
-use phpr_terminal::{Cell, CellColor, Key, Screen, Session, Shell, default_shell, encode_key};
+use phpr_terminal::{
+    Cell, CellColor, Key, Launch, Screen, Session, Shell, default_shell, encode_key, shell_for,
+};
 
 use crate::theme::{Color, Theme};
 
@@ -113,6 +115,7 @@ impl TerminalView {
     pub(crate) fn open(
         &mut self,
         directory: PathBuf,
+        launch: Option<Launch>,
         configured: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -126,9 +129,12 @@ impl TerminalView {
         cx.spawn(async move |this, cx| {
             let started = cx
                 .background_spawn(async move {
-                    let shell: Shell = default_shell(configured.as_deref(), &directory, |name| {
-                        std::env::var(name).ok()
-                    });
+                    let shell: Shell = match &launch {
+                        Some(launch) => shell_for(launch, &directory),
+                        None => default_shell(configured.as_deref(), &directory, |name| {
+                            std::env::var(name).ok()
+                        }),
+                    };
                     Session::start(&shell, columns, lines)
                 })
                 .await;

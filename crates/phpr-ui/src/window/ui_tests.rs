@@ -693,3 +693,43 @@ fn a_terminal_tab_can_be_renamed(cx: &mut TestAppContext) {
     ui.type_text("echo back");
     ui.wait(|ui| terminal_text(ui).contains("echo back"));
 }
+
+#[gpui_kit::test]
+fn a_shell_chosen_in_the_menu_starts_in_the_project(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "shell menu", "<?php\n", Settings::default(), true);
+    ui.keys("alt-f12");
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    let project = terminal_directory(&ui);
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_shell_menu(Point::default(), cx);
+        });
+    });
+    // The installed shells are looked up on another thread.
+    ui.wait(|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.terminals.menu.is_some())
+    });
+    let choice = ui.window.read_with(&ui.cx, |w, _| {
+        let menu = w.terminals.menu.as_ref()?;
+        // Every system has at least one shell of its own.
+        menu.sections.last()?.choices.first().cloned()
+    });
+    let choice = choice.unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.open_chosen_shell(choice.clone(), w, cx);
+        });
+    });
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    assert_eq!(
+        terminal_tabs(&ui),
+        (vec!["Local".to_owned(), choice.tab], 1)
+    );
+    assert_eq!(terminal_directory(&ui), project);
+    let open = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.terminals.menu.is_some());
+    assert!(!open);
+}
