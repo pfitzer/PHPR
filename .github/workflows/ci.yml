@@ -114,6 +114,7 @@ jobs:
         run: |
           binary=target/release/phpantom_lsp-linux-x86_64
           file "$binary" | tee /dev/stderr | grep -qE "statically linked|static-pie linked"
+          file target/release/phpr-wsl-watch-linux-x86_64 | grep -qE "statically linked|static-pie linked"
           docker run --rm -v "$PWD/$binary:/phpantom_lsp:ro" debian:stable-slim /phpantom_lsp --version
       - name: Evaluate the backend on the fixture questions
         shell: bash

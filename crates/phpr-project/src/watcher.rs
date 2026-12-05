@@ -2,15 +2,27 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::ProjectError;
+use crate::location::Location;
+use crate::wsl_watch::{Helper, Report, Watch};
+
+enum Source {
+    Local(RecommendedWatcher),
+    /// Inside a WSL distribution; started with the first directory of it.
+    Wsl {
+        helper: Option<Helper>,
+        reports: Sender<Report>,
+        incoming: Receiver<Report>,
+    },
+}
 
 /// Watches directories (not recursively) and reports which of them changed.
 pub struct ProjectWatcher {
-    watcher: RecommendedWatcher,
+    source: Source,
     changes: Receiver<PathBuf>,
     watched: HashSet<PathBuf>,
 }
@@ -34,7 +46,29 @@ impl ProjectWatcher {
             }
         })?;
         Ok(ProjectWatcher {
-            watcher,
+            source: Source::Local(watcher),
+            changes,
+            watched: HashSet::new(),
+        })
+    }
+
+    /// A watcher for the project at `root`: inside its distribution for a WSL project.
+    ///
+    /// # Errors
+    /// As [`ProjectWatcher::new`].
+    pub fn for_root(root: &Path) -> Result<ProjectWatcher, ProjectError> {
+        if let Location::Local = Location::of(root) {
+            return ProjectWatcher::new();
+        }
+        let (reports, incoming) = channel();
+        // Nothing arrives here: the reports of the helper take its place.
+        let (_, changes) = channel();
+        Ok(ProjectWatcher {
+            source: Source::Wsl {
+                helper: None,
+                reports,
+                incoming,
+            },
             changes,
             watched: HashSet::new(),
         })
@@ -52,18 +86,43 @@ impl ProjectWatcher {
             .cloned()
             .collect();
         for dir in stale {
-            let _ = self.watcher.unwatch(&dir);
+            match &mut self.source {
+                Source::Local(watcher) => {
+                    // A deleted directory is no longer watched anyway.
+                    let _ = watcher.unwatch(&dir);
+                }
+                Source::Wsl { helper, .. } => {
+                    if let Some(helper) = helper {
+                        helper.send(&Watch::Forget(&dir));
+                    }
+                }
+            }
             self.watched.remove(&dir);
         }
         for dir in directories {
             if self.watched.contains(dir) {
                 continue;
             }
-            match self.watcher.watch(dir, RecursiveMode::NonRecursive) {
-                Ok(()) => {
-                    self.watched.insert(dir.clone());
+            match &mut self.source {
+                Source::Local(watcher) => match watcher.watch(dir, RecursiveMode::NonRecursive) {
+                    Ok(()) => {
+                        self.watched.insert(dir.clone());
+                    }
+                    Err(err) => tracing::debug!(%err, dir = %dir.display(), "cannot watch"),
+                },
+                Source::Wsl {
+                    helper, reports, ..
+                } => {
+                    if helper.is_none()
+                        && let Location::Wsl(project) = Location::of(dir)
+                    {
+                        *helper = Helper::start(&project, reports.clone());
+                    }
+                    if let Some(helper) = helper {
+                        helper.send(&Watch::Directory(dir));
+                        self.watched.insert(dir.clone());
+                    }
                 }
-                Err(err) => tracing::debug!(%err, dir = %dir.display(), "cannot watch"),
             }
         }
     }
@@ -71,7 +130,14 @@ impl ProjectWatcher {
     /// The watched directories in which something changed since the last call.
     pub fn take_changed_directories(&self) -> Vec<PathBuf> {
         let mut changed: Vec<PathBuf> = Vec::new();
-        while let Ok(path) = self.changes.try_recv() {
+        let mut paths: Vec<PathBuf> = self.changes.try_iter().collect();
+        if let Source::Wsl { incoming, .. } = &self.source {
+            paths.extend(incoming.try_iter().filter_map(|report| match report {
+                Report::Changed(path) => Some(path),
+                Report::Ready => None,
+            }));
+        }
+        for path in paths {
             // An event names an entry: the changed listing is that of its parent; a change of the
             // watched directory itself (e.g. it was removed) concerns its parent as well.
             let candidates = [path.parent(), Some(path.as_path())];

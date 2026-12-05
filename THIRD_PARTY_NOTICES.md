@@ -10864,7 +10864,8 @@ the following restrictions:
 The default backend of the PHP intelligence (ADR 0002) is shipped next to the `phpr` executable.
 It is built from the pinned sources by `scripts/backend.sh` (version and dependency versions in
 `backend/Cargo.toml` and `backend/Cargo.lock`). For WSL projects a second, statically linked
-Linux build of the same sources is shipped (`phpantom_lsp-linux-x86_64`); it contains the musl C
+Linux build of the same sources is shipped (`phpantom_lsp-linux-x86_64`), together with PHPR's own
+file watcher (`phpr-wsl-watch-linux-x86_64`); both contain the musl C
 library, Copyright (c) 2005-2020 Rich Felker and contributors (https://musl.libc.org), licensed
 under the MIT License.
 

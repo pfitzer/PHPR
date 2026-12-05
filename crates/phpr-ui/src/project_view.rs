@@ -103,7 +103,7 @@ impl ProjectView {
 
     /// Shows `project`; the previous one is closed.
     pub(crate) fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
-        self.watcher = match ProjectWatcher::new() {
+        self.watcher = match ProjectWatcher::for_root(project.root()) {
             Ok(watcher) => Some(watcher),
             Err(err) => {
                 tracing::warn!(%err, "changes on disk will not be tracked");

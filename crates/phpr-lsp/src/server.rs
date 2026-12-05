@@ -19,8 +19,7 @@ use crate::navigation::{Location, parse_locations, position_params};
 use crate::paths::Paths;
 use crate::process::{ServerCommand, ServerProcess};
 use crate::sync::{DocumentSync, Outgoing};
-use crate::wsl::install_backend;
-use phpr_project::Location as CodeLocation;
+use phpr_project::{Location as CodeLocation, Program, install_in_wsl};
 use phpr_settings::{Backend, IntelligenceSettings};
 
 /// How many restarts are allowed within [`RESTART_WINDOW`].
@@ -105,7 +104,11 @@ impl LanguageServer {
                 let distro = project.distro().to_owned();
                 Box::new(move || {
                     // Installs on the worker thread, the first time and after updates.
-                    let installed = install_backend(&distro, &binary, None)?;
+                    let backend = Program {
+                        folder: "backend",
+                        name: "phpantom_lsp",
+                    };
+                    let installed = install_in_wsl(&distro, &backend, &binary, None)?;
                     ServerProcess::spawn(&inside(installed, Vec::new()))
                 })
             }

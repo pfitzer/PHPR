@@ -16,7 +16,10 @@ mod matcher;
 mod search;
 mod tree;
 mod vfs;
+pub mod watch_helper;
 mod watcher;
+mod wsl_install;
+mod wsl_watch;
 
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
@@ -34,6 +37,8 @@ pub use search::{
 pub use tree::{Project, Row};
 pub use vfs::{DirEntry, EntryKind, OsFs, Vfs};
 pub use watcher::ProjectWatcher;
+pub use wsl_install::{InstallError, Program, install as install_in_wsl};
+pub use wsl_watch::HELPER_BINARY_NAME;
 
 #[cfg(test)]
 mod tests {
