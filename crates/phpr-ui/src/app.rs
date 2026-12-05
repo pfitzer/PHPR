@@ -37,6 +37,8 @@ pub struct AppOptions {
     /// A directory (opened as the project) or a file (opened in the editor) to show at start.
     /// Without it the most recent project that still exists is reopened.
     pub open_path: Option<PathBuf>,
+    /// The directory of the log files, for `Help | Show Log`.
+    pub log_dir: Option<PathBuf>,
 }
 
 /// Decides what to open at start.
@@ -62,7 +64,8 @@ fn start_target(options: &AppOptions, session: &Session) -> StartTarget {
 /// (e.g. the window cannot be opened) are logged and end the application.
 pub fn run(options: AppOptions) -> Result<(), ThemeError> {
     let theme = Theme::builtin(options.theme)?;
-    let session = Session::new(options.settings.clone(), options.store.clone());
+    let mut session = Session::new(options.settings.clone(), options.store.clone());
+    session.set_log_dir(options.log_dir.clone());
     let start = start_target(&options, &session);
     let application = gpui_kit::application().with_assets(crate::icons::PhprAssets);
     application.run(move |cx| {

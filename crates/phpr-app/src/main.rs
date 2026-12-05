@@ -1,16 +1,27 @@
 //! PHPR application entry point.
 
 mod cli;
+mod log_file;
 mod logging;
 mod startup;
 
 use anyhow::{Context as _, Result};
 
 fn main() -> Result<()> {
-    logging::init()?;
+    let log_dir = logging::init()?;
+    let result = run(log_dir);
+    // A start that fails must leave a trace in the log file too.
+    if let Err(err) = &result {
+        tracing::error!("{err:#}");
+    }
+    result
+}
+
+fn run(log_dir: Option<std::path::PathBuf>) -> Result<()> {
     let cli = cli::parse(std::env::args().skip(1), std::env::var(cli::THEME_ENV).ok())
         .context("invalid command line")?;
-    let options = startup::prepare(cli);
+    let mut options = startup::prepare(cli);
+    options.log_dir = log_dir;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         theme = ?options.theme,

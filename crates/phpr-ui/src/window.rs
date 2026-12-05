@@ -1098,6 +1098,10 @@ impl MainWindow {
                     self.persist(window);
                     cx.quit();
                 }
+                "ShowLog" => match self.session.log_dir() {
+                    Some(dir) => cx.open_with_system(dir),
+                    None => self.show_message("No log files are written".to_owned(), cx),
+                },
                 "ShowSettings" => tracing::info!("Settings are not implemented yet"),
                 "HideAllWindows" => self.tool_windows.toggle_hide_all(),
                 "HideActiveWindow" => self.tool_windows.hide_active(),

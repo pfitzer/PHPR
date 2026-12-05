@@ -18,6 +18,7 @@ pub(crate) struct Session {
     settings: Settings,
     store: Option<SettingsStore>,
     last_saved: Option<Instant>,
+    log_dir: Option<std::path::PathBuf>,
 }
 
 impl Session {
@@ -26,6 +27,7 @@ impl Session {
             settings,
             store,
             last_saved: None,
+            log_dir: None,
         }
     }
 
@@ -87,6 +89,14 @@ impl Session {
 
     pub(crate) fn set_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
         self.settings.bookmarks = bookmarks;
+    }
+
+    pub(crate) fn set_log_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        self.log_dir = dir;
+    }
+
+    pub(crate) fn log_dir(&self) -> Option<&std::path::Path> {
+        self.log_dir.as_deref()
     }
 
     pub(crate) fn layout(&self) -> LayoutState {
