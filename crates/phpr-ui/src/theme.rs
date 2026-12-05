@@ -206,6 +206,24 @@ pub struct TerminalColors {
     pub ansi: [Color; 16],
 }
 
+/// Colors of file names by their Git status (`FILESTATUS_*` of PhpStorm's color schemes).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VcsColors {
+    /// Changed files.
+    pub modified: Color,
+    /// New files that git tracks.
+    pub added: Color,
+    /// Files git does not track.
+    pub untracked: Color,
+    /// Renamed files.
+    pub renamed: Color,
+    /// Deleted files.
+    pub deleted: Color,
+    /// Files with merge conflicts.
+    pub conflict: Color,
+}
+
 /// Which built-in theme to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ThemeKind {
@@ -262,9 +280,24 @@ pub struct Theme {
     pub editor: EditorColors,
     /// Terminal colors.
     pub terminal: TerminalColors,
+    /// Version control colors.
+    pub vcs: VcsColors,
 }
 
 impl Theme {
+    /// The color of a file name with this Git status.
+    pub(crate) fn file_status_color(&self, status: crate::window::FileStatus) -> Color {
+        use crate::window::FileStatus;
+        match status {
+            FileStatus::Modified => self.vcs.modified,
+            FileStatus::Added => self.vcs.added,
+            FileStatus::Untracked => self.vcs.untracked,
+            FileStatus::Renamed => self.vcs.renamed,
+            FileStatus::Deleted => self.vcs.deleted,
+            FileStatus::Conflict => self.vcs.conflict,
+        }
+    }
+
     /// Parses a theme from JSON.
     ///
     /// # Errors
