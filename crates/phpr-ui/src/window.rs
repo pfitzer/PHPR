@@ -23,6 +23,7 @@ use phpr_settings::LayoutState;
 
 mod intelligence;
 mod menu_bar;
+mod paste_history;
 mod tab_bar;
 
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
@@ -70,6 +71,8 @@ pub struct MainWindow {
     tabs: Tabs<Entity<EditorView>>,
     tab_scroll: ScrollHandle,
     switcher: Option<tab_bar::Switcher>,
+    /// The selected row of the open `Paste from History` chooser.
+    paste_history: Option<usize>,
     /// Whether Shift was held at the last key press (`Ctrl+Shift+Tab` goes backwards).
     shift_held: bool,
     project_view: Entity<ProjectView>,
@@ -203,6 +206,7 @@ impl MainWindow {
             tabs: Tabs::new(),
             tab_scroll: ScrollHandle::new(),
             switcher: None,
+            paste_history: None,
             shift_held: false,
             project_view,
             shortcuts,
@@ -1024,6 +1028,7 @@ impl MainWindow {
                         self.go_to_declaration(&editor, None, window, cx);
                     }
                 }
+                "PasteMultiple" => self.open_paste_history(cx),
                 "FindInPath" => self.open_find_dialog(FindMode::Find, window, cx),
                 "ReplaceInPath" => self.open_find_dialog(FindMode::Replace, window, cx),
                 "SaveAll" => self.save_all(cx),
@@ -1425,7 +1430,9 @@ impl Render for MainWindow {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.alt_pending = false;
                 this.shift_held = event.keystroke.modifiers.shift;
-                if this.switcher_key_down(event, window, cx) {
+                if this.paste_history_key_down(event, window, cx)
+                    || this.switcher_key_down(event, window, cx)
+                {
                     cx.stop_propagation();
                     return;
                 }
@@ -1522,6 +1529,9 @@ impl Render for MainWindow {
                     .as_ref()
                     .map(|dialog| dialog.clone().into_any_element())
             });
+        if let Some(popup) = self.paste_history_popup(cx) {
+            root = root.child(popup);
+        }
         if let Some(switcher) = self.switcher_popup(cx) {
             root = root.child(switcher);
         }

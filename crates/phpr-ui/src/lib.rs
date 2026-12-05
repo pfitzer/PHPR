@@ -5,6 +5,7 @@
 
 mod app;
 mod auto_import;
+mod clipboard;
 mod completion;
 mod editor_view;
 mod find_dialog;

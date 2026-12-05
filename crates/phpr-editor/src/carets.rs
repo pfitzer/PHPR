@@ -1,6 +1,7 @@
 //! Multiple carets: adding and removing them, column selections, the occurrences of a text and
 //! pasting at several carets. See `docs/parity/multiple-carets.md`.
 
+use crate::history::EditKind;
 use crate::layout::char_at_visual_column;
 use crate::lines::lines_of;
 use crate::{Document, EditError, Selection, Selections, normalize_line_endings};
@@ -258,6 +259,30 @@ impl Document {
         Ok(())
     }
 
+    /// Pastes whole lines: above the line of a single caret, which keeps its place in the text.
+    /// With a selection or several carets they are pasted like any text.
+    ///
+    /// # Errors
+    /// Returns an error only if an internal invariant is violated.
+    pub fn paste_lines(&mut self, text: &str) -> Result<(), EditError> {
+        let selection = self.selections().primary();
+        if self.selections().len() > 1 || !selection.is_empty() {
+            return self.paste(text);
+        }
+        let buffer = self.buffer();
+        let ending = buffer.line_ending();
+        let mut text = normalize_line_endings(text, ending).into_owned();
+        if !text.ends_with(ending.as_str()) {
+            text.push_str(ending.as_str());
+        }
+        let line = buffer.offset_to_position(selection.head)?.line;
+        let start = buffer.line_start(line)?;
+        let caret = selection.head + text.chars().count();
+        self.apply_replacements(vec![(start..start, text)], EditKind::Other, |_| {
+            Selections::caret(caret)
+        })
+    }
+
     /// Pastes `text`. If it has as many lines as there are carets, each caret gets its line;
     /// else each gets the whole text.
     ///
@@ -360,6 +385,31 @@ mod tests {
         let mut document = doc("a| aa a");
         document.select_all_occurrences().unwrap();
         assert_eq!(show(&document), "«a» aa «a»");
+    }
+
+    #[test]
+    fn pastes_whole_lines_above_the_caret_line() {
+        let paste = |before: &str, text: &str| {
+            let mut document = doc(before);
+            document.paste_lines(text).unwrap();
+            show(&document)
+        };
+        assert_eq!(paste("aa\nb|b", "x\r\n"), "aa\nx\nb|b");
+        assert_eq!(paste("a|", "x"), "x\na|");
+        assert_eq!(paste("a\r\n|", "x\ny\n"), "a\r\nx\r\ny\r\n|");
+        assert_eq!(paste("«a»b", "x\n"), "x\n|b");
+    }
+
+    #[test]
+    fn pastes_several_megabytes() {
+        let text = "$value = 'ünïcode';\r\n".repeat(200_000);
+        let mut document = Document::from_text("<?php\n");
+        document.set_selections(Selections::caret(6));
+        document.paste(&text).unwrap();
+        assert_eq!(document.buffer().len_lines(), 200_002);
+        assert!(!document.buffer().text().contains('\r'));
+        document.undo().unwrap();
+        assert_eq!(document.buffer().text(), "<?php\n");
     }
 
     #[test]
