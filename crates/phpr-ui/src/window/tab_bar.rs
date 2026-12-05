@@ -8,6 +8,7 @@ use gpui_kit::gpui::{
 };
 
 use super::{MainWindow, color};
+use crate::icons::FileKind;
 use crate::metrics;
 use crate::tabs::CloseSet;
 
@@ -215,7 +216,13 @@ impl MainWindow {
         )
     }
 
-    fn tab(&self, index: usize, title: String, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn tab(
+        &self,
+        index: usize,
+        title: String,
+        kind: FileKind,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let ui = &self.theme.ui;
         let selected = self.tabs.active_index() == Some(index);
         let pinned = self.tabs.is_pinned(index);
@@ -289,6 +296,7 @@ impl MainWindow {
                     this.activate_tab(to, window, cx);
                 }
             }))
+            .child(kind.icon(self.theme.dark))
             .child(title)
             .child(close);
         if selected {
@@ -304,11 +312,19 @@ impl MainWindow {
 
     /// The row of tabs; it scrolls sideways when they do not fit.
     pub(super) fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let titles: Vec<String> = self.tabs.iter().map(|e| e.read(cx).title()).collect();
+        let titles: Vec<(String, FileKind)> = self
+            .tabs
+            .iter()
+            .map(|e| {
+                let editor = e.read(cx);
+                let kind = editor.path().map_or(FileKind::Other, FileKind::of_file);
+                (editor.title(), kind)
+            })
+            .collect();
         let tabs: Vec<_> = titles
             .into_iter()
             .enumerate()
-            .map(|(index, title)| self.tab(index, title, cx))
+            .map(|(index, (title, kind))| self.tab(index, title, kind, cx))
             .collect();
         let ui = &self.theme.ui;
         div()

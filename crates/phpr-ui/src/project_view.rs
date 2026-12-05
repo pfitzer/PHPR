@@ -1,12 +1,12 @@
 //! The content of the Project tool window: the file tree of the open project.
 //!
 //! Directories are listed when they are expanded. The tree follows changes on disk through a file
-//! watcher that observes the expanded directories. Icons are placeholders (chevrons and names)
-//! until the icon set exists.
+//! watcher that observes the expanded directories.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
     Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, Render, ScrollStrategy, SharedString, Styled,
@@ -14,6 +14,7 @@ use gpui_kit::gpui::{
 };
 use phpr_project::{EntryKind, Project, ProjectWatcher, Row};
 
+use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
 use crate::theme::Theme;
 use crate::window::color;
@@ -250,10 +251,28 @@ impl ProjectView {
         let selected = self.selected.as_ref() == Some(&row.path);
         let is_dir = row.kind == EntryKind::Directory;
         let chevron = match (is_dir, row.expanded) {
-            (true, true) => "v",
-            (true, false) => ">",
-            (false, _) => "",
+            (true, true) => Some(IconName::ChevronDown),
+            (true, false) => Some(IconName::ChevronRight),
+            (false, _) => None,
         };
+        let kind = if is_dir {
+            FileKind::Folder
+        } else {
+            FileKind::of_file(&row.path)
+        };
+        // On the selection the icons take its text color; ignored files are greyed out.
+        let on_selection = selected && focused;
+        let muted = if on_selection {
+            Some(ui.selection_foreground)
+        } else {
+            row.ignored.then_some(ui.menu_disabled_foreground)
+        };
+        let kind_color = muted.map_or_else(|| kind.color(self.theme.dark), color);
+        let chevron_color = color(if on_selection {
+            ui.selection_foreground
+        } else {
+            ui.menu_disabled_foreground
+        });
         let path = row.path.clone();
         let chevron_path = row.path.clone();
         let mut label = row.name.clone();
@@ -300,8 +319,9 @@ impl ProjectView {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(chevron),
+                    .children(chevron.map(|name| icon(name, SMALL_ICON_SIZE, chevron_color))),
             )
+            .child(icon(kind.name(), SMALL_ICON_SIZE, kind_color).mr(px(4.0)))
             .child(label);
         let foreground = if row.ignored {
             ui.menu_disabled_foreground
