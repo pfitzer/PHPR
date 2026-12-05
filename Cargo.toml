@@ -20,6 +20,7 @@ phpr-editor = { path = "crates/phpr-editor" }
 phpr-lsp = { path = "crates/phpr-lsp" }
 phpr-syntax = { path = "crates/phpr-syntax" }
 phpr-terminal = { path = "crates/phpr-terminal" }
+phpr-vcs = { path = "crates/phpr-vcs" }
 phpr-ui = { path = "crates/phpr-ui" }
 
 # External crates

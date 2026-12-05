@@ -122,6 +122,24 @@ impl Session {
     }
 
     /// Records a project as the most recently opened one.
+    /// Whether the folder is trusted, itself or through a parent.
+    pub(crate) fn is_trusted(&self, folder: &std::path::Path) -> bool {
+        phpr_vcs::is_trusted(folder, &self.settings.trusted_projects)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trusted_folders(&self) -> usize {
+        self.settings.trusted_projects.len()
+    }
+
+    /// Remembers the folder as trusted.
+    pub(crate) fn trust(&mut self, folder: &std::path::Path) {
+        if !self.is_trusted(folder) {
+            let folder = folder.to_string_lossy().into_owned();
+            self.settings.trusted_projects.push(folder);
+        }
+    }
+
     pub(crate) fn add_recent_project(&mut self, path: &str) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

@@ -29,6 +29,9 @@ mod search;
 mod search_everywhere;
 mod tab_bar;
 mod terminal_tabs;
+mod trust_dialog;
+
+pub(crate) use trust_dialog::KEY_CONTEXT as TRUST_CONTEXT;
 #[cfg(test)]
 mod ui_tests;
 mod window_header;
@@ -130,6 +133,8 @@ pub struct MainWindow {
     find_view: Entity<FindView>,
     /// The sessions of the Terminal tool window.
     terminals: terminal_tabs::TerminalTabs,
+    /// The question whether a folder to open is trusted.
+    trust_dialog: Option<trust_dialog::TrustDialog>,
     /// The open Find in Files dialog, if any.
     find_dialog: Option<Entity<FindDialog>>,
     /// The options and text of the last search, offered again by the next dialog.
@@ -291,6 +296,7 @@ impl MainWindow {
             recent_files: Vec::new(),
             find_view,
             terminals: terminal_tabs::TerminalTabs::default(),
+            trust_dialog: None,
             find_dialog: None,
             last_find: SearchQuery::default(),
             last_replacement: String::new(),
@@ -762,7 +768,27 @@ impl MainWindow {
     }
 
     /// Opens a directory as the project; the project becomes the most recent one.
+    /// Opens a folder as the project; a folder that is not trusted is asked about first.
     fn open_project(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let root = match Project::open(path) {
+            Ok(project) => project.root().to_owned(),
+            Err(err) => {
+                tracing::error!(%err, "failed to open the project");
+                return;
+            }
+        };
+        if self.session.is_trusted(&root) {
+            self.load_project(&root, window, cx);
+        } else {
+            self.popup = None;
+            self.find_dialog = None;
+            self.trust_dialog = Some(trust_dialog::TrustDialog::new(root));
+            self.sync_focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn load_project(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let project = match Project::open(path) {
             Ok(project) => project,
             Err(err) => {
@@ -1041,6 +1067,13 @@ impl MainWindow {
     /// keyboard focus between the editor and the window root (which stands in for tool windows).
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_terminal(window, cx);
+        if self.trust_dialog.is_some() {
+            // The window itself takes the keys of the modal dialog.
+            self.shortcuts.set_focus(Focus::Popup);
+            let target = self.focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+            return;
+        }
         let overlay = match (&self.popup, &self.find_dialog) {
             (Some(popup), _) => Some(popup.read(cx).focus_handle(cx)),
             (None, Some(dialog)) => Some(dialog.read(cx).focus_handle(cx)),
@@ -1158,6 +1191,10 @@ impl MainWindow {
             return;
         }
         for action in performed {
+            // The menu bar stays usable for closing the window only.
+            if self.trust_dialog.is_some() && action.as_str() != "Exit" {
+                continue;
+            }
             match action.as_str() {
                 "Exit" => {
                     self.shut_down(window, cx);
@@ -1625,6 +1662,11 @@ impl Render for MainWindow {
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Also for keys a child consumes: Alt+key must not open the menu bar.
                 this.alt_pending = false;
+                // The modal question comes before everything else.
+                if this.trust_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 // Before the shell and the IDE shortcuts see them.
                 if this.terminal_tab_key_down(event, window, cx) {
                     cx.stop_propagation();
@@ -1773,7 +1815,11 @@ impl Render for MainWindow {
                     .child(popup),
             );
         }
-        root
+        // The widget library must not take Tab away from the modal dialog.
+        if self.trust_dialog.is_some() {
+            root = root.key_context(TRUST_CONTEXT);
+        }
+        root.children(self.trust_overlay(cx))
     }
 }
 
