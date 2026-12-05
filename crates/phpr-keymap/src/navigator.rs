@@ -151,6 +151,9 @@ impl MenuNavigator {
         if item_is_selectable(item, host) {
             self.path.push(index);
             self.expanded = matches!(item, MenuItem::Submenu(_));
+        } else {
+            // Over a greyed out entry of a submenu the submenu stays, with nothing highlighted.
+            self.expanded = level > 0 && self.path.len() == level;
         }
     }
 
@@ -649,6 +652,29 @@ mod tests {
         nav.click_menu(0, &m);
         assert_eq!(nav.click_item(0, 3, &m, &Host), None);
         assert_eq!(nav.click_item(1, 1, &m, &Host), Some(ActionId::new("Two")));
+    }
+
+    #[test]
+    fn a_submenu_stays_open_over_unavailable_entries() {
+        let menus = MainMenu::from_json(
+            r#"{"menus":[{"id":"M","text":"_Menu","items":[
+              {"id":"S","text":"_Sub","items":["One","Off","Two"]},"Off"]}]}"#,
+        )
+        .expect("menus");
+        let mut nav = MenuNavigator::new();
+        nav.click_menu(0, &menus);
+        nav.hover_item(0, 0, &menus, &Host);
+        nav.hover_item(1, 0, &menus, &Host);
+        assert_eq!(nav.visible_levels(), 2);
+        // The greyed out entry in the middle: nothing is highlighted, the submenu stays.
+        nav.hover_item(1, 1, &menus, &Host);
+        assert_eq!((nav.visible_levels(), nav.highlighted(1)), (2, None));
+        assert_eq!(nav.highlighted(0), Some(0));
+        nav.hover_item(1, 2, &menus, &Host);
+        assert_eq!(nav.highlighted(1), Some(2));
+        // An unavailable entry of the parent menu still closes it.
+        nav.hover_item(0, 1, &menus, &Host);
+        assert_eq!((nav.visible_levels(), nav.highlighted(0)), (1, None));
     }
 
     #[test]

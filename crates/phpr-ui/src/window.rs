@@ -98,6 +98,8 @@ pub struct MainWindow {
     focus: FocusHandle,
     main_menu: MainMenu,
     navigator: MenuNavigator,
+    /// Identifies the latest hovered menu row.
+    menu_hover_seq: u64,
     /// Alt went down and nothing else happened since: releasing it activates the menu bar.
     alt_pending: bool,
     alt_held: bool,
@@ -252,6 +254,7 @@ impl MainWindow {
             focus,
             main_menu,
             navigator: MenuNavigator::new(),
+            menu_hover_seq: 0,
             alt_pending: false,
             alt_held: false,
             tool_windows: ToolWindows::new(tool_window::builtin(views), &layout),
@@ -1562,6 +1565,8 @@ impl Render for MainWindow {
             .capture_any_mouse_down(cx.listener(|this, _event: &MouseDownEvent, _window, _cx| {
                 this.alt_pending = false;
                 this.shortcuts.mouse_pressed();
+                // A click anywhere settles the menus; no waiting switch may follow it.
+                this.menu_hover_seq += 1;
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.alt_pending = false;

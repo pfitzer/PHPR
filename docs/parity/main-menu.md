@@ -469,3 +469,9 @@ Generated from the sources above (`**bold**` = submenu, shortcut = first binding
 - ---
 - `CheckForUpdate` Check for Updates…
 - `About` About
+
+## Submenus and the mouse
+
+A submenu stays open over its greyed out entries. While it is open, another row of the parent menu
+only takes over after the mouse rested there for 300 ms, so that a diagonal way into the submenu
+does not close it. The delay is PHPR's choice and was not compared with PhpStorm.
