@@ -23,7 +23,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Window:** main menu, tool window stripes, status bar, Darcula and IntelliJ Light.
 - **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
   start.
-- **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher), undo/redo,
+- **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher), [multiple carets](docs/parity/multiple-carets.md), undo/redo,
   autosave, encodings and line endings, PHP syntax highlighting.
 - **Typing:** paired brackets and quotes, smart Enter and indentation
   ([rules](docs/parity/smart-typing.md)); duplicate, move, join, comment and other

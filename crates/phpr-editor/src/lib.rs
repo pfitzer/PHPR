@@ -8,6 +8,7 @@
 //! (multiple carets, column selection) and an undo/redo [`History`] with transaction grouping.
 
 mod buffer;
+mod carets;
 mod comment;
 mod document;
 mod error;
@@ -23,6 +24,7 @@ mod typing;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use buffer::{Buffer, Position};
+pub use carets::GridPoint;
 pub use comment::CommentLanguage;
 pub use document::{Document, TextChange};
 pub use error::EditError;

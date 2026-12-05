@@ -17,8 +17,8 @@ use gpui_kit::gpui::{
     ScrollEvent, Styled, UTF16Selection, Window, div, point, px, size,
 };
 use phpr_editor::{
-    CommentLanguage, Document, EditError, IndentStyle, LineBlock, Movement, Position, Scroll,
-    Selections, char_at_visual_column, visual_column,
+    CommentLanguage, Document, EditError, GridPoint, IndentStyle, LineBlock, Movement, Position,
+    Scroll, Selections, char_at_visual_column, visual_column,
 };
 use phpr_project::CompiledQuery;
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
@@ -41,7 +41,7 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 55] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 60] = [
     "EditorSelectWord",
     "EditorUnSelectWord",
     "CodeCompletion",
@@ -97,6 +97,11 @@ pub(crate) const EDITOR_ACTIONS: [&str; 55] = [
     "CommentByBlockComment",
     "EditorToggleCase",
     "EditorUnindentSelection",
+    "SelectNextOccurrence",
+    "UnselectPreviousOccurrence",
+    "SelectAllOccurrences",
+    "EditorAddCaretPerSelectedLine",
+    "EditorToggleColumnMode",
 ];
 
 /// How often the file on disk is checked for changes.
@@ -199,7 +204,10 @@ pub(crate) struct EditorView {
     /// The text range (chars) the input method is composing.
     marked: Option<Range<usize>>,
     layout: Option<LayoutInfo>,
-    selecting: bool,
+    /// What dragging the mouse does, while a button is down.
+    selecting: Option<Drag>,
+    /// Dragging with the left button selects a rectangle (`Column Selection Mode`).
+    column_mode: bool,
     caret_visible: bool,
     last_activity: Instant,
     path: Option<PathBuf>,
@@ -224,6 +232,27 @@ pub(crate) struct EditorView {
     completion: Option<crate::completion::Completion>,
     /// The selections before each `Extend Selection`, each with the result it led to.
     extensions: Vec<(Selections, Selections)>,
+}
+
+/// A selection being made with the mouse.
+#[derive(Debug, Clone)]
+enum Drag {
+    /// Extending the primary selection.
+    Stream(MouseButton),
+    /// A rectangle from `anchor`, in addition to `keep`.
+    Column {
+        button: MouseButton,
+        anchor: GridPoint,
+        keep: Option<Selections>,
+    },
+}
+
+impl Drag {
+    fn button(&self) -> MouseButton {
+        match self {
+            Drag::Stream(button) | Drag::Column { button, .. } => *button,
+        }
+    }
 }
 
 /// What the editor asks the window to do.
@@ -265,7 +294,8 @@ impl EditorView {
             visible_lines: 0..0,
             marked: None,
             layout: None,
-            selecting: false,
+            selecting: None,
+            column_mode: false,
             caret_visible: true,
             last_activity: Instant::now(),
             path: Some(path),
@@ -764,54 +794,121 @@ impl EditorView {
 
     // --- mouse ---
 
+    /// The place in the text grid under the mouse; the column may be behind the line end.
+    fn grid_point_at(&self, point: Point<Pixels>) -> Option<GridPoint> {
+        let position = self.position_at(point)?;
+        let layout = self.layout?;
+        let x = f32::from(point.x - layout.bounds.left()) - layout.text_left + self.scroll_left;
+        Some(GridPoint {
+            line: position.line,
+            column: (x / layout.char_width).round().max(0.0) as usize,
+        })
+    }
+
+    /// Selects a rectangle and remembers it for dragging.
+    fn start_column(
+        &mut self,
+        button: MouseButton,
+        anchor: GridPoint,
+        head: GridPoint,
+        keep: Option<Selections>,
+    ) {
+        let result = self.document.select_column(anchor, head, keep.as_ref());
+        self.report(result);
+        self.selecting = Some(Drag::Column {
+            button,
+            anchor,
+            keep,
+        });
+    }
+
+    /// The mouse shortcuts of PhpStorm's default keymap, see `docs/parity/multiple-carets.md`.
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         self.close_completion(cx);
-        let Some(position) = self.position_at(event.position) else {
+        let (Some(position), Some(point)) = (
+            self.position_at(event.position),
+            self.grid_point_at(event.position),
+        ) else {
             return;
         };
+        let button = event.button;
+        let modifiers = event.modifiers;
+        let middle = button == MouseButton::Middle;
         // Ctrl+click (Cmd+click on macOS) navigates without moving the caret.
-        if event.modifiers.secondary(cx) && !event.modifiers.shift && event.click_count == 1 {
+        if !middle
+            && modifiers.secondary(cx)
+            && !modifiers.shift
+            && !modifiers.alt
+            && event.click_count == 1
+        {
             cx.emit(EditorViewEvent::GotoDeclarationAt(position));
             return;
         }
-        let result = if event.modifiers.shift {
-            self.document.extend_primary_to(position)
-        } else {
-            match event.click_count {
-                2 => self
-                    .document
-                    .buffer()
-                    .position_to_offset(position)
-                    .and_then(|offset| self.document.select_word_at(offset)),
-                n if n >= 3 => self.document.select_line(position.line),
-                _ => self.document.set_caret_at(position),
+        if modifiers.alt && modifiers.shift && !modifiers.control {
+            if middle {
+                // A rectangle from the caret to here.
+                let caret = self.caret_position();
+                let anchor = GridPoint {
+                    line: caret.line,
+                    column: self.caret_visual_column(),
+                };
+                self.start_column(button, anchor, point, None);
+            } else if let Ok(offset) = self.document.buffer().position_to_offset(position) {
+                self.document.toggle_caret_at(offset);
+                self.selecting = None;
             }
-        };
-        self.report(result);
-        self.selecting = true;
+        } else if modifiers.alt && modifiers.control && modifiers.shift {
+            let keep = self.document.selections().clone();
+            self.start_column(button, point, point, Some(keep));
+        } else if middle || modifiers.alt || (self.column_mode && !modifiers.shift) {
+            self.start_column(button, point, point, None);
+        } else {
+            let result = if modifiers.shift {
+                self.document.extend_primary_to(position)
+            } else {
+                match event.click_count {
+                    2 => self
+                        .document
+                        .buffer()
+                        .position_to_offset(position)
+                        .and_then(|offset| self.document.select_word_at(offset)),
+                    n if n >= 3 => self.document.select_line(position.line),
+                    _ => self.document.set_caret_at(position),
+                }
+            };
+            self.report(result);
+            self.selecting = Some(Drag::Stream(button));
+        }
         self.goal_column = None;
         self.marked = None;
         self.activity(cx);
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if !self.selecting {
+        let Some(drag) = self.selecting.clone() else {
+            return;
+        };
+        if event.pressed_button != Some(drag.button()) {
+            self.selecting = None;
             return;
         }
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.selecting = false;
-            return;
-        }
-        if let Some(position) = self.position_at(event.position) {
-            let result = self.document.extend_primary_to(position);
-            self.report(result);
-            self.activity(cx);
-        }
+        let result = match drag {
+            Drag::Stream(_) => match self.position_at(event.position) {
+                Some(position) => self.document.extend_primary_to(position),
+                None => return,
+            },
+            Drag::Column { anchor, keep, .. } => match self.grid_point_at(event.position) {
+                Some(head) => self.document.select_column(anchor, head, keep.as_ref()),
+                None => return,
+            },
+        };
+        self.report(result);
+        self.activity(cx);
     }
 
     fn mouse_up(&mut self) {
-        self.selecting = false;
+        self.selecting = None;
     }
 
     fn scroll_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
@@ -958,6 +1055,29 @@ impl EditorView {
                 let result = self.document.redo().map(|_| ());
                 self.edited(result, cx);
             }
+            "SelectNextOccurrence" => {
+                let result = self.document.select_next_occurrence();
+                self.report(result);
+                self.activity(cx);
+            }
+            "UnselectPreviousOccurrence" => {
+                self.document.unselect_occurrence();
+                self.activity(cx);
+            }
+            "SelectAllOccurrences" => {
+                let result = self.document.select_all_occurrences();
+                self.report(result);
+                self.activity(cx);
+            }
+            "EditorAddCaretPerSelectedLine" => {
+                let result = self.document.add_carets_to_line_ends();
+                self.report(result);
+                self.activity(cx);
+            }
+            "EditorToggleColumnMode" => {
+                self.column_mode = !self.column_mode;
+                self.activity(cx);
+            }
             "$SelectAll" => {
                 self.document.select_all();
                 self.activity(cx);
@@ -1061,11 +1181,20 @@ impl EditorView {
     fn copy_text(&self) -> String {
         let buffer = self.document.buffer();
         if !self.document.selections().has_selection() {
-            let line = self.caret_position().line;
-            return match (buffer.line_text(line), buffer.line_ending().as_str()) {
-                (Ok(text), ending) => format!("{text}{ending}"),
-                (Err(_), _) => String::new(),
-            };
+            // The lines of all carets, each once.
+            let mut lines: Vec<usize> = self
+                .document
+                .selections()
+                .iter()
+                .filter_map(|s| buffer.offset_to_position(s.head).ok())
+                .map(|p| p.line)
+                .collect();
+            lines.dedup();
+            return lines
+                .into_iter()
+                .filter_map(|line| buffer.line_text(line).ok())
+                .map(|text| format!("{text}{}", buffer.line_ending().as_str()))
+                .collect();
         }
         self.document
             .selections()
@@ -1093,7 +1222,7 @@ impl EditorView {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        let result = self.document.insert_text(&text);
+        let result = self.document.paste(&text);
         self.edited(result, cx);
     }
 
@@ -1524,9 +1653,23 @@ impl Render for EditorView {
                     this.mouse_down(event, window, cx);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.mouse_down(event, window, cx);
+                }),
+            )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
                 this.mouse_move(event, cx);
             }))
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, _event: &MouseUpEvent, _window, _cx| this.mouse_up()),
+            )
+            .on_mouse_up_out(
+                MouseButton::Middle,
+                cx.listener(|this, _event: &MouseUpEvent, _window, _cx| this.mouse_up()),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _event: &MouseUpEvent, _window, _cx| this.mouse_up()),
@@ -1539,8 +1682,14 @@ impl Render for EditorView {
                 this.scroll_wheel(event, cx);
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                if event.keystroke.key == "escape" && this.completion.is_some() {
+                if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                if this.completion.is_some() {
                     this.close_completion(cx);
+                    cx.stop_propagation();
+                } else if this.document.escape() {
+                    this.activity(cx);
                     cx.stop_propagation();
                 }
             }))

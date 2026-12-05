@@ -61,6 +61,10 @@ pub struct Document {
     saved: Option<u64>,
     /// Columns of a tab character; 0 stands for the default.
     tab_width: usize,
+    /// The search for occurrences started with a word at a caret.
+    pub(crate) whole_words: bool,
+    /// The occurrences added one by one, each with the primary selection before it.
+    pub(crate) added: Vec<(Selection, Selection)>,
 }
 
 impl Document {
@@ -194,6 +198,8 @@ impl Document {
     pub fn set_selections(&mut self, selections: Selections) {
         self.selections = selections.clamped(self.buffer.len_chars());
         self.history.break_coalescing();
+        self.whole_words = false;
+        self.added.clear();
     }
 
     /// Inserts `text` at every caret, replacing any selected text. Line breaks in `text` are
@@ -452,6 +458,8 @@ impl Document {
         }
 
         let before = self.selections.clone();
+        self.whole_words = false;
+        self.added.clear();
         // Apply back to front so earlier offsets stay valid.
         let mut changes = Vec::with_capacity(edits.len());
         for edit in edits.iter().rev().filter(|e| !e.is_noop()) {

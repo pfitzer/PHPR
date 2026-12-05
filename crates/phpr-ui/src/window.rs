@@ -1419,6 +1419,9 @@ impl Render for MainWindow {
         body = body.child(self.stripe(None, Some(Anchor::Right), cx));
         let mut root = div()
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|this, _event: &MouseDownEvent, _window, _cx| {
+                this.alt_pending = false;
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.alt_pending = false;
                 this.shift_held = event.keystroke.modifiers.shift;
