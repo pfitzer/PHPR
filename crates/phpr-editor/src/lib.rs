@@ -21,6 +21,7 @@ mod lines;
 mod movement;
 mod selection;
 mod typing;
+mod wrap;
 
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
@@ -41,6 +42,7 @@ pub use lines::LineBlock;
 pub use movement::Movement;
 pub use selection::{Selection, Selections};
 pub use typing::IndentStyle;
+pub use wrap::{RowSpan, Rows, wrap_line};
 
 #[cfg(test)]
 mod tests {

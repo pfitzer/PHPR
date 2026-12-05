@@ -124,6 +124,8 @@ pub struct EditorSettings {
     pub font_size: u8,
     /// Distance of the lines in percent of the normal one.
     pub line_spacing_percent: u16,
+    /// Break long lines instead of scrolling sideways.
+    pub soft_wrap: bool,
     /// Draw font ligatures.
     pub ligatures: bool,
     /// Mark spaces and tabs.
@@ -143,6 +145,7 @@ impl Default for EditorSettings {
             save_on_frame_deactivation: true,
             font_size: 13,
             line_spacing_percent: 100,
+            soft_wrap: false,
             ligatures: false,
             show_whitespaces: false,
             show_indent_guides: true,
