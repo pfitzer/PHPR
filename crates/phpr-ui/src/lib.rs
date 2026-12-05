@@ -17,6 +17,7 @@ mod places;
 mod popup_list;
 mod project_view;
 mod search_bar;
+mod search_everywhere;
 mod session;
 mod shortcuts;
 mod shutdown;

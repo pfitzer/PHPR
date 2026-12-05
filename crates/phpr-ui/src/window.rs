@@ -26,6 +26,7 @@ mod menu_bar;
 mod paste_history;
 mod places;
 mod search;
+mod search_everywhere;
 mod tab_bar;
 #[cfg(test)]
 mod ui_tests;
@@ -78,6 +79,8 @@ pub struct MainWindow {
     switcher: Option<tab_bar::Switcher>,
     /// The navigation history.
     places: crate::places::History,
+    /// The open `Search Everywhere` popup.
+    everywhere: Option<search_everywhere::Everywhere>,
     /// What the open popup chooses, if it is about a place.
     place_popup: Option<places::PlacePopup>,
     /// The `Find` / `Replace` bar of one editor.
@@ -237,6 +240,7 @@ impl MainWindow {
             switcher: None,
             paste_history: None,
             places: crate::places::History::default(),
+            everywhere: None,
             place_popup: None,
             search_bar: None,
             focus_search_bar: false,
@@ -534,6 +538,7 @@ impl MainWindow {
                 PopupEvent::QueryChanged(_) => this.refresh_popup(cx),
                 PopupEvent::Confirmed(index) => this.confirm_popup(*index, window, cx),
                 PopupEvent::Dismissed => this.close_popup(window, cx),
+                PopupEvent::TabChanged(index) => this.select_search_tab(*index, cx),
             },
         )
         .detach();
@@ -545,6 +550,7 @@ impl MainWindow {
 
     fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = None;
+        self.everywhere = None;
         self.place_popup = None;
         self.declaration_targets.clear();
         self.popup_choices.clear();
@@ -554,6 +560,10 @@ impl MainWindow {
     }
 
     fn confirm_popup(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.everywhere.is_some() {
+            self.confirm_search_everywhere(index, window, cx);
+            return;
+        }
         if self.place_popup.is_some() {
             self.confirm_place_popup(index, window, cx);
             return;
@@ -597,6 +607,10 @@ impl MainWindow {
     /// Fills the popup for its current query: the recent files for an empty one, else the best
     /// matches from the index, computed on a background thread.
     fn refresh_popup(&mut self, cx: &mut Context<Self>) {
+        if self.everywhere.is_some() {
+            self.refresh_search_everywhere(cx);
+            return;
+        }
         if self.place_popup.is_some() {
             self.refresh_place_popup(cx);
             return;
@@ -1100,6 +1114,12 @@ impl MainWindow {
                     self.persist(window);
                     cx.quit();
                 }
+                "SearchEverywhere" => {
+                    self.open_search_everywhere(crate::search_everywhere::Tab::All, window, cx);
+                }
+                "GotoAction" => {
+                    self.open_search_everywhere(crate::search_everywhere::Tab::Actions, window, cx);
+                }
                 "ShowLog" => match self.session.log_dir() {
                     Some(dir) => cx.open_with_system(dir),
                     None => self.show_message("No log files are written".to_owned(), cx),
@@ -1541,6 +1561,7 @@ impl Render for MainWindow {
             .track_focus(&self.focus)
             .capture_any_mouse_down(cx.listener(|this, _event: &MouseDownEvent, _window, _cx| {
                 this.alt_pending = false;
+                this.shortcuts.mouse_pressed();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.alt_pending = false;

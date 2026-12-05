@@ -45,6 +45,8 @@ pub(crate) enum PopupEvent {
     Confirmed(usize),
     /// The popup was dismissed (Escape).
     Dismissed,
+    /// Another tab was chosen (Tab, Shift+Tab or a click).
+    TabChanged(usize),
 }
 
 /// The popup entity.
@@ -57,6 +59,9 @@ pub(crate) struct PopupList {
     /// A line shown instead of the list while there is nothing to show ("Indexing...").
     status: Option<String>,
     focus: FocusHandle,
+    /// The tab titles and the selected one; empty without tabs.
+    tabs: Vec<&'static str>,
+    tab: usize,
     scroll: UniformListScrollHandle,
 }
 
@@ -78,6 +83,8 @@ impl PopupList {
             selected: 0,
             status: None,
             focus: cx.focus_handle(),
+            tabs: Vec::new(),
+            tab: 0,
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -87,11 +94,37 @@ impl PopupList {
         self.field.text()
     }
 
+    /// The titles of the rows.
+    #[cfg(test)]
+    pub(crate) fn titles(&self) -> Vec<String> {
+        self.items.iter().map(|item| item.title.clone()).collect()
+    }
+
     /// Replaces the list; the selection goes back to the first item.
     pub(crate) fn set_items(&mut self, items: Vec<PopupItem>, cx: &mut Context<Self>) {
         self.items = items;
         self.selected = 0;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    /// Shows these tabs with `selected` active.
+    pub(crate) fn set_tabs(
+        &mut self,
+        tabs: Vec<&'static str>,
+        selected: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.tabs = tabs;
+        self.tab = selected;
+        cx.notify();
+    }
+
+    fn choose_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.tab = index;
+        // The old rows do not belong to the new tab.
+        self.items.clear();
+        cx.emit(PopupEvent::TabChanged(index));
         cx.notify();
     }
 
@@ -120,6 +153,15 @@ impl PopupList {
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => cx.emit(PopupEvent::Dismissed),
+            "tab" if !self.tabs.is_empty() => {
+                let len = self.tabs.len();
+                let step = if event.keystroke.modifiers.shift {
+                    len - 1
+                } else {
+                    1
+                };
+                self.choose_tab((self.tab + step) % len, cx);
+            }
             "enter" if !self.items.is_empty() => cx.emit(PopupEvent::Confirmed(self.selected)),
             "up" => self.move_selection(-1, cx),
             "down" => self.move_selection(1, cx),
@@ -188,7 +230,12 @@ impl PopupList {
         if !item.detail.is_empty() {
             row = row.child(
                 div()
-                    .text_color(color(ui.menu_disabled_foreground))
+                    // Muted text is unreadable on the selection.
+                    .text_color(color(if index == self.selected {
+                        ui.selection_foreground
+                    } else {
+                        ui.menu_disabled_foreground
+                    }))
                     .child(item.detail.clone()),
             );
         }
@@ -230,6 +277,39 @@ impl Render for PopupList {
                 .text_color(color(ui.menu_disabled_foreground))
                 .child(status.clone());
         }
+        let tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, title)| {
+                let mut tab = div()
+                    .id(SharedString::from(format!("popup-tab-{index}")))
+                    .px(px(10.0))
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
+                            this.choose_tab(index, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(*title);
+                if index == self.tab {
+                    tab = tab.bg(color(ui.pressed_background));
+                }
+                tab
+            })
+            .collect();
+        let tab_row = (!tabs.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(4.0))
+                .px(px(8.0))
+                .py(px(6.0))
+                .children(tabs)
+        });
         div()
             .id("popup-list")
             .key_context(crate::find_dialog::KEY_CONTEXT)
@@ -251,13 +331,15 @@ impl Render for PopupList {
             .bg(color(ui.popup_background))
             .text_color(color(ui.foreground))
             .overflow_hidden()
-            .child(
+            // The tabs take the place of the title.
+            .children(tab_row)
+            .children(self.tabs.is_empty().then(|| {
                 div()
                     .px(px(12.0))
                     .py(px(6.0))
                     .text_color(color(ui.menu_disabled_foreground))
-                    .child(self.title.clone()),
-            )
+                    .child(self.title.clone())
+            }))
             .child(
                 div()
                     .flex()
