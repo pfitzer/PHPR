@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
-    Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, Render, ScrollStrategy, SharedString, Styled,
-    UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled, UniformListScrollHandle,
+    Window, anchored, deferred, div, px, uniform_list,
 };
 use phpr_project::{EntryKind, Project, ProjectWatcher, Row};
 
@@ -30,6 +31,8 @@ const INDENT: f32 = 16.0;
 pub(crate) enum ProjectViewEvent {
     /// The user opened a file (double click or Enter).
     OpenFile(PathBuf),
+    /// `Open in Terminal` for this directory.
+    OpenInTerminal(PathBuf),
 }
 
 /// The file tree.
@@ -41,6 +44,8 @@ pub(crate) struct ProjectView {
     selected: Option<PathBuf>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    /// The context menu: the entry it belongs to and where it was opened.
+    menu: Option<(PathBuf, Point<Pixels>)>,
 }
 
 impl EventEmitter<ProjectViewEvent> for ProjectView {}
@@ -61,6 +66,7 @@ impl ProjectView {
             selected: None,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
+            menu: None,
         };
         view.start_polling(cx);
         view
@@ -196,6 +202,55 @@ impl ProjectView {
         }
     }
 
+    /// `Open in Terminal` starts in the directory itself, for a file in its directory.
+    fn open_in_terminal(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let is_dir = self.project.as_ref().is_some_and(|p| p.is_directory(path));
+        let directory = if is_dir { Some(path) } else { path.parent() };
+        self.menu = None;
+        if let Some(directory) = directory {
+            cx.emit(ProjectViewEvent::OpenInTerminal(directory.to_owned()));
+        }
+        cx.notify();
+    }
+
+    fn context_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (path, position) = self.menu.clone()?;
+        let ui = &self.theme.ui;
+        let (hover, hover_text) = (
+            color(ui.selection_background),
+            color(ui.selection_foreground),
+        );
+        let menu = div()
+            .id("project-context-menu")
+            .occlude()
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(color(ui.popup_border))
+            .bg(color(ui.popup_background))
+            .text_color(color(ui.foreground))
+            .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
+                this.menu = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("open-in-terminal")
+                    .px(px(14.0))
+                    .py(px(3.0))
+                    .hover(move |style| style.bg(hover).text_color(hover_text))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.open_in_terminal(&path, cx);
+                    }))
+                    .child("Open in Terminal"),
+            );
+        Some(
+            deferred(anchored().position(position).snap_to_window().child(menu))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+
     /// Handles tree navigation keys. Returns whether the key was used.
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let m = &event.keystroke.modifiers;
@@ -274,6 +329,7 @@ impl ProjectView {
             ui.menu_disabled_foreground
         });
         let path = row.path.clone();
+        let menu_path = row.path.clone();
         let chevron_path = row.path.clone();
         let mut label = row.name.clone();
         if row.depth == 0
@@ -290,6 +346,15 @@ impl ProjectView {
             .w_full()
             .pl(px(4.0 + row.depth as f32 * INDENT))
             .whitespace_nowrap()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.selected = Some(menu_path.clone());
+                    this.menu = Some((menu_path.clone(), event.position));
+                    cx.notify();
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -368,6 +433,7 @@ impl Render for ProjectView {
         let focused = self.focus.contains_focused(window, cx);
         let count = self.rows.len();
         root.py(px(4.0))
+            .children(self.context_menu(cx))
             .child(
                 uniform_list(
                     "project-rows",
