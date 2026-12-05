@@ -13,6 +13,7 @@ mod ignore_rules;
 mod index;
 mod location;
 mod matcher;
+mod new_file;
 mod search;
 mod tree;
 mod vfs;
@@ -30,6 +31,7 @@ pub use ignore_rules::IgnoreRules;
 pub use index::{FileIndex, Hit, IndexedFile};
 pub use location::{Location, WslPath};
 pub use matcher::{Match, Pattern};
+pub use new_file::{CreateError, Template, create, namespace_of};
 pub use search::{
     CompiledQuery, FileMatches, LineMatch, MAX_MATCHES, SearchError, SearchEvent, SearchFile,
     SearchHandle, SearchQuery, replace_in_file, start_search,

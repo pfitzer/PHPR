@@ -167,6 +167,11 @@ impl ProjectView {
         cx.notify();
     }
 
+    /// The file or folder under the selection.
+    pub(crate) fn selected_path(&self) -> Option<PathBuf> {
+        self.selected.clone()
+    }
+
     /// Selects the file in the tree and expands its ancestors.
     pub(crate) fn reveal(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(project) = &mut self.project else {

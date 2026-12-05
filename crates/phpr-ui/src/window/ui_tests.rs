@@ -661,7 +661,7 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
         });
     });
     // `Open In | Terminal` by keyboard.
-    ui.keys("down down down down right down enter");
+    ui.keys("down down down down down right down enter");
     ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
@@ -1137,17 +1137,69 @@ fn the_project_menu_opens_by_keyboard_and_searches_the_folder(cx: &mut TestAppCo
     // Escape closes it again.
     ui.keys("escape");
     assert_eq!(state(&ui), (false, false));
-    // The first entry is `Find in Files`.
+    // `Find in Files` follows `New`.
     let folder = ui.dir.join("src");
     ui.cx.update(|_, cx| {
         window.update(cx, |this, cx| {
             this.open_project_menu(folder.clone(), Point::default(), cx);
         });
     });
-    ui.keys("down enter");
+    ui.keys("down down enter");
     assert_eq!(state(&ui), (false, true));
     let mask = ui.window.read_with(&ui.cx, |w, cx| {
         w.find_dialog.as_ref().map(|d| d.read(cx).file_mask())
     });
     assert_eq!(mask.as_deref(), Some("src/**"));
+}
+
+#[gpui_kit::test]
+fn new_creates_a_class_and_a_folder_and_refuses_existing_names(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "new element", "<?php\n", Settings::default(), true);
+    std::fs::write(
+        ui.dir.join("composer.json"),
+        r#"{"autoload": {"psr-4": {"App\\": ""}}}"#,
+    )
+    .unwrap();
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.change_tool_windows(w, cx, |tools| tools.activate("Project"));
+        });
+    });
+    ui.cx.run_until_parked();
+    // `Alt+Insert`, search for the class, name it.
+    ui.keys("alt-insert c->c l->l a->a s->s s->s enter");
+    ui.keys("U->U s->s e->e r->r enter");
+    let class = ui.dir.join("User.php");
+    ui.wait(|_| class.is_file());
+    assert_eq!(
+        std::fs::read_to_string(&class).unwrap(),
+        "<?php\n\nnamespace App;\n\nclass User\n{\n\n}\n"
+    );
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).path().is_some_and(|p| p.ends_with("User.php")))
+        })
+    });
+    // An existing name is refused and the popup stays.
+    let dir = ui.dir.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.choose_template(dir.clone(), phpr_project::Template::File, w, cx);
+        });
+    });
+    ui.keys("t->t e->e s->s t->t .->. p->p h->h p->p enter");
+    let problem = ui.window.read_with(&ui.cx, |w, _| {
+        w.new_element
+            .as_ref()
+            .and_then(|p| p.problem().map(str::to_owned))
+    });
+    assert_eq!(problem.as_deref(), Some("'test.php' already exists"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("test.php")).unwrap(),
+        "<?php\n"
+    );
+    ui.keys("escape");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.new_element.is_none()));
 }

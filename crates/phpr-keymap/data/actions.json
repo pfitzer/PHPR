@@ -169,6 +169,72 @@
       "description": ""
     },
     {
+      "id": "New.PhpFile",
+      "group": "File",
+      "text": "PHP File",
+      "description": ""
+    },
+    {
+      "id": "New.PhpClass",
+      "group": "File",
+      "text": "PHP Class",
+      "description": ""
+    },
+    {
+      "id": "New.File",
+      "group": "File",
+      "text": "File",
+      "description": ""
+    },
+    {
+      "id": "New.Directory",
+      "group": "File",
+      "text": "Directory",
+      "description": ""
+    },
+    {
+      "id": "New.JavaScript",
+      "group": "File",
+      "text": "JavaScript File",
+      "description": ""
+    },
+    {
+      "id": "New.TypeScript",
+      "group": "File",
+      "text": "TypeScript File",
+      "description": ""
+    },
+    {
+      "id": "New.Html",
+      "group": "File",
+      "text": "HTML File",
+      "description": ""
+    },
+    {
+      "id": "New.Stylesheet",
+      "group": "File",
+      "text": "Stylesheet",
+      "description": ""
+    },
+    {
+      "id": "New.ComposerJson",
+      "group": "File",
+      "text": "composer.json File",
+      "description": ""
+    },
+    {
+      "id": "New.EditorConfig",
+      "group": "File",
+      "text": "EditorConfig File",
+      "description": ""
+    },
+    {
+      "id": "New.Markdown",
+      "group": "File",
+      "text": "Markdown File",
+      "description": ""
+    },
+    {
       "id": "EditorDuplicate",
       "group": "Edit",
       "text": "Duplicate Line or Selection",
