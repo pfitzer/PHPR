@@ -27,6 +27,8 @@ mod paste_history;
 mod places;
 mod search;
 mod tab_bar;
+#[cfg(test)]
+mod ui_tests;
 
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};

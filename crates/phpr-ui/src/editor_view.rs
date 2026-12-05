@@ -878,6 +878,13 @@ impl EditorView {
         self.bookmarked.contains(&line)
     }
 
+    /// The middle of the cell of a char offset in window coordinates, once painted.
+    #[cfg(test)]
+    pub(crate) fn point_of(&self, offset: usize) -> Option<Point<Pixels>> {
+        let bounds = self.bounds_of_offset(offset)?;
+        Some(point(bounds.origin.x + px(1.0), bounds.center().y))
+    }
+
     /// Takes the pending "reveal the caret" request.
     pub(crate) fn take_reveal_request(&mut self) -> bool {
         std::mem::take(&mut self.reveal_caret)

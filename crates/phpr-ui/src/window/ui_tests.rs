@@ -1,0 +1,269 @@
+//! The main window driven like a user does it, without a screen: keys, typed text and mouse go
+//! through the same paths as in the application. See `docs/development.md`.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use gpui_kit::gpui::{
+    AppContext as _, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels,
+    Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px, size,
+};
+use phpr_settings::Settings;
+
+use super::{MainWindow, StartTarget};
+use crate::session::Session;
+use crate::theme::{Theme, ThemeKind};
+
+/// A main window with one open file.
+struct Ui {
+    window: Entity<MainWindow>,
+    cx: VisualTestContext,
+    dir: PathBuf,
+}
+
+impl Drop for Ui {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Ui {
+    /// Opens a window of a fixed size on a file with `text`; `name` must be unique per test.
+    fn open(cx: &mut TestAppContext, name: &str, text: &str) -> Ui {
+        let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("test.php");
+        std::fs::write(&file, text).unwrap();
+        // Files are read and parsed on other threads.
+        cx.executor().allow_parking();
+        let theme = Theme::builtin(ThemeKind::Darcula).unwrap();
+        let (handle, window) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::app::bind_keys(cx);
+            let bounds = Bounds::new(Point::default(), size(px(1000.0), px(700.0)));
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            };
+            let mut root = None;
+            let handle = gpui_kit::open_window(options, cx, |window, cx| {
+                let session = Session::new(Settings::default(), None);
+                let main = cx.new(|cx| {
+                    MainWindow::new(
+                        theme,
+                        ThemeKind::Darcula,
+                        session,
+                        StartTarget::File(file),
+                        window,
+                        cx,
+                    )
+                });
+                root = Some(main.clone());
+                main
+            })
+            .unwrap()
+            .0;
+            (handle, root.unwrap())
+        });
+        let mut ui = Ui {
+            window,
+            cx: VisualTestContext::from_window(handle, cx),
+            dir,
+        };
+        ui.wait(|ui| {
+            ui.window
+                .read_with(&ui.cx, |w, _| w.active_editor().is_some())
+        });
+        ui
+    }
+
+    /// Lets everything run until `done`, for work on threads GPUI does not drive.
+    fn wait(&mut self, done: impl Fn(&Ui) -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.cx.run_until_parked();
+            if done(self) {
+                return;
+            }
+            assert!(Instant::now() < end, "timed out waiting for the window");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Presses keys, like `"ctrl-d"` or `"down down enter"`.
+    fn keys(&mut self, keys: &'static str) {
+        for key in keys.split(' ') {
+            // Only the key event: Windows forwards no text for Enter, Tab or shortcuts, while
+            // GPUI's simulated keystrokes would insert a line break or a tab after the action.
+            let keystroke = Keystroke::parse(key).unwrap();
+            self.cx.simulate_event(KeyDownEvent {
+                keystroke,
+                is_held: false,
+                prefer_character_input: false,
+            });
+            self.cx.run_until_parked();
+        }
+    }
+
+    /// Types text through the platform's text input.
+    fn type_text(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        self.cx.run_until_parked();
+    }
+
+    fn text(&self) -> String {
+        self.window.read_with(&self.cx, |w, cx| {
+            let editor = w.active_editor().unwrap().read(cx);
+            editor.document().buffer().text()
+        })
+    }
+
+    /// The selections as `(anchor, head)` char offsets.
+    fn selections(&self) -> Vec<(usize, usize)> {
+        self.window.read_with(&self.cx, |w, cx| {
+            let editor = w.active_editor().unwrap().read(cx);
+            let selections = editor.document().selections();
+            selections.iter().map(|s| (s.anchor, s.head)).collect()
+        })
+    }
+
+    /// Where the char at `offset` is on the screen.
+    fn point_of(&mut self, offset: usize) -> Point<Pixels> {
+        self.cx.run_until_parked();
+        self.window.read_with(&self.cx, |w, cx| {
+            w.active_editor()
+                .unwrap()
+                .read(cx)
+                .point_of(offset)
+                .unwrap()
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn typing_closes_pairs(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "pairs", "<?php\n");
+    ui.keys("down");
+    ui.type_text("foo(\"a\")");
+    assert_eq!(ui.text(), "<?php\nfoo(\"a\")");
+    ui.keys("enter");
+    ui.type_text("if (1) {");
+    ui.keys("enter");
+    assert_eq!(ui.text(), "<?php\nfoo(\"a\")\nif (1) {\n    \n}");
+}
+
+#[gpui_kit::test]
+fn line_actions_have_their_shortcuts(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "lines", "<?php\n$a;\n$b;\n");
+    ui.keys("down ctrl-d");
+    assert_eq!(ui.text(), "<?php\n$a;\n$a;\n$b;\n");
+    ui.keys("ctrl-y");
+    assert_eq!(ui.text(), "<?php\n$a;\n$b;\n");
+    ui.keys("ctrl-/");
+    assert_eq!(ui.text(), "<?php\n$a;\n//$b;\n");
+    ui.keys("ctrl-z ctrl-z");
+    assert_eq!(ui.text(), "<?php\n$a;\n$a;\n$b;\n");
+}
+
+#[gpui_kit::test]
+fn next_occurrences_are_edited_together(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "occurrences", "<?php\n$id = $id;\n");
+    ui.keys("down right alt-j alt-j");
+    assert_eq!(ui.selections().len(), 2);
+    ui.type_text("key");
+    assert_eq!(ui.text(), "<?php\n$key = $key;\n");
+    ui.keys("escape");
+    assert_eq!(ui.selections().len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_mouse_adds_carets_and_columns(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "mouse", "<?php\naaaa\nbbbb\ncccc\n");
+    let first = ui.point_of(6);
+    ui.cx.simulate_click(first, Modifiers::default());
+    let second = ui.point_of(13);
+    let alt_shift = Modifiers {
+        alt: true,
+        shift: true,
+        ..Modifiers::default()
+    };
+    ui.cx.simulate_click(second, alt_shift);
+    assert_eq!(ui.selections(), [(6, 6), (13, 13)]);
+    ui.type_text("x");
+    assert_eq!(ui.text(), "<?php\nxaaaa\nbbxbb\ncccc\n");
+    ui.keys("ctrl-z escape");
+    // Alt+drag over three lines.
+    let from = ui.point_of(7);
+    let to = ui.point_of(18);
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    ui.cx.simulate_mouse_down(from, MouseButton::Left, alt);
+    ui.cx.simulate_mouse_move(to, MouseButton::Left, alt);
+    ui.cx.simulate_mouse_up(to, MouseButton::Left, alt);
+    assert_eq!(ui.selections().len(), 3);
+}
+
+#[gpui_kit::test]
+fn whole_lines_are_pasted_above_the_caret_line(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "clipboard", "<?php\none\ntwo\n");
+    ui.keys("down ctrl-c down ctrl-v");
+    assert_eq!(ui.text(), "<?php\none\none\ntwo\n");
+    // The history offers what was copied.
+    ui.keys("end shift-home ctrl-c end ctrl-shift-v down enter");
+    assert_eq!(ui.text(), "<?php\none\none\none\ntwo\n");
+}
+
+#[gpui_kit::test]
+fn find_and_replace_all(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "replace", "<?php\n$a = $a;\n");
+    ui.keys("ctrl-r");
+    ui.type_text("$a");
+    ui.keys("tab");
+    ui.type_text("$value");
+    ui.keys("ctrl-alt-enter");
+    assert_eq!(ui.text(), "<?php\n$value = $value;\n");
+    ui.keys("escape");
+    ui.type_text("!");
+    assert!(ui.text().contains('!'), "the editor has the focus again");
+}
+
+#[gpui_kit::test]
+fn go_to_line_and_back(cx: &mut TestAppContext) {
+    let text = format!("<?php\n{}", "$x;\n".repeat(60));
+    let mut ui = Ui::open(cx, "goto", &text);
+    ui.keys("ctrl-g");
+    ui.type_text("41:2");
+    ui.keys("enter");
+    let line_40 = 6 + 4 * 39 + 1;
+    assert_eq!(ui.selections(), [(line_40, line_40)]);
+    ui.keys("ctrl-alt-left");
+    assert_eq!(ui.selections(), [(0, 0)]);
+    ui.keys("ctrl-alt-right");
+    assert_eq!(ui.selections(), [(line_40, line_40)]);
+}
+
+#[gpui_kit::test]
+fn folding_keys_hide_and_show_lines(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "folding", "<?php\nfunction f()\n{\n    g();\n}\n");
+    // Wait for the analysis of the background thread.
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor().unwrap().read(cx).region_at(2).is_some()
+        })
+    });
+    ui.keys("down down ctrl--");
+    let folded = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor().unwrap().read(cx).folded_headers()
+        })
+    };
+    assert_eq!(folded(&ui), [2]);
+    ui.keys("down");
+    // The hidden line is skipped.
+    let closing = ui.text().find('}').unwrap();
+    assert_eq!(ui.selections()[0].1, closing);
+    ui.keys("up ctrl-=");
+    assert!(folded(&ui).is_empty());
+}
