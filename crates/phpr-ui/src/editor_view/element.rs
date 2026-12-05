@@ -458,6 +458,12 @@ impl Element for EditorElement {
                         editor.deleted_lines,
                     )),
                     ChangeKind::Deleted => None,
+                    _ if view.only_whitespace_changed(line) => Some((
+                        top,
+                        px(line_height),
+                        CHANGE_MARKER_WIDTH,
+                        editor.whitespace_lines,
+                    )),
                     ChangeKind::Added => Some((
                         top,
                         px(line_height),

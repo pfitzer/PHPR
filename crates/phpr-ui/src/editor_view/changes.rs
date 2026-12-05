@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
     IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, anchored,
     deferred, div, point, px,
 };
-use phpr_editor::{ChangeKind, Hunk, line_changes, replaced_text, rollback};
+use phpr_editor::{ChangeKind, Hunk, line_changes, replaced_text, rollback, whitespace_lines};
 
 use super::EditorView;
 use crate::metrics;
@@ -24,6 +24,8 @@ pub(super) struct Changes {
     commit: Option<String>,
     base: Option<Arc<str>>,
     hunks: Vec<Hunk>,
+    /// Changed lines whose content is the same but for white space, ascending.
+    whitespace: Vec<usize>,
     /// Identifies the latest comparison.
     revision: u64,
     /// The hunk whose popup is open.
@@ -58,17 +60,24 @@ impl EditorView {
         let base = self.changes.base.clone();
         let Some(base) = base.filter(|_| buffer.len_bytes() <= self.highlight_limit) else {
             self.changes.hunks.clear();
+            self.changes.whitespace.clear();
             return;
         };
         let text = buffer.text();
         let revision = self.changes.revision;
         cx.spawn(async move |this, cx| {
-            let hunks = cx
-                .background_spawn(async move { line_changes(&base, &text) })
+            let (hunks, whitespace) = cx
+                .background_spawn(async move {
+                    (line_changes(&base, &text), whitespace_lines(&base, &text))
+                })
                 .await;
             this.update(cx, |this, cx| {
-                if this.changes.revision == revision && this.changes.hunks != hunks {
-                    this.changes.hunks = hunks;
+                let changes = &mut this.changes;
+                if changes.revision == revision
+                    && (changes.hunks != hunks || changes.whitespace != whitespace)
+                {
+                    changes.hunks = hunks;
+                    changes.whitespace = whitespace;
                     cx.notify();
                 }
             })
@@ -80,6 +89,11 @@ impl EditorView {
     /// The differences from the committed version.
     pub(crate) fn hunks(&self) -> &[Hunk] {
         &self.changes.hunks
+    }
+
+    /// Whether only the white space of a changed line differs.
+    pub(super) fn only_whitespace_changed(&self, line: usize) -> bool {
+        self.changes.whitespace.binary_search(&line).is_ok()
     }
 
     /// The change to mark beside `line`: a deletion is marked at the line behind it.

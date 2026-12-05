@@ -71,6 +71,26 @@ pub fn line_changes(base: &str, text: &str) -> Vec<Hunk> {
     hunks
 }
 
+/// The lines of `text`, in order, that differ from `base` in white space only (indentation,
+/// trailing blanks). PhpStorm marks them in a color of their own.
+#[must_use]
+pub fn whitespace_lines(base: &str, text: &str) -> Vec<usize> {
+    let squeeze = |text: &str| {
+        lines(text)
+            .iter()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // What still differs without the white space is a change of the content.
+    let content = line_changes(&squeeze(base), &squeeze(text));
+    line_changes(base, text)
+        .into_iter()
+        .flat_map(|hunk| hunk.lines)
+        .filter(|line| !content.iter().any(|hunk| hunk.lines.contains(line)))
+        .collect()
+}
+
 /// The text the hunk replaced, without a final line break.
 #[must_use]
 pub fn replaced_text(base: &str, hunk: &Hunk) -> String {
@@ -130,6 +150,15 @@ mod tests {
         assert_eq!(kinds(base, "a\nd\n"), [(Deleted, 1..1)]);
         // Windows line endings of the older text are not a change.
         assert_eq!(kinds("a\r\nb\r\n", "a\nb\n"), []);
+    }
+
+    #[test]
+    fn tells_changes_of_white_space_apart() {
+        let base = "a();\nb();\nc();\n";
+        let text = "try {\n    a();\n    b();\n}\nc2();\n";
+        assert_eq!(whitespace_lines(base, text), [1, 2]);
+        assert_eq!(whitespace_lines("a\n", "a  \n"), [0]);
+        assert_eq!(whitespace_lines("a\n", "b\n"), Vec::<usize>::new());
     }
 
     #[test]

@@ -200,6 +200,8 @@ pub struct EditorColors {
     pub modified_lines: Color,
     /// Gutter mark of deleted lines.
     pub deleted_lines: Color,
+    /// Gutter mark of lines where only the white space changed.
+    pub whitespace_lines: Color,
     /// Background of the matches of a search in the file.
     pub search_match: Color,
 }

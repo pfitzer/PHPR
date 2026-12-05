@@ -40,10 +40,12 @@ tree. Not compared with PhpStorm side by side.
 
 ## Change markers (#127)
 
-From the installed PhpStorm: the marker colors (`ADDED_LINES_COLOR`, `MODIFIED_LINES_COLOR`,
-`DELETED_LINES_COLOR`) and the shortcuts `Ctrl+Alt+Z` (`Vcs.RollbackChangedLines`) and
+From the installed PhpStorm: the marker colors and the shortcuts `Ctrl+Alt+Z` (`Vcs.RollbackChangedLines`) and
 `Ctrl+Alt+Shift+Down`/`Up` (`VcsShowNextChangeMarker`/`Prev`).
 
+- The colors are those of the **newer** schemes (`Islands Dark`, `Light` of the new UI), not of
+  classic Darcula: the classic ones were hard to see (maintainer feedback).
+- Lines where only white space changed (indentation, trailing blanks) have a brown mark.
 - Marks between the line numbers and the fold marks: added and modified lines, and a short mark
   where lines were deleted. They compare the text in the editor, saved or not, with the file in
   the **last commit**, so staged changes stay marked.

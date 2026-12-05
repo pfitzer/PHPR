@@ -29,7 +29,7 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use buffer::{Buffer, Position};
 pub use carets::GridPoint;
-pub use changes::{ChangeKind, Hunk, line_changes, replaced_text, rollback};
+pub use changes::{ChangeKind, Hunk, line_changes, replaced_text, rollback, whitespace_lines};
 pub use comment::CommentLanguage;
 pub use document::{Document, TextChange};
 pub use error::EditError;
