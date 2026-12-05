@@ -19,6 +19,7 @@ mod project_view;
 mod search_bar;
 mod session;
 mod shortcuts;
+mod shutdown;
 mod tabs;
 mod text_field;
 mod theme;

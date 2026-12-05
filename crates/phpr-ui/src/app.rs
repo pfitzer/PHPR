@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::gpui::{
     App, AppContext as _, Bounds, KeyBinding, NoAction, TitlebarOptions, WindowBounds,
@@ -21,6 +22,9 @@ static FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-BoldItalic.ttf"),
 ];
+
+/// How long the ending application waits for the language server to stop.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(8);
 
 /// Width and height of a new main window in logical pixels.
 const WINDOW_SIZE: (f32, f32) = (1280.0, 800.0);
@@ -124,6 +128,8 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
             cx.quit();
         }
     });
+    // The window is gone; see that the language server is too.
+    crate::shutdown::wait(SHUTDOWN_WAIT);
     Ok(())
 }
 

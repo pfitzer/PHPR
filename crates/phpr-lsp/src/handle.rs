@@ -71,10 +71,11 @@ impl ServerHandle {
     ///
     /// # Errors
     /// Returns an error if the thread cannot be started.
-    pub fn spawn(server: LanguageServer) -> std::io::Result<ServerHandle> {
+    pub fn spawn(mut server: LanguageServer) -> std::io::Result<ServerHandle> {
         let (commands, inbox) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&closing);
+        server.cancel_start_on(Arc::clone(&closing));
         let thread = std::thread::Builder::new()
             .name("phpr-lsp-worker".into())
             .spawn(move || run(server, &inbox, &flag))?;

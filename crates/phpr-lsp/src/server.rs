@@ -3,6 +3,8 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -36,6 +38,8 @@ pub struct LanguageServer {
     client: Option<LanguageClient>,
     sync: DocumentSync,
     starts: VecDeque<Instant>,
+    /// Set when the server is being stopped: a start in progress is given up.
+    closing: Arc<AtomicBool>,
 }
 
 impl LanguageServer {
@@ -56,7 +60,13 @@ impl LanguageServer {
             client: None,
             sync: DocumentSync::new(),
             starts: VecDeque::new(),
+            closing: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Gives up a start that is in progress once `closing` is set.
+    pub(crate) fn cancel_start_on(&mut self, closing: Arc<AtomicBool>) {
+        self.closing = closing;
     }
 
     /// Sets the `initializationOptions` sent to the server (before it is started).
@@ -105,8 +115,13 @@ impl LanguageServer {
         }
         self.starts.push_back(now);
         let process = (self.launcher)()?;
-        let client =
-            LanguageClient::initialize(process, &self.root, self.initialization_options.clone())?;
+        let closing = Arc::clone(&self.closing);
+        let client = LanguageClient::initialize(
+            process,
+            &self.root,
+            self.initialization_options.clone(),
+            move || !closing.load(Ordering::SeqCst),
+        )?;
         self.sync.set_kind(client.capabilities().sync);
         for outgoing in self.sync.reopen_all() {
             client.notify(outgoing.method, outgoing.params)?;

@@ -27,7 +27,8 @@ pub struct LanguageClient {
 }
 
 impl LanguageClient {
-    /// Performs `initialize`/`initialized` for the project at `root`.
+    /// Performs `initialize`/`initialized` for the project at `root`. Gives up as soon as
+    /// `keep_waiting` returns `false`.
     ///
     /// # Errors
     /// Returns an error if the server does not answer, answers with an error, or the
@@ -36,6 +37,7 @@ impl LanguageClient {
         process: ServerProcess,
         root: &Path,
         initialization_options: Value,
+        keep_waiting: impl Fn() -> bool,
     ) -> Result<LanguageClient, LspError> {
         let uri = path_to_uri(root);
         let name = root.file_name().map_or_else(
@@ -53,7 +55,7 @@ impl LanguageClient {
         let result = process
             .connection()
             .request("initialize", params)?
-            .wait(INITIALIZE_TIMEOUT)?;
+            .wait_while(INITIALIZE_TIMEOUT, keep_waiting)?;
         let capabilities = ServerCapabilities::from_initialize_result(&result);
         process.connection().notify("initialized", json!({}))?;
         Ok(LanguageClient {

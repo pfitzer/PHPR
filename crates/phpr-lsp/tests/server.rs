@@ -326,6 +326,37 @@ fn dropping_the_handle_gives_up_a_pending_request() {
 }
 
 #[test]
+fn dropping_the_handle_gives_up_a_start_that_hangs() {
+    // A server that reads everything and never answers.
+    let (client_in, server_out) = pipe().unwrap();
+    let (server_in, client_out) = pipe().unwrap();
+    let (asked, initialize) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _keep_open = server_out;
+        let mut input = BufReader::new(server_in);
+        while read_message(&mut input).is_some() {
+            let _ = asked.send(());
+        }
+    });
+    let mut streams = Some((client_in, client_out));
+    let launcher: phpr_lsp::Launcher = Box::new(move || match streams.take() {
+        Some((reader, writer)) => ServerProcess::from_streams(reader, writer),
+        None => Err(LspError::Closed),
+    });
+    let handle =
+        ServerHandle::spawn(LanguageServer::with_launcher(launcher, Path::new("."))).unwrap();
+    handle.start();
+    initialize.recv_timeout(WAIT).unwrap();
+    let before = Instant::now();
+    drop(handle);
+    assert!(
+        before.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        before.elapsed()
+    );
+}
+
+#[test]
 fn a_missing_program_is_reported() {
     let mut server = LanguageServer::new(
         ServerCommand::new("phpr-no-such-server-binary"),
