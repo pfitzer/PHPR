@@ -10,6 +10,7 @@ use gpui_kit::gpui::{
 use phpr_keymap::{ActionId, MainMenu, Menu, MenuHost, MenuItem, MenuNavigator};
 
 use super::MainWindow;
+use super::new_element::TEMPLATE_ACTIONS;
 use crate::find_dialog::FindMode;
 
 /// The actions of the Project view's menu. Every one of them has behavior.
@@ -38,6 +39,9 @@ pub(super) struct ContextHost<'a>(pub(super) &'a dyn MenuHost);
 impl MenuHost for ContextHost<'_> {
     fn is_available(&self, action: &ActionId) -> bool {
         PROJECT_ACTIONS.contains(&action.as_str())
+            || TEMPLATE_ACTIONS
+                .iter()
+                .any(|(id, _)| *id == action.as_str())
     }
 
     fn mnemonic(&self, action: &ActionId) -> Option<char> {
@@ -66,6 +70,13 @@ fn project_menu() -> MainMenu {
             text: String::new(),
             mnemonic: None,
             items: vec![
+                submenu(
+                    "NewGroup",
+                    "New",
+                    'N',
+                    TEMPLATE_ACTIONS.iter().map(|(id, _)| action(id)).collect(),
+                ),
+                MenuItem::Separator,
                 action("FindInPath"),
                 action("ReplaceInPath"),
                 MenuItem::Separator,
@@ -178,7 +189,19 @@ impl MainWindow {
             "SynchronizeCurrentFile" => self
                 .project_view
                 .update(cx, |view, cx| view.reload(&path, cx)),
-            other => tracing::debug!(action = other, "context menu entry without behavior"),
+            other => match TEMPLATE_ACTIONS.iter().find(|(id, _)| *id == other) {
+                Some(&(_, template)) => {
+                    let folder = if directory {
+                        Some(path.clone())
+                    } else {
+                        path.parent().map(Path::to_owned)
+                    };
+                    if let Some(folder) = folder {
+                        self.choose_template(folder, template, window, cx);
+                    }
+                }
+                None => tracing::debug!(action = other, "context menu entry without behavior"),
+            },
         }
         cx.notify();
     }

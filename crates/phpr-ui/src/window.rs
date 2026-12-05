@@ -25,6 +25,7 @@ mod context_menu;
 mod git_status;
 mod intelligence;
 mod menu_bar;
+mod new_element;
 mod paste_history;
 mod places;
 mod push_dialog;
@@ -116,6 +117,8 @@ pub struct MainWindow {
     focus: FocusHandle,
     main_menu: MainMenu,
     navigator: MenuNavigator,
+    /// The open `New` popup.
+    new_element: Option<new_element::NewElement>,
     /// The open context menu.
     context_menu: Option<context_menu::ContextMenu>,
     /// Identifies the latest hovered menu row.
@@ -338,6 +341,7 @@ impl MainWindow {
             main_menu,
             navigator: MenuNavigator::new(),
             context_menu: None,
+            new_element: None,
             menu_hover_seq: 0,
             alt_pending: false,
             alt_held: false,
@@ -1136,7 +1140,7 @@ impl MainWindow {
     /// keyboard focus between the editor and the window root (which stands in for tool windows).
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_terminal(window, cx);
-        if self.trust_dialog.is_some() || self.push_dialog.is_some() {
+        if self.trust_dialog.is_some() || self.push_dialog.is_some() || self.new_element.is_some() {
             // The window itself takes the keys of the modal dialog.
             self.shortcuts.set_focus(Focus::Popup);
             let target = self.focus.clone();
@@ -1349,6 +1353,11 @@ impl MainWindow {
                 }
                 "OpenFile" => self.open_dialog(window, cx),
                 "Vcs.Push" => self.open_push_dialog(window, cx),
+                "NewElement" => {
+                    if let Some(folder) = self.new_element_folder(cx) {
+                        self.open_new_element(folder, window, cx);
+                    }
+                }
                 "CheckinProject" => {
                     // What is committed is what the editors show.
                     self.save_all_now(cx);
@@ -1540,6 +1549,7 @@ impl MainWindow {
                             }),
                     ),
             )
+            .children((id == "Project").then(|| self.new_button(cx)))
             .child(
                 div()
                     .id(SharedString::from(format!("hide-{id}")))
@@ -1606,6 +1616,24 @@ impl MainWindow {
                 .child(panel),
         };
         Some(element.into_any_element())
+    }
+
+    /// `+` in the header of the Project view.
+    fn new_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let hover = color(self.theme.ui.hover_background);
+        div()
+            .id("project-new")
+            .ml_auto()
+            .px(px(7.0))
+            .rounded(px(4.0))
+            .hover(move |style| style.bg(hover))
+            .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                if let Some(folder) = this.new_element_folder(cx) {
+                    this.open_new_element(folder, window, cx);
+                }
+            }))
+            .child("+")
+            .into_any_element()
     }
 
     /// A tab in the header of a tool window.
@@ -1862,6 +1890,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.new_element_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 // The modal question comes before everything else.
                 if this.trust_key_down(event, window, cx) {
                     cx.stop_propagation();
@@ -2027,7 +2059,8 @@ impl Render for MainWindow {
         if self.push_dialog.is_some() {
             root = root.key_context(PUSH_CONTEXT);
         }
-        root.children(self.context_menu_overlay(cx))
+        root.children(self.new_element_overlay(cx))
+            .children(self.context_menu_overlay(cx))
             .children(self.push_overlay(cx))
             .children(self.trust_overlay(cx))
     }

@@ -59,3 +59,24 @@ Reference: the maintainer's PhpStorm (entries listed in ticket #152).
 
 Deviations: no icons; `Bookmarks` cannot bookmark a file (PHPR bookmarks lines only); the search
 is limited by a file mask, not by PhpStorm's `Directory` scope.
+
+## New files and folders (#153)
+
+Reference: the maintainer's PhpStorm (list in ticket #153).
+
+- `Alt+Insert` in the Project view, the `+` in its header, or `New` in the context menu. `+` and
+  `Alt+Insert` open a list with `Search file type`; arrows and `Enter` choose.
+- `PHP File`, `PHP Class`, `File`, `Directory`, `JavaScript File`, `TypeScript File`,
+  `HTML File`, `Stylesheet`, `composer.json File`, `EditorConfig File`, `Markdown File`. The last
+  two with a fixed name are created at once.
+- Created in the selected folder, or that of the selected file. A name like `Model/User` (or
+  `Model\User`) creates the folders. The extension is added if missing.
+- `PHP Class` takes the namespace from the PSR-4 entries of `composer.json` (the most specific
+  one); without a match there is none.
+- Nothing that exists is overwritten; the popup stays and says so. Names that would leave the
+  folder or that Windows forbids are refused.
+- The new file opens in the editor and is selected in the tree. Line endings are `LF`.
+
+Deviations: the templates are PHPR's own and cannot be edited; no interface, trait or enum
+choice for PHP classes; no scratch files, tests, containers, databases or ignore files; files are
+not added to Git by themselves.
