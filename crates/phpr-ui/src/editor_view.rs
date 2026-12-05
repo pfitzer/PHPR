@@ -17,8 +17,8 @@ use gpui_kit::gpui::{
     UTF16Selection, Window, div, point, px, size,
 };
 use phpr_editor::{
-    CommentLanguage, Document, EditError, GridPoint, IndentStyle, LineBlock, Movement, Position,
-    Scroll, Selections, char_at_visual_column, visual_column,
+    CommentLanguage, Document, EditError, FoldRegion, Folds, GridPoint, IndentStyle, LineBlock,
+    Movement, Position, Scroll, Selections, char_at_visual_column, visual_column,
 };
 use phpr_project::CompiledQuery;
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
@@ -32,6 +32,7 @@ use crate::theme::{Theme, ThemeKind};
 mod completing;
 mod decorations;
 mod element;
+mod folds;
 mod highlight;
 mod searching;
 
@@ -47,7 +48,7 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 61] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 65] = [
     "EditorSelectWord",
     "EditorUnSelectWord",
     "CodeCompletion",
@@ -109,6 +110,10 @@ pub(crate) const EDITOR_ACTIONS: [&str; 61] = [
     "EditorAddCaretPerSelectedLine",
     "EditorToggleColumnMode",
     "EditorPasteSimple",
+    "CollapseRegion",
+    "ExpandRegion",
+    "CollapseAllRegions",
+    "ExpandAllRegions",
 ];
 
 /// How often the file on disk is checked for changes.
@@ -217,6 +222,13 @@ pub(crate) struct EditorView {
     /// Dragging with the left button selects a rectangle (`Column Selection Mode`).
     column_mode: bool,
     appearance: EditorSettings,
+    folds: Folds,
+    /// The regions that can be folded, by header line.
+    foldable: Vec<FoldRegion>,
+    /// Identifies the latest computation of the regions.
+    fold_revision: u64,
+    /// Header lines to fold when the regions are known.
+    folds_to_restore: Vec<usize>,
     /// The bracket pair at the caret, as char offsets.
     braces: Option<(usize, usize)>,
     /// The lines with a bookmark.
@@ -278,6 +290,8 @@ pub(crate) enum EditorViewEvent {
     /// Suggestions are wanted at the caret; `explicit` if the user asked for them (Ctrl+Space),
     /// not if an open, cut off list needs more.
     CompletionRequested { explicit: bool },
+    /// Regions were folded or unfolded.
+    FoldsChanged,
 }
 
 impl gpui_kit::gpui::EventEmitter<EditorViewEvent> for EditorView {}
@@ -313,6 +327,10 @@ impl EditorView {
             column_mode: false,
             search: None,
             appearance: EditorSettings::default(),
+            folds: Folds::default(),
+            foldable: Vec::new(),
+            fold_revision: 0,
+            folds_to_restore: Vec::new(),
             braces: None,
             bookmarked: Vec::new(),
             caret_visible: true,
@@ -332,6 +350,7 @@ impl EditorView {
             extensions: Vec::new(),
         };
         view.start_highlighting();
+        view.request_fold_regions(cx);
         view.start_blinking(cx);
         view.start_watching_disk(cx);
         view
@@ -503,6 +522,9 @@ impl EditorView {
     /// Feeds the changes since the last call to the syntax worker.
     fn sync_syntax(&mut self) {
         let changes = self.document.take_changes();
+        for change in &changes {
+            self.folds.apply_change(change);
+        }
         self.lsp_changes.extend(changes.iter().cloned());
         let too_large = self.document.buffer().len_bytes() > self.highlight_limit;
         match &mut self.highlighting {
@@ -678,6 +700,7 @@ impl EditorView {
         self.goal_column = None;
         self.extensions.clear();
         self.sync_syntax();
+        self.request_fold_regions(cx);
         self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
         self.refresh_completion(cx);
@@ -688,6 +711,7 @@ impl EditorView {
         self.caret_visible = true;
         self.last_activity = Instant::now();
         self.reveal_caret = true;
+        self.reveal_folded_carets();
         // Like highlighting, this is left out for very large files.
         self.braces = self
             .language()
@@ -713,7 +737,7 @@ impl EditorView {
     }
 
     fn scroll_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
-        let total = self.document.buffer().len_lines();
+        let total = self.folds.rows(self.document.buffer().len_lines());
         let scroll = Scroll {
             top: self.scroll_top,
         }
@@ -728,7 +752,7 @@ impl EditorView {
 
     /// The length in chars of the longest line in view.
     fn longest_visible_line(&self) -> usize {
-        let total = self.document.buffer().len_lines();
+        let total = self.folds.rows(self.document.buffer().len_lines());
         let visible = Scroll {
             top: self.scroll_top,
         }
@@ -747,17 +771,26 @@ impl EditorView {
         let position = self.caret_position();
         let view_height = f32::from(layout.bounds.size.height);
         let scroll = if std::mem::take(&mut self.center_caret) {
-            let middle = position.line as f32 * layout.line_height - view_height / 2.0
+            let middle = self.folds.row_of(position.line) as f32 * layout.line_height
+                - view_height / 2.0
                 + layout.line_height / 2.0;
             Scroll {
                 top: middle.max(0.0),
             }
-            .scrolled(0.0, self.document.buffer().len_lines(), layout.line_height)
+            .scrolled(
+                0.0,
+                self.folds.rows(self.document.buffer().len_lines()),
+                layout.line_height,
+            )
         } else {
             Scroll {
                 top: self.scroll_top,
             }
-            .revealing(position.line, layout.line_height, view_height)
+            .revealing(
+                self.folds.row_of(position.line),
+                layout.line_height,
+                view_height,
+            )
         };
         self.scroll_top = scroll.top;
         let text_width = f32::from(layout.bounds.size.width) - layout.text_left;
@@ -836,7 +869,7 @@ impl EditorView {
 
     pub(crate) fn set_layout(&mut self, layout: LayoutInfo) {
         self.layout = Some(layout);
-        let total = self.document.buffer().len_lines();
+        let total = self.folds.rows(self.document.buffer().len_lines());
         self.scroll_top = self
             .scroll_top
             .clamp(0.0, Scroll::max_top(total, layout.line_height));
@@ -848,8 +881,9 @@ impl EditorView {
         let buffer = self.document.buffer();
         let y = f32::from(point.y - layout.bounds.top()) - metrics::EDITOR_TEXT_TOP_PADDING
             + self.scroll_top;
-        let line = ((y / layout.line_height).floor().max(0.0) as usize)
-            .min(buffer.len_lines().saturating_sub(1));
+        let row = ((y / layout.line_height).floor().max(0.0) as usize)
+            .min(self.folds.rows(buffer.len_lines()).saturating_sub(1));
+        let line = self.folds.line_of(row);
         let x = f32::from(point.x - layout.bounds.left()) - layout.text_left + self.scroll_left;
         let text = buffer.line_text(line).ok()?;
         let column = char_at_visual_column(&text, x / layout.char_width, self.document.tab_width());
@@ -896,6 +930,17 @@ impl EditorView {
         ) else {
             return;
         };
+        // The fold marks are at the right edge of the gutter.
+        if let Some(layout) = self.layout {
+            let x = f32::from(event.position.x - layout.bounds.left());
+            let mark = layout.text_left - element::FOLD_MARK_OFFSET;
+            if (mark..layout.text_left).contains(&x)
+                && (self.folds.is_folded(position.line) || self.region_at(position.line).is_some())
+            {
+                self.toggle_fold(position.line, cx);
+                return;
+            }
+        }
         let button = event.button;
         let modifiers = event.modifiers;
         let middle = button == MouseButton::Middle;
@@ -1032,6 +1077,11 @@ impl EditorView {
                 .document
                 .move_selections(movement, extend, &mut self.goal_column);
             self.report(result);
+            let forward = matches!(
+                movement,
+                Down | PageDown(_) | Right | WordRight | DocumentEnd
+            );
+            self.skip_folds(forward, extend);
             self.marked = None;
             self.activity(cx);
             return true;
@@ -1042,6 +1092,10 @@ impl EditorView {
             return true;
         }
         match action {
+            "CollapseRegion" => self.collapse_region(cx),
+            "ExpandRegion" => self.expand_region(cx),
+            "CollapseAllRegions" => self.collapse_all(cx),
+            "ExpandAllRegions" => self.expand_all(cx),
             "EditorSelectWord" => self.extend_selection(cx),
             "EditorUnSelectWord" => self.shrink_selection(cx),
             "CodeCompletion" => {
@@ -1537,8 +1591,9 @@ impl EditorView {
         let line = buffer.line_text(position.line).ok()?;
         let column = visual_column(&line, position.column, self.document.tab_width());
         let x = layout.text_left + column as f32 * layout.char_width - self.scroll_left;
-        let y = metrics::EDITOR_TEXT_TOP_PADDING + position.line as f32 * layout.line_height
-            - self.scroll_top;
+        let row = self.folds.row_of(position.line);
+        let y =
+            metrics::EDITOR_TEXT_TOP_PADDING + row as f32 * layout.line_height - self.scroll_top;
         Some(Bounds::new(
             layout.bounds.origin + point(px(x), px(y)),
             size(px(layout.char_width), px(layout.line_height)),

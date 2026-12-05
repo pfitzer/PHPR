@@ -807,10 +807,12 @@ impl MainWindow {
         let (tab_width, indent) = self.session.code_style();
         let shown = path.clone();
         let appearance = self.session.editor_settings();
+        let folded = self.session.folds(&path.to_string_lossy());
         let editor = cx.new(|cx| {
             let mut editor = EditorView::new(theme, kind, file, path, highlight_limit, cx);
             editor.set_code_style(tab_width, indent);
             editor.set_appearance(appearance, cx);
+            editor.restore_folds(folded);
             editor
         });
         cx.observe(&editor, |this, editor, cx| {
@@ -825,6 +827,14 @@ impl MainWindow {
             |this, editor, event, window, cx| match event {
                 EditorViewEvent::GotoDeclarationAt(position) => {
                     this.go_to_declaration(editor, Some(*position), window, cx);
+                }
+                EditorViewEvent::FoldsChanged => {
+                    let editor = editor.read(cx);
+                    if let Some(path) = editor.path() {
+                        let path = path.to_string_lossy().into_owned();
+                        this.session.set_folds(path, editor.folded_headers());
+                        this.session.save_throttled();
+                    }
                 }
                 EditorViewEvent::CompletionRequested { explicit } => {
                     this.complete(editor, *explicit, cx);

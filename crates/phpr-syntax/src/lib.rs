@@ -11,6 +11,7 @@
 //!   schemes (see `docs/parity/php-highlighting.md`).
 
 mod error;
+mod folding;
 mod group;
 mod php;
 mod statement;
@@ -21,6 +22,7 @@ mod worker;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use error::SyntaxError;
+pub use folding::fold_regions;
 pub use group::{HighlightGroup, HighlightSpan};
 pub use php::{PhpSyntax, TextEdit};
 pub use statement::{StatementMove, statement_move};

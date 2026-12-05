@@ -226,6 +226,8 @@ pub struct Settings {
     pub code_style: CodeStyleSettings,
     /// Language intelligence.
     pub intelligence: IntelligenceSettings,
+    /// The folded header lines per file.
+    pub folds: BTreeMap<String, Vec<usize>>,
     /// Bookmarks of all projects.
     pub bookmarks: Vec<Bookmark>,
     /// Recently opened projects, newest first.
@@ -242,6 +244,7 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             code_style: CodeStyleSettings::default(),
             intelligence: IntelligenceSettings::default(),
+            folds: BTreeMap::new(),
             bookmarks: Vec::new(),
             recent_projects: Vec::new(),
         }
