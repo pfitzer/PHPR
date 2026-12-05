@@ -65,6 +65,7 @@ fn resolve(cli: CliOptions, mut settings: Settings, store: Option<SettingsStore>
         settings,
         store,
         open_path: cli.file,
+        log_dir: None,
     }
 }
 

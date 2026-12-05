@@ -14,6 +14,21 @@ JetBrains files (PhpStorm keeps global settings in `options/*.xml` and project s
 `PHPR_CONFIG_DIR` overrides the directory on every platform (useful for tests and portable installs).
 The file is `settings.json`.
 
+## Log files
+
+| Platform | Directory |
+|---|---|
+| Windows | `%LOCALAPPDATA%\PHPR\logs` |
+| macOS | `~/Library/Logs/PHPR` |
+| Linux | `$XDG_STATE_HOME/phpr/logs`, else `~/.local/state/phpr/logs` |
+
+`PHPR_LOG_DIR` overrides the directory; with `PHPR_CONFIG_DIR` set, the logs are in its `logs`
+folder. `Help | Show Log in File Manager` opens it. There is one file per day (UTC),
+`phpr-YYYY-MM-DD.log`, continued in `.2.log` and so on above 10 MB. Files older than 14 days are
+deleted, and the oldest ones when all together exceed 50 MB. `PHPR_LOG` filters the console and
+the files alike. A panic is logged with its location and a backtrace. Logs stay on this machine;
+they can contain paths of your projects.
+
 ## Content (format version 1)
 
 ```json
