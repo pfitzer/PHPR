@@ -50,8 +50,8 @@ PhpStorm. Much of it has not been compared side by side yet.
 ## Not there yet
 
 Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol, a
-terminal, Git integration, running, testing and debugging, a settings dialog, and WSL or Docker
-interpreters. The corresponding tool windows are empty.
+terminal, Git integration, running, testing and debugging, a settings dialog, and Docker
+interpreters. Of the WSL support only the language server exists so far. The corresponding tool windows are empty.
 
 ## Building and running
 
@@ -71,6 +71,9 @@ cargo run -- path/to/project   # opens a folder or a file
 cargo run -- --theme light     # IntelliJ Light; also PHPR_THEME=light
 PHPR_LOG=debug cargo run       # log filter
 ```
+
+For projects inside WSL (opened through `\\wsl.localhost\...`) also build the Linux language server
+with `scripts/backend.sh linux` (needs Docker); it then runs inside the distribution.
 
 Without the first step PHPR runs, but without completion and navigation
 (see [docs/backend.md](docs/backend.md); on Windows run the script from Git Bash). Settings are

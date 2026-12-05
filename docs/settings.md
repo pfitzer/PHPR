@@ -49,7 +49,7 @@ they can contain paths of your projects.
 - `editor.save_on_frame_deactivation` (default `true`): modified files are saved when the window loses the focus.
 - `code_style.tab_size`, `code_style.indent_size` (default 4, limited to 1..16) and `code_style.use_tab_character` (default `false`): tab width and indentation (see `docs/parity/smart-typing.md`).
 - `intelligence.backend` (`phpantom` default, or `custom`): the language server that provides PHP intelligence (ADR 0002). `phpantom` is the bundled `phpantom_lsp` next to the `phpr` executable.
-- `intelligence.command` (default empty): program and arguments of a `custom` backend that speaks LSP over stdio, e.g. `["node", "server.js", "--stdio"]`.
+- `intelligence.command` (default empty): program and arguments of a `custom` backend that speaks LSP over stdio, e.g. `["node", "server.js", "--stdio"]`. For a project in WSL the command runs inside the distribution.
 - `layout.tool_windows` holds `visible` and `size` (width, or height for bottom windows) per tool window id; a window that is not listed uses its defaults.
 - `theme`: set when the theme is chosen explicitly (`--theme` / `PHPR_THEME`); otherwise the saved
   value, then Darcula.
