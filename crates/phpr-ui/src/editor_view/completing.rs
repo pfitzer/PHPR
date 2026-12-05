@@ -50,6 +50,10 @@ impl EditorView {
         insert_single: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Completing at several carets at once is not supported.
+        if self.document.selections().len() > 1 {
+            return true;
+        }
         let caret = self.caret_position();
         if caret.line != asked.line || caret.column < asked.column {
             // The caret moved away: the answer is stale.

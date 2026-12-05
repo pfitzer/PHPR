@@ -305,6 +305,11 @@ mod tests {
         let mut shortcuts = Shortcuts::new().expect("embedded data");
         for (stroke, action) in [
             ("shift-tab", "EditorUnindentSelection"),
+            ("alt-j", "SelectNextOccurrence"),
+            ("alt-shift-j", "UnselectPreviousOccurrence"),
+            ("ctrl-alt-shift-j", "SelectAllOccurrences"),
+            ("alt-shift-g", "EditorAddCaretPerSelectedLine"),
+            ("alt-shift-insert", "EditorToggleColumnMode"),
             ("ctrl-y", "EditorDeleteLine"),
             ("alt-shift-up", "MoveLineUp"),
             ("ctrl-shift-down", "MoveStatementDown"),

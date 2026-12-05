@@ -1,7 +1,8 @@
 //! Property-based tests for the buffer and the document.
 
 use phpr_editor::{
-    Buffer, CommentLanguage, Document, EditError, IndentStyle, Movement, Selection, Selections,
+    Buffer, CommentLanguage, Document, EditError, GridPoint, IndentStyle, Movement, Selection,
+    Selections,
 };
 use proptest::prelude::*;
 
@@ -341,6 +342,42 @@ proptest! {
             .unwrap();
             let len = document.buffer().len_chars();
             prop_assert!(document.selections().iter().all(|s| s.end() <= len));
+        }
+        while document.undo().unwrap() {}
+        prop_assert_eq!(document.buffer().text(), initial);
+    }
+}
+
+proptest! {
+    /// Caret actions and pasting keep the selections valid and sorted.
+    #[test]
+    fn caret_actions_keep_selections_valid(
+        initial in text(),
+        ops in proptest::collection::vec((0usize..7, 0usize..20, 0usize..20), 1..12),
+    ) {
+        let mut document = Document::from_text(&initial);
+        for (op, a, b) in ops {
+            let len = document.buffer().len_chars();
+            match op {
+                0 => document.toggle_caret_at(a.min(len)),
+                1 => document
+                    .select_column(
+                        GridPoint { line: a, column: b },
+                        GridPoint { line: b, column: a },
+                        None,
+                    )
+                    .unwrap(),
+                2 => document.add_carets_to_line_ends().unwrap(),
+                3 => document.select_next_occurrence().unwrap(),
+                4 => document.unselect_occurrence(),
+                5 => document.select_all_occurrences().unwrap(),
+                _ => document.paste("x
+y").unwrap(),
+            }
+            let len = document.buffer().len_chars();
+            let items = document.selections().as_slice();
+            prop_assert!(items.iter().all(|s| s.end() <= len));
+            prop_assert!(items.windows(2).all(|w| w[0].end() <= w[1].start()));
         }
         while document.undo().unwrap() {}
         prop_assert_eq!(document.buffer().text(), initial);
