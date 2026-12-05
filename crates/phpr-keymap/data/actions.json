@@ -145,6 +145,12 @@
       "description": ""
     },
     {
+      "id": "Vcs.Push",
+      "group": "Git",
+      "text": "Push...",
+      "description": ""
+    },
+    {
       "id": "EditorDuplicate",
       "group": "Edit",
       "text": "Duplicate Line or Selection",

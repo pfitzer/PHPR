@@ -380,17 +380,48 @@ impl Repository {
         &self.git
     }
 
+    /// Runs a command that only reads, at the root.
+    pub(crate) fn read(&self, args: &[&str]) -> Result<String, GitError> {
+        self.at_root().run(args)
+    }
+
+    /// Runs a command that talks to a remote, with the user's environment.
+    pub(crate) fn send(&self, args: &[&str]) -> Result<(), GitError> {
+        let git = self.at_root();
+        let mut variables = vec![("GIT_TERMINAL_PROMPT", "0")];
+        // Without a terminal `ssh` must fail instead of waiting for a passphrase that nobody
+        // can type. A command the user configured stays theirs.
+        if git.system == System::Local
+            && std::env::var_os("GIT_SSH_COMMAND").is_none()
+            && git.run(&["config", "core.sshCommand"]).is_err()
+        {
+            variables.push(("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"));
+        }
+        git.execute(args, &variables, Environment::Shell, None)
+            .map(|_| ())
+    }
+
+    /// An error of this repository that git did not have to report.
+    pub(crate) fn refuse(&self, message: &str) -> GitError {
+        self.git.failed(message)
+    }
+
+    /// The git of this repository, run at its root.
+    fn at_root(&self) -> Git {
+        Git {
+            directory: self.root.clone(),
+            ..self.git.clone()
+        }
+    }
+
     /// Commits exactly these files with their content in the work tree; whatever else is staged
     /// stays staged. Hooks run, with the user's configuration.
     ///
     /// # Errors
     /// What git or a hook said; nothing is committed then.
-    pub fn commit(&self, files: &[CommitFile], message: &str) -> Result<(), GitError> {
+    pub fn commit(&self, files: &[CommitFile], message: &str, amend: bool) -> Result<(), GitError> {
         // At the root, so that the paths mean what the status said.
-        let git = Git {
-            directory: self.root.clone(),
-            ..self.git.clone()
-        };
+        let git = self.at_root();
         // Hooks see the user's own language and locks; only a password prompt cannot work.
         let variables = [("GIT_TERMINAL_PROMPT", "0")];
         // Hooks and filters need the tools the user has in a terminal.
@@ -419,8 +450,20 @@ impl Repository {
             .flat_map(|file| std::iter::once(&file.path).chain(&file.original))
             .map(String::as_str)
             .collect();
-        let args = ["commit", "-m", message, FROM_INPUT[0], FROM_INPUT[1]];
-        let result = run(&args, &pathspecs(all));
+        let all: Vec<&str> = all;
+        let mut args = vec!["commit", "-m", message];
+        if amend {
+            args.push("--amend");
+        }
+        let input = if all.is_empty() {
+            // Only the message: nothing that happens to be staged goes along.
+            args.push("--only");
+            Vec::new()
+        } else {
+            args.extend(FROM_INPUT);
+            pathspecs(all)
+        };
+        let result = run(&args, &input);
         if result.is_err() && !untracked.is_empty() {
             // Leave the files as unversioned as they were.
             let args = ["reset", "-q", FROM_INPUT[0], FROM_INPUT[1]];

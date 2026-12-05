@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128)
+# Git (#125, #161, #126, #127, #128, #167)
 
 ## Reference
 
@@ -77,8 +77,33 @@ Reference: the maintainer's PhpStorm (layout in ticket #128). `Alt+0` shows the 
   nix); status and file contents are read without the shell, to stay fast.
 - Merge conflicts cannot be checked; during a merge git refuses to commit only some files.
 
-Not there: diff (#166), amend and push (#167), parts of a file (#168), stash (#169), message
+Not there: diff (#166), parts of a file (#168), stash (#169), message
 history, commit checks, folders as groups, a resizable message field.
+
+## Amend and push (#167)
+
+Reference: the maintainer's PhpStorm (`Commit and Push...`, the window `Push Commits to <project>`).
+
+- `Amend` replaces the typed message with the last one (unchecking brings it back). With checked
+  files they are added to the last commit; without, only the message changes. Other staged
+  changes stay out.
+- `Commit and Push...` commits and then opens the push window; `Ctrl+Shift+K` (`Vcs.Push`) opens
+  it directly. **Nothing is pushed before `Push` there.**
+- The window lists the branch with its target, the outgoing commits (at most 200) and the files of
+  the selected one. A branch without upstream goes to `origin` (else the first remote) under its
+  own name and tracks it afterwards.
+- `Push tags` (all tags), `Run Git hooks` (on), `Push`, and `Force Push` in its menu. Force push
+  is `--force-with-lease` and asks once more, with `Cancel` marked.
+- `Enter` pushes (a held key does not), `Escape` or `Cancel` closes; a running push cannot be
+  closed.
+- In WSL, push runs in the user's shell environment like committing.
+- **No password prompts:** credentials must come from a credential helper or an `ssh` agent. On
+  Windows `ssh` runs in batch mode unless `GIT_SSH_COMMAND` or `core.sshCommand` is set, so that
+  it fails instead of waiting.
+
+Not there: choosing another remote or branch, the file tree and its toolbar, protected branches,
+the option to skip the preview, `Push tags: Current Branch`, updating (pull, fetch) after a
+rejected push.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

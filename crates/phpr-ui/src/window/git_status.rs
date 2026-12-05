@@ -230,6 +230,8 @@ impl MainWindow {
         &mut self,
         files: Vec<CommitFile>,
         message: String,
+        amend: bool,
+        push: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -246,7 +248,7 @@ impl MainWindow {
             let result = cx
                 .background_spawn(async move {
                     repository
-                        .commit(&files, &message)
+                        .commit(&files, &message, amend)
                         .map_err(|err| err.to_string())?;
                     // The list should not show the committed files until the next read.
                     Ok::<_, String>(
@@ -267,13 +269,42 @@ impl MainWindow {
                             this.set_git_state(state, cx);
                         }
                         let files = if count == 1 { "file" } else { "files" };
-                        this.show_message(format!("{count} {files} committed"), cx);
+                        let message = match (amend, count) {
+                            (true, 0) => "Commit message amended".to_owned(),
+                            (true, _) => format!("{count} {files} amended"),
+                            (false, _) => format!("{count} {files} committed"),
+                        };
+                        this.show_message(message, cx);
+                        if push {
+                            this.open_push_dialog(window, cx);
+                        }
                         Ok(())
                     }
                     Err(problem) => Err(problem),
                 };
                 this.commit
                     .update(cx, |view, cx| view.committed(outcome, window, cx));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The message of the last commit, for `Amend`.
+    pub(super) fn load_last_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let repository = self.repository.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let last = cx
+                .background_spawn(async move {
+                    repository.map_or_else(
+                        || Err("There is no Git repository".to_owned()),
+                        |repository| repository.last_message().map_err(|err| err.to_string()),
+                    )
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.commit
+                    .update(cx, |view, cx| view.set_last_message(last, window, cx));
             })
             .ok();
         })
