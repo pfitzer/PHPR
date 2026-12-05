@@ -69,3 +69,15 @@ spikes/git-backend/target/release/git-backend-spike <repository> <modified file>
 
 `SPIKE_SHORT=1` leaves out blame and hooks (for network shares). The hook check creates a
 repository `hooks` next to the measured one and deletes an existing directory of that name.
+
+## terminal (ticket #134)
+
+Runs PowerShell, `cmd.exe` and a WSL shell in pseudo terminals and compares what
+`alacritty_terminal` and `vt100` show. Results: `docs/adr/0005-terminal.md`.
+
+```
+(cd spikes/terminal && cargo build --release)
+spikes/terminal/target/release/terminal-spike [WSL distribution]
+```
+
+With a distribution it creates and removes `/tmp/phpr term spike` there and needs `vim` and `htop`.
