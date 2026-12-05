@@ -4,30 +4,65 @@ PHPR is an open source re-implementation of the [PhpStorm](https://www.jetbrains
 in Rust. The goal is the same look and feel, the same default keymap and the same features, on a
 native, fast code base.
 
-> **Status: early development.** PHPR can open a main window with the PhpStorm layout and themes
-> (Darcula and IntelliJ Light), but it cannot edit files yet. Follow the
+> **Status: early development.** PHPR can be used to browse and edit PHP projects, but large parts
+> of an IDE are still missing (see [Not there yet](#not-there-yet)). Follow the
 > [roadmap epics](https://github.com/pfitzer/PHPR/issues?q=is%3Aissue+label%3Aepic) for progress.
 
 PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpStorm" and "JetBrains"
-are trademarks of JetBrains s.r.o. PHPR does not ship JetBrains logos or icons.
+are trademarks of JetBrains s.r.o. PHPR does not ship JetBrains logos or icons; its
+[icons](docs/parity/icons.md) are from Lucide.
 
 | Darcula | IntelliJ Light |
 |---|---|
-| ![Darcula](docs/parity/images/main-window-darcula.png) | ![IntelliJ Light](docs/parity/images/main-window-light.png) |
+| ![PHPR with the Darcula theme](docs/images/editor-darcula.png) | ![PHPR with the IntelliJ Light theme](docs/images/editor-light.png) |
+
+## What works
+
+Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
+
+- **Window:** main menu, tool window stripes, status bar, Darcula and IntelliJ Light.
+- **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
+  start.
+- **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher), undo/redo,
+  autosave, encodings and line endings, PHP syntax highlighting.
+- **Typing:** paired brackets and quotes, smart Enter and indentation
+  ([rules](docs/parity/smart-typing.md)); duplicate, move, join, comment and other
+  [line actions](docs/parity/line-actions.md).
+- **Search:** Go to File (`Ctrl+Shift+N`), Find and Replace in Files (`Ctrl+Shift+F`/`R`).
+- **PHP intelligence** through the bundled language server: code completion with `use` imports
+  (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`).
+
+Behavior is documented per feature in [docs/parity](docs/parity/), including where it differs from
+PhpStorm. Much of it has not been compared side by side yet.
+
+## Not there yet
+
+Among others: Find Usages, refactorings, inspections and the Problems view, Search Everywhere, a
+terminal, Git integration, running, testing and debugging, a settings dialog, and WSL or Docker
+interpreters. The corresponding tool windows are empty.
 
 ## Building and running
 
 Requirements: the current stable Rust toolchain (see `rust-version` in `Cargo.toml`).
 
-- **Windows:** MSVC build tools (Visual Studio Build Tools) only.
+- **Windows:** MSVC build tools (Visual Studio Build Tools). This is the platform PHPR is developed
+  and tested on.
 - **Linux:** system packages for GPUI, see [docs/development.md](docs/development.md#system-libraries).
+  Automated checks are [currently disabled](docs/development.md#quality-gate), so Linux builds are
+  not verified.
 - macOS is not supported yet.
 
 ```
-cargo run                      # opens the main window (Darcula)
+scripts/backend.sh install     # once: builds the language server (takes several minutes)
+cargo run                      # opens the last project
+cargo run -- path/to/project   # opens a folder or a file
 cargo run -- --theme light     # IntelliJ Light; also PHPR_THEME=light
 PHPR_LOG=debug cargo run       # log filter
 ```
+
+Without the first step PHPR runs, but without completion and navigation
+(see [docs/backend.md](docs/backend.md); on Windows run the script from Git Bash). Settings are
+described in [docs/settings.md](docs/settings.md).
 
 ## Project layout
 
@@ -37,13 +72,14 @@ PHPR is a Cargo workspace:
 |---|---|
 | `phpr-app` | Binary `phpr`: startup, command line, logging |
 | `phpr-ui` | Windowing, theming, widgets (GPUI), PhpStorm look and feel |
-| `phpr-editor` | Text buffer (rope), selections, undo/redo |
+| `phpr-editor` | Text buffer (rope), selections, undo/redo, typing and line actions |
 | `phpr-syntax` | PHP parsing and highlighting (tree-sitter) |
 | `phpr-keymap` | Action system and the PhpStorm default keymap |
 | `phpr-settings` | Settings storage, window state, recent projects |
-| `phpr-project` | Project model |
+| `phpr-project` | Project model, file watching, file index, search |
+| `phpr-lsp` | Client for the language server |
 
-Design decisions are recorded as [ADRs](docs/adr/), measured PhpStorm reference behavior in
+Design decisions are recorded as [ADRs](docs/adr/), PhpStorm reference behavior in
 [docs/parity](docs/parity/), and performance numbers in [docs/benchmarks](docs/benchmarks/).
 
 ## Contributing
@@ -56,4 +92,4 @@ Every change starts with an issue. Please read [CONTRIBUTING.md](CONTRIBUTING.md
 
 PHPR is licensed under the [Apache License 2.0](LICENSE). Third-party licenses are listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The bundled JetBrains Mono font is licensed under
-the SIL Open Font License 1.1.
+the SIL Open Font License 1.1, the Lucide icons under the ISC License.
