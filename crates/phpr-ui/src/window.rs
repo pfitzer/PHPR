@@ -1236,6 +1236,49 @@ impl MainWindow {
         (f32::from(size.width), f32::from(size.height))
     }
 
+    /// The space a tool window at `anchor` can grow into: between the menu bar and the status
+    /// bar, or between the stripes and beside the window on the other side.
+    fn tool_window_space(&self, anchor: Anchor, window: &Window) -> f32 {
+        let (width, height) = Self::viewport(window);
+        let between_stripes = width - 2.0 * metrics::STRIPE_WIDTH;
+        let shown = |anchor: Anchor| self.tool_windows.visible_at(anchor).map(|w| w.id());
+        match anchor {
+            Anchor::Bottom => {
+                let status = if self.show_status_bar {
+                    metrics::STATUS_BAR_HEIGHT
+                } else {
+                    0.0
+                };
+                height - metrics::MENU_BAR_HEIGHT - status
+            }
+            // The left window comes first; it leaves the right one its smallest size.
+            Anchor::Left => {
+                between_stripes - shown(Anchor::Right).map_or(0.0, |_| tool_window::MIN_SIZE)
+            }
+            Anchor::Right => {
+                between_stripes
+                    - shown(Anchor::Left).map_or(0.0, |id| {
+                        self.tool_windows
+                            .size(id, self.tool_window_space(Anchor::Left, window))
+                    })
+            }
+        }
+    }
+
+    /// Gives a tool window a size; it is limited to what fits.
+    fn resize_tool_window(&mut self, id: &str, size: f32, window: &Window) {
+        let anchor = self
+            .tool_windows
+            .windows()
+            .iter()
+            .find(|w| w.id() == id)
+            .map(|w| w.anchor());
+        if let Some(anchor) = anchor {
+            let space = self.tool_window_space(anchor, window);
+            self.tool_windows.set_size(id, size, space);
+        }
+    }
+
     /// Resizes the dragged tool window to the pointer position.
     fn drag_to(&mut self, position: (f32, f32), window: &Window) {
         let Some(drag) = &self.drag else {
@@ -1247,14 +1290,8 @@ impl MainWindow {
             position.0 - drag.start.0,
             position.1 - drag.start.1,
         );
-        let (width, height) = Self::viewport(window);
-        let available = if drag.anchor == Anchor::Bottom {
-            height
-        } else {
-            width
-        };
         let id = drag.id.clone();
-        self.tool_windows.set_size(&id, size, available);
+        self.resize_tool_window(&id, size, window);
     }
 
     /// Runs an action chosen from a menu or typed as a shortcut, then applies the window actions
@@ -1463,11 +1500,9 @@ impl MainWindow {
         let tool_window = self.tool_windows.visible_at(anchor)?;
         let ui = &self.theme.ui;
         let id = tool_window.id().to_owned();
-        let (width, height) = Self::viewport(window);
-        let horizontal = anchor != Anchor::Bottom;
         let size = self
             .tool_windows
-            .size(&id, if horizontal { width } else { height });
+            .size(&id, self.tool_window_space(anchor, window));
         let focused = self.tool_windows.active() == Some(id.as_str());
         let header_background = if focused {
             ui.tool_window_header_background
@@ -1520,7 +1555,9 @@ impl MainWindow {
             .flex_1()
             .min_h(px(0.0))
             .child(tool_window.content(&self.theme));
+        let selector = format!("panel-{id}");
         let mut panel = div()
+            .debug_selector(move || selector)
             .id(SharedString::from(format!("panel-{id}")))
             .flex()
             .flex_col()
@@ -1768,6 +1805,7 @@ impl Render for MainWindow {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w(px(0.0))
             .min_h(px(0.0))
             .on_mouse_down(
                 MouseButton::Left,
@@ -1785,24 +1823,23 @@ impl Render for MainWindow {
                     .into_any_element(),
                 None => self.editor_area(cx).into_any_element(),
             });
-        let mut center = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.0))
-            .child(editor);
+        let mut upper = div().flex().flex_row().flex_1().min_h(px(0.0));
+        if let Some(panel) = self.tool_window_panel(Anchor::Left, window, cx) {
+            upper = upper.child(panel);
+        }
+        upper = upper.child(editor);
+        if let Some(panel) = self.tool_window_panel(Anchor::Right, window, cx) {
+            upper = upper.child(panel);
+        }
+        // As in PhpStorm without the widescreen layout: the bottom window spans the whole width,
+        // the windows at the sides end above it.
+        let mut center = div().flex().flex_col().flex_1().min_w(px(0.0)).child(upper);
         if let Some(panel) = self.tool_window_panel(Anchor::Bottom, window, cx) {
             center = center.child(panel);
         }
         let mut body = div().flex().flex_row().flex_1().min_h(px(0.0));
         body = body.child(self.stripe(Some(Anchor::Left), Some(Anchor::Bottom), cx));
-        if let Some(panel) = self.tool_window_panel(Anchor::Left, window, cx) {
-            body = body.child(panel);
-        }
         body = body.child(center);
-        if let Some(panel) = self.tool_window_panel(Anchor::Right, window, cx) {
-            body = body.child(panel);
-        }
         body = body.child(self.stripe(None, Some(Anchor::Right), cx));
         let mut root = div()
             .track_focus(&self.focus)

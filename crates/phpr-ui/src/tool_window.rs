@@ -20,8 +20,9 @@ use crate::window::color;
 /// Smallest size of a docked tool window in logical pixels.
 pub(crate) const MIN_SIZE: f32 = 120.0;
 
-/// Largest share of the window width (left/right) or height (bottom) a tool window may take.
-pub(crate) const MAX_SIZE_RATIO: f32 = 0.45;
+/// What a docked tool window always leaves of the space it grows into, so that the editor and
+/// the resize handle stay reachable.
+pub(crate) const MIN_REMAINING: f32 = 100.0;
 
 /// The edge of the window a tool window is docked to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,11 +285,11 @@ pub(crate) fn dragged_size(anchor: Anchor, start_size: f32, dx: f32, dy: f32) ->
     }
 }
 
-/// Clamps a size to [`MIN_SIZE`] and the share of `available` (the window width or height) a tool
-/// window may take. A window smaller than the minimum gets the whole space.
+/// Clamps a size to [`MIN_SIZE`] and to `available` (the space the window can grow into) less
+/// [`MIN_REMAINING`]. A space smaller than the minimum still gives the minimum.
 pub(crate) fn clamp_size(size: f32, available: f32) -> f32 {
     let size = if size.is_finite() { size } else { MIN_SIZE };
-    let max = (available * MAX_SIZE_RATIO).max(MIN_SIZE);
+    let max = (available - MIN_REMAINING).max(MIN_SIZE);
     size.clamp(MIN_SIZE, max)
 }
 
@@ -639,15 +640,12 @@ mod tests {
         );
         tool_windows.set_size("Project", 10.0, 1000.0);
         assert_eq!(tool_windows.size("Project", 1000.0), MIN_SIZE);
-        tool_windows.set_size("Project", 900.0, 1000.0);
-        assert_eq!(
-            tool_windows.size("Project", 1000.0),
-            1000.0 * MAX_SIZE_RATIO
-        );
+        tool_windows.set_size("Project", 950.0, 1000.0);
+        assert_eq!(tool_windows.size("Project", 1000.0), 1000.0 - MIN_REMAINING);
         tool_windows.set_size("Project", 300.0, 1000.0);
         assert_eq!(tool_windows.size("Project", 1000.0), 300.0);
         // A smaller window shrinks the panel with it.
-        assert_eq!(tool_windows.size("Project", 400.0), 400.0 * MAX_SIZE_RATIO);
+        assert_eq!(tool_windows.size("Project", 400.0), 400.0 - MIN_REMAINING);
         assert_eq!(tool_windows.size("Project", 100.0), MIN_SIZE);
     }
 
@@ -701,6 +699,13 @@ mod tests {
             tool_windows.size("Commit", 1000.0),
             metrics::PROJECT_PANEL_WIDTH
         );
+    }
+
+    #[test]
+    fn a_tool_window_can_take_nearly_the_whole_space() {
+        assert_eq!(clamp_size(850.0, 1000.0), 850.0);
+        // Something of the editor stays reachable.
+        assert_eq!(clamp_size(5000.0, 1000.0), 1000.0 - MIN_REMAINING);
     }
 
     #[test]

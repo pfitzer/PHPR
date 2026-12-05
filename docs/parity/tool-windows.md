@@ -13,7 +13,7 @@ Reference: PhpStorm 2026.3 (New UI arrangement of the stripes), action ids and s
 | `Alt+1` ... | `ActivateProjectToolWindow`, `ActivateCommitToolWindow`, `ActivateStructureToolWindow`, `ActivateTerminalToolWindow` (`Alt+F12`), `ActivateProblemsViewToolWindow`, `ActivateVersionControlToolWindow` toggle like the stripe button | same actions, same shortcuts (default keymap) |
 | `Shift+Escape` | `HideActiveWindow` hides the focused tool window | same |
 | `Ctrl+Shift+F12` | `HideAllWindows` hides all tool windows; a second call brings them back | same |
-| Resize | Drag the edge between the window and the editor; sizes are remembered | same; min 120 px, max 45 % of the window width/height |
+| Resize | Drag the edge between the window and the editor; sizes are remembered | same; min 120 px, as large as the space leaves 100 px for the rest. The bottom window spans the whole width between the stripes, the side windows end above it (PhpStorm without `Widescreen tool window layout`, as seen by the maintainer) |
 | Header | Title and options (Hide, ...) | Title and a Hide button (`–`); the header of the focused window uses the active header color |
 | Focus | Clicking a panel focuses it, clicking the editor returns the focus | same; the focus switches the keymap context (`tool_window_focused`, `project_view_focused`) |
 
