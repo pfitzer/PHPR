@@ -1,6 +1,7 @@
 //! The editor tabs of the main window: the tab bar (close, pin marker, drag to reorder,
 //! scrolling), the close actions and the `Ctrl+Tab` switcher.
 
+use super::FileStatus;
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, Context, Div, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, Render, SharedString, Stateful,
@@ -221,6 +222,7 @@ impl MainWindow {
         index: usize,
         title: String,
         kind: FileKind,
+        status: Option<FileStatus>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let ui = &self.theme.ui;
@@ -297,7 +299,12 @@ impl MainWindow {
                 }
             }))
             .child(kind.icon(self.theme.dark))
-            .child(title)
+            .child(match status {
+                Some(status) => div()
+                    .text_color(color(self.theme.file_status_color(status)))
+                    .child(title),
+                None => div().child(title),
+            })
             .child(close);
         if selected {
             tab = tab
@@ -312,19 +319,23 @@ impl MainWindow {
 
     /// The row of tabs; it scrolls sideways when they do not fit.
     pub(super) fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let titles: Vec<(String, FileKind)> = self
+        let titles: Vec<(String, FileKind, Option<FileStatus>)> = self
             .tabs
             .iter()
             .map(|e| {
                 let editor = e.read(cx);
                 let kind = editor.path().map_or(FileKind::Other, FileKind::of_file);
-                (editor.title(), kind)
+                let status = editor
+                    .path()
+                    .and_then(|path| self.git.files.get(path))
+                    .copied();
+                (editor.title(), kind, status)
             })
             .collect();
         let tabs: Vec<_> = titles
             .into_iter()
             .enumerate()
-            .map(|(index, (title, kind))| self.tab(index, title, kind, cx))
+            .map(|(index, (title, kind, status))| self.tab(index, title, kind, status, cx))
             .collect();
         let ui = &self.theme.ui;
         div()

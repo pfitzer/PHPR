@@ -1,4 +1,4 @@
-# Git (#125, #161)
+# Git (#125, #161, #126)
 
 ## Reference
 
@@ -21,9 +21,24 @@ Texts from the installed PhpStorm: `Trust and Open Project 'name'?`, `Trust Proj
 Not compared with PhpStorm: layout, the initially focused button, whether safe mode is
 remembered, and how a project in safe mode can be trusted later (here: open it again).
 
-## Behavior in PHPR (`phpr-vcs`, ADR 0004)
+## Status colors and branch (#126)
 
-Nothing of Git itself is visible yet: colors and the branch come with #126.
+The colors are the `FILESTATUS_*` colors of PhpStorm's `Default` (IntelliJ Light) and `Darcula`
+color schemes: modified, added, untracked ("unknown"), renamed, deleted, merge conflict.
+
+- File names in the Project view and in editor tabs take the color of their status. A selected
+  row in a focused tree keeps the selection's text color.
+- The status bar shows the branch, with a detached head the first 8 characters of the commit.
+- The status is read every 2 seconds off the UI thread, so changes made anywhere show up; a slow
+  repository is read less often (pause of at least ten times the read), a folder without a
+  repository every 10 seconds.
+- Missing or too old Git is reported once in the status bar.
+
+Not there: colored folders, a color for files Git ignores (the tree greys PHPR's own ignored
+entries as before), ahead and behind counts, and the branch popup. Deleted files are not in the
+tree. Not compared with PhpStorm side by side.
+
+## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 
 - Git is always the one of the system on which the code lies: Windows for local folders, the
   distribution named in the path for WSL. There is no fallback.

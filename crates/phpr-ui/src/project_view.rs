@@ -18,7 +18,7 @@ use phpr_project::{EntryKind, Project, ProjectWatcher, Row};
 use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
 use crate::theme::Theme;
-use crate::window::color;
+use crate::window::{FileStatuses, color};
 
 /// How often the watcher is polled for changes.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -44,6 +44,8 @@ pub(crate) struct ProjectView {
     selected: Option<PathBuf>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    /// The Git status of the changed files.
+    statuses: FileStatuses,
     /// The context menu: the entry it belongs to and where it was opened.
     menu: Option<(PathBuf, Point<Pixels>)>,
 }
@@ -66,10 +68,16 @@ impl ProjectView {
             selected: None,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
+            statuses: FileStatuses::default(),
             menu: None,
         };
         view.start_polling(cx);
         view
+    }
+
+    pub(crate) fn set_file_statuses(&mut self, statuses: FileStatuses, cx: &mut Context<Self>) {
+        self.statuses = statuses;
+        cx.notify();
     }
 
     fn start_polling(&self, cx: &mut Context<Self>) {
@@ -388,10 +396,11 @@ impl ProjectView {
             )
             .child(icon(kind.name(), SMALL_ICON_SIZE, kind_color).mr(px(4.0)))
             .child(label);
-        let foreground = if row.ignored {
-            ui.menu_disabled_foreground
-        } else {
-            ui.tree_foreground
+        let status = self.statuses.get(&row.path);
+        let foreground = match status {
+            Some(&status) if !is_dir => self.theme.file_status_color(status),
+            _ if row.ignored => ui.menu_disabled_foreground,
+            _ => ui.tree_foreground,
         };
         element = element.text_color(color(foreground));
         if selected {

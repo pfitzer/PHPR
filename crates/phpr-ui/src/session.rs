@@ -122,6 +122,19 @@ impl Session {
     }
 
     /// Records a project as the most recently opened one.
+    /// The trusted folders.
+    pub(crate) fn trusted(&self) -> &[String] {
+        &self.settings.trusted_projects
+    }
+
+    /// The configured git executables.
+    pub(crate) fn git_paths(&self) -> phpr_vcs::GitPaths {
+        phpr_vcs::GitPaths {
+            local: self.settings.git.path.clone(),
+            wsl: self.settings.git.wsl_paths.clone(),
+        }
+    }
+
     /// Whether the folder is trusted, itself or through a parent.
     pub(crate) fn is_trusted(&self, folder: &std::path::Path) -> bool {
         phpr_vcs::is_trusted(folder, &self.settings.trusted_projects)

@@ -252,14 +252,16 @@ impl Git {
     /// If git is unusable or the directory is not in a repository.
     pub fn repository(self) -> Result<Repository, GitError> {
         self.version()?;
-        let top = self.run(&["rev-parse", "--show-toplevel"])?;
-        let top = top.trim_end_matches(['\r', '\n']);
-        let root = match WslPath::parse(&self.directory) {
-            Some(wsl) => wsl
-                .to_windows(top)
-                .ok_or_else(|| self.failed(format!("unexpected repository path: {top}")))?,
-            None => PathBuf::from(top),
-        };
+        // The way up from the directory (`../../`), so that the root is written like the
+        // directory is, and not as git resolves it.
+        let up = self.run(&["rev-parse", "--show-cdup"])?;
+        let steps = up.matches("../").count();
+        let root = self
+            .directory
+            .ancestors()
+            .nth(steps)
+            .ok_or_else(|| self.failed(format!("unexpected repository path: {up}")))?
+            .to_owned();
         Ok(Repository { git: self, root })
     }
 }
@@ -272,7 +274,7 @@ pub struct Repository {
 }
 
 impl Repository {
-    /// The top folder of the work tree, as the host sees it.
+    /// The top folder of the work tree, written like the directory it was opened from.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root

@@ -10,7 +10,7 @@ use gpui_kit::gpui::{
 };
 use phpr_settings::Settings;
 
-use super::{MainWindow, StartTarget};
+use super::{FileStatus, MainWindow, StartTarget};
 use crate::project_view::ProjectViewEvent;
 use crate::session::Session;
 use crate::theme::{Theme, ThemeKind};
@@ -782,4 +782,60 @@ fn untrusted_folders_need_not_be_opened(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "untrusted no", "<?php\n", Settings::default(), true);
     ui.keys("escape");
     assert_eq!(trust_state(&ui), (None, false, 0));
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+}
+
+#[gpui_kit::test]
+fn the_git_status_and_branch_follow_the_repository(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "git status",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    // The repository appears after the project was opened, and later changes show up too.
+    let state = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            let root = w.project_view.read(cx).project_root();
+            let file = root.map(|root| root.join("test.php"));
+            let status = file.and_then(|file| w.git.files.get(&file).copied());
+            (w.git.branch.clone(), status)
+        })
+    };
+    let wait_for = |ui: &mut Ui, branch: &str, status: Option<FileStatus>| {
+        let expected = (Some(branch.to_owned()), status);
+        ui.wait(|ui| {
+            ui.cx.executor().advance_clock(Duration::from_secs(11));
+            state(ui) == expected
+        });
+    };
+    wait_for(&mut ui, "main", Some(FileStatus::Untracked));
+    git(&dir, &["add", "test.php"]);
+    wait_for(&mut ui, "main", Some(FileStatus::Added));
+    git(&dir, &["commit", "-qm", "first"]);
+    wait_for(&mut ui, "main", None);
+    std::fs::write(
+        dir.join("test.php"),
+        "<?php // changed
+",
+    )
+    .unwrap();
+    wait_for(&mut ui, "main", Some(FileStatus::Modified));
+    git(&dir, &["switch", "-q", "-c", "feature/x"]);
+    wait_for(&mut ui, "feature/x", Some(FileStatus::Modified));
 }

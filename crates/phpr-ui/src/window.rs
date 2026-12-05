@@ -21,6 +21,7 @@ use phpr_project::{
 };
 use phpr_settings::LayoutState;
 
+mod git_status;
 mod intelligence;
 mod menu_bar;
 mod paste_history;
@@ -31,6 +32,7 @@ mod tab_bar;
 mod terminal_tabs;
 mod trust_dialog;
 
+pub(crate) use git_status::{FileStatus, FileStatuses};
 pub(crate) use trust_dialog::KEY_CONTEXT as TRUST_CONTEXT;
 #[cfg(test)]
 mod ui_tests;
@@ -135,6 +137,10 @@ pub struct MainWindow {
     terminals: terminal_tabs::TerminalTabs,
     /// The question whether a folder to open is trusted.
     trust_dialog: Option<trust_dialog::TrustDialog>,
+    /// The branch and the changed files of the project.
+    git: git_status::GitState,
+    /// Grows with every opened project, which ends the reading for the previous one.
+    git_generation: u64,
     /// The open Find in Files dialog, if any.
     find_dialog: Option<Entity<FindDialog>>,
     /// The options and text of the last search, offered again by the next dialog.
@@ -297,6 +303,8 @@ impl MainWindow {
             find_view,
             terminals: terminal_tabs::TerminalTabs::default(),
             trust_dialog: None,
+            git: git_status::GitState::default(),
+            git_generation: 0,
             find_dialog: None,
             last_find: SearchQuery::default(),
             last_replacement: String::new(),
@@ -801,6 +809,7 @@ impl MainWindow {
             .update(cx, |view, cx| view.set_project(project, cx));
         self.start_file_index(PathBuf::from(&root), cx);
         self.start_intelligence(Path::new(&root), cx);
+        self.start_git(Path::new(&root), cx);
         // A shell of the previous project ends; a visible terminal starts again in the new one.
         self.close_all_terminals(cx);
         self.sync_terminal(window, cx);
@@ -1606,6 +1615,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .children(notice.map(widget))
+                    .children(self.git.branch.clone().map(widget))
                     .child(widget(caret))
                     .child(widget(line_ending))
                     .child(widget(encoding))
