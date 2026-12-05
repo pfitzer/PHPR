@@ -189,6 +189,14 @@ impl Default for CodeStyleSettings {
     }
 }
 
+/// The Terminal tool window (`Settings | Tools | Terminal`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TerminalSettings {
+    /// The program to run; `None` means the shell of the system.
+    pub shell_path: Option<String>,
+}
+
 /// The language server that provides PHP intelligence (ADR 0002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -229,6 +237,8 @@ pub struct Settings {
     pub code_style: CodeStyleSettings,
     /// Language intelligence.
     pub intelligence: IntelligenceSettings,
+    /// The Terminal tool window.
+    pub terminal: TerminalSettings,
     /// The folded header lines per file.
     pub folds: BTreeMap<String, Vec<usize>>,
     /// Bookmarks of all projects.
@@ -247,6 +257,7 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             code_style: CodeStyleSettings::default(),
             intelligence: IntelligenceSettings::default(),
+            terminal: TerminalSettings::default(),
             folds: BTreeMap::new(),
             bookmarks: Vec::new(),
             recent_projects: Vec::new(),

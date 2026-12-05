@@ -67,6 +67,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     let contexts = [
         crate::editor_view::KEY_CONTEXT,
         crate::find_dialog::KEY_CONTEXT,
+        crate::terminal_view::KEY_CONTEXT,
     ];
     for context in contexts {
         cx.bind_keys(

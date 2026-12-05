@@ -51,5 +51,11 @@
     "right_margin": "#393939",
     "whitespace": "#505050",
     "matched_brace": "#3B514D"
+  },
+  "terminal": {
+    "ansi": [
+      "#000000", "#F0524F", "#5C962C", "#A68A0D", "#3993D4", "#A771BF", "#00A3A3", "#808080",
+      "#595959", "#FF4050", "#4FC414", "#E5BF00", "#1FB0FF", "#ED7EED", "#00E5E5", "#FFFFFF"
+    ]
   }
 }

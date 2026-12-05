@@ -176,11 +176,17 @@ pub struct ToolWindowViews {
     pub project: Option<AnyView>,
     /// The Find window.
     pub find: Option<AnyView>,
+    /// The Terminal window.
+    pub terminal: Option<AnyView>,
 }
 
 /// PhpStorm's default tool windows. The windows without a view show their title.
 pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
-    let ToolWindowViews { project, find } = views;
+    let ToolWindowViews {
+        project,
+        find,
+        terminal,
+    } = views;
     let placeholder = |id, title, anchor, default_size, action| {
         Box::new(PlaceholderToolWindow {
             view: None,
@@ -207,13 +213,14 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
             metrics::PROJECT_PANEL_WIDTH,
             Some("ActivateStructureToolWindow"),
         ),
-        placeholder(
-            "Terminal",
-            "Terminal",
-            Anchor::Bottom,
-            metrics::BOTTOM_PANEL_HEIGHT,
-            Some("ActivateTerminalToolWindow"),
-        ),
+        Box::new(PlaceholderToolWindow {
+            view: terminal,
+            id: "Terminal",
+            title: "Terminal",
+            anchor: Anchor::Bottom,
+            default_size: metrics::BOTTOM_PANEL_HEIGHT,
+            action: Some("ActivateTerminalToolWindow"),
+        }),
         Box::new(PlaceholderToolWindow {
             view: find,
             id: "Find",
