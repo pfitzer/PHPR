@@ -52,6 +52,12 @@ impl Ui {
         } else {
             StartTarget::File(file)
         };
+        // The folder is trusted, so that no test but those of the question meets it.
+        let mut settings = settings;
+        if !name.starts_with("untrusted") {
+            let trusted = std::env::temp_dir().to_string_lossy().into_owned();
+            settings.trusted_projects.push(trusted);
+        }
         // Files are read and parsed on other threads.
         cx.executor().allow_parking();
         let theme = Theme::builtin(ThemeKind::Darcula).unwrap();
@@ -732,4 +738,48 @@ fn a_shell_chosen_in_the_menu_starts_in_the_project(cx: &mut TestAppContext) {
         .window
         .read_with(&ui.cx, |w, _| w.terminals.menu.is_some());
     assert!(!open);
+}
+
+/// The folder asked about, whether a project is open and the trusted folders.
+fn trust_state(ui: &Ui) -> (Option<std::path::PathBuf>, bool, usize) {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        (
+            w.trust_dialog.as_ref().map(|d| d.path().to_owned()),
+            w.project_view.read(cx).project_root().is_some(),
+            w.session.trusted_folders(),
+        )
+    })
+}
+
+#[gpui_kit::test]
+fn untrusted_folders_are_asked_about_and_enter_does_not_grant_trust(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "untrusted safe", "<?php\n", Settings::default(), true);
+    let (asked, open, _) = trust_state(&ui);
+    assert!(asked.is_some());
+    assert!(!open);
+    // The dialog is modal: no shortcut gets through.
+    ui.keys("alt-f12");
+    assert_eq!(terminal_tabs(&ui).0.len(), 0);
+    // The focus starts on safe mode.
+    ui.keys("enter");
+    assert_eq!(trust_state(&ui), (None, true, 0));
+}
+
+#[gpui_kit::test]
+fn untrusted_folders_can_be_trusted(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "untrusted trust", "<?php\n", Settings::default(), true);
+    let folder = trust_state(&ui).0.unwrap();
+    ui.keys("tab enter");
+    assert_eq!(trust_state(&ui), (None, true, 1));
+    let trusted = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.is_trusted(&folder));
+    assert!(trusted);
+}
+
+#[gpui_kit::test]
+fn untrusted_folders_need_not_be_opened(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "untrusted no", "<?php\n", Settings::default(), true);
+    ui.keys("escape");
+    assert_eq!(trust_state(&ui), (None, false, 0));
 }

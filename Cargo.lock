@@ -5565,6 +5565,7 @@ dependencies = [
  "phpr-settings",
  "phpr-syntax",
  "phpr-terminal",
+ "phpr-vcs",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
