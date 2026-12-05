@@ -498,3 +498,56 @@ fn resting_on_another_row_closes_the_submenu(cx: &mut TestAppContext) {
     ui.cx.run_until_parked();
     assert_eq!(menu_levels(&ui), 1);
 }
+
+/// The terminal shows the output of a real shell.
+fn terminal_text(ui: &Ui) -> String {
+    ui.window
+        .read_with(&ui.cx, |w, cx| w.terminal.read(cx).text().join(""))
+}
+
+#[gpui_kit::test]
+fn the_terminal_starts_in_the_project_and_gets_the_keys(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "terminal dir", "<?php\n", Settings::default(), true);
+    ui.keys("alt-f12");
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    let directory = ui.window.read_with(&ui.cx, |w, cx| {
+        w.terminal
+            .read(cx)
+            .directory()
+            .map(std::path::Path::to_owned)
+    });
+    let root = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.project_view.read(cx).project_root());
+    assert_eq!(directory, root);
+
+    // Typed text and Enter reach the shell, which writes into its directory.
+    ui.type_text("echo made > marker.txt");
+    ui.keys("enter");
+    let marker = ui.dir.join("marker.txt");
+    ui.wait(|_| marker.is_file());
+
+    // Ctrl+W and the like are the shell's, Alt+F12 stays the IDE's.
+    ui.keys("ctrl-w alt-f12");
+    let visible = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Terminal"));
+    assert!(!visible);
+    // Hiding keeps the shell and what it showed.
+    assert!(terminal_text(&ui).contains("marker.txt"));
+}
+
+#[gpui_kit::test]
+fn the_terminal_closes_when_the_shell_exits(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "terminal exit", "<?php\n", Settings::default(), true);
+    ui.keys("alt-f12");
+    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.type_text("exit");
+    ui.keys("enter");
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_millis(20));
+        ui.window
+            .read_with(&ui.cx, |w, _| !w.tool_windows.is_visible("Terminal"))
+    });
+    assert_eq!(terminal_text(&ui), "");
+}

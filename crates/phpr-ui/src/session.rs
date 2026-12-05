@@ -57,6 +57,11 @@ impl Session {
         self.settings.intelligence.clone()
     }
 
+    /// The configured shell of the Terminal tool window.
+    pub(crate) fn terminal_shell(&self) -> Option<String> {
+        self.settings.terminal.shell_path.clone()
+    }
+
     /// The editor settings, with sizes brought into a usable range.
     pub(crate) fn editor_settings(&self) -> EditorSettings {
         let mut settings = self.settings.editor;

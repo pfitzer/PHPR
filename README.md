@@ -41,6 +41,8 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
 - **PHP intelligence** through the bundled language server: code completion with `use` imports
   (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`).
+- **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
+  project in WSL the shell of its distribution (one tab so far).
 - **Accessibility:** the editor is [visible to assistive technology](docs/accessibility.md) (not yet
   tried with a screen reader).
 
@@ -49,9 +51,10 @@ PhpStorm. Much of it has not been compared side by side yet.
 
 ## Not there yet
 
-Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol, a
-terminal, Git integration, running, testing and debugging, a settings dialog, and Docker
-interpreters. Of the WSL support only the language server exists so far. The corresponding tool windows are empty.
+Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol,
+terminal tabs, Git integration, running, testing and debugging, a settings dialog, and Docker
+interpreters. Of the WSL support the language
+server, file watching and the terminal exist so far. The other tool windows are empty.
 
 ## Building and running
 

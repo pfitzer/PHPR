@@ -1,0 +1,19 @@
+[package]
+name = "phpr-terminal"
+description = "Terminal sessions: a shell in a pseudo terminal and the screen it draws. UI-independent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+portable-pty.workspace = true
+phpr-project.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

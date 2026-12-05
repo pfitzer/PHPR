@@ -198,6 +198,14 @@ pub struct EditorColors {
     pub search_match: Color,
 }
 
+/// Colors of the terminal; text and background are the editor's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalColors {
+    /// The eight ANSI colors followed by their bright variants.
+    pub ansi: [Color; 16],
+}
+
 /// Which built-in theme to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ThemeKind {
@@ -252,6 +260,8 @@ pub struct Theme {
     pub ui: UiColors,
     /// Editor colors.
     pub editor: EditorColors,
+    /// Terminal colors.
+    pub terminal: TerminalColors,
 }
 
 impl Theme {

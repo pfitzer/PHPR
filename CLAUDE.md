@@ -52,7 +52,7 @@ features must match PhpStorm (default "IntelliJ Light"/"Darcula" themes, default
 ## Target architecture (Cargo workspace, to be introduced incrementally)
 
 The repo is a Cargo workspace (`crates/*`). Existing crates: `phpr-app` (binary `phpr`), `phpr-ui`, `phpr-editor`,
-`phpr-syntax`, `phpr-keymap`, `phpr-settings`, `phpr-project`, `phpr-lsp`. Add the other crates when a ticket requires them; do not create empty
+`phpr-syntax`, `phpr-keymap`, `phpr-settings`, `phpr-project`, `phpr-lsp`, `phpr-terminal`. Add the other crates when a ticket requires them; do not create empty
 crates speculatively. Shared metadata, dependencies and lints live in the root `Cargo.toml`
 (`workspace.package`, `workspace.dependencies`, `workspace.lints`); crates inherit them with
 `.workspace = true` and `[lints] workspace = true`. Add new dependencies only to
@@ -67,6 +67,7 @@ crates speculatively. Shared metadata, dependencies and lints live in the root `
 | `phpr-index`     | Project indexing, symbol tables, search (Search Everywhere, Find Usages)|
 | `phpr-lsp`       | Language intelligence / LSP client (completion, inspections, refactor) |
 | `phpr-project`   | Project model, VFS, file watching, run configurations                  |
+| `phpr-terminal`  | Shells in pseudo terminals and their screens (ADR 0005)                |
 | `phpr-vcs`       | Git integration                                                        |
 | `phpr-debug`     | Xdebug (DBGp) client                                                   |
 | `phpr-keymap`    | Action system and PhpStorm default keymap                              |

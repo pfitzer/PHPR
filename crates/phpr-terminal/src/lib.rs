@@ -1,0 +1,11 @@
+//! Terminal sessions (ADR 0005): a shell runs in a pseudo terminal (`portable-pty`), its output
+//! is kept as a screen by `alacritty_terminal`. UI-independent: the UI takes [`Screen`]
+//! snapshots and sends input. Nothing here blocks on the shell.
+
+mod keys;
+mod session;
+mod shell;
+
+pub use keys::{Key, encode_key};
+pub use session::{Cell, CellColor, Screen, Session, TerminalError};
+pub use shell::{Shell, default_shell};
