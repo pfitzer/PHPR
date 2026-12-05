@@ -11,6 +11,7 @@ use gpui_kit::gpui::{
 
 use phpr_settings::{Settings, SettingsStore};
 
+use crate::metrics;
 use crate::session::{self, Session};
 use crate::theme::{Theme, ThemeError, ThemeKind};
 use crate::window::{MainWindow, StartTarget};
@@ -114,6 +115,10 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
         });
         let window_options = WindowOptions {
             window_bounds: Some(window_bounds),
+            window_min_size: Some(size(
+                px(metrics::WINDOW_MIN_SIZE.0),
+                px(metrics::WINDOW_MIN_SIZE.1),
+            )),
             titlebar: Some(TitlebarOptions {
                 title: Some("PHPR".into()),
                 // Windows: PHPR draws the title bar itself (see `window_header`).

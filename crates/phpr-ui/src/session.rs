@@ -177,7 +177,11 @@ pub(crate) fn window_state(bounds: &WindowBounds) -> WindowState {
 pub(crate) fn window_bounds(state: &WindowState) -> WindowBounds {
     let rect = Bounds::new(
         point(px(state.x), px(state.y)),
-        size(px(state.width), px(state.height)),
+        // A rectangle saved before there was a minimum size may be smaller.
+        size(
+            px(state.width.max(crate::metrics::WINDOW_MIN_SIZE.0)),
+            px(state.height.max(crate::metrics::WINDOW_MIN_SIZE.1)),
+        ),
     );
     if state.maximized {
         WindowBounds::Maximized(rect)

@@ -558,6 +558,24 @@ fn server_side_decorations_get_no_window_buttons(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("window-close").is_none());
 }
 
+#[gpui_kit::test]
+fn the_window_buttons_fit_into_the_smallest_window(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "smallest-window", "<?php\n");
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.client_decorations_for_test = true;
+        cx.notify();
+    });
+    let (width, height) = crate::metrics::WINDOW_MIN_SIZE;
+    ui.cx.simulate_resize(size(px(width), px(height)));
+    ui.cx.run_until_parked();
+    let close = ui.cx.debug_bounds("window-close").unwrap();
+    assert!(
+        close.right() <= px(width),
+        "close button ends at {:?}",
+        close.right()
+    );
+}
+
 // On Windows the system, not PHPR, handles the click.
 #[cfg(not(target_os = "windows"))]
 #[gpui_kit::test]
