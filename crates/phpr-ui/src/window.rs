@@ -205,7 +205,7 @@ impl MainWindow {
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |this, cx| {
                 this.save_all_now(cx);
-                this.intelligence = None;
+                this.stop_intelligence();
                 this.persist(window);
             })
             .ok();
@@ -1096,7 +1096,7 @@ impl MainWindow {
             match action.as_str() {
                 "Exit" => {
                     self.save_all_now(cx);
-                    self.intelligence = None;
+                    self.stop_intelligence();
                     self.persist(window);
                     cx.quit();
                 }

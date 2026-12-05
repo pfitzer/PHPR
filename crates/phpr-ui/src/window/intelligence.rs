@@ -82,7 +82,7 @@ impl MainWindow {
     /// Stops the language server without waiting for it on the UI thread.
     pub(super) fn stop_intelligence(&mut self) {
         if let Some(handle) = self.intelligence.take() {
-            std::thread::spawn(move || drop(handle));
+            crate::shutdown::in_background(handle);
         }
     }
 

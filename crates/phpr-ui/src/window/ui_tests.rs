@@ -30,10 +30,27 @@ impl Drop for Ui {
 impl Ui {
     /// Opens a window of a fixed size on a file with `text`; `name` must be unique per test.
     fn open(cx: &mut TestAppContext, name: &str, text: &str) -> Ui {
+        Self::start(cx, name, text, Settings::default(), false)
+    }
+
+    /// Like [`Ui::open`] with these settings, opening the folder of the file as the project
+    /// instead of the file if `project`.
+    fn start(
+        cx: &mut TestAppContext,
+        name: &str,
+        text: &str,
+        settings: Settings,
+        project: bool,
+    ) -> Ui {
         let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("test.php");
         std::fs::write(&file, text).unwrap();
+        let target = if project {
+            StartTarget::Project(dir.clone())
+        } else {
+            StartTarget::File(file)
+        };
         // Files are read and parsed on other threads.
         cx.executor().allow_parking();
         let theme = Theme::builtin(ThemeKind::Darcula).unwrap();
@@ -47,16 +64,9 @@ impl Ui {
             };
             let mut root = None;
             let handle = gpui_kit::open_window(options, cx, |window, cx| {
-                let session = Session::new(Settings::default(), None);
+                let session = Session::new(settings, None);
                 let main = cx.new(|cx| {
-                    MainWindow::new(
-                        theme,
-                        ThemeKind::Darcula,
-                        session,
-                        StartTarget::File(file),
-                        window,
-                        cx,
-                    )
+                    MainWindow::new(theme, ThemeKind::Darcula, session, target, window, cx)
                 });
                 root = Some(main.clone());
                 main
@@ -72,7 +82,7 @@ impl Ui {
         };
         ui.wait(|ui| {
             ui.window
-                .read_with(&ui.cx, |w, _| w.active_editor().is_some())
+                .read_with(&ui.cx, |w, _| project || w.active_editor().is_some())
         });
         ui
     }
@@ -266,4 +276,44 @@ fn folding_keys_hide_and_show_lines(cx: &mut TestAppContext) {
     assert_eq!(ui.selections()[0].1, closing);
     ui.keys("up ctrl-=");
     assert!(folded(&ui).is_empty());
+}
+
+/// A language server that never says anything.
+fn silent_server() -> Settings {
+    let command: &[&str] = if cfg!(windows) {
+        &["powershell", "-NoProfile", "-Command", "Start-Sleep 8"]
+    } else {
+        &["sleep", "8"]
+    };
+    let mut settings = Settings::default();
+    settings.intelligence.backend = phpr_settings::Backend::Custom;
+    settings.intelligence.command = command.iter().map(|&part| part.to_owned()).collect();
+    settings
+}
+
+#[gpui_kit::test]
+fn exit_does_not_wait_for_the_language_server(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "exit",
+        "<?php
+",
+        silent_server(),
+        true,
+    );
+    assert!(
+        ui.window.read_with(&ui.cx, |w, _| w.intelligence.is_some()),
+        "the server was not started"
+    );
+    // Give the worker time to be in the middle of the start.
+    std::thread::sleep(Duration::from_millis(500));
+    let before = Instant::now();
+    let window = ui.window.clone();
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| {
+            w.perform(&phpr_keymap::ActionId::new("Exit"), handle, cx);
+        });
+    });
+    let took = before.elapsed();
+    assert!(took < Duration::from_secs(1), "the UI waited {took:?}");
 }
