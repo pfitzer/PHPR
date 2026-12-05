@@ -181,6 +181,8 @@ pub struct ToolWindowViews {
     pub project: Option<AnyView>,
     /// The Commit window.
     pub commit: Option<AnyView>,
+    /// The Git window.
+    pub git: Option<AnyView>,
     /// The Find window.
     pub find: Option<AnyView>,
     /// The Terminal window.
@@ -192,6 +194,7 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
     let ToolWindowViews {
         project,
         commit,
+        git,
         find,
         terminal,
     } = views;
@@ -245,13 +248,14 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
             metrics::BOTTOM_PANEL_HEIGHT,
             Some("ActivateProblemsViewToolWindow"),
         ),
-        placeholder(
-            "Git",
-            "Git",
-            Anchor::Bottom,
-            metrics::BOTTOM_PANEL_HEIGHT,
-            Some("ActivateVersionControlToolWindow"),
-        ),
+        Box::new(PlaceholderToolWindow {
+            view: git,
+            id: "Git",
+            title: "Git",
+            anchor: Anchor::Bottom,
+            default_size: metrics::BOTTOM_PANEL_HEIGHT,
+            action: Some("ActivateVersionControlToolWindow"),
+        }),
         placeholder(
             "Database",
             "Database",

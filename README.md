@@ -41,7 +41,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
 - **PHP intelligence** through the bundled language server: code completion with `use` imports
   (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`).
-- **Git:** [file status colors, the branch and change markers with rollback, committing and pushing](docs/parity/git.md), with the Git of the system the
+- **Git:** [file status colors, the branch and change markers with rollback, committing, pushing and a console](docs/parity/git.md), with the Git of the system the
   code is on (WSL: of that distribution). No diff view, pull or history yet.
 - **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a

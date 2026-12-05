@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::{self, Write as _};
+use std::io::{self, BufRead as _, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use phpr_project::WslPath;
 
+use crate::console::Console;
 use crate::status::Status;
 use crate::trust::is_trusted;
 
@@ -25,12 +27,16 @@ shell=$(getent passwd "$(id -u)" | cut -d: -f7)
 case ${shell##*/} in bash|zsh|sh|dash|ksh) ;; *) shell=bash ;; esac
 exec "$shell" -ilc 'exec sh -c "$0" sh "$@"' "$inner" "$@""#;
 
-/// Loads the environment `direnv` gives the folder, if `direnv` is installed. It refuses folders
-/// whose `.envrc` the user has not allowed.
-const WITH_DIRENV: &str = r#"if command -v direnv >/dev/null 2>&1; then
-exec direnv exec . "$@"
+/// What the script below writes in front of the path of the program it runs.
+const PROGRAM_MARK: &str = "phpr-program:";
+
+/// Loads the environment `direnv` gives the folder, if `direnv` is installed (it refuses folders
+/// whose `.envrc` the user has not allowed), says which program is found there and runs it.
+const WITH_DIRENV: &str = r#"report='printf "phpr-program:%s\n" "$(command -v "$1")" >&2; exec "$@"'
+if command -v direnv >/dev/null 2>&1; then
+exec direnv exec . sh -c "$report" sh "$@"
 fi
-exec "$@""#;
+exec sh -c "$report" sh "$@""#;
 
 /// Where a program of the distribution runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +51,41 @@ enum Environment {
 fn shell_noise(line: &str) -> bool {
     line.contains("cannot set terminal process group")
         || line.contains("no job control in this shell")
+}
+
+fn locked(line: &Mutex<String>) -> MutexGuard<'_, String> {
+    line.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads a stream to its end and hands every line (also those ending in `\r`, as progress does)
+/// to `line`, which says whether to keep it.
+fn collect(stream: Option<impl Read>, mut line: impl FnMut(&str) -> bool) -> io::Result<Vec<u8>> {
+    let mut kept = Vec::new();
+    let Some(stream) = stream else {
+        return Ok(kept);
+    };
+    let mut stream = BufReader::new(stream);
+    let mut piece = Vec::new();
+    loop {
+        let buffer = stream.fill_buf()?;
+        let ended = buffer.is_empty();
+        let end = buffer.iter().position(|&b| b == b'\n' || b == b'\r');
+        let take = end.map_or(buffer.len(), |at| at + 1);
+        piece.extend_from_slice(&buffer[..take]);
+        stream.consume(take);
+        if (end.is_some() || ended) && !piece.is_empty() {
+            let text = String::from_utf8_lossy(&piece);
+            let text = text.trim_end_matches(['\n', '\r']);
+            // Bytes that are not text (file contents) are handed on unchanged.
+            if text.is_empty() || line(text) {
+                kept.extend_from_slice(&piece);
+            }
+            piece.clear();
+        }
+        if ended {
+            return Ok(kept);
+        }
+    }
 }
 
 /// A git version.
@@ -140,6 +181,8 @@ pub struct Git {
     program: String,
     /// The directory as the host sees it.
     directory: PathBuf,
+    /// Records the commands that change something.
+    console: Console,
 }
 
 impl Git {
@@ -171,7 +214,15 @@ impl Git {
             system,
             program,
             directory: directory.to_owned(),
+            console: Console::default(),
         })
+    }
+
+    /// Records the commands that change something or talk to a remote in `console`.
+    #[must_use]
+    pub fn logging_to(mut self, console: Console) -> Git {
+        self.console = console;
+        self
     }
 
     /// The system whose git this is.
@@ -272,15 +323,72 @@ impl Git {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let spawned = command.spawn().and_then(|mut child| {
-            if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-                // A program that ends without reading is reported by its status.
-                if let Err(err) = stdin.write_all(input) {
-                    tracing::debug!(%err, "git did not read its input");
-                }
-            }
-            child.wait_with_output()
+        // What runs in the user's environment changes something or talks to a remote.
+        let log = (environment == Environment::Shell).then(|| {
+            (
+                self.console.clone(),
+                Mutex::new(self.command_line(&self.program, args)),
+            )
         });
+        let record = log.as_ref().map(|(console, line)| {
+            let id = console.start(&locked(line));
+            (console, id)
+        });
+        let spawned = command.spawn().and_then(|mut child| {
+            let stdin = child.stdin.take();
+            let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+            std::thread::scope(|scope| {
+                if let (Some(input), Some(mut stdin)) = (input, stdin) {
+                    scope.spawn(move || {
+                        // A program that ends without reading is reported by its status.
+                        if let Err(err) = stdin.write_all(input) {
+                            tracing::debug!(%err, "git did not read its input");
+                        }
+                    });
+                }
+                let errors = scope.spawn(|| {
+                    collect(stderr, |line| {
+                        let Some((console, id)) = record else {
+                            return true;
+                        };
+                        if let Some(program) = line.strip_prefix(PROGRAM_MARK) {
+                            console.rename(id, &self.command_line(program, args));
+                            return false;
+                        }
+                        if !shell_noise(line) {
+                            console.output(id, true, line);
+                        }
+                        true
+                    })
+                });
+                let output = collect(stdout, |line| {
+                    if let Some((console, id)) = record {
+                        console.output(id, false, line);
+                    }
+                    true
+                });
+                let errors = errors.join().unwrap_or_else(|_| Ok(Vec::new()));
+                Ok((output?, errors?))
+            })
+            .and_then(|(stdout, stderr)| {
+                Ok(Output {
+                    status: child.wait()?,
+                    stdout,
+                    stderr,
+                })
+            })
+        });
+        if let Some((console, id)) = record {
+            let failure = match &spawned {
+                Ok(output) if output.status.success() => None,
+                Ok(output) => Some(match output.status.code() {
+                    Some(code) => format!("failed with exit code {code}"),
+                    None => "was ended".to_owned(),
+                }),
+                Err(err) => Some(err.to_string()),
+            };
+            console.finish(id, failure.as_deref());
+        }
         let output: Output = spawned.map_err(|err| {
             if self.system == System::Local && err.kind() == io::ErrorKind::NotFound {
                 // The directory may be what is missing.
@@ -310,6 +418,22 @@ impl Git {
             return Err(GitError::NotARepository(self.directory.clone()));
         }
         Err(self.failed(message))
+    }
+
+    /// How a command is shown in the console.
+    fn command_line(&self, program: &str, args: &[&str]) -> String {
+        let directory = self.directory.display();
+        let args: Vec<String> = args
+            .iter()
+            .map(|arg| {
+                if arg.contains([' ', '\n', '"']) {
+                    format!("{arg:?}")
+                } else {
+                    (*arg).to_owned()
+                }
+            })
+            .collect();
+        format!("[{directory}] {program} {}", args.join(" "))
     }
 
     /// The version, if it is new enough.

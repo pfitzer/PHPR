@@ -10,6 +10,7 @@ use gpui_kit::gpui::{AssetSource, Result, Rgba, SharedString, Styled, Svg, px, r
 icon_assets!(
     Selected,
     [
+        ArrowDownToLine,
         Bell,
         Braces,
         ChevronDown,
@@ -31,6 +32,8 @@ icon_assets!(
         Search,
         Square,
         SquareTerminal,
+        TextWrap,
+        Trash,
         X,
     ]
 );

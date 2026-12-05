@@ -3,11 +3,13 @@
 //!
 //! Every function that runs git blocks: call them off the UI thread.
 
+mod console;
 mod git;
 mod push;
 mod status;
 mod trust;
 
+pub use console::{Console, ConsoleLine, LineKind};
 pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
 pub use push::{CommitChange, OutgoingCommit, PushOptions, PushTarget};
 pub use status::{Branch, Change, Entry, EntryKind, Status};
