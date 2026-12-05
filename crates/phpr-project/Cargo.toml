@@ -17,6 +17,7 @@ regex.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+trash.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

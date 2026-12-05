@@ -32,6 +32,8 @@ const INDENT: f32 = 16.0;
 pub(crate) enum ProjectViewEvent {
     /// The user opened a file (double click or Enter).
     OpenFile(PathBuf),
+    /// `Delete` on the selected file or folder.
+    Delete(PathBuf),
     /// The context menu of a file or folder was asked for, at this place.
     ContextMenu(PathBuf, Point<Pixels>),
 }
@@ -249,6 +251,12 @@ impl ProjectView {
         if menu_key {
             if let (Some(path), Some(at)) = (self.selected.clone(), self.selected_at.get()) {
                 cx.emit(ProjectViewEvent::ContextMenu(path, at));
+            }
+            return true;
+        }
+        if event.keystroke.key == "delete" && !m.modified() {
+            if let Some(path) = self.selected.clone() {
+                cx.emit(ProjectViewEvent::Delete(path));
             }
             return true;
         }
