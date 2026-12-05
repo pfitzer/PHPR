@@ -64,7 +64,8 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
     let theme = Theme::builtin(options.theme)?;
     let session = Session::new(options.settings.clone(), options.store.clone());
     let start = start_target(&options, &session);
-    gpui_kit::application().run(move |cx| {
+    let application = gpui_kit::application().with_assets(crate::icons::PhprAssets);
+    application.run(move |cx| {
         gpui_kit::init(cx);
         // The widget library binds Tab and Ctrl+C at the window root. The editor handles keys
         // itself through the PhpStorm keymap, so those bindings must not apply inside it.

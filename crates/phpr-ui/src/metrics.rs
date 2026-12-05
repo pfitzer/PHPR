@@ -8,7 +8,7 @@
 pub const MENU_BAR_HEIGHT: f32 = 40.0;
 /// Width of a tool window stripe (measured).
 pub const STRIPE_WIDTH: f32 = 40.0;
-/// Size of a stripe button (placeholder).
+/// Size of a stripe button.
 pub const STRIPE_BUTTON_SIZE: f32 = 32.0;
 /// Width of the Project tool window (placeholder).
 pub const PROJECT_PANEL_WIDTH: f32 = 260.0;

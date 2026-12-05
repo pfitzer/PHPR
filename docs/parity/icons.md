@@ -1,0 +1,41 @@
+# Icons
+
+PhpStorm shows an icon on every tool window stripe button and in front of files in the Project
+tree and the editor tabs. The JetBrains icons are proprietary and are not used. PHPR uses
+[Lucide](https://lucide.dev) 1.43.0 as bundled with `gpui-kit-assets`, embedded as SVG and tinted
+for the theme. Only the icons listed here are PHPR's selection; the widget library embeds its own
+default set.
+
+License of every icon below: ISC (Lucide); icons derived from Feather are MIT. Both texts are in
+`docs/notices/LICENSE-LUCIDE` and the notice is in `THIRD_PARTY_NOTICES.md`.
+
+| Used for                  | Lucide icon             | Tint (Darcula / Light) |
+|---------------------------|-------------------------|------------------------|
+| Project tool window       | `folder`                | text color             |
+| Commit tool window        | `git-commit-horizontal` | text color             |
+| Structure tool window     | `list-tree`             | text color             |
+| Terminal tool window      | `square-terminal`       | text color             |
+| Find tool window          | `search`                | text color             |
+| Problems tool window      | `circle-alert`          | text color             |
+| Git tool window           | `git-branch`            | text color             |
+| Database tool window      | `database`              | text color             |
+| Notifications tool window | `bell`                  | text color             |
+| Tree expanded / collapsed | `chevron-down` / `chevron-right` | muted         |
+| Folder                    | `folder`                | `#AFB1B3` / `#6E6E6E`  |
+| PHP                       | `file-code`             | `#B09CE0` / `#664DA8`  |
+| HTML                      | `code-xml`              | `#E88D67` / `#C25A2B`  |
+| CSS, SCSS, Less           | `hash`                  | `#56A8F5` / `#1F6FC4`  |
+| JavaScript, TypeScript    | `file-braces`           | `#E0C24C` / `#967A00`  |
+| JSON, `.lock`             | `braces`                | `#C9A26D` / `#8A6428`  |
+| Markdown                  | `file-text`             | `#6AAB73` / `#3B7D45`  |
+| Other files               | `file`                  | `#AFB1B3` / `#6E6E6E`  |
+
+Stripe icons are 20 px, tree and tab icons 16 px. In the tree, a focused selection tints the icon
+like its text and ignored files are greyed out.
+
+## Known deviations
+
+- Shapes and colors are not those of PhpStorm.
+- No icons per PHP element (class, interface, trait) or per special file (`composer.json`,
+  `.gitignore`), and no icons in menus, popups or Go to File.
+- No tooltips on stripe buttons yet.

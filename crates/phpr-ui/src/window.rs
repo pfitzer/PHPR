@@ -1,6 +1,6 @@
 //! The main window: menu bar, tool window stripes, project panel, editor tabs, status bar.
 //!
-//! The stripe buttons are placeholders (letters instead of icons). The editor area shows one
+//! The editor area shows one
 //! [`EditorView`] per open file, the Project tool window shows the file tree of the open project.
 
 use std::path::{Path, PathBuf};
@@ -1081,13 +1081,16 @@ impl MainWindow {
             .items_center()
             .justify_center()
             .rounded(px(4.0))
-            .text_size(px(11.0))
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
                 let id = target.clone();
                 this.change_tool_windows(window, cx, |tool_windows| tool_windows.toggle(&id));
             }))
-            .child(tool_window.label().to_owned());
+            .child(crate::icons::icon(
+                crate::icons::tool_window_icon(tool_window.id()),
+                crate::icons::STRIPE_ICON_SIZE,
+                color(ui.foreground),
+            ));
         if self.tool_windows.is_visible(id) {
             button = button.bg(color(ui.stripe_button_selected_background));
         }

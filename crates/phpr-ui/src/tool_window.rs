@@ -45,8 +45,6 @@ pub trait ToolWindow {
     fn id(&self) -> &str;
     /// The title in the panel header and the tooltip.
     fn title(&self) -> &str;
-    /// The stripe button label (a placeholder until the icon set exists).
-    fn label(&self) -> &str;
     /// Where the tool window is docked.
     fn anchor(&self) -> Anchor;
     /// The size (width or height) before the user resized it.
@@ -72,8 +70,6 @@ pub struct PlaceholderToolWindow {
     pub id: &'static str,
     /// See [`ToolWindow::title`].
     pub title: &'static str,
-    /// See [`ToolWindow::label`].
-    pub label: &'static str,
     /// See [`ToolWindow::anchor`].
     pub anchor: Anchor,
     /// See [`ToolWindow::default_size`].
@@ -88,9 +84,6 @@ impl ToolWindow for PlaceholderToolWindow {
     }
     fn title(&self) -> &str {
         self.title
-    }
-    fn label(&self) -> &str {
-        self.label
     }
     fn anchor(&self) -> Anchor {
         self.anchor
@@ -136,9 +129,6 @@ impl ToolWindow for ProjectToolWindow {
     }
     fn title(&self) -> &str {
         "Project"
-    }
-    fn label(&self) -> &str {
-        "Pr"
     }
     fn anchor(&self) -> Anchor {
         Anchor::Left
@@ -191,12 +181,11 @@ pub struct ToolWindowViews {
 /// PhpStorm's default tool windows. The windows without a view show their title.
 pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
     let ToolWindowViews { project, find } = views;
-    let placeholder = |id, title, label, anchor, default_size, action| {
+    let placeholder = |id, title, anchor, default_size, action| {
         Box::new(PlaceholderToolWindow {
             view: None,
             id,
             title,
-            label,
             anchor,
             default_size,
             action,
@@ -207,7 +196,6 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         placeholder(
             "Commit",
             "Commit",
-            "Cm",
             Anchor::Left,
             metrics::PROJECT_PANEL_WIDTH,
             Some("ActivateCommitToolWindow"),
@@ -215,7 +203,6 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         placeholder(
             "Structure",
             "Structure",
-            "St",
             Anchor::Left,
             metrics::PROJECT_PANEL_WIDTH,
             Some("ActivateStructureToolWindow"),
@@ -223,7 +210,6 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         placeholder(
             "Terminal",
             "Terminal",
-            "Tm",
             Anchor::Bottom,
             metrics::BOTTOM_PANEL_HEIGHT,
             Some("ActivateTerminalToolWindow"),
@@ -232,7 +218,6 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
             view: find,
             id: "Find",
             title: "Find",
-            label: "Fd",
             anchor: Anchor::Bottom,
             default_size: metrics::BOTTOM_PANEL_HEIGHT,
             action: Some("ActivateFindToolWindow"),
@@ -240,7 +225,6 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         placeholder(
             "Problems",
             "Problems",
-            "Pb",
             Anchor::Bottom,
             metrics::BOTTOM_PANEL_HEIGHT,
             Some("ActivateProblemsViewToolWindow"),
@@ -248,7 +232,6 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         placeholder(
             "Git",
             "Git",
-            "Gt",
             Anchor::Bottom,
             metrics::BOTTOM_PANEL_HEIGHT,
             Some("ActivateVersionControlToolWindow"),
@@ -256,7 +239,6 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         placeholder(
             "Database",
             "Database",
-            "Db",
             Anchor::Right,
             metrics::PROJECT_PANEL_WIDTH,
             None,
@@ -264,7 +246,6 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         placeholder(
             "Notifications",
             "Notifications",
-            "No",
             Anchor::Right,
             metrics::PROJECT_PANEL_WIDTH,
             None,

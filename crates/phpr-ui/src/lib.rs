@@ -9,6 +9,7 @@ mod completion;
 mod editor_view;
 mod find_dialog;
 mod find_view;
+mod icons;
 pub mod metrics;
 mod navigation;
 mod popup_list;
