@@ -6,6 +6,7 @@
 mod app;
 mod auto_import;
 mod clipboard;
+mod commit_view;
 mod completion;
 mod editor_view;
 mod find_dialog;

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use phpr_vcs::{Change, EntryKind, Git, GitError, GitPaths, System};
+use phpr_vcs::{Change, CommitFile, EntryKind, Git, GitError, GitPaths, System};
 
 struct Folder(PathBuf);
 
@@ -161,6 +161,15 @@ fn a_repository_in_wsl_uses_the_git_of_the_distribution() {
     let status = repository.status().unwrap();
     assert_eq!(status.branch.name.as_deref(), Some("main"));
     assert_eq!(status.entries[0].path, "a file.php");
+    sh("cd \"$1\" && git config user.name t && git config user.email t@example.com");
+    repository
+        .commit(
+            &[file("a file.php", None, true)],
+            "Subject\n\nTwo $HOME 'lines'",
+        )
+        .unwrap();
+    assert!(repository.status().unwrap().entries.is_empty());
+    sh("cd \"$1\" && test \"$(git log -1 --format=%b)\" = \"Two \\$HOME 'lines'\"");
 
     // No fallback to the Windows git.
     let paths = GitPaths {
@@ -212,4 +221,109 @@ fn the_committed_text_of_a_file() {
     assert_eq!(repository.committed_text(&new).unwrap(), None);
     let outside = std::env::temp_dir().join("elsewhere.php");
     assert_eq!(repository.committed_text(&outside).unwrap(), None);
+}
+
+fn file(path: &str, original: Option<&str>, untracked: bool) -> CommitFile {
+    CommitFile {
+        path: path.to_owned(),
+        original: original.map(str::to_owned),
+        untracked,
+    }
+}
+
+fn paths(repository: &phpr_vcs::Repository) -> Vec<(String, EntryKind, Change)> {
+    let mut entries: Vec<_> = repository
+        .status()
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| (e.path, e.kind, e.staged))
+        .collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries
+}
+
+#[test]
+fn commits_exactly_the_chosen_files() {
+    let folder = Folder::new("commit");
+    folder.git(&["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        folder.git(&["config", key, value]);
+    }
+    folder.git(&["config", "commit.gpgsign", "false"]);
+    folder.write("changed.php", "1");
+    folder.write("gone.php", "2");
+    folder.write("old name.php", "<?php // long enough to be seen as renamed");
+    folder.write("staged.php", "3");
+    folder.git(&["add", "-A"]);
+    folder.git(&["commit", "-qm", "first"]);
+    folder.write("changed.php", "changed");
+    std::fs::remove_file(folder.0.join("gone.php")).unwrap();
+    folder.git(&["mv", "old name.php", "new name.php"]);
+    folder.write("staged.php", "staged, but not chosen");
+    folder.git(&["add", "staged.php"]);
+    folder.write("src/[new] ä.php", "new");
+
+    let repository = open(&folder.0.join("src")).unwrap();
+    let chosen = [
+        file("changed.php", None, false),
+        file("gone.php", None, false),
+        file("new name.php", Some("old name.php"), false),
+        file("src/[new] ä.php", None, true),
+    ];
+    repository
+        .commit(&chosen, "Subject\n\nA body with \"quotes\".")
+        .unwrap();
+    assert_eq!(
+        paths(&repository),
+        [(
+            "staged.php".to_owned(),
+            EntryKind::Tracked,
+            Change::Modified
+        )]
+    );
+    let message = Command::new("git")
+        .arg("-C")
+        .arg(&folder.0)
+        .args(["log", "-1", "--format=%B"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&message.stdout).trim(),
+        "Subject\n\nA body with \"quotes\"."
+    );
+}
+
+#[test]
+fn a_refusing_hook_commits_nothing() {
+    let folder = Folder::new("hook");
+    folder.git(&["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        folder.git(&["config", key, value]);
+    }
+    folder.write(
+        ".git/hooks/pre-commit",
+        "#!/bin/sh\necho not today >&2\nexit 1\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let hook = folder.0.join(".git/hooks/pre-commit");
+        std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    folder.write("new.php", "x");
+    let repository = open(&folder.0).unwrap();
+    let err = repository
+        .commit(&[file("new.php", None, true)], "message")
+        .unwrap_err();
+    assert!(err.to_string().contains("not today"), "{err}");
+    // The new file is unversioned again.
+    assert_eq!(
+        paths(&repository),
+        [(
+            "new.php".to_owned(),
+            EntryKind::Untracked,
+            Change::Unchanged
+        )]
+    );
 }

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::gpui::{AppContext as _, Context};
-use phpr_vcs::{Change, Entry, EntryKind, Git, GitError, Repository, Status};
+use gpui_kit::gpui::{AppContext as _, Context, Window};
+use phpr_vcs::{Change, CommitFile, Entry, EntryKind, Git, GitError, Repository, Status};
 
 use super::MainWindow;
 
@@ -54,6 +54,8 @@ pub(super) struct GitState {
     /// The branch, or the abbreviated commit with a detached head.
     pub(super) branch: Option<String>,
     pub(super) files: FileStatuses,
+    /// The same for the Commit window, ordered by path.
+    changes: Vec<crate::commit_view::Change>,
 }
 
 impl GitState {
@@ -71,9 +73,28 @@ impl GitState {
                 (path, FileStatus::of(entry))
             })
             .collect();
+        let mut changes: Vec<_> = status
+            .entries
+            .iter()
+            .map(|entry| {
+                let mut path = root.to_owned();
+                path.extend(entry.path.split('/'));
+                crate::commit_view::Change {
+                    file: CommitFile {
+                        path: entry.path.clone(),
+                        original: entry.original.clone(),
+                        untracked: entry.kind == EntryKind::Untracked,
+                    },
+                    path,
+                    status: FileStatus::of(entry),
+                }
+            })
+            .collect();
+        changes.sort_by(|a, b| a.file.path.cmp(&b.file.path));
         GitState {
             branch,
             files: Arc::new(files),
+            changes,
         }
     }
 }
@@ -125,6 +146,7 @@ impl MainWindow {
     /// untrusted project runs no git.
     pub(super) fn start_git(&mut self, root: &Path, cx: &mut Context<Self>) {
         self.git_generation += 1;
+        self.repository = None;
         self.set_git_state(GitState::default(), cx);
         self.clear_bases(cx);
         let git = match Git::for_directory(root, &self.session.git_paths(), self.session.trusted())
@@ -162,11 +184,13 @@ impl MainWindow {
                     }
                     match &result {
                         Ok((repository, status)) => {
+                            this.repository = Some(repository.clone());
                             let state = GitState::new(repository.root(), status);
                             this.set_git_state(state, cx);
                             this.set_bases(Some(commit_of(status)), &bases, cx);
                         }
                         Err(failure) => {
+                            this.repository = None;
                             let err = &failure.1;
                             this.set_git_state(GitState::default(), cx);
                             this.clear_bases(cx);
@@ -197,6 +221,61 @@ impl MainWindow {
                     .timer(pause.max(took * SLOWDOWN))
                     .await;
             }
+        })
+        .detach();
+    }
+
+    /// Commits off the UI thread (hooks may take long) and reads the status right after.
+    pub(super) fn run_commit(
+        &mut self,
+        files: Vec<CommitFile>,
+        message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_all_now(cx);
+        let Some(repository) = self.repository.clone() else {
+            self.commit.update(cx, |view, cx| {
+                view.committed(Err("There is no Git repository".to_owned()), window, cx);
+            });
+            return;
+        };
+        let count = files.len();
+        let generation = self.git_generation;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    repository
+                        .commit(&files, &message)
+                        .map_err(|err| err.to_string())?;
+                    // The list should not show the committed files until the next read.
+                    Ok::<_, String>(
+                        repository
+                            .status()
+                            .ok()
+                            .map(|status| (GitState::new(repository.root(), &status), status)),
+                    )
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                if this.git_generation != generation {
+                    return;
+                }
+                let outcome = match result {
+                    Ok(read) => {
+                        if let Some((state, _)) = read {
+                            this.set_git_state(state, cx);
+                        }
+                        let files = if count == 1 { "file" } else { "files" };
+                        this.show_message(format!("{count} {files} committed"), cx);
+                        Ok(())
+                    }
+                    Err(problem) => Err(problem),
+                };
+                this.commit
+                    .update(cx, |view, cx| view.committed(outcome, window, cx));
+            })
+            .ok();
         })
         .detach();
     }
@@ -236,7 +315,10 @@ impl MainWindow {
             return;
         }
         let files = Arc::clone(&state.files);
+        let changes = state.changes.clone();
         self.git = state;
+        self.commit
+            .update(cx, |view, cx| view.set_changes(changes, cx));
         self.project_view
             .update(cx, |view, cx| view.set_file_statuses(files, cx));
         cx.notify();

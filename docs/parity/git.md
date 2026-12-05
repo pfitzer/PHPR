@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127)
+# Git (#125, #161, #126, #127, #128)
 
 ## Reference
 
@@ -59,6 +59,24 @@ From the installed PhpStorm: the marker colors and the shortcuts `Ctrl+Alt+Z` (`
 Not there: `Show Diff` and the highlighting of changed words in the popup, rollback of several
 selected changes, marks on the stripe at the right. Not compared with PhpStorm side by side.
 
+## Commit window (#128)
+
+Reference: the maintainer's PhpStorm (layout in ticket #128). `Alt+0` shows the tool window,
+`Ctrl+K` (`CheckinProject`) saves all files and puts the cursor into the message.
+
+- `Changes` and `Unversioned Files`, each file with a checkbox, nothing checked at first; the
+  group's box checks all. A click on a row toggles it, a double click opens the file.
+- `Commit` or `Ctrl+Enter` commits **exactly the checked files**, with their content on disk.
+  Other staged changes stay staged. A renamed file is committed with its former name.
+- Hooks, signing and the user's configuration are those of git on the code's system. If git or a
+  hook refuses, its message is shown and nothing is committed.
+- In WSL, git and its hooks run **without a login shell**: hooks that need a `PATH` set up in the
+  shell's profile (nix, nvm, ...) may not find their tools.
+- Merge conflicts cannot be checked; during a merge git refuses to commit only some files.
+
+Not there: diff (#166), amend and push (#167), parts of a file (#168), stash (#169), message
+history, commit checks, folders as groups, a resizable message field.
+
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 
 - Git is always the one of the system on which the code lies: Windows for local folders, the
@@ -66,7 +84,7 @@ selected changes, marks on the stripe at the right. Not compared with PhpStorm s
 - Git runs only in trusted folders (settings `trusted_projects`, subfolders included). A project
   in a subfolder of a repository uses that repository, also if its root is not itself trusted.
 - The executable is `git` from the `PATH`, or `git.path` / `git.wsl_paths` from the settings.
-- At least git 2.15; missing or older git is reported with the system it was looked for on.
+- At least git 2.26; missing or older git is reported with the system it was looked for on.
 - Status: `git status --porcelain=v2 --branch --untracked-files=all -z`, without taking optional
   locks. Ignored files are not listed. Names that are not UTF-8 are shown with replacement
   characters.

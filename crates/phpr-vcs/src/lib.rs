@@ -7,6 +7,6 @@ mod git;
 mod status;
 mod trust;
 
-pub use git::{Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
+pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
 pub use status::{Branch, Change, Entry, EntryKind, Status};
 pub use trust::is_trusted;

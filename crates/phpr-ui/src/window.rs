@@ -38,6 +38,7 @@ pub(crate) use trust_dialog::KEY_CONTEXT as TRUST_CONTEXT;
 mod ui_tests;
 mod window_header;
 
+use crate::commit_view::{CommitView, CommitViewEvent};
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
 use crate::find_view::{FindView, FindViewEvent};
@@ -131,6 +132,8 @@ pub struct MainWindow {
     search_seq: u64,
     /// Files in the order they were last shown, most recent first.
     recent_files: Vec<PathBuf>,
+    /// The Commit tool window.
+    commit: Entity<CommitView>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     /// The sessions of the Terminal tool window.
@@ -139,6 +142,8 @@ pub struct MainWindow {
     trust_dialog: Option<trust_dialog::TrustDialog>,
     /// The branch and the changed files of the project.
     git: git_status::GitState,
+    /// The repository of the project, once it was read.
+    repository: Option<phpr_vcs::Repository>,
     /// Grows with every opened project, which ends the reading for the previous one.
     git_generation: u64,
     /// The open Find in Files dialog, if any.
@@ -260,7 +265,21 @@ impl MainWindow {
             },
         )
         .detach();
+        let commit_theme = theme.clone();
+        let commit = cx.new(|cx| CommitView::new(commit_theme, window, cx));
+        cx.subscribe_in(
+            &commit,
+            window,
+            |this, _view, event, window, cx| match event {
+                CommitViewEvent::Commit { files, message } => {
+                    this.run_commit(files.clone(), message.clone(), window, cx);
+                }
+                CommitViewEvent::Open(path) => this.open_file(path, window, cx),
+            },
+        )
+        .detach();
         let views = ToolWindowViews {
+            commit: Some(commit.clone().into()),
             terminal: None,
             project: Some(project_view.clone().into()),
             find: Some(find_view.clone().into()),
@@ -301,9 +320,11 @@ impl MainWindow {
             search_seq: 0,
             recent_files: Vec::new(),
             find_view,
+            commit,
             terminals: terminal_tabs::TerminalTabs::default(),
             trust_dialog: None,
             git: git_status::GitState::default(),
+            repository: None,
             git_generation: 0,
             find_dialog: None,
             last_find: SearchQuery::default(),
@@ -1113,6 +1134,9 @@ impl MainWindow {
                 |editor| editor.read(cx).focus_handle(cx),
             ),
             Focus::ProjectView => self.project_view.read(cx).focus_handle(cx),
+            Focus::ToolWindow if self.tool_windows.active() == Some("Commit") => {
+                self.commit.read(cx).focus_handle(cx)
+            }
             Focus::ToolWindow if self.tool_windows.active() == Some("Find") => {
                 self.find_view.read(cx).focus_handle(cx)
             }
@@ -1234,6 +1258,12 @@ impl MainWindow {
                     }
                 }
                 "OpenFile" => self.open_dialog(window, cx),
+                "CheckinProject" => {
+                    // What is committed is what the editors show.
+                    self.save_all_now(cx);
+                    self.tool_windows.show("Commit");
+                    self.tool_windows.activate("Commit");
+                }
                 "GotoFile" => self.open_go_to_file(window, cx),
                 "GotoDeclaration" => {
                     if let Some(editor) = self.active_editor().cloned() {
