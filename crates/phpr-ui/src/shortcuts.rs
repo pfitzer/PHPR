@@ -304,6 +304,7 @@ mod tests {
     fn line_action_shortcuts_resolve() {
         let mut shortcuts = Shortcuts::new().expect("embedded data");
         for (stroke, action) in [
+            ("shift-tab", "EditorUnindentSelection"),
             ("ctrl-y", "EditorDeleteLine"),
             ("alt-shift-up", "MoveLineUp"),
             ("ctrl-shift-down", "MoveStatementDown"),

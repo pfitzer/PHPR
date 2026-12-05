@@ -1,5 +1,6 @@
 //! Persisted UI state: the window rectangle and the layout, saved through `phpr-settings`.
 
+use phpr_editor::IndentStyle;
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
@@ -30,6 +31,17 @@ impl Session {
     /// The size above which files get no syntax highlighting.
     pub(crate) fn highlight_limit(&self) -> usize {
         usize::try_from(self.settings.editor.highlight_limit_bytes).unwrap_or(usize::MAX)
+    }
+
+    /// The tab width and how to indent; sizes outside 1 to 16 are brought into that range.
+    pub(crate) fn code_style(&self) -> (usize, IndentStyle) {
+        let style = self.settings.code_style;
+        let size = |columns: u8| usize::from(columns.clamp(1, 16));
+        let indent = IndentStyle {
+            indent_size: size(style.indent_size),
+            use_tab: style.use_tab_character,
+        };
+        (size(style.tab_size), indent)
     }
 
     /// Whether modified files are saved when the window loses the focus.

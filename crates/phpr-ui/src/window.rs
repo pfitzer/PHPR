@@ -760,8 +760,13 @@ impl MainWindow {
         let theme = self.theme.clone();
         let kind = self.kind;
         let highlight_limit = self.session.highlight_limit();
+        let (tab_width, indent) = self.session.code_style();
         let shown = path.clone();
-        let editor = cx.new(|cx| EditorView::new(theme, kind, file, path, highlight_limit, cx));
+        let editor = cx.new(|cx| {
+            let mut editor = EditorView::new(theme, kind, file, path, highlight_limit, cx);
+            editor.set_code_style(tab_width, indent);
+            editor
+        });
         cx.observe(&editor, |this, editor, cx| {
             cx.notify();
             this.sync_changes(&editor, cx);

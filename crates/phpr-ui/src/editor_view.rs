@@ -17,7 +17,7 @@ use gpui_kit::gpui::{
     ScrollEvent, Styled, UTF16Selection, Window, div, point, px, size,
 };
 use phpr_editor::{
-    CommentLanguage, DEFAULT_TAB_WIDTH, Document, EditError, LineBlock, Movement, Position, Scroll,
+    CommentLanguage, Document, EditError, IndentStyle, LineBlock, Movement, Position, Scroll,
     Selections, char_at_visual_column, visual_column,
 };
 use phpr_project::CompiledQuery;
@@ -41,7 +41,7 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 54] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 55] = [
     "EditorSelectWord",
     "EditorUnSelectWord",
     "CodeCompletion",
@@ -96,6 +96,7 @@ pub(crate) const EDITOR_ACTIONS: [&str; 54] = [
     "CommentByLineComment",
     "CommentByBlockComment",
     "EditorToggleCase",
+    "EditorUnindentSelection",
 ];
 
 /// How often the file on disk is checked for changes.
@@ -131,6 +132,7 @@ fn is_editing_action(action: &str) -> bool {
             | "CommentByLineComment"
             | "CommentByBlockComment"
             | "EditorToggleCase"
+            | "EditorUnindentSelection"
             | "$Undo"
             | "$Redo"
             | "$Cut"
@@ -190,6 +192,7 @@ pub(crate) struct EditorView {
     theme: Theme,
     highlighting: Highlighting,
     highlight_limit: usize,
+    indent: IndentStyle,
     syntax_theme: SyntaxTheme,
     /// The lines shown by the last paint.
     visible_lines: Range<usize>,
@@ -257,6 +260,7 @@ impl EditorView {
             theme,
             highlighting: Highlighting::TooLarge,
             highlight_limit,
+            indent: IndentStyle::default(),
             syntax_theme,
             visible_lines: 0..0,
             marked: None,
@@ -307,6 +311,12 @@ impl EditorView {
     /// The document.
     pub(crate) fn document(&self) -> &Document {
         &self.document
+    }
+
+    /// Applies the code style settings.
+    pub(crate) fn set_code_style(&mut self, tab_width: usize, indent: IndentStyle) {
+        self.document.set_tab_width(tab_width);
+        self.indent = indent;
     }
 
     /// The file the view edits.
@@ -401,7 +411,7 @@ impl EditorView {
             .buffer()
             .line_text(position.line)
             .unwrap_or_default();
-        visual_column(&line, position.column, DEFAULT_TAB_WIDTH)
+        visual_column(&line, position.column, self.document.tab_width())
     }
 
     /// The status bar text of the line ending.
@@ -748,7 +758,7 @@ impl EditorView {
             .min(buffer.len_lines().saturating_sub(1));
         let x = f32::from(point.x - layout.bounds.left()) - layout.text_left + self.scroll_left;
         let text = buffer.line_text(line).ok()?;
-        let column = char_at_visual_column(&text, x / layout.char_width, DEFAULT_TAB_WIDTH);
+        let column = char_at_visual_column(&text, x / layout.char_width, self.document.tab_width());
         Some(Position::new(line, column))
     }
 
@@ -877,7 +887,10 @@ impl EditorView {
                 cx.emit(EditorViewEvent::CompletionRequested { explicit: true });
             }
             "EditorBackSpace" => {
-                let result = self.document.delete_backward();
+                let result = match self.language() {
+                    Some(language) => self.document.smart_backspace(language, self.indent),
+                    None => self.document.delete_backward(),
+                };
                 self.edited(result, cx);
             }
             "$Delete" => {
@@ -885,12 +898,17 @@ impl EditorView {
                 self.edited(result, cx);
             }
             "EditorEnter" => {
-                let result = self.document.insert_newline();
+                // Unknown file types keep the indentation, like the rules of `#` languages.
+                let language = self.language().unwrap_or(CommentLanguage::Hash);
+                let result = self.document.smart_enter(language, self.indent);
                 self.edited(result, cx);
             }
             "EditorTab" | "EditorIndentSelection" => {
-                let indent = self.indent_text();
-                let result = self.document.insert_text(&indent);
+                let result = self.document.tab(self.indent);
+                self.edited(result, cx);
+            }
+            "EditorUnindentSelection" => {
+                let result = self.document.unindent_lines(self.indent);
                 self.edited(result, cx);
             }
             "EditorDeleteLine" => self.delete_line(cx),
@@ -915,11 +933,11 @@ impl EditorView {
                 self.edited(result, cx);
             }
             "EditorStartNewLine" => {
-                let result = self.document.start_new_line(&" ".repeat(DEFAULT_TAB_WIDTH));
+                let result = self.document.start_new_line(&self.indent.unit());
                 self.edited(result, cx);
             }
             "CommentByLineComment" | "CommentByBlockComment" => {
-                if let Some(language) = self.comment_language() {
+                if let Some(language) = self.language() {
                     let result = if action == "CommentByLineComment" {
                         self.document.toggle_line_comment(language)
                     } else {
@@ -1001,12 +1019,6 @@ impl EditorView {
         self.text_changed(cx);
     }
 
-    /// The text a Tab key press inserts: spaces up to the next tab stop.
-    fn indent_text(&self) -> String {
-        let column = self.caret_visual_column();
-        " ".repeat(DEFAULT_TAB_WIDTH - column % DEFAULT_TAB_WIDTH)
-    }
-
     fn page_lines(&self) -> usize {
         let lines = (self.view_height() / self.line_height()).floor() as usize;
         lines.saturating_sub(1).max(1)
@@ -1017,8 +1029,8 @@ impl EditorView {
         self.edited(result, cx);
     }
 
-    /// The comment syntax of the file; a text without a file is taken for PHP.
-    fn comment_language(&self) -> Option<CommentLanguage> {
+    /// The language for typing and comments; a text without a file is taken for PHP.
+    fn language(&self) -> Option<CommentLanguage> {
         match &self.path {
             Some(path) => CommentLanguage::from_extension(path.extension()?.to_str()?),
             None => Some(CommentLanguage::Php),
@@ -1029,7 +1041,7 @@ impl EditorView {
     fn move_statement(&mut self, down: bool) -> Result<(), EditError> {
         let buffer = self.document.buffer();
         // The file is parsed right here, so only up to a size that takes no noticeable time.
-        if self.comment_language() == Some(CommentLanguage::Php)
+        if self.language() == Some(CommentLanguage::Php)
             && buffer.len_bytes() <= STATEMENT_PARSE_LIMIT
         {
             let lines = self.document.primary_lines()?;
@@ -1315,7 +1327,7 @@ impl EditorView {
             .offset_to_position(offset.min(buffer.len_chars()))
             .ok()?;
         let line = buffer.line_text(position.line).ok()?;
-        let column = visual_column(&line, position.column, DEFAULT_TAB_WIDTH);
+        let column = visual_column(&line, position.column, self.document.tab_width());
         let x = layout.text_left + column as f32 * layout.char_width - self.scroll_left;
         let y = metrics::EDITOR_TEXT_TOP_PADDING + position.line as f32 * layout.line_height
             - self.scroll_top;
@@ -1417,9 +1429,18 @@ impl EntityInputHandler for EditorView {
         let target = range
             .map(|range| self.range_from_utf16(&range))
             .or_else(|| self.marked.clone());
-        let result = match target {
-            Some(chars) => self.document.replace_ranges(vec![(chars, text.to_owned())]),
-            None => self.document.insert_text(text),
+        // One character at the caret is typing; everything else replaces text as it is.
+        let selection = self.document.selections().primary().range();
+        let mut chars = text.chars();
+        let typed = match (chars.next(), chars.next()) {
+            (Some(c), None) if self.marked.is_none() => Some(c),
+            _ => None,
+        }
+        .filter(|_| target.as_ref().is_none_or(|range| *range == selection));
+        let result = match (typed, self.language(), target) {
+            (Some(c), Some(language), _) => self.document.type_char(c, language),
+            (_, _, Some(range)) => self.document.replace_ranges(vec![(range, text.to_owned())]),
+            (_, _, None) => self.document.insert_text(text),
         };
         self.edited(result, cx);
     }

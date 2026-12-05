@@ -131,6 +131,28 @@ impl Default for EditorSettings {
     }
 }
 
+/// How code is indented. The defaults follow PSR-12.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodeStyleSettings {
+    /// Columns a tab character takes.
+    pub tab_size: u8,
+    /// Columns of one indentation level.
+    pub indent_size: u8,
+    /// Indent with tab characters instead of spaces.
+    pub use_tab_character: bool,
+}
+
+impl Default for CodeStyleSettings {
+    fn default() -> CodeStyleSettings {
+        CodeStyleSettings {
+            tab_size: 4,
+            indent_size: 4,
+            use_tab_character: false,
+        }
+    }
+}
+
 /// The language server that provides PHP intelligence (ADR 0002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -167,6 +189,8 @@ pub struct Settings {
     pub layout: LayoutState,
     /// Editor behavior.
     pub editor: EditorSettings,
+    /// Indentation.
+    pub code_style: CodeStyleSettings,
     /// Language intelligence.
     pub intelligence: IntelligenceSettings,
     /// Recently opened projects, newest first.
@@ -181,6 +205,7 @@ impl Default for Settings {
             window: None,
             layout: LayoutState::default(),
             editor: EditorSettings::default(),
+            code_style: CodeStyleSettings::default(),
             intelligence: IntelligenceSettings::default(),
             recent_projects: Vec::new(),
         }

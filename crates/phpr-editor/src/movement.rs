@@ -8,8 +8,8 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    Buffer, DEFAULT_TAB_WIDTH, Document, EditError, Position, Selection, Selections,
-    char_at_visual_column, visual_column,
+    Buffer, Document, EditError, Position, Selection, Selections, char_at_visual_column,
+    visual_column,
 };
 
 /// A caret movement. The goal column of vertical movement is a visual column (tabs expanded).
@@ -205,13 +205,14 @@ fn target(
     head: usize,
     movement: Movement,
     goal: &mut Option<usize>,
+    tab_width: usize,
 ) -> Result<usize, EditError> {
     let position = buffer.offset_to_position(head)?;
     let last_line = buffer.len_lines().saturating_sub(1);
     let vertical = |lines: isize, goal: &mut Option<usize>| -> Result<usize, EditError> {
         let current = buffer.line_text(position.line)?;
-        let wanted = *goal
-            .get_or_insert_with(|| visual_column(&current, position.column, DEFAULT_TAB_WIDTH));
+        let wanted =
+            *goal.get_or_insert_with(|| visual_column(&current, position.column, tab_width));
         let line = position.line.saturating_add_signed(lines).min(last_line);
         if (lines < 0 && position.line == 0) || (lines > 0 && position.line == last_line) {
             // No line to move to: stay, as PhpStorm does.
@@ -219,7 +220,7 @@ fn target(
         }
         let text = buffer.line_text(line)?;
         #[allow(clippy::cast_precision_loss, reason = "columns are small")]
-        let column = char_at_visual_column(&text, wanted as f32, DEFAULT_TAB_WIDTH);
+        let column = char_at_visual_column(&text, wanted as f32, tab_width);
         // Never into the middle of a grapheme cluster.
         let column = boundaries(buffer, line)
             .into_iter()
@@ -272,7 +273,13 @@ impl Document {
                 (true, Movement::Left) => Selection::caret(selection.start()),
                 (true, Movement::Right) => Selection::caret(selection.end()),
                 _ => {
-                    let head = target(self.buffer(), selection.head, movement, goal)?;
+                    let head = target(
+                        self.buffer(),
+                        selection.head,
+                        movement,
+                        goal,
+                        self.tab_width(),
+                    )?;
                     if extend {
                         Selection::new(selection.anchor, head)
                     } else {

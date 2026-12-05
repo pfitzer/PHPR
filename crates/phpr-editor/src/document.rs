@@ -59,6 +59,8 @@ pub struct Document {
     changes: Option<Vec<TextChange>>,
     /// The history state that was last saved (see [`Document::mark_saved`]).
     saved: Option<u64>,
+    /// Columns of a tab character; 0 stands for the default.
+    tab_width: usize,
 }
 
 impl Document {
@@ -74,6 +76,21 @@ impl Document {
         Self {
             buffer: Buffer::from_text(text),
             ..Self::default()
+        }
+    }
+
+    /// Sets how many columns a tab character takes.
+    pub fn set_tab_width(&mut self, width: usize) {
+        self.tab_width = width;
+    }
+
+    /// The columns a tab character takes.
+    #[must_use]
+    pub fn tab_width(&self) -> usize {
+        if self.tab_width == 0 {
+            crate::DEFAULT_TAB_WIDTH
+        } else {
+            self.tab_width
         }
     }
 
