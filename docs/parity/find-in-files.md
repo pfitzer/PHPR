@@ -31,4 +31,3 @@ and `window.rs` in `crates/phpr-ui` (ticket #43).
 - Multi-line regexes report only the first line of a match; the preview of very long lines is cut
   at 300 characters.
 - The dialog uses key events for text input, so IME composition does not work in it.
-- The Find window has no icon (placeholder letters).
