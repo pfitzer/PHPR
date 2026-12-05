@@ -79,7 +79,9 @@ new crate `phpr-terminal` without UI code.
   WSL and Linux shells.
 - Negative: more dependencies than `vt100`; keyboard and mouse encoding, selection drawing and
   rendering are PHPR's work.
-- Open: whether `pushd`'s drive letter stays behind when the terminal is killed; the exact set of
+- Settled in #137: `pushd`'s drive letter **does** stay behind when the terminal is killed, so
+  Command Prompt is not offered for WSL projects instead of being started with `pushd`.
+- Open: the exact set of
   IDE shortcuts that stay active in the terminal (#135).
 
 ## Not measured

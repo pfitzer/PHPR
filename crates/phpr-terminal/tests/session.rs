@@ -123,3 +123,27 @@ fn a_wsl_directory_gets_the_shell_of_the_distribution_there() {
     let expected = format!("/tmp in {distro}");
     wait(&session, "the directory", |text| text.contains(&expected));
 }
+
+/// Every entry of the menu for a local directory starts there.
+#[cfg(windows)]
+#[test]
+fn every_installed_shell_of_the_menu_starts_in_the_directory() {
+    use phpr_terminal::{Launch, detect, menu, shell_for};
+    let dir = directory("menu");
+    let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let sections = menu(&dir, &detect(&dir));
+    let choices: Vec<_> = sections.iter().flat_map(|s| &s.choices).collect();
+    assert!(!choices.is_empty());
+    for choice in choices {
+        // Distributions are covered by the WSL test; starting all of them is slow.
+        if matches!(choice.launch, Launch::Wsl { .. }) {
+            continue;
+        }
+        let session = Session::start(&shell_for(&choice.launch, &dir), 250, 30).unwrap();
+        // The prompt (or `pwd`) names the directory.
+        std::thread::sleep(Duration::from_secs(2));
+        session.send(b"pwd\r");
+        wait(&session, &choice.label, |text| text.contains(&name));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -1,4 +1,4 @@
-# Terminal (#135, #90, #136)
+# Terminal (#135, #90, #136, #137)
 
 ## Reference
 
@@ -25,6 +25,24 @@ shortcut of `CloseContent` (`Ctrl+F4`), a local tab is named `Local`, and the ac
   its folder. In WSL projects in the distribution's shell.
 - Opening another project closes all tabs.
 
+## Shell menu
+
+The chevron next to `+` (reference: the maintainer's PhpStorm with a WSL project).
+
+- **WSL** (only for projects inside WSL): `bash`, `zsh` and `fish` from the distribution's
+  `/etc/shells`, shown as `bash (/bin/bash)`. Started as login shells in the project directory.
+- **Host**: Windows PowerShell, Command Prompt, PowerShell 7 and Git Bash if installed, and one
+  entry per WSL distribution (without Docker's own). On other systems the shells of `/etc/shells`.
+- The tab is named after the choice (`bash`, `Git Bash`, `bash (2)`); `+` still opens `Local`.
+- Every shell starts in the project directory. Exception: a distribution **other** than the
+  project's cannot see the project, its shell starts in the home directory there.
+- **Command Prompt is not offered for projects in WSL.** `cmd.exe` cannot start in a share, and
+  `pushd` maps a drive letter that stays after the tab is closed (measured).
+- The shells are looked up when the menu opens; with a stopped distribution that takes a moment.
+
+Deviations: no `Settings` entry (there is no settings page yet), no SSH entries, no Linux icon.
+Tab names and the filter of `/etc/shells` have not been compared with PhpStorm.
+
 ## Behavior in PHPR
 
 - Opening the tool window starts a shell **in the project directory**, without a project in the
@@ -43,7 +61,6 @@ shortcut of `CloseContent` (`Ctrl+F4`), a local tab is named `Local`, and the ac
 
 ## Not there yet
 
-- The shell menu (#137).
 - Reordering tabs, a tab context menu, and other entries in the Project view's context menu.
 - Programs cannot use the mouse; no double click selection, search or clickable links.
 - The wheel does not scroll inside full screen programs.
