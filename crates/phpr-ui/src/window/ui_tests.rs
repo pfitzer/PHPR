@@ -1085,3 +1085,32 @@ fn changed_files_can_be_compared_with_the_last_commit(cx: &mut TestAppContext) {
     commit.update(&mut ui.cx, |view, cx| view.select("test.php", cx));
     assert!(!commit.read_with(&ui.cx, |view, _| view.is_checked("test.php")));
 }
+
+#[gpui_kit::test]
+fn the_bottom_tool_window_spans_the_width_and_can_be_nearly_as_high(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "panel size", "<?php\n", Settings::default(), true);
+    ui.keys("alt-f12");
+    let panel = |ui: &mut Ui, id: &'static str| ui.cx.debug_bounds(id).unwrap();
+    let bottom = panel(&mut ui, "panel-Terminal");
+    let left = panel(&mut ui, "panel-Project");
+    // Below the Project window, from stripe to stripe; the window is 1000 px wide.
+    assert_eq!(
+        (bottom.left(), bottom.right()),
+        (px(40.0), px(960.0)),
+        "{bottom:?}"
+    );
+    assert!(left.bottom() <= bottom.top(), "{left:?} {bottom:?}");
+    // Dragging the upper edge far up leaves only a strip of the editor.
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.resize_tool_window("Terminal", 5_000.0, w);
+            cx.notify();
+        });
+    });
+    ui.cx.run_until_parked();
+    let bottom = panel(&mut ui, "panel-Terminal");
+    // The window is 700 px high.
+    assert!(bottom.size.height > px(480.0), "{bottom:?}");
+    assert!(bottom.top() > px(40.0), "{bottom:?}");
+}
