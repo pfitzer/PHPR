@@ -1,6 +1,6 @@
 # ADR 0005: Terminal emulation and pseudo terminals
 
-- Status: Proposed
+- Status: Accepted
 - Ticket: #134
 - Date: 2026-12-05
 
@@ -58,7 +58,7 @@ paste.
 
 ## Decision
 
-Proposed: **`alacritty_terminal` as emulator and `portable-pty` for the pseudo terminal**, behind a
+**`alacritty_terminal` as emulator and `portable-pty` for the pseudo terminal**, behind a
 new crate `phpr-terminal` without UI code.
 
 - The crate owns the process, a reader thread and the screen; the UI takes snapshots of the visible
