@@ -56,6 +56,16 @@ The pictures depend on display scale and graphics driver: references only fit th
 they were made on (currently the maintainer's, at 100% scale). Commit updated references together
 with the change that caused them and look at them first. They show PHPR only.
 
+## WSL
+
+A path under `\wsl.localhost\<distro>\` or `\wsl$\<distro>\` is code in that distribution
+(`phpr_project::Location`, ADR 0003 and 0004). Tests that need a real distribution are skipped
+unless it is named:
+
+```
+PHPR_TEST_WSL_DISTRO=Ubuntu-24.04 cargo test -p phpr-project --test wsl
+```
+
 ## System libraries
 
 The UI (GPUI) needs system packages on Linux. CI installs them; locally on Debian/Ubuntu:

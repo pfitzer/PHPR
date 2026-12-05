@@ -11,6 +11,7 @@ mod error;
 mod file;
 mod ignore_rules;
 mod index;
+mod location;
 mod matcher;
 mod search;
 mod tree;
@@ -24,6 +25,7 @@ pub use error::ProjectError;
 pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file, write_file};
 pub use ignore_rules::IgnoreRules;
 pub use index::{FileIndex, Hit, IndexedFile};
+pub use location::{Location, WslPath};
 pub use matcher::{Match, Pattern};
 pub use search::{
     CompiledQuery, FileMatches, LineMatch, MAX_MATCHES, SearchError, SearchEvent, SearchFile,
