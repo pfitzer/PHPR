@@ -17,6 +17,36 @@ pub const MINIMUM_VERSION: Version = Version(2, 26, 0);
 /// What `env` returns when the program does not exist.
 const NOT_FOUND: i32 = 127;
 
+/// Run by `sh` in a distribution: starts the user's login shell, interactive so that it reads
+/// everything the Terminal reads, and in it `$1` (a script) with the remaining arguments. Shells
+/// that do not understand `sh` syntax are replaced by `bash`.
+const IN_LOGIN_SHELL: &str = r#"inner=$1; shift
+shell=$(getent passwd "$(id -u)" | cut -d: -f7)
+case ${shell##*/} in bash|zsh|sh|dash|ksh) ;; *) shell=bash ;; esac
+exec "$shell" -ilc 'exec sh -c "$0" sh "$@"' "$inner" "$@""#;
+
+/// Loads the environment `direnv` gives the folder, if `direnv` is installed. It refuses folders
+/// whose `.envrc` the user has not allowed.
+const WITH_DIRENV: &str = r#"if command -v direnv >/dev/null 2>&1; then
+exec direnv exec . "$@"
+fi
+exec "$@""#;
+
+/// Where a program of the distribution runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Environment {
+    /// As the distribution starts programs: fast, and nothing writes to the output.
+    Plain,
+    /// With what the user's shell and `direnv` set up, for hooks and the tools they call.
+    Shell,
+}
+
+/// What a shell without a terminal says about that.
+fn shell_noise(line: &str) -> bool {
+    line.contains("cannot set terminal process group")
+        || line.contains("no job control in this shell")
+}
+
 /// A git version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32);
@@ -150,16 +180,26 @@ impl Git {
         &self.system
     }
 
-    fn command(&self, args: &[&str], environment: &[(&str, &str)]) -> Command {
+    fn command(
+        &self,
+        args: &[&str],
+        variables: &[(&str, &str)],
+        environment: Environment,
+    ) -> Command {
         let mut command = match (&self.system, WslPath::parse(&self.directory)) {
             (System::Wsl(distro), Some(wsl)) => {
                 let mut command = Command::new("wsl.exe");
                 command.args(["-d", distro, "--cd", wsl.linux_path(), "--exec", "env"]);
                 command.args(
-                    environment
+                    variables
                         .iter()
                         .map(|(name, value)| format!("{name}={value}")),
                 );
+                if environment == Environment::Shell {
+                    // `direnv` would list the names of all variables it sets.
+                    command.arg("DIRENV_LOG_FORMAT=");
+                    command.args(["sh", "-c", IN_LOGIN_SHELL, "sh", WITH_DIRENV]);
+                }
                 command.arg(&self.program).args(args);
                 // The messages of `wsl.exe` itself.
                 command.env("WSL_UTF8", "1");
@@ -168,7 +208,7 @@ impl Git {
             _ => {
                 let mut command = Command::new(&self.program);
                 command.arg("-C").arg(&self.directory).args(args);
-                command.envs(environment.iter().copied());
+                command.envs(variables.iter().copied());
                 // Set when PHPR is started from a hook; they would point at that repository.
                 for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
                     command.env_remove(name);
@@ -208,22 +248,23 @@ impl Git {
     fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
         // Messages are read, nothing may wait for a password, and reading must not take locks
         // away from the user's own git.
-        let environment = [
+        let variables = [
             ("LC_ALL", "C"),
             ("GIT_TERMINAL_PROMPT", "0"),
             ("GIT_OPTIONAL_LOCKS", "0"),
         ];
-        self.execute(args, &environment, None)
+        self.execute(args, &variables, Environment::Plain, None)
     }
 
     /// Runs git with `input` on its standard input.
     fn execute(
         &self,
         args: &[&str],
-        environment: &[(&str, &str)],
+        variables: &[(&str, &str)],
+        environment: Environment,
         input: Option<&[u8]>,
     ) -> Result<Vec<u8>, GitError> {
-        let mut command = self.command(args, environment);
+        let mut command = self.command(args, variables, environment);
         command
             .stdin(match input {
                 Some(_) => Stdio::piped(),
@@ -255,7 +296,13 @@ impl Git {
         if self.system != System::Local && output.status.code() == Some(NOT_FOUND) {
             return Err(self.missing());
         }
-        let mut message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let mut message = String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter(|line| !shell_noise(line))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_owned();
         if message.is_empty() {
             message = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         }
@@ -345,7 +392,11 @@ impl Repository {
             ..self.git.clone()
         };
         // Hooks see the user's own language and locks; only a password prompt cannot work.
-        let environment = [("GIT_TERMINAL_PROMPT", "0")];
+        let variables = [("GIT_TERMINAL_PROMPT", "0")];
+        // Hooks and filters need the tools the user has in a terminal.
+        let run = |args: &[&str], input: &[u8]| {
+            git.execute(args, &variables, Environment::Shell, Some(input))
+        };
         let pathspecs = |paths: Vec<&str>| -> Vec<u8> {
             paths
                 .iter()
@@ -361,7 +412,7 @@ impl Repository {
             .collect();
         if !untracked.is_empty() {
             let args = ["add", FROM_INPUT[0], FROM_INPUT[1]];
-            git.execute(&args, &environment, Some(&pathspecs(untracked.clone())))?;
+            run(&args, &pathspecs(untracked.clone()))?;
         }
         let all = files
             .iter()
@@ -369,11 +420,11 @@ impl Repository {
             .map(String::as_str)
             .collect();
         let args = ["commit", "-m", message, FROM_INPUT[0], FROM_INPUT[1]];
-        let result = git.execute(&args, &environment, Some(&pathspecs(all)));
+        let result = run(&args, &pathspecs(all));
         if result.is_err() && !untracked.is_empty() {
             // Leave the files as unversioned as they were.
             let args = ["reset", "-q", FROM_INPUT[0], FROM_INPUT[1]];
-            if let Err(err) = git.execute(&args, &environment, Some(&pathspecs(untracked))) {
+            if let Err(err) = run(&args, &pathspecs(untracked)) {
                 tracing::warn!(%err, "cannot unstage the new files again");
             }
         }

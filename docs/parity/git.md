@@ -70,8 +70,11 @@ Reference: the maintainer's PhpStorm (layout in ticket #128). `Alt+0` shows the 
   Other staged changes stay staged. A renamed file is committed with its former name.
 - Hooks, signing and the user's configuration are those of git on the code's system. If git or a
   hook refuses, its message is shown and nothing is committed.
-- In WSL, git and its hooks run **without a login shell**: hooks that need a `PATH` set up in the
-  shell's profile (nix, nvm, ...) may not find their tools.
+- In WSL, committing (#171) runs in the user's **interactive login shell** (`bash` if their shell
+  is not an `sh` kind), and with `direnv` in the environment it gives the folder, so that hooks see
+  the tools of the Terminal. An `.envrc` that is not allowed stops the commit with `direnv`'s
+  message. The `git` found there may be another one than the plain `PATH` has (for example from
+  nix); status and file contents are read without the shell, to stay fast.
 - Merge conflicts cannot be checked; during a merge git refuses to commit only some files.
 
 Not there: diff (#166), amend and push (#167), parts of a file (#168), stash (#169), message
