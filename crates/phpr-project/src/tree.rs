@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::ProjectError;
 use crate::ignore_rules::IgnoreRules;
+use crate::location::Location;
 use crate::vfs::{DirEntry, EntryKind, OsFs, Vfs};
 
 /// Directory names that never show up in the tree (version control internals).
@@ -85,6 +86,13 @@ impl Project {
             || root.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
+        if let Location::Wsl(at) = Location::of(&root) {
+            tracing::info!(
+                distro = at.distro(),
+                path = at.linux_path(),
+                "the project is in a WSL distribution"
+            );
+        }
         let mut nodes = HashMap::new();
         nodes.insert(
             root.clone(),
@@ -107,6 +115,12 @@ impl Project {
     /// The root directory.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Where the code of the project lives.
+    #[must_use]
+    pub fn location(&self) -> Location {
+        Location::of(&self.root)
     }
 
     /// The project name (the name of the root directory).
