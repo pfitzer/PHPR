@@ -5572,6 +5572,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "phpr-vcs"
+version = "0.1.0"
+dependencies = [
+ "phpr-project",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "pico-args"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,12 @@
+//! Git integration (ADR 0004). This crate is the only place that runs git. It always uses the git
+//! of the system on which the code lies, never another one, and only in trusted projects.
+//!
+//! Every function that runs git blocks: call them off the UI thread.
+
+mod git;
+mod status;
+mod trust;
+
+pub use git::{Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
+pub use status::{Branch, Change, Entry, EntryKind, Status};
+pub use trust::is_trusted;

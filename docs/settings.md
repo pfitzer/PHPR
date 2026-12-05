@@ -48,6 +48,8 @@ they can contain paths of your projects.
 - `editor.highlight_limit_bytes` (default 2,500,000): files above this size are shown without syntax highlighting.
 - `editor.save_on_frame_deactivation` (default `true`): modified files are saved when the window loses the focus.
 - `code_style.tab_size`, `code_style.indent_size` (default 4, limited to 1..16) and `code_style.use_tab_character` (default `false`): tab width and indentation (see `docs/parity/smart-typing.md`).
+- `git.path` (default none) and `git.wsl_paths` (distribution to path): the git executable per system; without them `git` from the `PATH` of that system (ADR 0004).
+- `trusted_projects` (default empty): folders in which git may run, subfolders included.
 - `terminal.shell_path` (default none): the program the Terminal tool window runs. Without it Windows PowerShell on Windows, `$SHELL` elsewhere; projects in WSL always use the shell of their distribution.
 - `intelligence.backend` (`phpantom` default, or `custom`): the language server that provides PHP intelligence (ADR 0002). `phpantom` is the bundled `phpantom_lsp` next to the `phpr` executable.
 - `intelligence.command` (default empty): program and arguments of a `custom` backend that speaks LSP over stdio, e.g. `["node", "server.js", "--stdio"]`. For a project in WSL the command runs inside the distribution.

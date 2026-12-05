@@ -1,0 +1,17 @@
+[package]
+name = "phpr-vcs"
+description = "Git integration: runs the git of the system on which the code lies. UI-independent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+phpr-project.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
