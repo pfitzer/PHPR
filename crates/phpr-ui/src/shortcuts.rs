@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::search_everywhere::ActionEntry;
 use gpui_kit::gpui;
 use phpr_keymap::{
     ActionId, ActionRegistry, Context, ContextFlag, DispatchOutcome, DoubleModifierDetector, Key,
@@ -11,7 +12,9 @@ use phpr_keymap::{
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 49] = [
+const WINDOW_ACTIONS: [&str; 51] = [
+    "SearchEverywhere",
+    "GotoAction",
     "ShowLog",
     "EditorToggleUseSoftWraps",
     "EditorToggleShowWhitespaces",
@@ -250,6 +253,30 @@ impl Shortcuts {
         }
     }
 
+    /// A mouse button was pressed: modifiers pressed around it are not a double modifier.
+    pub(crate) fn mouse_pressed(&mut self) {
+        self.double.key_pressed();
+    }
+
+    /// The actions that can run now, for `Find Action`; those of the editor only if there is one.
+    pub(crate) fn available_actions(&self, has_editor: bool) -> Vec<ActionEntry> {
+        let context = self.context();
+        // Opening the search from itself, and what is not implemented behind its handler.
+        let hidden = ["SearchEverywhere", "GotoAction", "ShowSettings"];
+        self.registry
+            .iter()
+            .filter(|a| !hidden.contains(&a.id.as_str()))
+            .filter(|a| self.registry.is_available(&a.id, &context))
+            .filter(|a| has_editor || !a.requires.contains(&ContextFlag::EditorFocused))
+            .map(|a| ActionEntry {
+                id: a.id.clone(),
+                text: a.text.clone(),
+                group: a.group.clone(),
+                shortcut: self.shortcut_text(&a.id),
+            })
+            .collect()
+    }
+
     /// Handles a change of the held modifiers (for double-modifier shortcuts).
     pub fn on_modifiers_changed(&mut self, modifiers: &gpui::Modifiers) -> Option<ActionId> {
         let pressed = newly_pressed(&self.modifiers, modifiers);
@@ -379,7 +406,7 @@ mod tests {
         let shortcuts = Shortcuts::new().expect("embedded data");
         assert!(shortcuts.take_performed().is_empty());
         shortcuts.perform(&ActionId::new("Exit"));
-        shortcuts.perform(&ActionId::new("GotoAction")); // no handler: ignored
+        shortcuts.perform(&ActionId::new("GotoClass")); // no handler: ignored
         assert_eq!(shortcuts.take_performed(), vec![ActionId::new("Exit")]);
         assert!(shortcuts.take_performed().is_empty());
     }
@@ -390,7 +417,7 @@ mod tests {
         let shortcuts = Shortcuts::new().expect("embedded data");
         let host = shortcuts.menu_host();
         assert!(host.is_available(&ActionId::new("Exit")));
-        assert!(!host.is_available(&ActionId::new("GotoAction")));
+        assert!(!host.is_available(&ActionId::new("GotoClass")));
         assert_eq!(
             shortcuts
                 .shortcut_text(&ActionId::new("ShowSettings"))

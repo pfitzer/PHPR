@@ -33,7 +33,9 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Typing:** paired brackets and quotes, smart Enter and indentation
   ([rules](docs/parity/smart-typing.md)); duplicate, move, join, comment and other
   [line actions](docs/parity/line-actions.md).
-- **Search:** [Find and Replace in the file](docs/parity/find-in-file.md) (`Ctrl+F`/`R`), Go to
+- **Search:** [Search Everywhere](docs/parity/search-everywhere.md) (double `Shift`) and Find
+  Action (`Ctrl+Shift+A`), [Find and Replace in the file](docs/parity/find-in-file.md)
+  (`Ctrl+F`/`R`), Go to
   File (`Ctrl+Shift+N`), Find and Replace in Files (`Ctrl+Shift+F`/`R`).
 - **Navigation:** [Go to Line, Back and Forward, Recent Locations and
   bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
@@ -47,7 +49,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 
 ## Not there yet
 
-Among others: Find Usages, refactorings, inspections and the Problems view, Search Everywhere, a
+Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol, a
 terminal, Git integration, running, testing and debugging, a settings dialog, and WSL or Docker
 interpreters. The corresponding tool windows are empty.
 

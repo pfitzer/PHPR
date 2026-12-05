@@ -317,3 +317,109 @@ fn exit_does_not_wait_for_the_language_server(cx: &mut TestAppContext) {
     let took = before.elapsed();
     assert!(took < Duration::from_secs(1), "the UI waited {took:?}");
 }
+
+/// Presses and releases Shift twice.
+fn double_shift(ui: &mut Ui) {
+    for _ in 0..2 {
+        ui.cx.simulate_modifiers_change(Modifiers::shift());
+        ui.cx.simulate_modifiers_change(Modifiers::default());
+    }
+    ui.cx.run_until_parked();
+}
+
+/// The titles of the open popup.
+fn popup_titles(ui: &Ui) -> Option<Vec<String>> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        let popup = w.popup.as_ref()?;
+        Some(popup.read(cx).titles())
+    })
+}
+
+#[gpui_kit::test]
+fn double_shift_finds_actions_and_runs_them(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "everywhere",
+        "<?php
+abc
+",
+    );
+    ui.keys("down");
+    double_shift(&mut ui);
+    assert!(popup_titles(&ui).is_some(), "double Shift opens the popup");
+    // All, Files, Actions.
+    ui.keys("tab tab");
+    ui.type_text("toggle case");
+    let first = popup_titles(&ui).and_then(|titles| titles.first().cloned());
+    assert_eq!(first.as_deref(), Some("Toggle Case"));
+    ui.keys("enter");
+    assert_eq!(
+        ui.text(),
+        "<?php
+ABC
+"
+    );
+    assert!(popup_titles(&ui).is_none());
+}
+
+#[gpui_kit::test]
+fn find_action_starts_on_the_actions(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "find-action",
+        "<?php
+",
+    );
+    ui.keys("ctrl-shift-a");
+    let titles = popup_titles(&ui).expect("open");
+    assert!(titles.iter().any(|t| t == "Delete Line"), "{titles:?}");
+    ui.keys("escape");
+    assert!(popup_titles(&ui).is_none());
+}
+
+#[gpui_kit::test]
+fn search_everywhere_opens_files_of_the_project(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "everywhere-files",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.file_index.as_ref().is_some_and(|index| index.is_ready())
+        })
+    });
+    double_shift(&mut ui);
+    ui.type_text("test.php:1");
+    ui.wait(|ui| popup_titles(ui).is_some_and(|t| t.iter().any(|t| t == "test.php")));
+    ui.keys("enter");
+    ui.wait(|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.active_editor().is_some())
+    });
+}
+
+#[gpui_kit::test]
+fn shift_clicks_are_not_a_double_shift(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "shift-clicks",
+        "<?php
+aaaa
+bbbb
+",
+    );
+    // Shift+Click twice in a row extends the selection twice.
+    for offset in [8, 13] {
+        let at = ui.point_of(offset);
+        ui.cx.simulate_modifiers_change(Modifiers::shift());
+        ui.cx.simulate_click(at, Modifiers::shift());
+        ui.cx.simulate_modifiers_change(Modifiers::default());
+    }
+    ui.cx.run_until_parked();
+    assert!(popup_titles(&ui).is_none(), "the popup opened");
+    assert_eq!(ui.selections(), [(0, 13)]);
+}
