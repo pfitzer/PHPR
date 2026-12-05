@@ -3,7 +3,10 @@
 
 The default backend of the PHP intelligence (ADR 0002) is shipped next to the `phpr` executable.
 It is built from the pinned sources by `scripts/backend.sh` (version and dependency versions in
-`backend/Cargo.toml` and `backend/Cargo.lock`).
+`backend/Cargo.toml` and `backend/Cargo.lock`). For WSL projects a second, statically linked
+Linux build of the same sources is shipped (`phpantom_lsp-linux-x86_64`); it contains the musl C
+library, Copyright (c) 2005-2020 Rich Felker and contributors (https://musl.libc.org), licensed
+under the MIT License.
 
 - **PHPantom (`phpantom_lsp`)**, Copyright (c) 2026 PHPantom Contributors
   (https://github.com/PHPantom-dev/phpantom_lsp), licensed under the MIT License. Its license

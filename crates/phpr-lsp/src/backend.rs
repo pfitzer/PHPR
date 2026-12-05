@@ -17,6 +17,9 @@ pub fn bundled_binary_name() -> &'static str {
     }
 }
 
+/// The file name of the Linux build of the default backend, shipped for WSL projects.
+pub const LINUX_BINARY_NAME: &str = "phpantom_lsp-linux-x86_64";
+
 /// The directory of the running executable, where the bundled backend is installed.
 #[must_use]
 pub fn install_dir() -> Option<PathBuf> {
