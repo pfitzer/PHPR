@@ -17,6 +17,7 @@ mod line_ending;
 mod lines;
 mod movement;
 mod selection;
+mod typing;
 
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
@@ -34,6 +35,7 @@ pub use line_ending::{LineEnding, normalize_line_endings};
 pub use lines::LineBlock;
 pub use movement::Movement;
 pub use selection::{Selection, Selections};
+pub use typing::IndentStyle;
 
 #[cfg(test)]
 mod tests {

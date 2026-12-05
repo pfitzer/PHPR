@@ -43,18 +43,55 @@ impl CommentLanguage {
 const BLOCK: (&str, &str) = ("/*", "*/");
 const MARKUP: (&str, &str) = ("<!--", "-->");
 
+/// What surrounds an offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Context {
+    Code,
+    Markup,
+    Comment,
+    /// A string with this quote.
+    String(char),
+}
+
 /// What the scan of a text found, in char offsets.
 #[derive(Debug, Default)]
-struct Scan {
+pub(crate) struct Scan {
     /// The parts that are markup.
     html: Vec<Range<usize>>,
     /// Block comments with their delimiters.
     comments: Vec<(Range<usize>, (&'static str, &'static str))>,
+    /// Strings and comments in order: the offsets inside them, and the quote of a string.
+    quoted: Vec<(Range<usize>, Option<char>)>,
 }
 
 impl Scan {
     fn is_html(&self, offset: usize) -> bool {
         self.html.iter().any(|range| range.contains(&offset))
+    }
+
+    /// The surroundings of a caret at `offset`.
+    pub(crate) fn context(&self, offset: usize) -> Context {
+        let index = self
+            .quoted
+            .partition_point(|(range, _)| range.end <= offset);
+        match self.quoted.get(index) {
+            Some((range, quote)) if range.contains(&offset) => {
+                quote.map_or(Context::Comment, Context::String)
+            }
+            _ if self
+                .html
+                .iter()
+                .any(|range| range.start <= offset && offset <= range.end) =>
+            {
+                Context::Markup
+            }
+            _ => Context::Code,
+        }
+    }
+
+    /// Whether the char at `offset` is code: not markup and not part of a string or comment.
+    pub(crate) fn is_code(&self, offset: usize) -> bool {
+        !self.is_html(offset) && matches!(self.context(offset), Context::Code | Context::Markup)
     }
 }
 
@@ -71,7 +108,7 @@ fn behind(chars: &[char], from: usize, what: &str) -> usize {
         .map_or(chars.len(), |at| at + what.chars().count())
 }
 
-fn scan(chars: &[char], language: CommentLanguage) -> Scan {
+pub(crate) fn scan(chars: &[char], language: CommentLanguage) -> Scan {
     use CommentLanguage::{CStyle, Css, Hash, Html, Php};
     let mut scan = Scan::default();
     let mut markup = matches!(language, Php | Html);
@@ -98,24 +135,35 @@ fn scan(chars: &[char], language: CommentLanguage) -> Scan {
             at += 2;
             html_start = at;
         } else if matches!(c, '\'' | '"' | '`') && language != Hash {
+            let start = at;
             at += 1;
             while at < chars.len() && chars[at] != c {
                 at += if chars[at] == '\\' { 2 } else { 1 };
             }
+            // Inside: behind the opening quote up to the closing one, or to the end of the text.
+            let end = if at < chars.len() {
+                at + 1
+            } else {
+                chars.len() + 1
+            };
+            scan.quoted.push((start + 1..end, Some(c)));
             at += 1;
         } else if language != Hash && starts_with(chars, at, BLOCK.0) {
             let end = behind(chars, at + 2, BLOCK.1);
             scan.comments.push((at..end, BLOCK));
+            scan.quoted.push((at + 1..end, None));
             at = end;
         } else if (matches!(language, Php | CStyle) && starts_with(chars, at, "//"))
             || (language == Php && c == '#' && chars.get(at + 1) != Some(&'['))
         {
+            let start = at;
             while at < chars.len()
-                && chars[at] != '\n'
+                && !matches!(chars[at], '\n' | '\r')
                 && !(language == Php && starts_with(chars, at, "?>"))
             {
                 at += 1;
             }
+            scan.quoted.push((start + 1..at + 1, None));
         } else {
             at += 1;
         }

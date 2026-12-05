@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
     ShapedLine, SharedString, Style, TextAlign, TextRun, Window, fill, point, px, relative, rgba,
     size,
 };
-use phpr_editor::{DEFAULT_TAB_WIDTH, LineSlice, Scroll, gutter_digits, slice_line, visual_column};
+use phpr_editor::{LineSlice, Scroll, gutter_digits, slice_line, visual_column};
 use phpr_syntax::TextStyle;
 
 use super::{EditorView, LayoutInfo};
@@ -177,6 +177,7 @@ impl Element for EditorElement {
         let theme = view.theme();
         let editor = &theme.editor;
         let document = view.document();
+        let tab_width = document.tab_width();
         let buffer = document.buffer();
         let (scroll_top, scroll_left) = view.scroll_offsets();
         let view_width = f32::from(bounds.size.width);
@@ -227,9 +228,8 @@ impl Element for EditorElement {
                 let len = line_range.end - line_range.start;
                 let from = selection.start().max(line_range.start) - line_range.start;
                 let to = selection.end().min(line_range.end + 1) - line_range.start;
-                let v0 = visual_column(&text, from, DEFAULT_TAB_WIDTH);
-                let v1 =
-                    visual_column(&text, to.min(len), DEFAULT_TAB_WIDTH) + usize::from(to > len);
+                let v0 = visual_column(&text, from, tab_width);
+                let v1 = visual_column(&text, to.min(len), tab_width) + usize::from(to > len);
                 let x0 = text_origin_x + px(v0 as f32 * char_width);
                 let x1 = text_origin_x + px(v1 as f32 * char_width);
                 under_text.push(fill(
@@ -244,8 +244,8 @@ impl Element for EditorElement {
             {
                 let from = marked.start.max(line_range.start) - line_range.start;
                 let to = (marked.end.min(line_range.end) - line_range.start).max(from);
-                let v0 = visual_column(&text, from, DEFAULT_TAB_WIDTH);
-                let v1 = visual_column(&text, to, DEFAULT_TAB_WIDTH);
+                let v0 = visual_column(&text, from, tab_width);
+                let v1 = visual_column(&text, to, tab_width);
                 under_text.push(fill(
                     Bounds::new(
                         point(
@@ -258,7 +258,7 @@ impl Element for EditorElement {
                 ));
             }
             // Text.
-            let slice = slice_line(&text, first_visual, cells, DEFAULT_TAB_WIDTH);
+            let slice = slice_line(&text, first_visual, cells, tab_width);
             if !slice.text.is_empty() {
                 let highlights = view.line_highlights(line);
                 let runs = build_runs(&slice, &highlights, &font, foreground);
@@ -308,7 +308,7 @@ impl Element for EditorElement {
                     continue;
                 }
                 let text = buffer.line_text(position.line).unwrap_or_default();
-                let column = visual_column(&text, position.column, DEFAULT_TAB_WIDTH);
+                let column = visual_column(&text, position.column, tab_width);
                 carets.push(fill(
                     Bounds::new(
                         point(

@@ -1,6 +1,8 @@
 //! Property-based tests for the buffer and the document.
 
-use phpr_editor::{Buffer, CommentLanguage, Document, EditError, Movement, Selection, Selections};
+use phpr_editor::{
+    Buffer, CommentLanguage, Document, EditError, IndentStyle, Movement, Selection, Selections,
+};
 use proptest::prelude::*;
 
 /// Text over a small alphabet that exercises multi-byte chars and all line break kinds.
@@ -307,5 +309,40 @@ proptest! {
             document.move_lines(false).unwrap();
             prop_assert_eq!(document.buffer().text(), initial);
         }
+    }
+}
+
+proptest! {
+    /// Any sequence of keys keeps the selections inside the text and can be undone completely.
+    #[test]
+    fn smart_typing_can_always_be_undone(
+        initial in text(),
+        carets in proptest::collection::vec((0usize..60, 0usize..60), 1..4),
+        keys in proptest::collection::vec(0usize..14, 1..12),
+    ) {
+        let mut document = Document::from_text(&initial);
+        let items = carets
+            .iter()
+            .map(|&(a, b)| Selection::new(if a % 2 == 0 { b } else { a }, b))
+            .collect();
+        document.set_selections(Selections::new(items, 0));
+        let (language, style) = (CommentLanguage::CStyle, IndentStyle::default());
+        for key in keys {
+            match key {
+                0 => document.smart_enter(language, style),
+                1 => document.smart_backspace(language, style),
+                2 => document.tab(style),
+                3 => document.unindent_lines(style),
+                _ => {
+                    let typed = ['(', ')', '{', '}', '[', ']', '\'', '"', 'a', ' '];
+                    document.type_char(typed[key - 4], language)
+                }
+            }
+            .unwrap();
+            let len = document.buffer().len_chars();
+            prop_assert!(document.selections().iter().all(|s| s.end() <= len));
+        }
+        while document.undo().unwrap() {}
+        prop_assert_eq!(document.buffer().text(), initial);
     }
 }
