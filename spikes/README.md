@@ -56,3 +56,16 @@ python spikes/php-intelligence/eval_fixtures.py <phpantom_lsp> [--vendor-classes
 It exits with 1 if an expected answer is missing, or if a question listed in `fixture_gaps.json`
 (known gaps) passes. `--vendor-classes` adds generated classes to `vendor/` to see
 how the time to the first answer grows. Results: `docs/parity/php-intelligence.md`.
+
+## git-backend (ticket #46)
+
+Times status, diff, blame and log of a repository with the `git` command line, gix and libgit2, and
+checks whether their commits run hooks. Results: `docs/adr/0004-git-backend.md`.
+
+```
+(cd spikes/git-backend && cargo build --release)
+spikes/git-backend/target/release/git-backend-spike <repository> <modified file> <blame file>
+```
+
+`SPIKE_SHORT=1` leaves out blame and hooks (for network shares). The hook check creates a
+repository `hooks` next to the measured one and deletes an existing directory of that name.

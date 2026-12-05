@@ -1,0 +1,15 @@
+# Spike for ADR 0004 (ticket #46): measures Git backends. Not part of the PHPR workspace.
+[package]
+name = "git-backend-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gix = { version = "0.91.0", default-features = false, features = ["parallel", "pack-cache-lru-static", "status", "blame", "blob-diff", "revision", "sha1"] }
+git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
+
+[profile.release]
+debug = false
+
+[workspace]
