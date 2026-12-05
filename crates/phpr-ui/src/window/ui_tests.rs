@@ -937,6 +937,24 @@ fn checked_files_are_committed_with_the_message(cx: &mut TestAppContext) {
     );
     ui.keys("ctrl-enter");
     wait_for(&mut ui, &["other.txt"]);
+    // The Git window shows what was run.
+    let commands = ui.window.read_with(&ui.cx, |w, _| {
+        let lines = w.console.lines();
+        lines
+            .iter()
+            .filter(|line| line.kind == phpr_vcs::LineKind::Command)
+            .map(|line| line.text.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        commands.iter().any(|c| c.contains(" commit -m ")),
+        "{commands:?}"
+    );
+    ui.keys("alt-9");
+    let visible = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Git"));
+    assert!(visible);
     let log = std::process::Command::new("git")
         .arg("-C")
         .arg(&dir)

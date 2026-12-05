@@ -41,6 +41,7 @@ mod ui_tests;
 mod window_header;
 
 use crate::commit_view::{CommitView, CommitViewEvent};
+use crate::console_view::ConsoleView;
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
 use crate::find_view::{FindView, FindViewEvent};
@@ -134,6 +135,9 @@ pub struct MainWindow {
     search_seq: u64,
     /// Files in the order they were last shown, most recent first.
     recent_files: Vec<PathBuf>,
+    /// The commands git ran, shown in the Git tool window.
+    console: phpr_vcs::Console,
+    console_view: Entity<ConsoleView>,
     /// The Commit tool window.
     commit: Entity<CommitView>,
     /// The results of the last project-wide search.
@@ -292,7 +296,12 @@ impl MainWindow {
             },
         )
         .detach();
+        let console = phpr_vcs::Console::default();
+        let console_theme = theme.clone();
+        let console_log = console.clone();
+        let console_view = cx.new(|cx| ConsoleView::new(console_theme, console_log, cx));
         let views = ToolWindowViews {
+            git: Some(console_view.clone().into()),
             commit: Some(commit.clone().into()),
             terminal: None,
             project: Some(project_view.clone().into()),
@@ -335,6 +344,8 @@ impl MainWindow {
             recent_files: Vec::new(),
             find_view,
             commit,
+            console,
+            console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
             trust_dialog: None,
             git: git_status::GitState::default(),
@@ -1154,6 +1165,9 @@ impl MainWindow {
             Focus::ToolWindow if self.tool_windows.active() == Some("Commit") => {
                 self.commit.read(cx).focus_handle(cx)
             }
+            Focus::ToolWindow if self.tool_windows.active() == Some("Git") => {
+                self.console_view.read(cx).focus_handle(cx)
+            }
             Focus::ToolWindow if self.tool_windows.active() == Some("Find") => {
                 self.find_view.read(cx).focus_handle(cx)
             }
@@ -1462,7 +1476,14 @@ impl MainWindow {
                     .items_center()
                     .gap(px(10.0))
                     .child(tool_window.title().to_owned())
-                    .children((id == "Terminal").then(|| self.terminal_header(cx))),
+                    .children(
+                        (id == "Terminal")
+                            .then(|| self.terminal_header(cx))
+                            .or_else(|| {
+                                // The only tab so far; `Log` and `Worktrees` have their tickets.
+                                (id == "Git").then(|| self.header_tab("Console"))
+                            }),
+                    ),
             )
             .child(
                 div()
@@ -1528,6 +1549,16 @@ impl MainWindow {
                 .child(panel),
         };
         Some(element.into_any_element())
+    }
+
+    /// A tab in the header of a tool window.
+    fn header_tab(&self, title: &'static str) -> AnyElement {
+        div()
+            .px(px(8.0))
+            .rounded(px(4.0))
+            .bg(color(self.theme.ui.tab_selected_background))
+            .child(title)
+            .into_any_element()
     }
 
     /// The draggable edge between a tool window and the editor.

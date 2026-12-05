@@ -157,6 +157,7 @@ impl MainWindow {
                 return;
             }
         };
+        let git = git.logging_to(self.console.clone());
         let generation = self.git_generation;
         cx.spawn(async move |this, cx| {
             let mut repository = None;

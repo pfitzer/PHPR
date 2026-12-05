@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+jiff.workspace = true
 gpui-kit.workspace = true
 phpr-editor.workspace = true
 phpr-keymap.workspace = true

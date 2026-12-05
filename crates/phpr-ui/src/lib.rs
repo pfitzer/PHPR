@@ -8,6 +8,7 @@ mod auto_import;
 mod clipboard;
 mod commit_view;
 mod completion;
+mod console_view;
 mod editor_view;
 mod find_dialog;
 mod find_view;

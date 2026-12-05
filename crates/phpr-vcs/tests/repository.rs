@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use phpr_vcs::{Change, CommitFile, EntryKind, Git, GitError, GitPaths, PushOptions, System};
+use phpr_vcs::{
+    Change, CommitFile, EntryKind, Git, GitError, GitPaths, LineKind, PushOptions, System,
+};
 
 struct Folder(PathBuf);
 
@@ -547,4 +549,48 @@ fn pushes_from_a_repository_in_wsl() {
     sh(r#"rm -rf "$1""#);
     pushed.unwrap();
     assert_eq!(log, "from wsl");
+}
+
+#[test]
+fn the_console_shows_changing_commands_and_their_output() {
+    let folder = Folder::new("console");
+    folder.git(&["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        folder.git(&["config", key, value]);
+    }
+    folder.git(&["config", "commit.gpgsign", "false"]);
+    folder.write("a.php", "1");
+    let console = phpr_vcs::Console::default();
+    let repository = Git::for_directory(&folder.0, &GitPaths::default(), &[&folder.0])
+        .unwrap()
+        .logging_to(console.clone())
+        .repository()
+        .unwrap();
+    repository.status().unwrap();
+    // Reading is not recorded.
+    assert!(console.lines().is_empty());
+    repository
+        .commit(&[file("a.php", None, true)], "first", false)
+        .unwrap();
+    let lines = console.lines();
+    let commands: Vec<_> = lines
+        .iter()
+        .filter(|line| line.kind == LineKind::Command)
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    assert!(commands[0].contains(" add "));
+    assert!(commands[1].contains(" commit -m first "), "{commands:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text.contains("1 file changed"))
+    );
+    assert!(lines.iter().all(|line| line.kind != LineKind::Error));
+
+    console.clear();
+    assert!(repository.commit(&[], "x", false).is_err());
+    let lines = console.lines();
+    assert_eq!(lines.last().unwrap().kind, LineKind::Error);
+    assert!(lines.last().unwrap().text.starts_with("failed"));
 }

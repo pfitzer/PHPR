@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167)
+# Git (#125, #161, #126, #127, #128, #167, #174)
 
 ## Reference
 
@@ -104,6 +104,26 @@ Reference: the maintainer's PhpStorm (`Commit and Push...`, the window `Push Com
 Not there: choosing another remote or branch, the file tree and its toolbar, protected branches,
 the option to skip the preview, `Push tags: Current Branch`, updating (pull, fetch) after a
 rejected push.
+
+## Console (#174)
+
+Reference: the maintainer's PhpStorm (Git tool window, tab `Console`; errors in red).
+
+- `Alt+9` shows the Git tool window; its only tab so far is `Console` (`Log` is #175,
+  `Worktrees` #176).
+- Commands that change something or talk to a remote (add, commit, reset, push) are listed as
+  `HH:MM:SS.mmm: [directory] git arguments`, followed by their output, as it appears. In WSL the
+  line names the git found in the shell's environment. Status and content reads are not listed.
+- **Red:** lines git marks as errors, and, if a command failed, what it printed to the error
+  stream plus the exit code. Git's normal messages on that stream stay in the text color.
+- Toolbar: soft wrap, scroll to the end, clear. A click selects a line, `Shift+Click` a range,
+  `Ctrl+A` all; `Ctrl+C` copies the selection, or everything without one.
+- User and password in URLs are replaced by `***`; environment variables are not recorded.
+  Anything else a hook prints is shown as it is.
+- The last 2,000 lines are kept, until PHPR ends.
+
+Not there: selecting parts of a line, PhpStorm's `-c core.quotepath=false` style options in the
+line, opening the window by itself on a failure.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

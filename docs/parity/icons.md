@@ -32,6 +32,8 @@ License of every icon below: ISC (Lucide); icons derived from Feather are MIT. B
 | Markdown                  | `file-text`             | `#6AAB73` / `#3B7D45`  |
 | Other files               | `file`                  | `#AFB1B3` / `#6E6E6E`  |
 
+Git console toolbar: `text-wrap`, `arrow-down-to-line`, `trash`.
+
 Stripe icons are 20 px, tree and tab icons 16 px. In the tree, a focused selection tints the icon
 like its text and ignored files are greyed out.
 
