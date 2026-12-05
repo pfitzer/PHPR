@@ -661,7 +661,7 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
         });
     });
     // `Open In | Terminal` by keyboard.
-    ui.keys("down down down down down right down enter");
+    ui.keys("down down down down down down right down enter");
     ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
@@ -1202,4 +1202,62 @@ fn new_creates_a_class_and_a_folder_and_refuses_existing_names(cx: &mut TestAppC
     );
     ui.keys("escape");
     assert!(ui.window.read_with(&ui.cx, |w, _| w.new_element.is_none()));
+}
+
+/// Needs a recycle bin or runs the permanent path; the folder is temporary.
+#[gpui_kit::test]
+fn delete_asks_first_and_does_not_bring_files_back(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "delete", "<?php\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("gone.txt");
+    std::fs::write(&file, "x").unwrap();
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&file, w, cx));
+    });
+    ui.wait(|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.active_editor().is_some())
+    });
+    ui.type_text("unsaved");
+    let ask = |ui: &mut Ui, path: &std::path::Path| {
+        let (window, path) = (ui.window.clone(), path.to_owned());
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| this.ask_delete(path, w, cx));
+        });
+        ui.cx.run_until_parked();
+    };
+    let open = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.delete_dialog.is_some())
+    };
+    // Escape keeps everything.
+    ask(&mut ui, &file);
+    ui.keys("escape");
+    assert!(!open(&ui) && file.is_file());
+    // The project folder itself is refused.
+    ask(&mut ui, &dir);
+    assert!(!open(&ui));
+
+    if std::env::var("PHPR_TEST_RECYCLE_BIN").is_err() {
+        return;
+    }
+    ask(&mut ui, &file);
+    let focused = ui.window.read_with(&ui.cx, |w, _| {
+        w.delete_dialog.as_ref().map(|d| d.delete_focused())
+    });
+    assert_eq!(focused, Some(cfg!(windows)));
+    ui.keys("enter");
+    ui.wait(|ui| !open(ui));
+    assert!(!file.exists());
+    let tabs = ui.window.read_with(&ui.cx, |w, cx| {
+        w.tabs
+            .iter()
+            .filter(|e| e.read(cx).path() == Some(file.as_path()))
+            .count()
+    });
+    assert_eq!(tabs, 0);
+    // Saving everything does not create it again.
+    ui.keys("ctrl-s");
+    assert!(!file.exists());
 }

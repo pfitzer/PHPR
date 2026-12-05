@@ -80,3 +80,20 @@ Reference: the maintainer's PhpStorm (list in ticket #153).
 Deviations: the templates are PHPR's own and cannot be edited; no interface, trait or enum
 choice for PHP classes; no scratch files, tests, containers, databases or ignore files; files are
 not added to Git by themselves.
+
+## Delete (#154)
+
+- `Delete` on the selected file or folder, or `Delete...` in the context menu. A question names
+  it, shows the path and says what happens.
+- On Windows it goes to the **recycle bin**. In WSL and on network shares there is none: it is
+  deleted **permanently** (maintainer decision), the question says so and the focus starts on
+  `Cancel`. In WSL the distribution's `rm` removes it.
+- Links and junctions are removed themselves, never what they point to. Only what lies inside the
+  project can be deleted, not the project folder.
+- Tabs of deleted files close without saving, so they do not reappear. Before something goes to
+  the recycle bin its unsaved changes are written, so the bin holds what the editor showed;
+  permanent deletion warns that they are lost.
+
+Deviations and limits: one item at a time (the tree has no multiple selection), no `Safe delete`
+with a usage search, no undo. A mapped network drive is not recognised as a share and Windows
+decides there whether it can use a recycle bin. The dialog has not been compared with PhpStorm's.

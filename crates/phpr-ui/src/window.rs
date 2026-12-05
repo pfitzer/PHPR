@@ -22,6 +22,7 @@ use phpr_project::{
 use phpr_settings::LayoutState;
 
 mod context_menu;
+mod delete_dialog;
 mod git_status;
 mod intelligence;
 mod menu_bar;
@@ -117,6 +118,8 @@ pub struct MainWindow {
     focus: FocusHandle,
     main_menu: MainMenu,
     navigator: MenuNavigator,
+    /// The open question of `Delete`.
+    delete_dialog: Option<delete_dialog::DeleteDialog>,
     /// The open `New` popup.
     new_element: Option<new_element::NewElement>,
     /// The open context menu.
@@ -220,6 +223,7 @@ impl MainWindow {
             window,
             |this, _view, event, window, cx| match event {
                 ProjectViewEvent::OpenFile(path) => this.open_file(path, window, cx),
+                ProjectViewEvent::Delete(path) => this.ask_delete(path.clone(), window, cx),
                 ProjectViewEvent::ContextMenu(path, position) => {
                     this.open_project_menu(path.clone(), *position, cx);
                 }
@@ -342,6 +346,7 @@ impl MainWindow {
             navigator: MenuNavigator::new(),
             context_menu: None,
             new_element: None,
+            delete_dialog: None,
             menu_hover_seq: 0,
             alt_pending: false,
             alt_held: false,
@@ -815,6 +820,13 @@ impl MainWindow {
     /// Saves every file with unsaved changes before the application ends.
     fn save_all_now(&mut self, cx: &mut Context<Self>) {
         for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+            if editor
+                .read(cx)
+                .path()
+                .is_some_and(|p| self.is_being_deleted(p))
+            {
+                continue;
+            }
             editor.update(cx, |editor, _cx| editor.save_now());
         }
     }
@@ -822,6 +834,13 @@ impl MainWindow {
     /// Saves every file with unsaved changes (`Save All`).
     fn save_all(&mut self, cx: &mut Context<Self>) {
         for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+            if editor
+                .read(cx)
+                .path()
+                .is_some_and(|p| self.is_being_deleted(p))
+            {
+                continue;
+            }
             editor.update(cx, |editor, cx| editor.save(cx));
         }
     }
@@ -829,6 +848,13 @@ impl MainWindow {
     /// Saves like PhpStorm's automatic save: files that changed on disk are left alone.
     fn autosave_all(&mut self, cx: &mut Context<Self>) {
         for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+            if editor
+                .read(cx)
+                .path()
+                .is_some_and(|p| self.is_being_deleted(p))
+            {
+                continue;
+            }
             editor.update(cx, |editor, cx| editor.autosave(cx));
         }
     }
@@ -1140,7 +1166,11 @@ impl MainWindow {
     /// keyboard focus between the editor and the window root (which stands in for tool windows).
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_terminal(window, cx);
-        if self.trust_dialog.is_some() || self.push_dialog.is_some() || self.new_element.is_some() {
+        if self.trust_dialog.is_some()
+            || self.push_dialog.is_some()
+            || self.new_element.is_some()
+            || self.delete_dialog.is_some()
+        {
             // The window itself takes the keys of the modal dialog.
             self.shortcuts.set_focus(Focus::Popup);
             let target = self.focus.clone();
@@ -1317,7 +1347,9 @@ impl MainWindow {
         }
         for action in performed {
             // The menu bar stays usable for closing the window only.
-            if (self.trust_dialog.is_some() || self.push_dialog.is_some())
+            if (self.trust_dialog.is_some()
+                || self.push_dialog.is_some()
+                || self.delete_dialog.is_some())
                 && action.as_str() != "Exit"
             {
                 continue;
@@ -1890,6 +1922,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.delete_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.new_element_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2059,7 +2095,8 @@ impl Render for MainWindow {
         if self.push_dialog.is_some() {
             root = root.key_context(PUSH_CONTEXT);
         }
-        root.children(self.new_element_overlay(cx))
+        root.children(self.delete_overlay(cx))
+            .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))
             .children(self.push_overlay(cx))
             .children(self.trust_overlay(cx))

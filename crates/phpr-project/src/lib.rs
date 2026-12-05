@@ -7,6 +7,7 @@
 //! expanded for the first time. `.gitignore` rules mark entries as ignored (the view dims them),
 //! and a [`ProjectWatcher`] reports changes of the directories the tree shows.
 
+mod delete;
 mod error;
 mod file;
 mod ignore_rules;
@@ -25,6 +26,7 @@ mod wsl_watch;
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
+pub use delete::{DeleteError, Disposal, delete};
 pub use error::ProjectError;
 pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file, write_file};
 pub use ignore_rules::IgnoreRules;
