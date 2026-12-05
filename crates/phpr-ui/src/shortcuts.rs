@@ -11,7 +11,8 @@ use phpr_keymap::{
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 21] = [
+const WINDOW_ACTIONS: [&str; 22] = [
+    "PasteMultiple",
     "NextTab",
     "PreviousTab",
     "PinActiveEditorTab",
@@ -305,6 +306,8 @@ mod tests {
         let mut shortcuts = Shortcuts::new().expect("embedded data");
         for (stroke, action) in [
             ("shift-tab", "EditorUnindentSelection"),
+            ("ctrl-shift-v", "PasteMultiple"),
+            ("ctrl-alt-shift-v", "EditorPasteSimple"),
             ("alt-j", "SelectNextOccurrence"),
             ("alt-shift-j", "UnselectPreviousOccurrence"),
             ("ctrl-alt-shift-j", "SelectAllOccurrences"),

@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, CursorStyle, Entity, EntityInputHandler,
-    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    ScrollEvent, Styled, UTF16Selection, Window, div, point, px, size,
+    App, AppContext, Bounds, Context, CursorStyle, Entity, EntityInputHandler, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollEvent, Styled,
+    UTF16Selection, Window, div, point, px, size,
 };
 use phpr_editor::{
     CommentLanguage, Document, EditError, GridPoint, IndentStyle, LineBlock, Movement, Position,
@@ -24,6 +24,7 @@ use phpr_project::CompiledQuery;
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
 use phpr_syntax::{StatementMove, SyntaxTheme, SyntaxWorker, TextEdit, statement_move};
 
+use crate::clipboard::ClipEntry;
 use crate::metrics;
 use crate::theme::{Theme, ThemeKind};
 
@@ -41,7 +42,7 @@ pub(crate) const KEY_CONTEXT: &str = "Editor";
 const CARET_BLINK: Duration = Duration::from_millis(500);
 
 /// The actions the editor performs; the window forwards them from the keymap.
-pub(crate) const EDITOR_ACTIONS: [&str; 60] = [
+pub(crate) const EDITOR_ACTIONS: [&str; 61] = [
     "EditorSelectWord",
     "EditorUnSelectWord",
     "CodeCompletion",
@@ -102,6 +103,7 @@ pub(crate) const EDITOR_ACTIONS: [&str; 60] = [
     "SelectAllOccurrences",
     "EditorAddCaretPerSelectedLine",
     "EditorToggleColumnMode",
+    "EditorPasteSimple",
 ];
 
 /// How often the file on disk is checked for changes.
@@ -142,6 +144,7 @@ fn is_editing_action(action: &str) -> bool {
             | "$Redo"
             | "$Cut"
             | "$Paste"
+            | "EditorPasteSimple"
     )
 }
 
@@ -1084,7 +1087,8 @@ impl EditorView {
             }
             "$Copy" => self.copy(cx, false),
             "$Cut" => self.copy(cx, true),
-            "$Paste" => self.paste(cx),
+            // PHPR pastes plain text only, so both are the same.
+            "$Paste" | "EditorPasteSimple" => self.paste(cx),
             "SaveAll" => self.save(cx),
             "Synchronize" => self.reload(cx),
             "EditorScrollUp" => {
@@ -1206,8 +1210,11 @@ impl EditorView {
     }
 
     fn copy(&mut self, cx: &mut Context<Self>, cut: bool) {
-        let text = self.copy_text();
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let entry = ClipEntry {
+            text: self.copy_text(),
+            lines: !self.document.selections().has_selection(),
+        };
+        crate::clipboard::write(entry, cx);
         if cut {
             if self.document.selections().has_selection() {
                 let result = self.document.delete_backward();
@@ -1219,10 +1226,21 @@ impl EditorView {
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        if let Some(entry) = crate::clipboard::read(cx) {
+            self.paste_entry(&entry, cx);
+        }
+    }
+
+    /// Pastes a copied text; whole lines go above the caret line.
+    pub(crate) fn paste_entry(&mut self, entry: &ClipEntry, cx: &mut Context<Self>) {
+        if self.read_only {
             return;
+        }
+        let result = if entry.lines {
+            self.document.paste_lines(&entry.text)
+        } else {
+            self.document.paste(&entry.text)
         };
-        let result = self.document.paste(&text);
         self.edited(result, cx);
     }
 
