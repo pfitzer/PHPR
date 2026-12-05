@@ -14,6 +14,7 @@ pub mod error;
 mod framing;
 pub mod handle;
 pub mod navigation;
+mod paths;
 pub mod process;
 pub mod server;
 pub mod sync;

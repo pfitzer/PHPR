@@ -37,15 +37,17 @@ impl LanguageClient {
         process: ServerProcess,
         root: &Path,
         initialization_options: Value,
+        process_id: Option<u32>,
+        root_uri: Option<&str>,
         keep_waiting: impl Fn() -> bool,
     ) -> Result<LanguageClient, LspError> {
-        let uri = path_to_uri(root);
+        let uri = root_uri.map_or_else(|| path_to_uri(root), str::to_owned);
         let name = root.file_name().map_or_else(
             || "project".to_owned(),
             |n| n.to_string_lossy().into_owned(),
         );
         let params = json!({
-            "processId": std::process::id(),
+            "processId": process_id,
             "clientInfo": {"name": "PHPR", "version": env!("CARGO_PKG_VERSION")},
             "rootUri": uri,
             "workspaceFolders": [{"uri": uri, "name": name}],

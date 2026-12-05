@@ -47,15 +47,16 @@ impl MainWindow {
             return;
         };
         let settings = self.session.intelligence();
-        let command = match phpr_lsp::backend::resolve(&settings, &dir) {
-            Ok(command) => command,
+        // A project in WSL gets the server inside its distribution.
+        let server = match LanguageServer::for_project(&settings, &dir, root) {
+            Ok(server) => server,
             Err(err) => {
                 tracing::warn!(%err, "PHP intelligence is unavailable");
                 self.show_message(format!("PHP intelligence is unavailable: {err}"), cx);
                 return;
             }
         };
-        let handle = match ServerHandle::spawn(LanguageServer::new(command, root)) {
+        let handle = match ServerHandle::spawn(server) {
             Ok(handle) => handle,
             Err(err) => {
                 tracing::warn!(%err, "cannot start the language server thread");

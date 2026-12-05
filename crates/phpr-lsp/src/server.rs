@@ -16,9 +16,12 @@ use crate::completion::{CompletionList, parse_completion};
 use crate::connection::{Notification, PendingRequest};
 use crate::error::LspError;
 use crate::navigation::{Location, parse_locations, position_params};
+use crate::paths::Paths;
 use crate::process::{ServerCommand, ServerProcess};
 use crate::sync::{DocumentSync, Outgoing};
-use crate::uri::path_to_uri;
+use crate::wsl::install_backend;
+use phpr_project::Location as CodeLocation;
+use phpr_settings::{Backend, IntelligenceSettings};
 
 /// How many restarts are allowed within [`RESTART_WINDOW`].
 const MAX_RESTARTS: usize = 3;
@@ -40,6 +43,7 @@ pub struct LanguageServer {
     starts: VecDeque<Instant>,
     /// Set when the server is being stopped: a start in progress is given up.
     closing: Arc<AtomicBool>,
+    paths: Paths,
 }
 
 impl LanguageServer {
@@ -61,7 +65,63 @@ impl LanguageServer {
             sync: DocumentSync::new(),
             starts: VecDeque::new(),
             closing: Arc::new(AtomicBool::new(false)),
+            paths: Paths::Same,
         }
+    }
+
+    /// The server for the project at `root` as the settings ask for it: on this system, or, for
+    /// a project in a WSL distribution, inside that distribution. `install_dir` holds the
+    /// bundled backends. Nothing is started or installed yet.
+    ///
+    /// # Errors
+    /// As [`crate::backend::resolve`]; for WSL also if the Linux build is missing.
+    pub fn for_project(
+        settings: &IntelligenceSettings,
+        install_dir: &Path,
+        root: &Path,
+    ) -> Result<LanguageServer, LspError> {
+        let CodeLocation::Wsl(project) = CodeLocation::of(root) else {
+            let command = crate::backend::resolve(settings, install_dir)?;
+            return Ok(LanguageServer::new(command, root));
+        };
+        let distro = project.distro().to_owned();
+        let folder = project.linux_path().to_owned();
+        // `wsl.exe` runs the program in the distribution, with the project as directory.
+        let inside = move |program: String, args: Vec<String>| {
+            let mut command = ServerCommand::new("wsl.exe");
+            command.args = ["-d", &distro, "--cd", &folder, "--exec"]
+                .map(str::to_owned)
+                .to_vec();
+            command.args.push(program);
+            command.args.extend(args);
+            command
+        };
+        let launcher: Launcher = match settings.backend {
+            Backend::Phpantom => {
+                let binary = install_dir.join(crate::backend::LINUX_BINARY_NAME);
+                if !binary.is_file() {
+                    return Err(LspError::BackendNotFound(binary));
+                }
+                let distro = project.distro().to_owned();
+                Box::new(move || {
+                    // Installs on the worker thread, the first time and after updates.
+                    let installed = install_backend(&distro, &binary, None)?;
+                    ServerProcess::spawn(&inside(installed, Vec::new()))
+                })
+            }
+            // A custom command names a program of the distribution.
+            Backend::Custom => {
+                let (program, args) = settings
+                    .command
+                    .split_first()
+                    .ok_or(LspError::EmptyCommand)?;
+                let command = inside(program.clone(), args.to_vec());
+                Box::new(move || ServerProcess::spawn(&command))
+            }
+        };
+        let mut server = LanguageServer::with_launcher(launcher, root);
+        server.paths = Paths::Wsl(project);
+        Ok(server)
     }
 
     /// Gives up a start that is in progress once `closing` is set.
@@ -120,6 +180,8 @@ impl LanguageServer {
             process,
             &self.root,
             self.initialization_options.clone(),
+            self.paths.process_id(),
+            self.paths.uri(&self.root).as_deref(),
             move || !closing.load(Ordering::SeqCst),
         )?;
         self.sync.set_kind(client.capabilities().sync);
@@ -153,15 +215,19 @@ impl LanguageServer {
         timeout: Duration,
         keep_waiting: impl Fn() -> bool,
     ) -> Result<Vec<Location>, LspError> {
+        let paths = self.paths.clone();
+        let Some(uri) = paths.uri(path) else {
+            return Ok(Vec::new());
+        };
         let (client, _) = self.ensure_running()?;
         if !client.capabilities().definition {
             return Ok(Vec::new());
         }
-        let params = position_params(path, line, character);
+        let params = position_params(&uri, line, character);
         let answer = client
             .request("textDocument/definition", params)?
             .wait_while(timeout, keep_waiting)?;
-        Ok(parse_locations(&answer))
+        Ok(parse_locations(&answer, |uri| paths.path(uri)))
     }
 
     /// The suggestions at a position. Empty if the server does not support completion.
@@ -176,11 +242,14 @@ impl LanguageServer {
         timeout: Duration,
         keep_waiting: impl Fn() -> bool,
     ) -> Result<CompletionList, LspError> {
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(CompletionList::default());
+        };
         let (client, _) = self.ensure_running()?;
         if !client.capabilities().completion {
             return Ok(CompletionList::default());
         }
-        let params = position_params(path, line, character);
+        let params = position_params(&uri, line, character);
         let answer = client
             .request("textDocument/completion", params)?
             .wait_while(timeout, keep_waiting)?;
@@ -219,7 +288,10 @@ impl LanguageServer {
     /// Returns an error if the server cannot be reached; the document stays tracked and is sent
     /// when the server starts.
     pub fn open_document(&mut self, path: &Path, text: &str) -> Result<(), LspError> {
-        let outgoing = self.sync.open(&path_to_uri(path), text);
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(());
+        };
+        let outgoing = self.sync.open(&uri, text);
         self.deliver(Some(outgoing))
     }
 
@@ -233,7 +305,10 @@ impl LanguageServer {
         changes: &[TextChange],
         current_text: impl FnOnce() -> String,
     ) -> Result<(), LspError> {
-        let outgoing = self.sync.change(&path_to_uri(path), changes, current_text);
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(());
+        };
+        let outgoing = self.sync.change(&uri, changes, current_text);
         self.deliver(outgoing)
     }
 
@@ -242,7 +317,10 @@ impl LanguageServer {
     /// # Errors
     /// Returns an error if the server cannot be reached.
     pub fn document_saved(&mut self, path: &Path) -> Result<(), LspError> {
-        let outgoing = self.sync.save(&path_to_uri(path));
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(());
+        };
+        let outgoing = self.sync.save(&uri);
         self.deliver(outgoing)
     }
 
@@ -251,7 +329,10 @@ impl LanguageServer {
     /// # Errors
     /// Returns an error if the server cannot be reached.
     pub fn close_document(&mut self, path: &Path) -> Result<(), LspError> {
-        let outgoing = self.sync.close(&path_to_uri(path));
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(());
+        };
+        let outgoing = self.sync.close(&uri);
         self.deliver(outgoing)
     }
 

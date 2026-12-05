@@ -1,11 +1,9 @@
 //! Navigation requests: the parameters of `textDocument/definition` and the parsing of its
 //! answer.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
-
-use crate::uri::{path_to_uri, uri_to_path};
 
 /// A position in a file as the protocol has it: zero-based line, column in UTF-16 code units.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,9 +18,9 @@ pub struct Location {
 
 /// The parameters of a request at a position of a document.
 #[must_use]
-pub fn position_params(path: &Path, line: u32, character: u32) -> Value {
+pub fn position_params(uri: &str, line: u32, character: u32) -> Value {
     json!({
-        "textDocument": {"uri": path_to_uri(path)},
+        "textDocument": {"uri": uri},
         "position": {"line": line, "character": character},
     })
 }
@@ -30,8 +28,10 @@ pub fn position_params(path: &Path, line: u32, character: u32) -> Value {
 /// The targets in the answer to `textDocument/definition`: a `Location`, a list of `Location`s or
 /// of `LocationLink`s, or `null`. Entries that do not point to a local file are skipped and
 /// duplicates are removed; the order of the server is kept.
+///
+/// `to_path` gives the path of a URI of the server.
 #[must_use]
-pub fn parse_locations(result: &Value) -> Vec<Location> {
+pub fn parse_locations(result: &Value, to_path: impl Fn(&str) -> Option<PathBuf>) -> Vec<Location> {
     let entries: &[Value] = match result {
         Value::Array(items) => items,
         Value::Object(_) => std::slice::from_ref(result),
@@ -49,7 +49,7 @@ pub fn parse_locations(result: &Value) -> Vec<Location> {
             ),
             None => (entry.get("uri").unwrap_or(&Value::Null), entry.get("range")),
         };
-        let Some(path) = uri.as_str().and_then(uri_to_path) else {
+        let Some(path) = uri.as_str().and_then(&to_path) else {
             continue;
         };
         let start = range.and_then(|range| range.get("start"));
@@ -87,7 +87,7 @@ mod tests {
     fn parses_a_single_location() {
         let result = json!({"uri": "file:///srv/a.php", "range": range(3, 6)});
         assert_eq!(
-            parse_locations(&result),
+            parse_locations(&result, crate::uri::uri_to_path),
             [Location {
                 path: PathBuf::from("/srv/a.php"),
                 line: 3,
@@ -104,7 +104,7 @@ mod tests {
             {"targetUri": "file:///srv/b.php", "targetRange": range(0, 0),
              "targetSelectionRange": range(4, 9)},
         ]);
-        let locations = parse_locations(&result);
+        let locations = parse_locations(&result, crate::uri::uri_to_path);
         assert_eq!(locations.len(), 2);
         assert_eq!((locations[1].line, locations[1].character), (4, 9));
     }
@@ -119,13 +119,16 @@ mod tests {
             json!([{"uri": "file:///a.php"}]),
             json!([{"uri": "file:///a.php", "range": {"start": {"line": -1, "character": 0}}}]),
         ] {
-            assert!(parse_locations(&result).is_empty(), "{result}");
+            assert!(
+                parse_locations(&result, crate::uri::uri_to_path).is_empty(),
+                "{result}"
+            );
         }
     }
 
     #[test]
     fn builds_position_params() {
-        let params = position_params(Path::new("/srv/a b.php"), 2, 5);
+        let params = position_params("file:///srv/a%20b.php", 2, 5);
         assert_eq!(params["textDocument"]["uri"], "file:///srv/a%20b.php");
         assert_eq!(params["position"], json!({"line": 2, "character": 5}));
     }

@@ -7,6 +7,9 @@ use crate::connection::ResponseError;
 /// Everything that can go wrong while talking to a language server.
 #[derive(Debug, thiserror::Error)]
 pub enum LspError {
+    /// The backend could not be installed into the WSL distribution.
+    #[error(transparent)]
+    Install(#[from] crate::wsl::InstallError),
     /// The server process could not be started.
     #[error("cannot start the language server `{program}`: {source}")]
     Spawn {

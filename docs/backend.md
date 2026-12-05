@@ -39,7 +39,15 @@ x86_64 distributions are supported. Test against a real distribution:
 PHPR_TEST_WSL_DISTRO=Ubuntu-24.04 PHPR_TEST_LINUX_BACKEND=target/release/phpantom_lsp-linux-x86_64   cargo test -p phpr-lsp --test wsl_install
 ```
 
-Nothing calls it yet: starting the server in WSL is #87.
+## Projects in WSL
+
+For a project opened through `\\wsl.localhost\<distro>\...` or `\\wsl$\...`,
+`LanguageServer::for_project` installs the Linux build if needed (on the server's thread) and runs
+it with `wsl.exe -d <distro> --cd <folder> --exec`. Paths are translated at the boundary of
+`phpr-lsp`; files outside the distribution are not sent to this server. A `custom` backend command
+names a program of the distribution. Without `phpantom_lsp-linux-x86_64` next to `phpr` the status
+bar says that PHP intelligence is unavailable. Test:
+`cargo test -p phpr-lsp --test wsl_server` with the variables above.
 
 ## Pin and audit
 
