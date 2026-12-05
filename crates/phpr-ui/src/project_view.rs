@@ -3,15 +3,16 @@
 //! Directories are listed when they are expanded. The tree follows changes on disk through a file
 //! watcher that observes the expanded directories.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
-    AnyElement, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled, UniformListScrollHandle,
-    Window, anchored, deferred, div, px, uniform_list,
+    Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollStrategy,
+    SharedString, Styled, UniformListScrollHandle, Window, canvas, div, point, px, uniform_list,
 };
 use phpr_project::{EntryKind, Project, ProjectWatcher, Row};
 
@@ -31,8 +32,8 @@ const INDENT: f32 = 16.0;
 pub(crate) enum ProjectViewEvent {
     /// The user opened a file (double click or Enter).
     OpenFile(PathBuf),
-    /// `Open in Terminal` for this directory.
-    OpenInTerminal(PathBuf),
+    /// The context menu of a file or folder was asked for, at this place.
+    ContextMenu(PathBuf, Point<Pixels>),
 }
 
 /// The file tree.
@@ -46,8 +47,8 @@ pub(crate) struct ProjectView {
     scroll: UniformListScrollHandle,
     /// The Git status of the changed files.
     statuses: FileStatuses,
-    /// The context menu: the entry it belongs to and where it was opened.
-    menu: Option<(PathBuf, Point<Pixels>)>,
+    /// Where the selected row was drawn, for a menu opened with the keyboard.
+    selected_at: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
 impl EventEmitter<ProjectViewEvent> for ProjectView {}
@@ -69,7 +70,7 @@ impl ProjectView {
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             statuses: FileStatuses::default(),
-            menu: None,
+            selected_at: Rc::default(),
         };
         view.start_polling(cx);
         view
@@ -142,6 +143,30 @@ impl ProjectView {
         self.project.as_ref().map(Project::name)
     }
 
+    /// `Reload from Disk`: reads a folder (with what is expanded inside) or the folder of a file
+    /// again.
+    pub(crate) fn reload(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let directory = if project.is_directory(path) {
+            Some(path.to_owned())
+        } else {
+            path.parent().map(Path::to_owned)
+        };
+        let Some(directory) = directory else {
+            return;
+        };
+        let mut folders = project.expanded_directories();
+        folders.retain(|folder| folder.starts_with(&directory));
+        folders.push(directory);
+        for folder in folders {
+            project.refresh(&folder);
+        }
+        self.rebuild();
+        cx.notify();
+    }
+
     /// Selects the file in the tree and expands its ancestors.
     pub(crate) fn reveal(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(project) = &mut self.project else {
@@ -210,58 +235,18 @@ impl ProjectView {
         }
     }
 
-    /// `Open in Terminal` starts in the directory itself, for a file in its directory.
-    fn open_in_terminal(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let is_dir = self.project.as_ref().is_some_and(|p| p.is_directory(path));
-        let directory = if is_dir { Some(path) } else { path.parent() };
-        self.menu = None;
-        if let Some(directory) = directory {
-            cx.emit(ProjectViewEvent::OpenInTerminal(directory.to_owned()));
-        }
-        cx.notify();
-    }
-
-    fn context_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (path, position) = self.menu.clone()?;
-        let ui = &self.theme.ui;
-        let (hover, hover_text) = (
-            color(ui.selection_background),
-            color(ui.selection_foreground),
-        );
-        let menu = div()
-            .id("project-context-menu")
-            .occlude()
-            .py(px(4.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(color(ui.popup_border))
-            .bg(color(ui.popup_background))
-            .text_color(color(ui.foreground))
-            .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
-                this.menu = None;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .id("open-in-terminal")
-                    .px(px(14.0))
-                    .py(px(3.0))
-                    .hover(move |style| style.bg(hover).text_color(hover_text))
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.open_in_terminal(&path, cx);
-                    }))
-                    .child("Open in Terminal"),
-            );
-        Some(
-            deferred(anchored().position(position).snap_to_window().child(menu))
-                .with_priority(1)
-                .into_any_element(),
-        )
-    }
-
     /// Handles tree navigation keys. Returns whether the key was used.
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let m = &event.keystroke.modifiers;
+        // The context menu key and `Shift+F10`.
+        let menu_key = (event.keystroke.key == "menu" && !m.modified())
+            || (event.keystroke.key == "f10" && m.shift && !m.control && !m.alt);
+        if menu_key {
+            if let (Some(path), Some(at)) = (self.selected.clone(), self.selected_at.get()) {
+                cx.emit(ProjectViewEvent::ContextMenu(path, at));
+            }
+            return true;
+        }
         if m.control || m.alt || m.platform || m.shift {
             return false;
         }
@@ -359,7 +344,10 @@ impl ProjectView {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.selected = Some(menu_path.clone());
-                    this.menu = Some((menu_path.clone(), event.position));
+                    cx.emit(ProjectViewEvent::ContextMenu(
+                        menu_path.clone(),
+                        event.position,
+                    ));
                     cx.notify();
                 }),
             )
@@ -404,6 +392,18 @@ impl ProjectView {
         };
         element = element.text_color(color(foreground));
         if selected {
+            let at = self.selected_at.clone();
+            // Below the name, where a menu for the row belongs.
+            element = element.child(
+                canvas(
+                    move |bounds, _window, _cx| {
+                        at.set(Some(point(bounds.left(), bounds.bottom())));
+                    },
+                    |_, (), _, _| {},
+                )
+                .w(px(0.0))
+                .h_full(),
+            );
             if focused {
                 element = element
                     .bg(color(ui.selection_background))
@@ -442,7 +442,6 @@ impl Render for ProjectView {
         let focused = self.focus.contains_focused(window, cx);
         let count = self.rows.len();
         root.py(px(4.0))
-            .children(self.context_menu(cx))
             .child(
                 uniform_list(
                     "project-rows",

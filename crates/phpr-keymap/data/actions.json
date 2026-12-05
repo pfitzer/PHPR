@@ -151,6 +151,24 @@
       "description": ""
     },
     {
+      "id": "Terminal.OpenInTerminal",
+      "group": "View",
+      "text": "Terminal",
+      "description": ""
+    },
+    {
+      "id": "RevealIn",
+      "group": "File",
+      "text": "Explorer",
+      "description": ""
+    },
+    {
+      "id": "SynchronizeCurrentFile",
+      "group": "File",
+      "text": "Reload from Disk",
+      "description": ""
+    },
+    {
       "id": "EditorDuplicate",
       "group": "Edit",
       "text": "Duplicate Line or Selection",

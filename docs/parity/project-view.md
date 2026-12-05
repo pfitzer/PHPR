@@ -44,3 +44,18 @@ Reference: PhpStorm 2026.3 Project tool window (`Alt+1`), `File | Open...`. Impl
   are not read.
 - Folders are listed on the UI thread; a very large folder blocks briefly.
 - Opening a file reads it on the UI thread (the start path reads before the window opens).
+
+## Context menu (#152)
+
+Reference: the maintainer's PhpStorm (entries listed in ticket #152).
+
+- Right click on a file or folder, the context menu key or `Shift+F10` on the selected row.
+  Arrow keys, `Enter`, `Escape` and mnemonics work as in the menu bar.
+- Entries, in PhpStorm's order: `Find in Files...` and `Replace in Files...` (the file mask is set
+  to the folder or file), `Bookmarks | Show Bookmarks...`, `Open In | Explorer`, `Terminal`,
+  `Reload from Disk`.
+- Only what PHPR can do is listed. New, delete, rename, clipboard and copy path come with #153 to
+  #156; refactoring, run, debug, Git, Local History and the rest with their features.
+
+Deviations: no icons; `Bookmarks` cannot bookmark a file (PHPR bookmarks lines only); the search
+is limited by a file mask, not by PhpStorm's `Directory` scope.

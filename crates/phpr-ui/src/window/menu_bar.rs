@@ -8,10 +8,11 @@ use std::time::Duration;
 use gpui_kit::gpui::{
     Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, StyledText, UnderlineStyle, deferred, div, prelude::FluentBuilder as _, px,
+    Styled, StyledText, UnderlineStyle, Window, deferred, div, prelude::FluentBuilder as _, px,
 };
-use phpr_keymap::{ActionId, MenuHost, MenuItem, is_item_available};
+use phpr_keymap::{ActionId, MainMenu, MenuHost, MenuItem, MenuNavigator, is_item_available};
 
+use super::context_menu::ContextHost;
 use super::{MainWindow, color};
 use crate::metrics;
 
@@ -114,8 +115,25 @@ impl MainWindow {
         cell
     }
 
+    /// The navigator of the popup that is shown: the context menu's, else the menu bar's.
+    fn popup_state(&self) -> &MenuNavigator {
+        self.context_menu
+            .as_ref()
+            .map_or(&self.navigator, |context| &context.navigator)
+    }
+
+    /// Whether entries can be chosen in the shown popup.
+    fn popup_host<T>(&self, use_host: impl FnOnce(&dyn MenuHost) -> T) -> T {
+        let registry = self.shortcuts.menu_host();
+        if self.context_menu.is_some() {
+            use_host(&ContextHost(&registry))
+        } else {
+            use_host(&registry)
+        }
+    }
+
     /// One popup level. Submenus are nested inside the row that opens them.
-    fn popup(&self, level: usize, items: &[MenuItem], cx: &mut Context<Self>) -> Div {
+    pub(super) fn popup(&self, level: usize, items: &[MenuItem], cx: &mut Context<Self>) -> Div {
         let ui = &self.theme.ui;
         let rows: Vec<_> = items
             .iter()
@@ -162,7 +180,7 @@ impl MainWindow {
                 let Some(action) = self.shortcuts.registry().get(id) else {
                     return Row::Hidden;
                 };
-                let available = self.shortcuts.menu_host().is_available(id);
+                let available = self.popup_host(|host| host.is_available(id));
                 let toggled = action.toggled == Some(true);
                 let shortcut = self.shortcuts.shortcut_text(id);
                 let text = action.text.clone();
@@ -183,11 +201,11 @@ impl MainWindow {
                 }))
             }
             MenuItem::Submenu(menu) => {
-                let shows_submenu = self.navigator.highlighted(level) == Some(index)
-                    && self.navigator.visible_levels() > level + 1;
+                let shows_submenu = self.popup_state().highlighted(level) == Some(index)
+                    && self.popup_state().visible_levels() > level + 1;
                 let text = menu.text.clone();
                 let mnemonic = menu.mnemonic;
-                let available = is_item_available(item, &self.shortcuts.menu_host());
+                let available = self.popup_host(|host| is_item_available(item, host));
                 let mut row = self.row_shell(level, index, available, cx, |_this, fg| {
                     vec![
                         gutter(None).into_any_element(),
@@ -220,7 +238,7 @@ impl MainWindow {
         content: impl FnOnce(&Self, gpui_kit::gpui::Rgba) -> Vec<gpui_kit::gpui::AnyElement>,
     ) -> gpui_kit::gpui::Stateful<Div> {
         let ui = &self.theme.ui;
-        let highlighted = self.navigator.highlighted(level) == Some(index);
+        let highlighted = self.popup_state().highlighted(level) == Some(index);
         let fg = if !available {
             color(ui.menu_disabled_foreground)
         } else if highlighted {
@@ -247,13 +265,7 @@ impl MainWindow {
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.menu_hover_seq += 1;
-                    let host = this.shortcuts.menu_host();
-                    let action = this
-                        .navigator
-                        .click_item(level, index, &this.main_menu, &host);
-                    if let Some(action) = action {
-                        this.perform(&action, window, cx);
-                    }
+                    this.click_popup_item(level, index, window, cx);
                     cx.notify();
                 }),
             );
@@ -269,8 +281,8 @@ impl MainWindow {
     pub(super) fn hover_menu_item(&mut self, level: usize, index: usize, cx: &mut Context<Self>) {
         // Any new row, also one inside the submenu, drops a switch that is still waiting.
         self.menu_hover_seq += 1;
-        let leaves_submenu = self.navigator.visible_levels() > level + 1
-            && self.navigator.highlighted(level) != Some(index);
+        let leaves_submenu = self.popup_state().visible_levels() > level + 1
+            && self.popup_state().highlighted(level) != Some(index);
         if !leaves_submenu {
             self.apply_menu_hover(level, index, cx);
             return;
@@ -289,18 +301,76 @@ impl MainWindow {
     }
 
     fn apply_menu_hover(&mut self, level: usize, index: usize, cx: &mut Context<Self>) {
-        self.navigator
-            .hover_item(level, index, &self.main_menu, &self.shortcuts.menu_host());
+        let registry = self.shortcuts.menu_host();
+        match &mut self.context_menu {
+            Some(context) => {
+                context
+                    .navigator
+                    .hover_item(level, index, &context.menu, &ContextHost(&registry))
+            }
+            None => self
+                .navigator
+                .hover_item(level, index, &self.main_menu, &registry),
+        }
         cx.notify();
+    }
+
+    fn click_popup_item(
+        &mut self,
+        level: usize,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let registry = self.shortcuts.menu_host();
+        match &mut self.context_menu {
+            Some(context) => {
+                let host = ContextHost(&registry);
+                let action = context
+                    .navigator
+                    .click_item(level, index, &context.menu, &host);
+                if let Some(action) = action {
+                    self.perform_context(&action, window, cx);
+                }
+            }
+            None => {
+                let action = self
+                    .navigator
+                    .click_item(level, index, &self.main_menu, &registry);
+                if let Some(action) = action {
+                    self.perform(&action, window, cx);
+                }
+            }
+        }
     }
 
     /// Keyboard input while the menu bar is active. Returns whether the key was consumed.
     pub(super) fn menu_key_down(
         &mut self,
         event: &KeyDownEvent,
-        window: &mut gpui_kit::gpui::Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(context) = &mut self.context_menu {
+            self.menu_hover_seq += 1;
+            let registry = self.shortcuts.menu_host();
+            let host = ContextHost(&registry);
+            let action = navigate(
+                &mut context.navigator,
+                &context.menu,
+                &host,
+                &event.keystroke.key,
+            );
+            // `Escape` at the first level leaves no popup behind.
+            let closed = !context.navigator.is_open();
+            if let Some(action) = action {
+                self.perform_context(&action, window, cx);
+            } else if closed {
+                self.context_menu = None;
+            }
+            cx.notify();
+            return true;
+        }
         if self.navigator.is_active() {
             self.menu_hover_seq += 1;
         }
@@ -309,36 +379,7 @@ impl MainWindow {
         let plain = !modifiers.control && !modifiers.alt && !modifiers.platform;
         let action: Option<ActionId> = if self.navigator.is_active() && plain {
             let host = self.shortcuts.menu_host();
-            match keystroke.key.as_str() {
-                "down" => {
-                    self.navigator.key_down(&self.main_menu, &host);
-                    None
-                }
-                "up" => {
-                    self.navigator.key_up(&self.main_menu, &host);
-                    None
-                }
-                "right" => {
-                    self.navigator.key_right(&self.main_menu, &host);
-                    None
-                }
-                "left" => {
-                    self.navigator.key_left(&self.main_menu, &host);
-                    None
-                }
-                "enter" => self.navigator.enter(&self.main_menu, &host),
-                "escape" => {
-                    self.navigator.escape();
-                    None
-                }
-                key => {
-                    let mut chars = key.chars();
-                    match (chars.next(), chars.next()) {
-                        (Some(c), None) => self.navigator.press_mnemonic(c, &self.main_menu, &host),
-                        _ => None,
-                    }
-                }
-            }
+            navigate(&mut self.navigator, &self.main_menu, &host, &keystroke.key)
         } else if modifiers.alt && !modifiers.control && !modifiers.platform && !modifiers.shift {
             let mut chars = keystroke.key.chars();
             match (chars.next(), chars.next()) {
@@ -362,6 +403,30 @@ impl MainWindow {
         cx.notify();
         true
     }
+}
+
+/// Moves through a menu with a key; returns the chosen action.
+fn navigate(
+    navigator: &mut MenuNavigator,
+    menu: &MainMenu,
+    host: &dyn MenuHost,
+    key: &str,
+) -> Option<ActionId> {
+    match key {
+        "down" => navigator.key_down(menu, host),
+        "up" => navigator.key_up(menu, host),
+        "right" => navigator.key_right(menu, host),
+        "left" => navigator.key_left(menu, host),
+        "enter" => return navigator.enter(menu, host),
+        "escape" => navigator.escape(),
+        key => {
+            let mut chars = key.chars();
+            if let (Some(c), None) = (chars.next(), chars.next()) {
+                return navigator.press_mnemonic(c, menu, host);
+            }
+        }
+    }
+    None
 }
 
 /// A row of a popup menu; separators and items have different element types.
