@@ -16,6 +16,7 @@ icon_assets!(
         ChevronRight,
         CircleAlert,
         CodeXml,
+        Copy,
         Database,
         File,
         FileBraces,
@@ -26,8 +27,11 @@ icon_assets!(
         GitCommitHorizontal,
         Hash,
         ListTree,
+        Minus,
         Search,
+        Square,
         SquareTerminal,
+        X,
     ]
 );
 

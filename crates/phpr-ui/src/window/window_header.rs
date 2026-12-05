@@ -1,0 +1,238 @@
+//! The window header: on Windows, and where a Linux compositor draws no title bar (GNOME on
+//! Wayland), the menu bar doubles as the title bar with the window controls, like PhpStorm's.
+//!
+//! On Windows the buttons and the drag area are only declared; the system handles the clicks,
+//! moving, snap layouts and the window menu. On Linux PHPR handles them itself, and frame,
+//! shadow and edge resizing come from the widget library's window border.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::gpui::{
+    AnyElement, Context, Decorations, Div, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Stateful, StatefulInteractiveElement, Styled,
+    Window, WindowButton, WindowButtonLayout, WindowControlArea, WindowControls, div, px, rgb,
+};
+
+use super::{MainWindow, color};
+use crate::icons::{SMALL_ICON_SIZE, icon};
+
+/// The buttons to draw on the left and right side of the header.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct HeaderButtons {
+    pub(super) left: Vec<WindowButton>,
+    pub(super) right: Vec<WindowButton>,
+}
+
+/// The desktop's button layout, reduced to what the window manager supports.
+fn header_buttons(layout: WindowButtonLayout, supported: WindowControls) -> HeaderButtons {
+    let side = |buttons: &[Option<WindowButton>]| {
+        buttons
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|button| match button {
+                WindowButton::Minimize => supported.minimize,
+                WindowButton::Maximize => supported.maximize,
+                WindowButton::Close => true,
+            })
+            .collect()
+    };
+    HeaderButtons {
+        left: side(&layout.left),
+        right: side(&layout.right),
+    }
+}
+
+/// Minimize, maximize and close on the right, for desktops that report no layout.
+fn default_layout() -> WindowButtonLayout {
+    let mut right = WindowButtonLayout {
+        left: Default::default(),
+        right: Default::default(),
+    };
+    right.right = [
+        Some(WindowButton::Minimize),
+        Some(WindowButton::Maximize),
+        Some(WindowButton::Close),
+    ];
+    right
+}
+
+impl MainWindow {
+    /// Whether PHPR has to draw the window controls itself.
+    pub(super) fn draws_window_header(&self, window: &Window) -> bool {
+        #[cfg(test)]
+        if self.client_decorations_for_test {
+            return true;
+        }
+        // Tests run on a platform without hit testing, so only the override applies there.
+        if cfg!(test) {
+            return false;
+        }
+        if cfg!(target_os = "windows") {
+            return !window.is_fullscreen();
+        }
+        cfg!(any(target_os = "linux", target_os = "freebsd"))
+            && matches!(window.window_decorations(), Decorations::Client { .. })
+    }
+
+    /// The menu bar, with window controls and a draggable area under client-side decorations.
+    pub(super) fn window_header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if !self.draws_window_header(window) {
+            return self.menu_bar(Vec::new(), cx).into_any_element();
+        }
+        let layout = cx.button_layout().unwrap_or_else(default_layout);
+        let buttons = header_buttons(layout, window.window_controls());
+        let maximized = window.is_maximized();
+        let left: Vec<_> = buttons
+            .left
+            .into_iter()
+            .map(|button| self.window_button(button, maximized, cx))
+            .collect();
+        let right: Vec<_> = buttons
+            .right
+            .into_iter()
+            .map(|button| self.window_button(button, maximized, cx))
+            .collect();
+        // The empty space after the menus moves the window.
+        let drag_area = div().id("window-drag-area").flex_1().h_full();
+        let drag_area = if cfg!(target_os = "windows") {
+            drag_area.window_control_area(WindowControlArea::Drag)
+        } else {
+            drag_area
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, _cx| {
+                        if event.click_count == 2 {
+                            this.move_pending = false;
+                            window.zoom_window();
+                        } else {
+                            this.move_pending = true;
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.move_pending = false),
+                )
+                .on_mouse_down_out(cx.listener(|this, _, _, _| this.move_pending = false))
+                // The move starts with the first motion, so that a double click still arrives.
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _cx| {
+                    if std::mem::take(&mut this.move_pending)
+                        && event.pressed_button == Some(MouseButton::Left)
+                    {
+                        window.start_window_move();
+                    }
+                }))
+                .on_mouse_down(MouseButton::Right, |event: &MouseDownEvent, window, _cx| {
+                    window.show_window_menu(event.position);
+                })
+        };
+        self.menu_bar(left, cx)
+            .child(drag_area)
+            .children(right)
+            .into_any_element()
+    }
+
+    fn window_button(
+        &self,
+        button: WindowButton,
+        maximized: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let ui = &self.theme.ui;
+        let (id, name) = match button {
+            WindowButton::Minimize => ("window-minimize", IconName::Minus),
+            WindowButton::Maximize if maximized => ("window-maximize", IconName::Copy),
+            WindowButton::Maximize => ("window-maximize", IconName::Square),
+            WindowButton::Close => ("window-close", IconName::X),
+        };
+        let windows = cfg!(target_os = "windows");
+        let close = button == WindowButton::Close;
+        // The close button of Windows turns red.
+        let (hover, pressed) = if windows && close {
+            (rgb(0x00C4_2B1C), rgb(0x00B2_2A1B))
+        } else {
+            (color(ui.hover_background), color(ui.pressed_background))
+        };
+        let control = div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(pressed))
+            .child(icon(name, SMALL_ICON_SIZE, color(ui.menu_bar_foreground)));
+        if windows {
+            // Full height and flush with the corner; a close click arrives as the system's.
+            let area = match button {
+                WindowButton::Minimize => WindowControlArea::Min,
+                WindowButton::Maximize => WindowControlArea::Max,
+                WindowButton::Close => WindowControlArea::Close,
+            };
+            return control
+                .w(px(46.0))
+                .h_full()
+                .occlude()
+                .window_control_area(area);
+        }
+        control
+            .size(px(28.0))
+            .mx(px(2.0))
+            .rounded(px(4.0))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(cx.listener(move |this, _, window, cx| match button {
+                WindowButton::Minimize => window.minimize_window(),
+                WindowButton::Maximize => window.zoom_window(),
+                WindowButton::Close => {
+                    this.shut_down(window, cx);
+                    window.remove_window();
+                }
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn supported(minimize: bool, maximize: bool) -> WindowControls {
+        WindowControls {
+            minimize,
+            maximize,
+            ..WindowControls::default()
+        }
+    }
+
+    #[test]
+    fn the_default_layout_puts_all_buttons_on_the_right() {
+        let buttons = header_buttons(default_layout(), supported(true, true));
+        assert!(buttons.left.is_empty());
+        assert_eq!(
+            buttons.right,
+            [
+                WindowButton::Minimize,
+                WindowButton::Maximize,
+                WindowButton::Close
+            ]
+        );
+    }
+
+    #[test]
+    fn unsupported_buttons_are_left_out_but_close_stays() {
+        let buttons = header_buttons(default_layout(), supported(false, false));
+        assert_eq!(buttons.right, [WindowButton::Close]);
+    }
+
+    #[test]
+    fn the_side_chosen_by_the_desktop_is_kept() {
+        let mut layout = default_layout();
+        std::mem::swap(&mut layout.left, &mut layout.right);
+        let buttons = header_buttons(layout, supported(true, true));
+        assert_eq!(buttons.left.len(), 3);
+        assert!(buttons.right.is_empty());
+    }
+}

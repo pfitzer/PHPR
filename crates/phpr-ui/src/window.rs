@@ -30,6 +30,7 @@ mod search_everywhere;
 mod tab_bar;
 #[cfg(test)]
 mod ui_tests;
+mod window_header;
 
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
@@ -72,6 +73,11 @@ pub const EDITOR_FONT: &str = "JetBrains Mono";
 
 /// The main window view.
 pub struct MainWindow {
+    /// The header was pressed; the next motion moves the window.
+    move_pending: bool,
+    /// Draws the window controls although the test platform decorates on the server side.
+    #[cfg(test)]
+    client_decorations_for_test: bool,
     theme: Theme,
     kind: ThemeKind,
     /// The open files, one editor each.
@@ -218,10 +224,7 @@ impl MainWindow {
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |this, cx| {
-                this.save_all_now(cx);
-                this.stop_intelligence();
-                this.terminal.update(cx, TerminalView::close);
-                this.persist(window);
+                this.shut_down(window, cx);
             })
             .ok();
             true
@@ -261,6 +264,9 @@ impl MainWindow {
             find: Some(find_view.clone().into()),
         };
         let mut this = Self {
+            move_pending: false,
+            #[cfg(test)]
+            client_decorations_for_test: false,
             theme,
             kind,
             tabs: Tabs::new(),
@@ -1022,6 +1028,14 @@ impl MainWindow {
         .detach();
     }
 
+    /// Everything to do before the window goes away.
+    fn shut_down(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.save_all_now(cx);
+        self.stop_intelligence();
+        self.terminal.update(cx, TerminalView::close);
+        self.persist(window);
+    }
+
     /// Saves the window rectangle and the layout.
     fn persist(&mut self, window: &Window) {
         self.session.set_window(&window.window_bounds());
@@ -1170,10 +1184,7 @@ impl MainWindow {
         for action in performed {
             match action.as_str() {
                 "Exit" => {
-                    self.save_all_now(cx);
-                    self.stop_intelligence();
-                    self.terminal.update(cx, TerminalView::close);
-                    self.persist(window);
+                    self.shut_down(window, cx);
                     cx.quit();
                 }
                 "SearchEverywhere" => {
@@ -1620,7 +1631,7 @@ impl MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
-        let menu_bar = self.menu_bar(cx);
+        let header = self.window_header(window, cx);
         let editor = div()
             .flex()
             .flex_col()
@@ -1760,7 +1771,7 @@ impl Render for MainWindow {
             .bg(color(ui.background))
             .text_color(color(ui.foreground))
             .text_size(px(metrics::UI_FONT_SIZE))
-            .child(menu_bar)
+            .child(header)
             .child(body);
         if self.show_status_bar {
             root = root.child(self.status_bar(cx));

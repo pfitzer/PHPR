@@ -116,6 +116,8 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
             window_bounds: Some(window_bounds),
             titlebar: Some(TitlebarOptions {
                 title: Some("PHPR".into()),
+                // Windows: PHPR draws the title bar itself (see `window_header`).
+                appears_transparent: cfg!(target_os = "windows"),
                 ..TitlebarOptions::default()
             }),
             ..WindowOptions::default()

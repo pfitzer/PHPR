@@ -551,3 +551,28 @@ fn the_terminal_closes_when_the_shell_exits(cx: &mut TestAppContext) {
     });
     assert_eq!(terminal_text(&ui), "");
 }
+
+#[gpui_kit::test]
+fn server_side_decorations_get_no_window_buttons(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "server-decorations", "<?php\n");
+    ui.cx.run_until_parked();
+    assert!(ui.cx.debug_bounds("window-close").is_none());
+}
+
+// On Windows the system, not PHPR, handles the click.
+#[cfg(not(target_os = "windows"))]
+#[gpui_kit::test]
+fn the_close_button_saves_and_closes_the_window(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "close-button", "<?php\n");
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.client_decorations_for_test = true;
+        cx.notify();
+    });
+    ui.type_text("// kept\n");
+    let close = ui.cx.debug_bounds("window-close").unwrap();
+    ui.cx.simulate_click(close.center(), Modifiers::default());
+    ui.cx.run_until_parked();
+    assert!(ui.cx.cx.windows().is_empty());
+    let saved = std::fs::read_to_string(ui.dir.join("test.php")).unwrap();
+    assert_eq!(saved, "// kept\n<?php\n");
+}
