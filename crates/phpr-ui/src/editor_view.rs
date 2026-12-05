@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::gpui::{
     App, AppContext, Bounds, Context, CursorStyle, Entity, EntityInputHandler, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollEvent, Styled,
-    UTF16Selection, Window, div, point, px, size,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, Role, ScrollEvent,
+    StatefulInteractiveElement as _, Styled, UTF16Selection, Window, div, point, px, size,
 };
 use phpr_editor::{
     CommentLanguage, Document, EditError, FoldRegion, Folds, GridPoint, IndentStyle, LineBlock,
@@ -29,6 +29,7 @@ use crate::clipboard::ClipEntry;
 use crate::metrics;
 use crate::theme::{Theme, ThemeKind};
 
+mod accessibility;
 mod completing;
 mod decorations;
 mod element;
@@ -1773,6 +1774,8 @@ impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this: Entity<EditorView> = cx.entity();
         let popup = self.completion_popup(window, cx);
+        let accessible = self.accessibility_snapshot();
+        let name = self.file_name();
         div()
             .id("editor")
             .size_full()
@@ -1780,6 +1783,9 @@ impl Render for EditorView {
             .min_w(px(0.0))
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
+            .role(Role::MultilineTextInput)
+            .aria_label(format!("Editor for {name}"))
+            .a11y_synthetic_children(move |builder| accessible.publish(builder))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(
                 MouseButton::Left,
