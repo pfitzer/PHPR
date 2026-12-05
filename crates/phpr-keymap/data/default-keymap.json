@@ -3,6 +3,12 @@
   "platform": "windows-linux",
   "bindings": [
     {
+      "action": "CheckinProject",
+      "shortcuts": [
+        "control K"
+      ]
+    },
+    {
       "action": "Vcs.RollbackChangedLines",
       "shortcuts": [
         "control alt Z"

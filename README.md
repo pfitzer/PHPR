@@ -41,8 +41,8 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
 - **PHP intelligence** through the bundled language server: code completion with `use` imports
   (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`).
-- **Git:** [file status colors, the branch and change markers with rollback](docs/parity/git.md), with the Git of the system the
-  code is on (WSL: of that distribution). No commit or diff yet.
+- **Git:** [file status colors, the branch and change markers with rollback, and committing](docs/parity/git.md), with the Git of the system the
+  code is on (WSL: of that distribution). No diff view, push or history yet.
 - **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
   project in WSL the shell of its distribution. Several tabs, a menu to choose the shell, and `Open in Terminal` in the Project view.
@@ -55,7 +55,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 ## Not there yet
 
 Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol,
-commit, diff and history, running, testing and debugging, a settings dialog, and Docker
+diff, push and history, running, testing and debugging, a settings dialog, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.
 

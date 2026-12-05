@@ -9,6 +9,7 @@ use gpui_kit::gpui::{
     WindowOptions, px, size,
 };
 
+use gpui_kit::component::ThemeMode;
 use phpr_settings::{Settings, SettingsStore};
 
 use crate::metrics;
@@ -92,6 +93,13 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
     let application = gpui_kit::application().with_assets(crate::icons::PhprAssets);
     application.run(move |cx| {
         gpui_kit::init(cx);
+        // The widgets of the library (text areas) take their colors from its theme.
+        let mode = if theme.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        gpui_kit::component::Theme::change(mode, None, cx);
         bind_keys(cx);
         let fonts = FONTS.iter().map(|data| Cow::Borrowed(*data)).collect();
         if let Err(err) = cx.text_system().add_fonts(fonts) {

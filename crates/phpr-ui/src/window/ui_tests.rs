@@ -899,3 +899,52 @@ fn changed_lines_are_marked_and_can_be_rolled_back(cx: &mut TestAppContext) {
     git(&dir, &["commit", "-qam", "second"]);
     wait_for(&mut ui, &[]);
 }
+
+#[gpui_kit::test]
+fn checked_files_are_committed_with_the_message(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git commit", "<?php\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(dir.join("other.txt"), "x").unwrap();
+    ui.keys("ctrl-k");
+    let window = ui.window.clone();
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    let listed =
+        |ui: &Ui, expected: &[&str]| commit.read_with(&ui.cx, |view, _| view.listed() == expected);
+    let wait_for = |ui: &mut Ui, expected: &'static [&'static str]| {
+        ui.wait(|ui| {
+            ui.cx.executor().advance_clock(Duration::from_secs(11));
+            listed(ui, expected)
+        });
+    };
+    wait_for(&mut ui, &["other.txt", "test.php"]);
+    let problem = |ui: &Ui| commit.read_with(&ui.cx, |v, _| v.problem().map(str::to_owned));
+    // Nothing checked, no message: nothing happens.
+    ui.keys("ctrl-enter");
+    assert_eq!(problem(&ui).as_deref(), Some("Select files to commit"));
+    commit.update(&mut ui.cx, |view, cx| view.toggle("test.php", cx));
+    ui.keys("ctrl-enter");
+    assert_eq!(problem(&ui).as_deref(), Some("Specify a commit message"));
+    // Typed text goes into the message.
+    ui.type_text("Add the test file");
+    assert_eq!(
+        commit.read_with(&ui.cx, |view, cx| view.message(cx)),
+        "Add the test file"
+    );
+    ui.keys("ctrl-enter");
+    wait_for(&mut ui, &["other.txt"]);
+    let log = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["log", "--format=%s", "--name-only"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&log.stdout).replace('\r', "");
+    assert_eq!(log, "Add the test file\n\ntest.php\n");
+    ui.wait(|ui| commit.read_with(&ui.cx, |v, cx| v.message(cx).is_empty()));
+    drop(window);
+}

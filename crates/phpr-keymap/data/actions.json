@@ -139,6 +139,12 @@
       ]
     },
     {
+      "id": "CheckinProject",
+      "group": "Git",
+      "text": "Commit...",
+      "description": ""
+    },
+    {
       "id": "EditorDuplicate",
       "group": "Edit",
       "text": "Duplicate Line or Selection",

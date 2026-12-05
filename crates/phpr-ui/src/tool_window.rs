@@ -179,6 +179,8 @@ pub(crate) const ACTIVATE_ACTIONS: [&str; 7] = [
 pub struct ToolWindowViews {
     /// The Project window.
     pub project: Option<AnyView>,
+    /// The Commit window.
+    pub commit: Option<AnyView>,
     /// The Find window.
     pub find: Option<AnyView>,
     /// The Terminal window.
@@ -189,6 +191,7 @@ pub struct ToolWindowViews {
 pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
     let ToolWindowViews {
         project,
+        commit,
         find,
         terminal,
     } = views;
@@ -204,13 +207,14 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
     };
     vec![
         Box::new(ProjectToolWindow::new(project)),
-        placeholder(
-            "Commit",
-            "Commit",
-            Anchor::Left,
-            metrics::PROJECT_PANEL_WIDTH,
-            Some("ActivateCommitToolWindow"),
-        ),
+        Box::new(PlaceholderToolWindow {
+            view: commit,
+            id: "Commit",
+            title: "Commit",
+            anchor: Anchor::Left,
+            default_size: metrics::PROJECT_PANEL_WIDTH,
+            action: Some("ActivateCommitToolWindow"),
+        }),
         placeholder(
             "Structure",
             "Structure",
