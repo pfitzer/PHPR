@@ -38,8 +38,10 @@ pub(crate) enum CommitViewEvent {
     },
     /// `Amend` was checked: the message of the last commit is wanted.
     LastMessage,
-    /// Open a file (double click).
+    /// Open a file (`F4`).
     Open(PathBuf),
+    /// Show the diff of the file with this path in the repository (double click, `Ctrl+D`).
+    ShowDiff(String),
 }
 
 /// The content of the tool window.
@@ -49,6 +51,8 @@ pub(crate) struct CommitView {
     changes: Vec<Change>,
     /// The checked files, by their path in the repository.
     checked: HashSet<String>,
+    /// The file under the selection.
+    selected: Option<String>,
     message: Entity<TextareaState>,
     /// A commit is running.
     busy: bool,
@@ -77,6 +81,7 @@ impl CommitView {
             focus: cx.focus_handle(),
             changes: Vec::new(),
             checked: HashSet::new(),
+            selected: None,
             message,
             busy: false,
             amend: false,
@@ -94,6 +99,61 @@ impl CommitView {
             .retain(|path| changes.iter().any(|change| &change.file.path == path));
         self.changes = changes;
         cx.notify();
+    }
+
+    /// The listed files as a diff shows them.
+    pub(crate) fn diff_files(&self) -> Vec<crate::diff_view::DiffFile> {
+        self.changes
+            .iter()
+            .map(|change| {
+                let committed = match &change.file.original {
+                    Some(original) => {
+                        let mut path = change.path.clone();
+                        // Back to the root, then to the former path.
+                        for _ in change.file.path.split('/') {
+                            path.pop();
+                        }
+                        path.extend(original.split('/'));
+                        path
+                    }
+                    None => change.path.clone(),
+                };
+                crate::diff_view::DiffFile {
+                    path: change.path.clone(),
+                    committed,
+                    name: change.file.path.clone(),
+                    new: matches!(change.status, FileStatus::Added | FileStatus::Untracked),
+                }
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_checked(&self, path: &str) -> bool {
+        self.checked.contains(path)
+    }
+
+    /// Selects a row without checking it.
+    pub(crate) fn select(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.selected = Some(path.to_owned());
+        cx.notify();
+    }
+
+    /// `Ctrl+D` and `F4` on the selected file while the list has the focus.
+    fn list_key(&mut self, key: &str, control: bool, cx: &mut Context<Self>) -> bool {
+        let Some(change) = self
+            .changes
+            .iter()
+            .find(|c| Some(&c.file.path) == self.selected.as_ref())
+        else {
+            return false;
+        };
+        match key {
+            "d" if control => cx.emit(CommitViewEvent::ShowDiff(change.file.path.clone())),
+            "f4" if !control => cx.emit(CommitViewEvent::Open(change.path.clone())),
+            _ => return false,
+        }
+        true
     }
 
     /// The paths in the repository of the listed files.
@@ -320,44 +380,68 @@ impl CommitView {
                 .rsplit_once('/')
                 .map_or("", |(folder, _)| folder);
             let kind = FileKind::of_file(&change.path);
-            let (toggled, opened) = (change.file.path.clone(), change.path.clone());
-            rows.push(
-                div()
-                    .id(SharedString::from(format!("change-{}", change.file.path)))
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.0))
-                    .h(px(metrics::TREE_ROW_HEIGHT))
-                    .pl(px(24.0))
-                    .whitespace_nowrap()
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                        if event.click_count() >= 2 {
-                            cx.emit(CommitViewEvent::Open(opened.clone()));
-                        } else {
+            let is_selected = self.selected.as_ref() == Some(&change.file.path);
+            let (toggled, clicked) = (change.file.path.clone(), change.file.path.clone());
+            let mut row = div()
+                .id(SharedString::from(format!("change-{}", change.file.path)))
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(metrics::TREE_ROW_HEIGHT))
+                .pl(px(24.0))
+                .whitespace_nowrap()
+                .hover(move |style| style.bg(hover))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.select(&clicked, cx);
+                    if event.click_count() >= 2 {
+                        cx.emit(CommitViewEvent::ShowDiff(clicked.clone()));
+                    }
+                }))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("check-{}", change.file.path)))
+                        .child(self.checkbox(self.checked.contains(&change.file.path)))
+                        .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            cx.stop_propagation();
                             this.toggle(&toggled, cx);
-                        }
-                    }))
-                    .child(self.checkbox(self.checked.contains(&change.file.path)))
-                    .child(icon(
-                        kind.name(),
-                        SMALL_ICON_SIZE,
-                        kind.color(self.theme.dark),
-                    ))
-                    .child(
-                        div()
-                            .text_color(color(self.theme.file_status_color(change.status)))
-                            .child(SharedString::from(name)),
-                    )
-                    .child(
-                        div()
-                            .text_color(color(ui.menu_disabled_foreground))
-                            .child(SharedString::from(folder.to_owned())),
-                    )
-                    .into_any_element(),
-            );
+                        })),
+                )
+                .child(icon(
+                    kind.name(),
+                    SMALL_ICON_SIZE,
+                    if is_selected {
+                        color(ui.selection_foreground)
+                    } else {
+                        kind.color(self.theme.dark)
+                    },
+                ))
+                .child(
+                    div()
+                        .text_color(color(if is_selected {
+                            ui.selection_foreground
+                        } else {
+                            self.theme.file_status_color(change.status)
+                        }))
+                        .child(SharedString::from(name)),
+                )
+                .child(
+                    div()
+                        .text_color(color(if is_selected {
+                            ui.selection_foreground
+                        } else {
+                            ui.menu_disabled_foreground
+                        }))
+                        .child(SharedString::from(folder.to_owned())),
+                );
+            if is_selected {
+                row = row
+                    .bg(color(ui.selection_background))
+                    .text_color(color(ui.selection_foreground));
+            }
+            rows.push(row.into_any_element());
         }
         rows
     }
@@ -377,8 +461,14 @@ impl Render for CommitView {
             .flex_col()
             .bg(color(ui.tree_background))
             .text_color(color(ui.tree_foreground))
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let m = event.keystroke.modifiers;
+                if this.focus.is_focused(window)
+                    && this.list_key(&event.keystroke.key, m.control, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key == "enter" && m.secondary(cx) && !m.alt && !m.shift {
                     this.commit(false, cx);
                     cx.stop_propagation();

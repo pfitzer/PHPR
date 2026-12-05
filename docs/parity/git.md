@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166)
 
 ## Reference
 
@@ -65,7 +65,8 @@ Reference: the maintainer's PhpStorm (layout in ticket #128). `Alt+0` shows the 
 `Ctrl+K` (`CheckinProject`) saves all files and puts the cursor into the message.
 
 - `Changes` and `Unversioned Files`, each file with a checkbox, nothing checked at first; the
-  group's box checks all. A click on a row toggles it, a double click opens the file.
+  group's box checks all. A click on the box toggles a file, a click on the row selects it; double
+  click or `Ctrl+D` shows its diff, `F4` opens it.
 - `Commit` or `Ctrl+Enter` commits **exactly the checked files**, with their content on disk.
   Other staged changes stay staged. A renamed file is committed with its former name.
 - Hooks, signing and the user's configuration are those of git on the code's system. If git or a
@@ -77,7 +78,7 @@ Reference: the maintainer's PhpStorm (layout in ticket #128). `Alt+0` shows the 
   nix); status and file contents are read without the shell, to stay fast.
 - Merge conflicts cannot be checked; during a merge git refuses to commit only some files.
 
-Not there: diff (#166), parts of a file (#168), stash (#169), message
+Not there: parts of a file (#168), stash (#169), message
 history, commit checks, folders as groups, a resizable message field.
 
 ## Amend and push (#167)
@@ -124,6 +125,25 @@ Reference: the maintainer's PhpStorm (Git tool window, tab `Console`; errors in 
 
 Not there: selecting parts of a line, PhpStorm's `-c core.quotepath=false` style options in the
 line, opening the window by itself on a failure.
+
+## Diff (#166)
+
+Reference: the maintainer's PhpStorm (the editor tab `Commit: <file>`, described in #128). From
+the installed PhpStorm: the diff colors of the `Default` and `Darcula` schemes and the shortcuts
+`F7`/`Shift+F7` (next/previous difference), `Alt+Shift+Right`/`Left` (next/previous file).
+
+- The last commit on the left, the file as saved on the right (all files are saved first), with
+  PHP highlighting. `Unified viewer` shows one column with the old lines before the new ones.
+- Toolbar: previous and next difference, `Edit` (`F4`, opens the file at the difference),
+  previous and next file with the position, the number of differences, the viewer.
+- `Shift` + wheel scrolls sideways, both sides together. `Escape` or `x` closes.
+- A renamed file is compared with its former path; new and unversioned files have an empty left
+  side, deleted ones an empty right side.
+- The diff takes the place of the editor; opening a file closes it. It is not an editor tab.
+
+Not there: editing in the diff, highlighting of changed words, the lines connecting the sides,
+taking over single changes, ignoring white space, updating while the file changes (open it
+again), files that are not UTF-8.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

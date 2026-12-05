@@ -36,7 +36,7 @@ mod completing;
 mod decorations;
 mod element;
 mod folds;
-mod highlight;
+pub(crate) mod highlight;
 mod searching;
 mod wrapping;
 

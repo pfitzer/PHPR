@@ -1032,3 +1032,56 @@ fn amend_commit_and_push_only_after_confirming(cx: &mut TestAppContext) {
     drop(window);
     std::fs::remove_dir_all(server).ok();
 }
+
+#[gpui_kit::test]
+fn changed_files_can_be_compared_with_the_last_commit(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "git diff",
+        "one\ntwo\nthree\n",
+        Settings::default(),
+        true,
+    );
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    std::fs::write(dir.join("test.php"), "ONE\ntwo\nthree\nfour\n").unwrap();
+    std::fs::write(dir.join("new.txt"), "x\n").unwrap();
+    ui.keys("ctrl-k");
+    let window = ui.window.clone();
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        commit.read_with(&ui.cx, |view, _| view.listed() == ["new.txt", "test.php"])
+    });
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.show_diff("test.php", w, cx));
+    });
+    let state = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.diff.as_ref().map(|diff| {
+                let diff = diff.read(cx);
+                (
+                    diff.name().to_owned(),
+                    diff.differences(),
+                    diff.difference(),
+                )
+            })
+        })
+    };
+    let is = |name: &str, count, at| Some((name.to_owned(), count, at));
+    ui.wait(|ui| state(ui) == is("test.php", 2, 0));
+    ui.keys("f7");
+    assert_eq!(state(&ui), is("test.php", 2, 1));
+    ui.keys("shift-f7");
+    assert_eq!(state(&ui), is("test.php", 2, 0));
+    // The new file is the next one.
+    ui.keys("alt-shift-right");
+    ui.wait(|ui| state(ui) == is("new.txt", 1, 0));
+    ui.keys("escape");
+    assert_eq!(state(&ui), None);
+    // Selecting a row does not check it.
+    commit.update(&mut ui.cx, |view, cx| view.select("test.php", cx));
+    assert!(!commit.read_with(&ui.cx, |view, _| view.is_checked("test.php")));
+}

@@ -42,6 +42,7 @@ mod window_header;
 
 use crate::commit_view::{CommitView, CommitViewEvent};
 use crate::console_view::ConsoleView;
+use crate::diff_view::{DiffView, DiffViewEvent};
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
 use crate::find_view::{FindView, FindViewEvent};
@@ -140,6 +141,8 @@ pub struct MainWindow {
     console_view: Entity<ConsoleView>,
     /// The Commit tool window.
     commit: Entity<CommitView>,
+    /// The open diff; it takes the place of the editor.
+    diff: Option<Entity<DiffView>>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     /// The sessions of the Terminal tool window.
@@ -293,6 +296,7 @@ impl MainWindow {
                 }
                 CommitViewEvent::LastMessage => this.load_last_message(window, cx),
                 CommitViewEvent::Open(path) => this.open_file(path, window, cx),
+                CommitViewEvent::ShowDiff(path) => this.show_diff(path, window, cx),
             },
         )
         .detach();
@@ -344,6 +348,7 @@ impl MainWindow {
             recent_files: Vec::new(),
             find_view,
             commit,
+            diff: None,
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -860,6 +865,7 @@ impl MainWindow {
         self.start_intelligence(Path::new(&root), cx);
         self.start_git(Path::new(&root), cx);
         // A shell of the previous project ends; a visible terminal starts again in the new one.
+        self.diff = None;
         self.close_all_terminals(cx);
         self.sync_terminal(window, cx);
         self.session.add_recent_project(&root);
@@ -895,6 +901,7 @@ impl MainWindow {
 
     /// Opens a file in a tab; an already open file is activated instead.
     fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.diff = None;
         let existing = self
             .tabs
             .iter()
@@ -1147,6 +1154,15 @@ impl MainWindow {
         {
             self.shortcuts.set_focus(Focus::Editor);
             let target = bar.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+            return;
+        }
+        // The diff stands in for the editor.
+        if self.tool_windows.active().is_none()
+            && let Some(diff) = &self.diff
+        {
+            self.shortcuts.set_focus(Focus::ToolWindow);
+            let target = diff.read(cx).focus_handle(cx);
             window.defer(cx, move |window, cx| window.focus(&target, cx));
             return;
         }
@@ -1592,6 +1608,42 @@ impl MainWindow {
         }
     }
 
+    /// Opens the diff of a changed file; the others of the list can be stepped through.
+    fn show_diff(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let files = self.commit.read(cx).diff_files();
+        let (Some(repository), Some(index)) = (
+            self.repository.clone(),
+            files.iter().position(|file| file.name == path),
+        ) else {
+            return;
+        };
+        // What is compared is what the editors show.
+        self.save_all_now(cx);
+        let theme = self.theme.clone();
+        let syntax = self.kind.syntax_theme();
+        let diff = cx.new(|cx| DiffView::new(theme, syntax, repository, files, index, cx));
+        cx.subscribe_in(
+            &diff,
+            window,
+            |this, _view, event, window, cx| match event {
+                DiffViewEvent::Close => this.close_diff(window, cx),
+                DiffViewEvent::Edit(path, line) => {
+                    this.pending_goto = Some((path.clone(), *line, None));
+                    this.open_file(path, window, cx);
+                }
+            },
+        )
+        .detach();
+        self.diff = Some(diff);
+        self.change_tool_windows(window, cx, ToolWindows::deactivate);
+    }
+
+    fn close_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.diff = None;
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
     fn editor_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
         let editor = &self.theme.editor;
@@ -1725,7 +1777,14 @@ impl Render for MainWindow {
                     }
                 }),
             )
-            .child(self.editor_area(cx));
+            .child(match &self.diff {
+                Some(diff) => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(diff.clone())
+                    .into_any_element(),
+                None => self.editor_area(cx).into_any_element(),
+            });
         let mut center = div()
             .flex()
             .flex_col()

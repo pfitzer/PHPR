@@ -8,11 +8,11 @@ use phpr_editor::TextChange;
 use phpr_syntax::{HighlightGroup, HighlightSpan};
 
 /// Colors of one line: byte ranges relative to the line start.
-pub(super) type LineSpans = Vec<(Range<usize>, HighlightGroup)>;
+pub(crate) type LineSpans = Vec<(Range<usize>, HighlightGroup)>;
 
 /// Cached colors of the lines that were shown.
 #[derive(Debug, Default)]
-pub(super) struct LineCache {
+pub(crate) struct LineCache {
     lines: HashMap<usize, LineSpans>,
 }
 
@@ -22,23 +22,23 @@ const MAX_CACHED_LINES: usize = 20_000;
 
 impl LineCache {
     /// Whether the colors of every line of `lines` are known.
-    pub(super) fn contains_all(&self, lines: Range<usize>) -> bool {
+    pub(crate) fn contains_all(&self, lines: Range<usize>) -> bool {
         lines.into_iter().all(|line| self.lines.contains_key(&line))
     }
 
     /// The cached colors of a line.
-    pub(super) fn get(&self, line: usize) -> Option<&LineSpans> {
+    pub(crate) fn get(&self, line: usize) -> Option<&LineSpans> {
         self.lines.get(&line)
     }
 
     /// Forgets everything.
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.lines.clear();
     }
 
     /// Stores the colors of `lines` from the spans of a response. `line_bytes(line)` gives the
     /// absolute byte range of a line (without its line break). Spans that cross lines are split.
-    pub(super) fn fill(
+    pub(crate) fn fill(
         &mut self,
         lines: Range<usize>,
         line_bytes: impl Fn(usize) -> Range<usize>,
@@ -69,7 +69,7 @@ impl LineCache {
     /// Keeps the cache usable after an edit until the worker answers: lines below the edit move,
     /// the edited lines are dropped (they show plain text), and an edit inside one line shifts the
     /// colors behind it.
-    pub(super) fn apply_change(&mut self, change: &TextChange) {
+    pub(crate) fn apply_change(&mut self, change: &TextChange) {
         let TextChange::Replace {
             start,
             end,
