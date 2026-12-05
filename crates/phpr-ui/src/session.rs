@@ -68,6 +68,19 @@ impl Session {
         self.settings.editor = settings;
     }
 
+    /// The folded header lines of a file.
+    pub(crate) fn folds(&self, path: &str) -> Vec<usize> {
+        self.settings.folds.get(path).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn set_folds(&mut self, path: String, headers: Vec<usize>) {
+        if headers.is_empty() {
+            self.settings.folds.remove(&path);
+        } else {
+            self.settings.folds.insert(path, headers);
+        }
+    }
+
     pub(crate) fn bookmarks(&self) -> &[Bookmark] {
         &self.settings.bookmarks
     }

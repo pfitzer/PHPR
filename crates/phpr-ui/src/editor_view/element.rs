@@ -16,6 +16,9 @@ use super::{EditorView, LayoutInfo};
 use crate::metrics;
 use crate::theme::Color;
 
+/// How far left of the text the fold marks start.
+pub(super) const FOLD_MARK_OFFSET: f32 = 14.0;
+
 /// Space between the line numbers and the gutter edges.
 const GUTTER_PADDING: f32 = 12.0;
 /// Space between the gutter and the text.
@@ -178,10 +181,19 @@ impl Element for EditorElement {
             }
         });
 
-        let visible_lines = Scroll {
-            top: self.view.read(cx).scroll_offsets().0,
-        }
-        .visible_lines(total_lines, line_height, f32::from(bounds.size.height));
+        let visible_lines = {
+            let view = self.view.read(cx);
+            let folds = view.folds();
+            let rows = Scroll {
+                top: view.scroll_offsets().0,
+            }
+            .visible_lines(
+                folds.rows(total_lines),
+                line_height,
+                f32::from(bounds.size.height),
+            );
+            folds.line_of(rows.start)..folds.line_of(rows.end).min(total_lines)
+        };
         self.view
             .update(cx, |view, cx| view.note_visible_lines(visible_lines, cx));
 
@@ -197,9 +209,13 @@ impl Element for EditorElement {
         let text_width = (view_width - text_left).max(0.0);
         let first_visual = (scroll_left / char_width).floor().max(0.0) as usize;
         let cells = (text_width / char_width).ceil() as usize + 2;
+        let folds = view.folds();
+        let total_rows = folds.rows(total_lines);
         let visible =
-            Scroll { top: scroll_top }.visible_lines(total_lines, line_height, view_height);
-        let visible = visible.start..(visible.end + 1).min(total_lines);
+            Scroll { top: scroll_top }.visible_lines(total_rows, line_height, view_height);
+        let visible_rows = visible.start..(visible.end + 1).min(total_rows);
+        let visible =
+            folds.line_of(visible_rows.start)..folds.line_of(visible_rows.end).min(total_lines);
 
         let primary = document.selections().primary();
         let caret_line = buffer
@@ -208,11 +224,25 @@ impl Element for EditorElement {
         let marked = view.marked_range();
         let text_origin_x = bounds.left() + px(text_left - scroll_left);
         let line_top = |line: usize| {
-            bounds.top()
-                + px(metrics::EDITOR_TEXT_TOP_PADDING + line as f32 * line_height - scroll_top)
+            let row = folds.row_of(line) as f32;
+            bounds.top() + px(metrics::EDITOR_TEXT_TOP_PADDING + row * line_height - scroll_top)
         };
         let foreground = hsla(editor.foreground);
 
+        // A short text in one color.
+        let shape = |window: &mut Window, text: &'static str, color: Color| {
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: hsla(color),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window
+                .text_system()
+                .shape_line(SharedString::from(text), font_size, &[run], None)
+        };
         let mut under_text = Vec::new();
         let mut lines = Vec::new();
         let mut gutter_lines = Vec::new();
@@ -231,7 +261,7 @@ impl Element for EditorElement {
                 .ok()
                 .and_then(|text| indent_columns(&text, tab_width))
         };
-        for line in visible.clone() {
+        for line in visible_rows.map(|row| folds.line_of(row)) {
             let top = line_top(line);
             let Ok(text) = buffer.line_text(line) else {
                 continue;
@@ -372,6 +402,20 @@ impl Element for EditorElement {
                     hsla(editor.caret),
                 ));
             }
+            // The placeholder behind a folded header and the mark in the gutter.
+            let folded = folds.is_folded(line);
+            if folded || view.region_at(line).is_some() {
+                let mark = if folded { "+" } else { "-" };
+                let shaped = shape(window, mark, editor.line_numbers);
+                let x = bounds.left() + px(text_left - FOLD_MARK_OFFSET);
+                gutter_lines.push((point(x, top), shaped));
+            }
+            if folded {
+                let end = visual_column(&text, text.chars().count(), tab_width);
+                let shaped = shape(window, "...", editor.line_numbers);
+                let x = text_origin_x + px((end + 1) as f32 * char_width);
+                lines.push((point(x, top), shaped));
+            }
             // Line number.
             if !appearance.show_line_numbers {
                 continue;
@@ -408,7 +452,7 @@ impl Element for EditorElement {
                 let Ok(position) = buffer.offset_to_position(selection.head) else {
                     continue;
                 };
-                if !visible.contains(&position.line) {
+                if !visible.contains(&position.line) || folds.is_hidden(position.line) {
                     continue;
                 }
                 let text = buffer.line_text(position.line).unwrap_or_default();
@@ -427,7 +471,7 @@ impl Element for EditorElement {
         }
 
         // Scrollbar thumb.
-        let max_top = Scroll::max_top(total_lines, line_height);
+        let max_top = Scroll::max_top(total_rows, line_height);
         let scrollbar = (max_top > 0.0).then(|| {
             let content = max_top + view_height;
             let thumb = (view_height * view_height / content).clamp(24.0, view_height);

@@ -13,6 +13,7 @@ mod carets;
 mod comment;
 mod document;
 mod error;
+mod folding;
 mod history;
 mod layout;
 mod line_ending;
@@ -29,6 +30,7 @@ pub use carets::GridPoint;
 pub use comment::CommentLanguage;
 pub use document::{Document, TextChange};
 pub use error::EditError;
+pub use folding::{FoldRegion, Folds};
 pub use history::History;
 pub use layout::{
     DEFAULT_TAB_WIDTH, LineSlice, Scroll, char_at_visual_column, gutter_digits, slice_line,
