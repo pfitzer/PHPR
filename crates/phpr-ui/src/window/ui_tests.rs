@@ -552,13 +552,6 @@ fn the_terminal_closes_when_the_shell_exits(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn server_side_decorations_get_no_window_buttons(cx: &mut TestAppContext) {
-    let mut ui = Ui::open(cx, "server-decorations", "<?php\n");
-    ui.cx.run_until_parked();
-    assert!(ui.cx.debug_bounds("window-close").is_none());
-}
-
-#[gpui_kit::test]
 fn the_window_buttons_fit_into_the_smallest_window(cx: &mut TestAppContext) {
     let mut ui = Ui::open(cx, "smallest-window", "<?php\n");
     ui.window.update(&mut ui.cx, |w, cx| {

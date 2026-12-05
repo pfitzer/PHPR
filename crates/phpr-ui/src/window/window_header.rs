@@ -15,6 +15,37 @@ use gpui_kit::gpui::{
 use super::{MainWindow, color};
 use crate::icons::{SMALL_ICON_SIZE, icon};
 
+/// How a platform treats window decorations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Platform {
+    Windows,
+    /// Linux and FreeBSD: the compositor decides who decorates.
+    Unix,
+    /// The native title bar stays.
+    Other,
+}
+
+impl Platform {
+    const fn current() -> Platform {
+        if cfg!(target_os = "windows") {
+            Platform::Windows
+        } else if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+            Platform::Unix
+        } else {
+            Platform::Other
+        }
+    }
+}
+
+/// Whether the menu bar has to serve as the title bar.
+fn needs_header(platform: Platform, decorations: Decorations, fullscreen: bool) -> bool {
+    match platform {
+        Platform::Windows => !fullscreen,
+        Platform::Unix => matches!(decorations, Decorations::Client { .. }),
+        Platform::Other => false,
+    }
+}
+
 /// The buttons to draw on the left and right side of the header.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct HeaderButtons {
@@ -67,11 +98,11 @@ impl MainWindow {
         if cfg!(test) {
             return false;
         }
-        if cfg!(target_os = "windows") {
-            return !window.is_fullscreen();
-        }
-        cfg!(any(target_os = "linux", target_os = "freebsd"))
-            && matches!(window.window_decorations(), Decorations::Client { .. })
+        needs_header(
+            Platform::current(),
+            window.window_decorations(),
+            window.is_fullscreen(),
+        )
     }
 
     /// The menu bar, with window controls and a draggable area under client-side decorations.
@@ -153,8 +184,14 @@ impl MainWindow {
         } else {
             (color(ui.hover_background), color(ui.pressed_background))
         };
+        // The icon has its own color, so it follows the hover of its button as a group.
+        let mut glyph = icon(name, SMALL_ICON_SIZE, color(ui.menu_bar_foreground));
+        if windows && close {
+            glyph = glyph.group_hover(id, |style| style.text_color(rgb(0x00FF_FFFF)));
+        }
         let control = div()
             .id(id)
+            .group(id)
             .debug_selector(move || id.to_owned())
             .flex()
             .flex_none()
@@ -162,7 +199,7 @@ impl MainWindow {
             .justify_center()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(pressed))
-            .child(icon(name, SMALL_ICON_SIZE, color(ui.menu_bar_foreground)));
+            .child(glyph);
         if windows {
             // Full height and flush with the corner; a close click arrives as the system's.
             let area = match button {
@@ -205,6 +242,19 @@ mod tests {
             maximize,
             ..WindowControls::default()
         }
+    }
+
+    #[test]
+    fn only_a_missing_native_title_bar_needs_the_header() {
+        let server = Decorations::Server;
+        let client = Decorations::Client {
+            tiling: Default::default(),
+        };
+        assert!(!needs_header(Platform::Unix, server, false));
+        assert!(needs_header(Platform::Unix, client, false));
+        assert!(needs_header(Platform::Windows, server, false));
+        assert!(!needs_header(Platform::Windows, server, true));
+        assert!(!needs_header(Platform::Other, client, false));
     }
 
     #[test]
