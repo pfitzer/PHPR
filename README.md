@@ -23,21 +23,31 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Window:** main menu, tool window stripes, status bar, Darcula and IntelliJ Light.
 - **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
   start.
-- **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher), [multiple carets](docs/parity/multiple-carets.md), undo/redo,
-  autosave, encodings and line endings, PHP syntax highlighting.
+- **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher), undo/redo, autosave, encodings and
+  line endings, PHP syntax highlighting.
+- **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
+  (`Alt+Shift+Click`, `Alt+J`), [line-wise paste and paste history](docs/parity/clipboard.md)
+  (`Ctrl+Shift+V`).
+- **View:** [code folding](docs/parity/folding.md), [indent guides, whitespace marks, right margin
+  and bracket highlighting](docs/parity/editor-appearance.md).
 - **Typing:** paired brackets and quotes, smart Enter and indentation
   ([rules](docs/parity/smart-typing.md)); duplicate, move, join, comment and other
   [line actions](docs/parity/line-actions.md).
-- **Search:** Go to File (`Ctrl+Shift+N`), Find and Replace in Files (`Ctrl+Shift+F`/`R`).
+- **Search:** [Find and Replace in the file](docs/parity/find-in-file.md) (`Ctrl+F`/`R`), Go to
+  File (`Ctrl+Shift+N`), Find and Replace in Files (`Ctrl+Shift+F`/`R`).
+- **Navigation:** [Go to Line, Back and Forward, Recent Locations and
+  bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
 - **PHP intelligence** through the bundled language server: code completion with `use` imports
   (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`).
+- **Accessibility:** the editor is [visible to assistive technology](docs/accessibility.md) (not yet
+  tried with a screen reader).
 
 Behavior is documented per feature in [docs/parity](docs/parity/), including where it differs from
 PhpStorm. Much of it has not been compared side by side yet.
 
 ## Not there yet
 
-Among others: Find Usages, refactorings, inspections and the Problems view, Search Everywhere, a
+Among others: soft wrap, Find Usages, refactorings, inspections and the Problems view, Search Everywhere, a
 terminal, Git integration, running, testing and debugging, a settings dialog, and WSL or Docker
 interpreters. The corresponding tool windows are empty.
 
