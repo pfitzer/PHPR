@@ -3,6 +3,12 @@
   "platform": "windows-linux",
   "bindings": [
     {
+      "action": "Vcs.Push",
+      "shortcuts": [
+        "control shift K"
+      ]
+    },
+    {
       "action": "CheckinProject",
       "shortcuts": [
         "control K"

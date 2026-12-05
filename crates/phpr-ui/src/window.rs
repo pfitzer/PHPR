@@ -26,6 +26,7 @@ mod intelligence;
 mod menu_bar;
 mod paste_history;
 mod places;
+mod push_dialog;
 mod search;
 mod search_everywhere;
 mod tab_bar;
@@ -33,6 +34,7 @@ mod terminal_tabs;
 mod trust_dialog;
 
 pub(crate) use git_status::{FileStatus, FileStatuses};
+pub(crate) use push_dialog::KEY_CONTEXT as PUSH_CONTEXT;
 pub(crate) use trust_dialog::KEY_CONTEXT as TRUST_CONTEXT;
 #[cfg(test)]
 mod ui_tests;
@@ -144,6 +146,11 @@ pub struct MainWindow {
     git: git_status::GitState,
     /// The repository of the project, once it was read.
     repository: Option<phpr_vcs::Repository>,
+    /// The open `Push Commits` window.
+    push_dialog: Option<push_dialog::PushDialog>,
+    push_seq: u64,
+    /// A dialog closed itself; the next render gives the focus back.
+    focus_after_dialog: bool,
     /// Grows with every opened project, which ends the reading for the previous one.
     git_generation: u64,
     /// The open Find in Files dialog, if any.
@@ -271,9 +278,16 @@ impl MainWindow {
             &commit,
             window,
             |this, _view, event, window, cx| match event {
-                CommitViewEvent::Commit { files, message } => {
-                    this.run_commit(files.clone(), message.clone(), window, cx);
+                CommitViewEvent::Commit {
+                    files,
+                    message,
+                    amend,
+                    push,
+                } => {
+                    let (files, message) = (files.clone(), message.clone());
+                    this.run_commit(files, message, *amend, *push, window, cx);
                 }
+                CommitViewEvent::LastMessage => this.load_last_message(window, cx),
                 CommitViewEvent::Open(path) => this.open_file(path, window, cx),
             },
         )
@@ -325,6 +339,9 @@ impl MainWindow {
             trust_dialog: None,
             git: git_status::GitState::default(),
             repository: None,
+            push_dialog: None,
+            push_seq: 0,
+            focus_after_dialog: false,
             git_generation: 0,
             find_dialog: None,
             last_find: SearchQuery::default(),
@@ -1097,7 +1114,7 @@ impl MainWindow {
     /// keyboard focus between the editor and the window root (which stands in for tool windows).
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_terminal(window, cx);
-        if self.trust_dialog.is_some() {
+        if self.trust_dialog.is_some() || self.push_dialog.is_some() {
             // The window itself takes the keys of the modal dialog.
             self.shortcuts.set_focus(Focus::Popup);
             let target = self.focus.clone();
@@ -1225,7 +1242,9 @@ impl MainWindow {
         }
         for action in performed {
             // The menu bar stays usable for closing the window only.
-            if self.trust_dialog.is_some() && action.as_str() != "Exit" {
+            if (self.trust_dialog.is_some() || self.push_dialog.is_some())
+                && action.as_str() != "Exit"
+            {
                 continue;
             }
             match action.as_str() {
@@ -1258,6 +1277,7 @@ impl MainWindow {
                     }
                 }
                 "OpenFile" => self.open_dialog(window, cx),
+                "Vcs.Push" => self.open_push_dialog(window, cx),
                 "CheckinProject" => {
                     // What is committed is what the editors show.
                     self.save_all_now(cx);
@@ -1656,6 +1676,9 @@ impl MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_after_dialog) {
+            self.sync_focus(window, cx);
+        }
         let ui = &self.theme.ui;
         let header = self.window_header(window, cx);
         let editor = div()
@@ -1704,6 +1727,10 @@ impl Render for MainWindow {
                 this.alt_pending = false;
                 // The modal question comes before everything else.
                 if this.trust_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.push_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -1859,7 +1886,11 @@ impl Render for MainWindow {
         if self.trust_dialog.is_some() {
             root = root.key_context(TRUST_CONTEXT);
         }
-        root.children(self.trust_overlay(cx))
+        if self.push_dialog.is_some() {
+            root = root.key_context(PUSH_CONTEXT);
+        }
+        root.children(self.push_overlay(cx))
+            .children(self.trust_overlay(cx))
     }
 }
 

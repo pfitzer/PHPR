@@ -948,3 +948,69 @@ fn checked_files_are_committed_with_the_message(cx: &mut TestAppContext) {
     ui.wait(|ui| commit.read_with(&ui.cx, |v, cx| v.message(cx).is_empty()));
     drop(window);
 }
+
+#[gpui_kit::test]
+fn amend_commit_and_push_only_after_confirming(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git push", "<?php\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let server = dir.with_extension("server");
+    std::fs::create_dir_all(&server).unwrap();
+    git(&server, &["init", "-q", "--bare", "-b", "main"]);
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["config", "commit.gpgsign", "false"]);
+    git(
+        &dir,
+        &["remote", "add", "origin", &server.to_string_lossy()],
+    );
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    let pushed = || {
+        let log = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&server)
+            .args(["log", "--format=%s", "main"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&log.stdout).trim().to_owned()
+    };
+    ui.keys("ctrl-k");
+    let window = ui.window.clone();
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    // Amend takes the last message.
+    ui.cx.update(|w, cx| {
+        commit.update(cx, |view, cx| view.toggle_amend(w, cx));
+    });
+    ui.wait(|ui| commit.read_with(&ui.cx, |v, cx| v.message(cx) == "first"));
+    ui.cx.update(|_, cx| {
+        commit.update(cx, |view, cx| view.commit(true, cx));
+    });
+    // The amended commit opens the push window; nothing is sent yet.
+    let subjects = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            let dialog = w.push_dialog.as_ref()?;
+            let subjects = dialog.subjects()?;
+            Some(subjects.iter().map(|&s| s.to_owned()).collect::<Vec<_>>())
+        })
+    };
+    ui.wait(|ui| subjects(ui).is_some());
+    assert_eq!(subjects(&ui), Some(vec!["first".to_owned()]));
+    assert_eq!(pushed(), "");
+    // Escape closes without pushing, Ctrl+Shift+K opens again, Enter pushes.
+    ui.keys("escape");
+    assert_eq!(subjects(&ui), None);
+    assert_eq!(pushed(), "");
+    ui.keys("ctrl-shift-k");
+    ui.wait(|ui| subjects(ui).is_some());
+    ui.keys("enter");
+    ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.push_dialog.is_none()));
+    assert_eq!(pushed(), "first");
+    drop(window);
+    std::fs::remove_dir_all(server).ok();
+}

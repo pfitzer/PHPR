@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use phpr_vcs::{Change, CommitFile, EntryKind, Git, GitError, GitPaths, System};
+use phpr_vcs::{Change, CommitFile, EntryKind, Git, GitError, GitPaths, PushOptions, System};
 
 struct Folder(PathBuf);
 
@@ -166,6 +166,7 @@ fn a_repository_in_wsl_uses_the_git_of_the_distribution() {
         .commit(
             &[file("a file.php", None, true)],
             "Subject\n\nTwo $HOME 'lines'",
+            false,
         )
         .unwrap();
     assert!(repository.status().unwrap().entries.is_empty());
@@ -272,7 +273,7 @@ fn commits_exactly_the_chosen_files() {
         file("src/[new] ä.php", None, true),
     ];
     repository
-        .commit(&chosen, "Subject\n\nA body with \"quotes\".")
+        .commit(&chosen, "Subject\n\nA body with \"quotes\".", false)
         .unwrap();
     assert_eq!(
         paths(&repository),
@@ -314,7 +315,7 @@ fn a_refusing_hook_commits_nothing() {
     folder.write("new.php", "x");
     let repository = open(&folder.0).unwrap();
     let err = repository
-        .commit(&[file("new.php", None, true)], "message")
+        .commit(&[file("new.php", None, true)], "message", false)
         .unwrap_err();
     assert!(err.to_string().contains("not today"), "{err}");
     // The new file is unversioned again.
@@ -375,11 +376,11 @@ fn hooks_in_wsl_see_the_environment_of_the_shell() {
     // An `.envrc` the user has not allowed is not run, and nothing is committed without it.
     let blocked = direnv.then(|| {
         sh(r#"cd "$1" && direnv deny ."#);
-        let result = repository.commit(&new, "without direnv");
+        let result = repository.commit(&new, "without direnv", false);
         sh(r#"cd "$1" && direnv allow ."#);
         result
     });
-    let result = repository.commit(&new, "with hooks");
+    let result = repository.commit(&new, "with hooks", false);
     // The tools are removed before the result is checked, so that nothing stays behind.
     sh(
         r#"cd "$1" && { command -v direnv >/dev/null && direnv deny . || true; } &&
@@ -390,4 +391,160 @@ fn hooks_in_wsl_see_the_environment_of_the_shell() {
         assert!(message.contains("envrc"), "{message}");
     }
     result.unwrap();
+}
+
+fn repository_with_remote(name: &str) -> (Folder, Folder) {
+    let server = Folder::new(&format!("{name} server"));
+    server.git(&["init", "-q", "--bare", "-b", "main"]);
+    let folder = Folder::new(name);
+    folder.git(&["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        folder.git(&["config", key, value]);
+    }
+    folder.git(&["config", "commit.gpgsign", "false"]);
+    folder.git(&["remote", "add", "origin", &server.0.to_string_lossy()]);
+    (folder, server)
+}
+
+fn log(folder: &Folder, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&folder.0)
+        .arg("log")
+        .args(args)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[test]
+fn amending_changes_the_last_commit_only() {
+    let (folder, _server) = repository_with_remote("amend");
+    folder.write("a.php", "1");
+    let repository = open(&folder.0).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "first", false)
+        .unwrap();
+    folder.write("staged.php", "stays staged");
+    folder.git(&["add", "staged.php"]);
+    // Only the message.
+    repository.commit(&[], "better message", true).unwrap();
+    assert_eq!(repository.last_message().unwrap(), "better message");
+    assert_eq!(
+        log(&folder, &["--format=%s", "--name-only"]),
+        "better message\n\na.php"
+    );
+    // With a file.
+    folder.write("a.php", "2");
+    repository
+        .commit(&[file("a.php", None, false)], "with change", true)
+        .unwrap();
+    assert_eq!(log(&folder, &["--format=%s"]), "with change");
+    assert_eq!(
+        paths(&repository),
+        [("staged.php".to_owned(), EntryKind::Tracked, Change::Added)]
+    );
+}
+
+#[test]
+fn pushes_the_outgoing_commits_and_refuses_to_overwrite() {
+    let (folder, server) = repository_with_remote("push");
+    folder.write("a.php", "1");
+    let repository = open(&folder.0).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "first", false)
+        .unwrap();
+
+    let target = repository.push_target().unwrap();
+    assert_eq!(
+        (target.remote.as_str(), target.remote_branch.as_str()),
+        ("origin", "main")
+    );
+    assert!(target.new_upstream);
+    let subjects: Vec<_> = target.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["first"]);
+    let changes = repository.commit_changes(&target.commits[0].id).unwrap();
+    assert_eq!((changes[0].path.as_str(), changes[0].kind), ("a.php", 'A'));
+
+    repository.push(&target, PushOptions::default()).unwrap();
+    assert_eq!(log(&server, &["--format=%s", "main"]), "first");
+    let target = repository.push_target().unwrap();
+    assert!(!target.new_upstream && target.commits.is_empty());
+
+    // A rewritten commit is only accepted with force.
+    repository.commit(&[], "rewritten", true).unwrap();
+    let target = repository.push_target().unwrap();
+    assert_eq!(target.commits.len(), 1);
+    assert!(repository.push(&target, PushOptions::default()).is_err());
+    assert_eq!(log(&server, &["--format=%s", "main"]), "first");
+    let force = PushOptions {
+        force: true,
+        ..PushOptions::default()
+    };
+    repository.push(&target, force).unwrap();
+    assert_eq!(log(&server, &["--format=%s", "main"]), "rewritten");
+}
+
+#[test]
+fn a_refusing_pre_push_hook_sends_nothing_unless_hooks_are_off() {
+    let (folder, server) = repository_with_remote("prepush");
+    folder.write("a.php", "1");
+    folder.write(".git/hooks/pre-push", "#!/bin/sh\necho stop >&2\nexit 1\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let hook = folder.0.join(".git/hooks/pre-push");
+        std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let repository = open(&folder.0).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "first", false)
+        .unwrap();
+    let target = repository.push_target().unwrap();
+    let err = repository
+        .push(&target, PushOptions::default())
+        .unwrap_err();
+    assert!(err.to_string().contains("stop"), "{err}");
+    assert_eq!(log(&server, &["--format=%s", "main"]), "");
+    let without = PushOptions {
+        hooks: false,
+        ..PushOptions::default()
+    };
+    repository.push(&target, without).unwrap();
+    assert_eq!(log(&server, &["--format=%s", "main"]), "first");
+}
+
+/// Needs `PHPR_TEST_WSL_DISTRO`.
+#[cfg(windows)]
+#[test]
+fn pushes_from_a_repository_in_wsl() {
+    let Ok(distro) = std::env::var("PHPR_TEST_WSL_DISTRO") else {
+        return;
+    };
+    let id = std::process::id();
+    let linux = format!("/tmp/phpr push {id}");
+    let sh = |script: &str| {
+        let output = Command::new("wsl.exe")
+            .args(["-d", &distro, "--exec", "sh", "-c", script, "sh", &linux])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{script}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    sh(
+        r#"mkdir -p "$1" && cd "$1" && git init -q --bare -b main server.git &&
+        git init -q -b main work && cd work && git remote add origin ../server.git &&
+        git config user.name t && git config user.email t@example.com && echo x > a.php"#,
+    );
+    let share = PathBuf::from(format!(r"\\wsl.localhost\{distro}\tmp\phpr push {id}\work"));
+    let repository = open(&share).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "from wsl", false)
+        .unwrap();
+    let target = repository.push_target().unwrap();
+    let pushed = repository.push(&target, PushOptions::default());
+    let log = sh(r#"git -C "$1/server.git" log --format=%s main || true"#);
+    sh(r#"rm -rf "$1""#);
+    pushed.unwrap();
+    assert_eq!(log, "from wsl");
 }

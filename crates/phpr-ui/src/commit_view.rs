@@ -32,7 +32,12 @@ pub(crate) enum CommitViewEvent {
     Commit {
         files: Vec<CommitFile>,
         message: String,
+        amend: bool,
+        /// `Commit and Push...`: open the push window afterwards.
+        push: bool,
     },
+    /// `Amend` was checked: the message of the last commit is wanted.
+    LastMessage,
     /// Open a file (double click).
     Open(PathBuf),
 }
@@ -47,6 +52,10 @@ pub(crate) struct CommitView {
     message: Entity<TextareaState>,
     /// A commit is running.
     busy: bool,
+    /// `Amend` is checked.
+    amend: bool,
+    /// The message before `Amend` replaced it.
+    before_amend: Option<String>,
     /// Why the last commit did not happen, or what is missing for one.
     problem: Option<String>,
 }
@@ -70,6 +79,8 @@ impl CommitView {
             checked: HashSet::new(),
             message,
             busy: false,
+            amend: false,
+            before_amend: None,
             problem: None,
         }
     }
@@ -141,8 +152,45 @@ impl CommitView {
             .filter(move |c| c.file.untracked == unversioned)
     }
 
-    /// The `Commit` button and `Ctrl+Enter`.
-    pub(crate) fn commit(&mut self, cx: &mut Context<Self>) {
+    /// The `Amend` box: the message of the last commit takes the place of the typed one, and
+    /// comes back when it is unchecked.
+    pub(crate) fn toggle_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.amend = !self.amend;
+        self.problem = None;
+        if self.amend {
+            self.before_amend = Some(self.message.read(cx).value().to_string());
+            cx.emit(CommitViewEvent::LastMessage);
+        } else if let Some(before) = self.before_amend.take() {
+            self.message
+                .update(cx, |message, cx| message.set_value(before, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// The message of the last commit has arrived.
+    pub(crate) fn set_last_message(
+        &mut self,
+        last: Result<String, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.amend {
+            return;
+        }
+        match last {
+            Ok(last) => self
+                .message
+                .update(cx, |message, cx| message.set_value(last, window, cx)),
+            Err(problem) => {
+                self.amend = false;
+                self.problem = Some(problem);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The `Commit` buttons and `Ctrl+Enter`.
+    pub(crate) fn commit(&mut self, push: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -153,13 +201,19 @@ impl CommitView {
             .map(|c| c.file.clone())
             .collect();
         let message = self.message.read(cx).value().trim().to_owned();
-        self.problem = if files.is_empty() {
+        // Amending may change the message only.
+        self.problem = if files.is_empty() && !self.amend {
             Some("Select files to commit".to_owned())
         } else if message.is_empty() {
             Some("Specify a commit message".to_owned())
         } else {
             self.busy = true;
-            cx.emit(CommitViewEvent::Commit { files, message });
+            cx.emit(CommitViewEvent::Commit {
+                files,
+                message,
+                amend: self.amend,
+                push,
+            });
             None
         };
         cx.notify();
@@ -175,6 +229,8 @@ impl CommitView {
         self.busy = false;
         match result {
             Ok(()) => {
+                self.amend = false;
+                self.before_amend = None;
                 self.checked.clear();
                 self.message
                     .update(cx, |message, cx| message.set_value("", window, cx));
@@ -196,6 +252,22 @@ impl CommitView {
             .border_1()
             .border_color(color(self.theme.ui.popup_border))
             .child(if checked { "\u{2713}" } else { "" })
+    }
+
+    fn button(
+        &self,
+        id: &'static str,
+        hover: gpui_kit::gpui::Rgba,
+    ) -> gpui_kit::gpui::Stateful<gpui_kit::gpui::Div> {
+        div()
+            .id(id)
+            .px(px(12.0))
+            .py(px(4.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(color(self.theme.ui.popup_border))
+            .whitespace_nowrap()
+            .hover(move |style| style.bg(hover))
     }
 
     fn group_rows(&self, unversioned: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -308,7 +380,7 @@ impl Render for CommitView {
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 let m = event.keystroke.modifiers;
                 if event.keystroke.key == "enter" && m.secondary(cx) && !m.alt && !m.shift {
-                    this.commit(cx);
+                    this.commit(false, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -339,25 +411,53 @@ impl Render for CommitView {
             }))
             .child(
                 div()
+                    .id("amend")
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                        this.toggle_amend(window, cx);
+                    }))
+                    .child(self.checkbox(self.amend))
+                    .child("Amend"),
+            )
+            .child(
+                div()
                     .flex_none()
                     .px(px(8.0))
                     .child(Textarea::new(&self.message).h(px(130.0))),
             )
             .child(
-                div().flex().flex_none().p(px(8.0)).child(
-                    div()
-                        .id("commit-button")
-                        .px(px(16.0))
-                        .py(px(4.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(color(ui.popup_border))
-                        .hover(move |style| style.bg(hover))
-                        .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                            this.commit(cx);
-                        }))
-                        .child(if self.busy { "Committing..." } else { "Commit" }),
-                ),
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .gap(px(8.0))
+                    .p(px(8.0))
+                    .child(
+                        self.button("commit-button", hover)
+                            .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                this.commit(false, cx);
+                            }))
+                            .child(if self.busy {
+                                "Committing..."
+                            } else if self.amend {
+                                "Amend Commit"
+                            } else {
+                                "Commit"
+                            }),
+                    )
+                    .child(
+                        self.button("commit-push-button", hover)
+                            .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                this.commit(true, cx);
+                            }))
+                            .child("Commit and Push..."),
+                    ),
             )
     }
 }
