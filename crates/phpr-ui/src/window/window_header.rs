@@ -9,7 +9,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
     AnyElement, Context, Decorations, Div, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, Stateful, StatefulInteractiveElement, Styled,
-    Window, WindowButton, WindowButtonLayout, WindowControlArea, WindowControls, div, px, rgb,
+    Window, WindowButton, WindowButtonLayout, WindowControlArea, WindowControls, div,
+    prelude::FluentBuilder as _, px, rgb,
 };
 
 use super::{MainWindow, color};
@@ -118,6 +119,7 @@ impl MainWindow {
             .into_iter()
             .map(|button| self.window_button(button, maximized, cx))
             .collect();
+        let count = buttons.right.len();
         let right: Vec<_> = buttons
             .right
             .into_iter()
@@ -157,9 +159,32 @@ impl MainWindow {
                     window.show_window_menu(event.position);
                 })
         };
+        // The buttons lie over the right end of the bar instead of following the menus, so that
+        // they stay in the window however wide the menus are drawn.
+        let controls = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .flex()
+            .items_center()
+            // Window buttons of Windows sit flush with the right edge.
+            .when(!cfg!(target_os = "windows"), |group| group.pr(px(8.0)))
+            .bg(color(self.theme.ui.menu_bar_background))
+            .occlude()
+            .children(right);
+        // Keeps the drag area clear of the buttons while there is room.
+        let width = if cfg!(target_os = "windows") {
+            46.0
+        } else {
+            32.0
+        };
+        let reserved = div().flex_none().w(px(width * count as f32));
         self.menu_bar(left, cx)
+            .relative()
             .child(drag_area)
-            .children(right)
+            .child(reserved)
+            .child(controls)
             .into_any_element()
     }
 

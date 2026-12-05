@@ -551,22 +551,27 @@ fn the_terminal_closes_when_the_shell_exits(cx: &mut TestAppContext) {
     assert_eq!(terminal_text(&ui), "");
 }
 
+// Fonts are measured differently from platform to platform, and system fonts can be large: the
+// buttons must stay in the window even where the menus do not fit.
 #[gpui_kit::test]
-fn the_window_buttons_fit_into_the_smallest_window(cx: &mut TestAppContext) {
-    let mut ui = Ui::open(cx, "smallest-window", "<?php\n");
+fn the_window_buttons_stay_visible_when_the_menus_do_not_fit(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "narrow-window", "<?php\n");
     ui.window.update(&mut ui.cx, |w, cx| {
         w.client_decorations_for_test = true;
         cx.notify();
     });
-    let (width, height) = crate::metrics::WINDOW_MIN_SIZE;
-    ui.cx.simulate_resize(size(px(width), px(height)));
+    let width = px(400.0);
+    ui.cx
+        .simulate_resize(size(width, px(crate::metrics::WINDOW_MIN_SIZE.1)));
     ui.cx.run_until_parked();
-    let close = ui.cx.debug_bounds("window-close").unwrap();
-    assert!(
-        close.right() <= px(width),
-        "close button ends at {:?}",
-        close.right()
-    );
+    for button in ["window-minimize", "window-maximize", "window-close"] {
+        let bounds = ui.cx.debug_bounds(button).unwrap();
+        assert!(
+            bounds.right() <= width,
+            "{button} ends at {:?}",
+            bounds.right()
+        );
+    }
 }
 
 // On Windows the system, not PHPR, handles the click.
