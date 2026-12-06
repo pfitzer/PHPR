@@ -130,6 +130,14 @@ fn stops_at_a_breakpoint_and_runs_to_the_end() {
         frames[1].path,
         Some(PathBuf::from("/work/shop/public/index.php"))
     );
+    assert!(matches!(
+        next(&events),
+        Event::Variables {
+            frame: 0,
+            parent: None,
+            ..
+        }
+    ));
 
     assert!(session.send(Control::Resume));
     assert!(matches!(next(&events), Event::Resumed { .. }));
@@ -156,6 +164,7 @@ fn stopping_a_paused_session_detaches() {
     };
     let session = incoming.accept(vec![breakpoint()], map(), sender);
     assert!(matches!(next(&events), Event::Stopped { .. }));
+    assert!(matches!(next(&events), Event::Variables { .. }));
 
     session.stop();
     let Event::Finished { error, .. } = next(&events) else {
@@ -198,4 +207,205 @@ fn the_port_can_be_taken_only_once() {
     let (first, _events, sender) = listen();
     let error = Listener::start(first.local_addr(), sender).unwrap_err();
     assert!(error.to_string().contains("cannot listen on"), "{error}");
+}
+
+/// Plays Xdebug for a script that stops at line 25 and, after a step or a run to a cursor,
+/// at line 26 of `Cart.php`.
+fn stepping_xdebug(addr: SocketAddr) -> std::thread::JoinHandle<Vec<String>> {
+    std::thread::spawn(move || {
+        let stream = TcpStream::connect(addr).unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        writer.write_all(&packet(INIT)).unwrap();
+
+        let mut seen = Vec::new();
+        let mut stops: usize = 0;
+        loop {
+            let mut bytes = Vec::new();
+            // The session may end by closing the socket.
+            if !matches!(reader.read_until(0, &mut bytes), Ok(read) if read > 0) {
+                return seen;
+            }
+            bytes.pop();
+            let command = String::from_utf8(bytes).unwrap();
+            seen.push(command.clone());
+            let name = command.split(' ').next().unwrap().to_owned();
+            let line = [25, 26, 27][stops.saturating_sub(1).min(2)];
+            let reply = match name.as_str() {
+                "breakpoint_set" => response(&command, r#"id="1001""#, ""),
+                "run" | "step_over" | "step_into" | "step_out" if stops < 3 => {
+                    stops += 1;
+                    let line = [25, 26, 27][stops - 1];
+                    response(
+                        &command,
+                        r#"status="break" reason="ok""#,
+                        &format!(
+                            r#"<xdebug:message filename="file:///app/src/Cart.php" lineno="{line}"/>"#
+                        ),
+                    )
+                }
+                "run" | "step_over" | "step_into" | "step_out" => {
+                    response(&command, r#"status="stopping" reason="ok""#, "")
+                }
+                "stack_get" => response(
+                    &command,
+                    "",
+                    &format!(
+                        r#"<stack where="App\Cart-&gt;add" level="0" type="file" filename="file:///app/src/Cart.php" lineno="{line}"/><stack where="{{main}}" level="1" type="file" filename="file:///app/public/index.php" lineno="33"/>"#
+                    ),
+                ),
+                "context_get" if command.contains("-d 1") => response(
+                    &command,
+                    r#"context="0""#,
+                    r#"<property name="$request" fullname="$request" type="string" size="2" encoding="base64"><![CDATA[aGk=]]></property>"#,
+                ),
+                "context_get" => response(
+                    &command,
+                    r#"context="0""#,
+                    r#"<property name="$sku" fullname="$sku" type="string" size="6" encoding="base64"><![CDATA[S0ItMTAw]]></property><property name="$this" fullname="$this" type="object" classname="App\Cart" children="1" numchildren="2" page="0" pagesize="32"/>"#,
+                ),
+                "property_get" => response(
+                    &command,
+                    "",
+                    r#"<property name="$this" fullname="$this" type="object" classname="App\Cart" children="1" numchildren="2" page="0" pagesize="32"><property name="limit" fullname="$this-&gt;limit" type="int"><![CDATA[10]]></property><property name="items" fullname="$this-&gt;items" type="array" children="0" numchildren="0"/></property>"#,
+                ),
+                "detach" | "stop" => return seen,
+                _ => response(&command, "", ""),
+            };
+            writer.write_all(&reply).unwrap();
+        }
+    })
+}
+
+fn accept(
+    listener: &Listener,
+    events: &Receiver<Event>,
+    sender: std::sync::mpsc::Sender<Event>,
+    breakpoints: Vec<LineBreakpoint>,
+) -> phpr_debug::Session {
+    let _ = listener;
+    let incoming = match next(events) {
+        Event::Incoming(incoming) => Some(incoming),
+        _ => None,
+    };
+    incoming.unwrap().accept(breakpoints, map(), sender)
+}
+
+#[test]
+fn steps_and_reports_variables() {
+    let (listener, events, sender) = listen();
+    let xdebug = stepping_xdebug(listener.local_addr());
+    let session = accept(&listener, &events, sender, vec![breakpoint()]);
+
+    let Event::Stopped { frames, .. } = next(&events) else {
+        panic!("expected a stop");
+    };
+    assert_eq!(frames[0].line, 25);
+    // The variables of the innermost frame arrive unasked.
+    let Event::Variables {
+        frame,
+        parent,
+        properties,
+        ..
+    } = next(&events)
+    else {
+        panic!("expected variables");
+    };
+    assert_eq!((frame, parent), (0, None));
+    assert_eq!(properties[0].value.as_deref(), Some("KB-100"));
+    assert_eq!(properties[1].num_children, 2);
+    assert!(properties[1].children.is_empty());
+
+    session.send(Control::LoadChildren {
+        frame: 0,
+        full_name: "$this".into(),
+        page: 0,
+    });
+    let Event::Variables {
+        parent, properties, ..
+    } = next(&events)
+    else {
+        panic!("expected children");
+    };
+    assert_eq!(parent.as_deref(), Some("$this"));
+    assert_eq!(
+        properties
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["limit", "items"]
+    );
+    assert_eq!(properties[0].value.as_deref(), Some("10"));
+
+    session.send(Control::LoadVariables { frame: 1 });
+    let Event::Variables {
+        frame, properties, ..
+    } = next(&events)
+    else {
+        panic!("expected variables");
+    };
+    assert_eq!((frame, properties[0].value.as_deref()), (1, Some("hi")));
+
+    session.send(Control::StepOver);
+    assert!(matches!(next(&events), Event::Resumed { .. }));
+    let Event::Stopped { frames, .. } = next(&events) else {
+        panic!("expected a stop after the step");
+    };
+    assert_eq!(frames[0].line, 26);
+    assert!(matches!(next(&events), Event::Variables { frame: 0, .. }));
+
+    session.send(Control::StepInto);
+    assert!(matches!(next(&events), Event::Resumed { .. }));
+    assert!(matches!(next(&events), Event::Stopped { .. }));
+    assert!(matches!(next(&events), Event::Variables { .. }));
+    session.send(Control::StepOut);
+    assert!(matches!(next(&events), Event::Resumed { .. }));
+    let Event::Finished { error, .. } = next(&events) else {
+        panic!("expected the end");
+    };
+    assert_eq!(error, None);
+
+    let seen = xdebug.join().unwrap();
+    let names: Vec<_> = seen.iter().map(|c| c.split(' ').next().unwrap()).collect();
+    assert!(
+        names.contains(&"step_over") && names.contains(&"step_into") && names.contains(&"step_out"),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|c| c.starts_with("property_get") && c.contains("-n $this -d 0 -c 0 -p 0")),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|c| c.starts_with("context_get") && c.contains("-d 1 -c 0")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn run_to_cursor_sets_a_temporary_breakpoint() {
+    let (listener, events, sender) = listen();
+    let xdebug = stepping_xdebug(listener.local_addr());
+    let session = accept(&listener, &events, sender, vec![breakpoint()]);
+    assert!(matches!(next(&events), Event::Stopped { .. }));
+    assert!(matches!(next(&events), Event::Variables { .. }));
+
+    session.send(Control::RunToCursor(LineBreakpoint {
+        path: PathBuf::from("/work/shop/src/Cart.php"),
+        line: 26,
+    }));
+    assert!(matches!(next(&events), Event::Resumed { .. }));
+    let Event::Stopped { frames, .. } = next(&events) else {
+        panic!("expected a stop");
+    };
+    assert_eq!(frames[0].line, 26);
+    session.stop();
+    drop(session);
+    let seen = xdebug.join().unwrap();
+    assert!(
+        seen.iter()
+            .any(|c| c.starts_with("breakpoint_set") && c.contains("-n 26 -r 1")),
+        "{seen:?}"
+    );
 }

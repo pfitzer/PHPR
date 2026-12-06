@@ -1,7 +1,7 @@
-# Debugging with Xdebug: breakpoints and listening
+# Debugging with Xdebug: breakpoints, listening, stepping and the Debug window
 
-Tickets: #186 (decision, [ADR 0007](../adr/0007-xdebug-debugging.md)), #187 (this part). Stepping and
-the Debug tool window are #188, expressions #189.
+Tickets: #186 (decision, [ADR 0007](../adr/0007-xdebug-debugging.md)), #187 (breakpoints and
+listening), #188 (stepping and the Debug tool window), #189 (expressions, not done).
 
 ## PhpStorm reference
 
@@ -15,6 +15,12 @@ side by side with a running PhpStorm.
 | `Resume` | Resume Program | `F9` | Run menu |
 | `Stop` | Stop | `Ctrl+F2` | Run menu |
 | `PhpListenDebugAction` | Start Listening for PHP Debug Connections (`Stop Listening ...` while it listens) | none | Run menu (after a separator, last), toolbar |
+| `StepOver` | Step Over | `F8` | Run menu, Debug window |
+| `StepInto` | Step Into | `F7` | Run menu, Debug window |
+| `StepOut` | Step Out | `Shift+F8` | Run menu, Debug window |
+| `RunToCursor` | Run to Cursor | `Alt+F9` | Run menu, Debug window |
+| `ShowExecutionPoint` | Show Execution Point | `Alt+F10` | Run menu, Debug window |
+| `ActivateDebugToolWindow` | Debug | `Alt+5` | Window menu, stripe |
 | `ViewBreakpoints` | View Breakpoints... | `Ctrl+Shift+F8` | not in PHPR yet |
 
 Colors (from the color schemes of the installation): the line of a breakpoint is `#3A2323` in
@@ -43,6 +49,21 @@ circle), not PhpStorm's icon.
 - `F9` runs on to the next breakpoint or to the end; `Ctrl+F2` ends the session (the script runs on
   without a debugger). Setting or removing a breakpoint while stopped reaches Xdebug at once.
 
+## The Debug tool window (#188)
+
+- `Alt+5` or the Debug button on the bottom stripe; it also opens when a script stops. Without a
+  session it says that nothing is being debugged.
+- Left, a column with `Resume Program` and `Stop`. Above the two lists a row with `Show Execution
+  Point`, `Step Over`, `Step Into`, `Step Out` and `Run to Cursor`. The buttons that run the script are
+  greyed while it runs.
+- **Frames:** the call stack, innermost first, as `function  File.php:line`. A click shows the
+  frame's file and line (the execution line moves there) and its variables.
+- **Variables:** a tree like PhpStorm's, `$sku = {string} "KB-100"`, `$items = {array} [3]`,
+  `$this = {App\Cart} [3]`. A variable with children opens on a click; its children are loaded then
+  and in pages of 32 (`... more` loads the next page).
+- `Run to Cursor` sets a temporary breakpoint on the caret line of the active editor and runs.
+- Stepping on a frame whose file is not in the project keeps the stop but shows no line.
+
 ## Known deviations
 
 - No `Incoming Connection From Xdebug` dialog and no `Settings | PHP | Servers` page: the mapping is
@@ -52,3 +73,8 @@ circle), not PhpStorm's icon.
   exception or temporary breakpoints, no disabled breakpoints, no breakpoint tooltip.
 - A breakpoint changed while the script runs reaches Xdebug at the next stop.
 - A stopped script is shown only when its file is in the project.
+- The Debug window has no `Console` tab, no `Threads` or `Watches` panes, no `Force Step Into`,
+  `Smart Step Into`, `Pause Program`, `Mute Breakpoints` or `Rerun`, and no inline values in the
+  editor. Only the locals are listed; the superglobals and constants of Xdebug's other contexts are
+  not shown.
+- The buttons use Lucide icons, not PhpStorm's.

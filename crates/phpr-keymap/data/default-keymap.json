@@ -1250,6 +1250,36 @@
       ]
     },
     {
+      "action": "StepOver",
+      "shortcuts": [
+        "F8"
+      ]
+    },
+    {
+      "action": "StepInto",
+      "shortcuts": [
+        "F7"
+      ]
+    },
+    {
+      "action": "StepOut",
+      "shortcuts": [
+        "shift F8"
+      ]
+    },
+    {
+      "action": "RunToCursor",
+      "shortcuts": [
+        "alt F9"
+      ]
+    },
+    {
+      "action": "ShowExecutionPoint",
+      "shortcuts": [
+        "alt F10"
+      ]
+    },
+    {
       "action": "ToggleLineBreakpoint",
       "shortcuts": [
         "control F8"

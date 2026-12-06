@@ -21,6 +21,10 @@ License of every icon below: ISC (Lucide); icons derived from Feather are MIT. B
 | Commit message history    | `rotate-ccw-clock`      | text color             |
 | Database tool window      | `database`              | text color             |
 | Notifications tool window | `bell`                  | text color             |
+| Debug tool window         | `bug`                   | text color             |
+| Debug: Resume / Stop      | `play` / `square`       | text color             |
+| Debug: Step Over, Into, Out | `corner-down-right`, `arrow-down-to-line`, `arrow-up-from-line` | text color |
+| Debug: Run to Cursor, Execution Point | `arrow-right-to-line`, `crosshair` | text color |
 | Window minimize / close   | `minus` / `x`           | menu bar text          |
 | Window maximize / restore | `square` / `copy`       | menu bar text          |
 | Tree expanded / collapsed | `chevron-down` / `chevron-right` | muted         |

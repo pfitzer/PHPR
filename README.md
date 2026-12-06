@@ -13,7 +13,7 @@ in Rust. The goal is the same look and feel, the same default keymap and the sam
 native, fast code base.
 
 > **Status: alpha.** PHPR can be used to browse and edit PHP projects, but large parts of an IDE
-> are still missing (see [Not there yet](#not-there-yet)): only a first debugger (see below), no refactorings, no run
+> are still missing (see [Not there yet](#not-there-yet)): only a basic debugger (see below), no refactorings, no run
 > configurations, limited Git history. Windows is the primary platform and the only one that is
 > tested regularly; Linux builds exist but are less tested, and macOS is not supported yet. There is no
 > release yet: build from source (see below). Do not use it for work you cannot lose; it saves
@@ -69,8 +69,9 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   project in WSL the shell of its distribution. Several tabs, a menu to choose the shell, and `Open in Terminal` in the Project view.
 - **Debugging (first step):** [`Ctrl+F8`](docs/parity/debugging.md) or a click at the left edge of the gutter sets a
   line breakpoint; `Run | Start Listening for PHP Debug Connections` waits for Xdebug on port 9003; a script
-  that reaches a breakpoint is shown on its line, `F9` resumes and `Ctrl+F2` ends the session. No stepping,
-  variables or expressions yet.
+  that reaches a breakpoint is shown on its line and the Debug window (`Alt+5`) lists the call stack and
+  the variables; `F8`, `F7`, `Shift+F8`, `Alt+F9` step, `F9` resumes and `Ctrl+F2` ends the session. No
+  expressions or watches yet.
 - **Accessibility:** the editor is [visible to assistive technology](docs/accessibility.md) (not yet
   tried with a screen reader).
 
@@ -80,7 +81,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 ## Not there yet
 
 Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol,
-the commit graph, stash and worktrees, running and testing, stepping and inspecting while debugging, a settings dialog, and Docker
+the commit graph, stash and worktrees, running and testing, evaluating expressions while debugging, a settings dialog, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.
 

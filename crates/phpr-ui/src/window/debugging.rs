@@ -9,11 +9,13 @@ use std::time::Duration;
 use gpui_kit::gpui::{Context, Entity, Window};
 use phpr_debug::{
     Control, Event, Incoming, LineBreakpoint, Listener, PathMap, Session as DebugSession,
+    StackFrame,
 };
 use phpr_editor::TextChange;
 use phpr_project::WslPath;
 
 use super::MainWindow;
+use crate::debug_view::{DebugViewEvent, FrameRow};
 use crate::editor_view::EditorView;
 use crate::places::{shift_breakpoints, toggle_breakpoint};
 
@@ -32,6 +34,11 @@ pub(super) struct Debugging {
     pub(super) session: Option<DebugSession>,
     /// The file and line (from 0) where the script stands.
     pub(super) stopped: Option<(PathBuf, usize)>,
+    /// The call stack of the stop and the frame that is shown.
+    frames: Vec<StackFrame>,
+    selected_frame: usize,
+    /// The script is stopped, whether or not its file is in the project.
+    pub(super) paused: bool,
     polling: bool,
     /// The address to listen on instead of the usual one (`PHPR_DEBUG_ADDR`).
     pub(super) address: Option<SocketAddr>,
@@ -46,6 +53,9 @@ impl Default for Debugging {
             receiver,
             session: None,
             stopped: None,
+            frames: Vec::new(),
+            selected_frame: 0,
+            paused: false,
             polling: false,
             address: std::env::var(ADDRESS_ENV)
                 .ok()
@@ -170,33 +180,40 @@ impl MainWindow {
         match event {
             Event::Incoming(incoming) => self.accept_connection(*incoming, cx),
             Event::Stopped { frames, .. } => {
-                let Some(top) = frames.first() else {
+                if frames.is_empty() {
                     return;
-                };
-                match &top.path {
-                    Some(path) => {
-                        let line = top.line.saturating_sub(1) as usize;
-                        self.debugging.stopped = Some((path.clone(), line));
-                        self.pending_goto = Some((path.clone(), line + 1, Some(1)));
-                        self.open_file(path, window, cx);
-                        self.refresh_debug_marks(cx);
-                    }
-                    None => {
-                        let text = format!(
-                            "Stopped at {}:{}, which the project does not contain",
-                            top.uri, top.line
-                        );
-                        self.show_message(text, cx);
-                    }
                 }
+                self.debugging.paused = true;
+                let rows = frames.iter().map(frame_row).collect();
+                self.debugging.frames = frames;
+                self.debug_view
+                    .update(cx, |view, cx| view.stopped(rows, cx));
+                self.tool_windows.show("Debug");
+                self.show_frame(0, false, window, cx);
+            }
+            Event::Variables {
+                frame,
+                parent,
+                page,
+                properties,
+                ..
+            } => {
+                self.debug_view.update(cx, |view, cx| {
+                    view.set_variables(frame, parent.as_deref(), page, &properties, cx);
+                });
             }
             Event::Resumed { .. } => {
+                self.debugging.paused = false;
                 self.debugging.stopped = None;
+                self.debug_view.update(cx, |view, cx| view.running(cx));
                 self.refresh_debug_marks(cx);
             }
             Event::Finished { error, .. } => {
                 self.debugging.session = None;
+                self.debugging.paused = false;
                 self.debugging.stopped = None;
+                self.debugging.frames.clear();
+                self.debug_view.update(cx, |view, cx| view.ended(cx));
                 self.refresh_debug_marks(cx);
                 self.show_message(
                     error.map_or_else(
@@ -260,13 +277,115 @@ impl MainWindow {
         self.debugging.session = Some(session);
     }
 
-    /// `Resume Program` (`F9`).
-    pub(super) fn resume_debugging(&mut self, cx: &mut Context<Self>) {
-        if self.debugging.stopped.is_some()
+    /// Lets the stopped script run on: `Resume Program` (`F9`), the steps and `Run to Cursor`.
+    pub(super) fn continue_debugging(&mut self, control: Control, cx: &mut Context<Self>) {
+        if self.debugging.paused
             && let Some(session) = &self.debugging.session
         {
-            session.send(Control::Resume);
+            session.send(control);
             cx.notify();
+        }
+    }
+
+    /// `Resume Program` (`F9`).
+    pub(super) fn resume_debugging(&mut self, cx: &mut Context<Self>) {
+        self.continue_debugging(Control::Resume, cx);
+    }
+
+    /// `Run to Cursor` (`Alt+F9`): on to the caret line of the active editor.
+    pub(super) fn run_to_cursor(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        let editor = editor.read(cx);
+        let Some(path) = editor.path().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let line = u32::try_from(editor.caret_position().line + 1).unwrap_or(u32::MAX);
+        self.continue_debugging(Control::RunToCursor(LineBreakpoint { path, line }), cx);
+    }
+
+    /// Shows a frame of the call stack: its line in the editor and its variables.
+    pub(super) fn show_frame(
+        &mut self,
+        index: usize,
+        reload: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(frame) = self.debugging.frames.get(index).cloned() else {
+            return;
+        };
+        self.debugging.selected_frame = index;
+        if reload {
+            self.debug_view
+                .update(cx, |view, cx| view.select_frame(index, cx));
+        }
+        match &frame.path {
+            Some(path) => {
+                let line = frame.line.saturating_sub(1) as usize;
+                self.debugging.stopped = Some((path.clone(), line));
+                self.pending_goto = Some((path.clone(), line + 1, Some(1)));
+                self.open_file(path, window, cx);
+                self.refresh_debug_marks(cx);
+            }
+            None => {
+                self.debugging.stopped = None;
+                self.refresh_debug_marks(cx);
+                let text = format!("{}:{} is not in the project", frame.uri, frame.line);
+                self.show_message(text, cx);
+            }
+        }
+        // The variables of the innermost frame came with the stop; the others are asked for.
+        if reload && let Some(session) = &self.debugging.session {
+            session.send(Control::LoadVariables { frame: frame.level });
+        }
+        cx.notify();
+    }
+
+    /// `Show Execution Point` (`Alt+F10`).
+    pub(super) fn show_execution_point(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.debugging.selected_frame;
+        if self.debugging.paused {
+            self.tool_windows.show("Debug");
+            self.show_frame(index, false, window, cx);
+        }
+    }
+
+    /// What the buttons and clicks of the Debug window ask for.
+    pub(super) fn on_debug_view(
+        &mut self,
+        event: DebugViewEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            DebugViewEvent::Action(id) => match id {
+                "Resume" => self.resume_debugging(cx),
+                "Stop" => self.stop_debugging(cx),
+                "StepOver" => self.continue_debugging(Control::StepOver, cx),
+                "StepInto" => self.continue_debugging(Control::StepInto, cx),
+                "StepOut" => self.continue_debugging(Control::StepOut, cx),
+                "RunToCursor" => self.run_to_cursor(cx),
+                "ShowExecutionPoint" => self.show_execution_point(window, cx),
+                other => tracing::warn!(action = other, "unknown Debug window button"),
+            },
+            DebugViewEvent::SelectFrame(index) => self.show_frame(index, true, window, cx),
+            DebugViewEvent::LoadChildren {
+                frame,
+                full_name,
+                page,
+            } => {
+                if self.debugging.paused
+                    && let Some(session) = &self.debugging.session
+                {
+                    session.send(Control::LoadChildren {
+                        frame,
+                        full_name,
+                        page,
+                    });
+                }
+            }
         }
     }
 
@@ -357,5 +476,29 @@ impl MainWindow {
         if breakpoints != self.session.breakpoints() {
             self.session.set_breakpoints(breakpoints);
         }
+    }
+}
+
+/// A frame as the Debug window lists it: `Cart.php:25`.
+fn frame_row(frame: &StackFrame) -> FrameRow {
+    let file = frame
+        .path
+        .as_deref()
+        .and_then(std::path::Path::file_name)
+        .map_or_else(
+            || {
+                frame
+                    .uri
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&frame.uri)
+                    .to_owned()
+            },
+            |name| name.to_string_lossy().into_owned(),
+        );
+    FrameRow {
+        level: frame.level,
+        function: frame.function.clone(),
+        place: format!("{file}:{}", frame.line),
     }
 }
