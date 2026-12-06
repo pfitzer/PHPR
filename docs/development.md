@@ -2,20 +2,25 @@
 
 ## Quality gate
 
-**CI is currently disabled** (GitHub-hosted minutes are too expensive for the private repository);
-the local quality gate below is the only check. A self-hosted runner is planned in #100; re-enable the
-workflow with `gh workflow enable ci.yml`. When enabled, CI (`.github/workflows/ci.yml`) runs on every
-push to `main` and on every pull request:
+**While the repository is private CI is disabled** (GitHub-hosted minutes are too expensive); the
+local quality gate below is the only check. Once the repository is public the hosted runners are
+free: enable the workflow with `gh workflow enable ci.yml` and protect `main` with
+`scripts/protect-main.sh` (see "Branch protection"). #100 (self-hosted runner) is then not needed.
+When enabled, CI (`.github/workflows/ci.yml`) runs on every push to `main`, on every pull request
+and on demand (`gh workflow run ci.yml`):
 
 | Job | What it checks |
 |---|---|
 | Format | `cargo fmt --all --check` |
-| Clippy | `cargo clippy --workspace --all-targets --all-features -- -D warnings` on Linux |
-| Test | `cargo test --workspace --all-features` on Linux |
-| Dependencies | `cargo deny check advisories bans licenses sources` (RustSec advisories, licenses, sources) |
+| Clippy | `cargo clippy --workspace --all-targets --all-features -- -D warnings` on Linux and Windows |
+| Test | `cargo test --workspace --all-features` on Linux and Windows |
+| Dependencies | `cargo deny check advisories bans licenses sources` (RustSec advisories, licenses, sources), also for `backend/` |
+| Third-party notices | `scripts/notices.sh` succeeds (no unaccepted or unclear license) |
+| Secret scan | gitleaks over the whole history (`scripts/secret-scan.sh`) |
+| Language server backend | builds the pinned backend and the static Linux build, talks to it and to the pinned TypeScript server (`PHPR_TEST_LSP_BACKEND`, `PHPR_TEST_TYPESCRIPT`), evaluates the PHP fixtures; needs Docker, not a required check |
 
-CI runs on Linux only, because Windows runners cost more. Windows is covered by running the gate
-locally on Windows before every commit; code behind `cfg(windows)` is checked nowhere else.
+Tests that need a WSL distribution (`PHPR_TEST_WSL_DISTRO`) are skipped in CI. Run the gate locally
+on Windows before every commit as well; it also covers what the hosted runners cannot (WSL).
 
 Run the same checks locally before committing (see the `rust-quality-gate` skill):
 
@@ -109,10 +114,13 @@ exceptions there).
 
 ## Branch protection
 
-Branch protection and required status checks are not available for the private repository on the
-free GitHub plan, so CI is advisory: always check `gh pr checks` before merging. Revisit this when
-the repository is public (required checks: `Format`, `Clippy`, `Test` on Ubuntu and Windows,
-`Dependencies (cargo-deny)`, `Third-party notices`).
+Not available for a private repository on the free GitHub plan: while it is private CI is advisory
+and you check the local gate. For the public repository run `scripts/protect-main.sh` once. It
+requires these checks on `main`: `Format`, `Clippy` and `Test` on Ubuntu and Windows,
+`Dependencies (cargo-deny)`, `Third-party notices` and `Secret scan`, and refuses force pushes and
+deleting `main`. Administrators can still merge, because there is one maintainer; no reviews are
+required. The `Language server backend` job (builds the backend, needs Docker) is not required: it
+takes long and depends on downloads. Keep the names in the script in sync with `ci.yml`.
 
 ## Secret scan
 
