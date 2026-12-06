@@ -414,6 +414,7 @@
         "StepOut",
         "RunToCursor",
         "ShowExecutionPoint",
+        "EvaluateExpression",
         "-",
         "ToggleLineBreakpoint",
         "-",

@@ -1,12 +1,16 @@
 //! PHP debugging in the window (ADR 0007): breakpoints in the gutter, listening for Xdebug, the
 //! line where the script stopped, Resume and Stop.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use gpui_kit::gpui::{Context, Entity, Window};
+use gpui_kit::gpui::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Pixels, Point,
+    SharedString, Styled, Window, div, px,
+};
 use phpr_debug::{
     Control, Event, Incoming, LineBreakpoint, Listener, PathMap, Session as DebugSession,
     StackFrame,
@@ -15,8 +19,9 @@ use phpr_editor::TextChange;
 use phpr_project::WslPath;
 
 use super::MainWindow;
-use crate::debug_view::{DebugViewEvent, FrameRow};
+use crate::debug_view::{DebugViewEvent, FrameRow, Node};
 use crate::editor_view::EditorView;
+use crate::evaluate_dialog::{EvaluateDialog, EvaluateDialogEvent, EvaluateMode};
 use crate::places::{shift_breakpoints, toggle_breakpoint};
 
 /// The port Xdebug connects to unless it is configured otherwise.
@@ -25,6 +30,34 @@ const DEFAULT_PORT: u16 = 9003;
 const POLL: Duration = Duration::from_millis(50);
 /// The environment variable that overrides the address to listen on (`host:port`).
 const ADDRESS_ENV: &str = "PHPR_DEBUG_ADDR";
+
+/// Who asked for an evaluation and gets the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum EvalTarget {
+    /// A watch of the Debug window.
+    Watch(String),
+    /// The Evaluate dialog.
+    Dialog(String),
+    /// The mouse rests on a variable in the editor; the value goes into a popup at the point.
+    Hover {
+        expression: String,
+        at: Point<Pixels>,
+    },
+}
+
+#[cfg(test)]
+impl ValuePopup {
+    pub(super) fn text(&self) -> Vec<String> {
+        self.lines.iter().map(|(_, line)| line.clone()).collect()
+    }
+}
+
+/// The value shown next to a variable the mouse rests on.
+pub(super) struct ValuePopup {
+    at: Point<Pixels>,
+    lines: Vec<(usize, String)>,
+    failed: bool,
+}
 
 /// What the window knows about debugging.
 pub(super) struct Debugging {
@@ -39,6 +72,13 @@ pub(super) struct Debugging {
     selected_frame: usize,
     /// The script is stopped, whether or not its file is in the project.
     pub(super) paused: bool,
+    /// Evaluations that were asked for and have not come back, by id.
+    evals: HashMap<u64, EvalTarget>,
+    next_eval: u64,
+    /// The value on hover, while the mouse rests on a variable.
+    pub(super) value_popup: Option<ValuePopup>,
+    /// The expression the mouse rests on; an answer for another one is stale.
+    pub(super) hovering: Option<String>,
     polling: bool,
     /// The address to listen on instead of the usual one (`PHPR_DEBUG_ADDR`).
     pub(super) address: Option<SocketAddr>,
@@ -56,6 +96,10 @@ impl Default for Debugging {
             frames: Vec::new(),
             selected_frame: 0,
             paused: false,
+            evals: HashMap::new(),
+            next_eval: 1,
+            value_popup: None,
+            hovering: None,
             polling: false,
             address: std::env::var(ADDRESS_ENV)
                 .ok()
@@ -190,6 +234,7 @@ impl MainWindow {
                     .update(cx, |view, cx| view.stopped(rows, cx));
                 self.tool_windows.show("Debug");
                 self.show_frame(0, false, window, cx);
+                self.refresh_watches(cx);
             }
             Event::Variables {
                 frame,
@@ -202,9 +247,48 @@ impl MainWindow {
                     view.set_variables(frame, parent.as_deref(), page, &properties, cx);
                 });
             }
+            Event::Evaluated { id, result, .. } => {
+                let Some(target) = self.debugging.evals.remove(&id) else {
+                    return;
+                };
+                let value = result.as_ref().map_err(Clone::clone);
+                match target {
+                    EvalTarget::Watch(expression) => {
+                        self.debug_view.update(cx, |view, cx| {
+                            view.set_watch_value(&expression, value, cx);
+                        });
+                    }
+                    EvalTarget::Dialog(expression) => {
+                        if let Some(dialog) = &self.evaluate_dialog {
+                            dialog
+                                .update(cx, |dialog, cx| dialog.set_result(&expression, value, cx));
+                        }
+                    }
+                    EvalTarget::Hover { expression, at } => {
+                        if self.debugging.hovering.as_deref() != Some(expression.as_str()) {
+                            return;
+                        }
+                        self.debugging.value_popup = Some(match value {
+                            Ok(property) => ValuePopup {
+                                at,
+                                lines: Node::from_result(&expression, property).lines(30),
+                                failed: false,
+                            },
+                            Err(message) => ValuePopup {
+                                at,
+                                lines: vec![(0, message)],
+                                failed: true,
+                            },
+                        });
+                        cx.notify();
+                    }
+                }
+            }
             Event::Resumed { .. } => {
                 self.debugging.paused = false;
                 self.debugging.stopped = None;
+                self.debugging.evals.clear();
+                self.debugging.value_popup = None;
                 self.debug_view.update(cx, |view, cx| view.running(cx));
                 self.refresh_debug_marks(cx);
             }
@@ -213,6 +297,7 @@ impl MainWindow {
                 self.debugging.paused = false;
                 self.debugging.stopped = None;
                 self.debugging.frames.clear();
+                self.debugging.evals.clear();
                 self.debug_view.update(cx, |view, cx| view.ended(cx));
                 self.refresh_debug_marks(cx);
                 self.show_message(
@@ -339,6 +424,7 @@ impl MainWindow {
         // The variables of the innermost frame came with the stop; the others are asked for.
         if reload && let Some(session) = &self.debugging.session {
             session.send(Control::LoadVariables { frame: frame.level });
+            self.refresh_watches(cx);
         }
         cx.notify();
     }
@@ -371,6 +457,10 @@ impl MainWindow {
                 other => tracing::warn!(action = other, "unknown Debug window button"),
             },
             DebugViewEvent::SelectFrame(index) => self.show_frame(index, true, window, cx),
+            DebugViewEvent::AddWatch => {
+                self.open_evaluate_dialog(EvaluateMode::AddWatch, window, cx)
+            }
+            DebugViewEvent::RemoveWatch(index) => self.remove_watch(index, cx),
             DebugViewEvent::LoadChildren {
                 frame,
                 full_name,
@@ -454,9 +544,11 @@ impl MainWindow {
             .as_ref()
             .filter(|(stopped, _)| *stopped == path)
             .map(|(_, line)| *line);
+        let paused = self.debugging.paused;
         editor.update(cx, |editor, cx| {
             editor.set_breakpoint_lines(lines, cx);
             editor.set_execution_line(execution, cx);
+            editor.set_value_hover(paused, cx);
         });
     }
 
@@ -476,6 +568,176 @@ impl MainWindow {
         if breakpoints != self.session.breakpoints() {
             self.session.set_breakpoints(breakpoints);
         }
+    }
+}
+
+impl MainWindow {
+    /// The folder the watches belong to.
+    fn watch_key(&self, cx: &Context<Self>) -> Option<String> {
+        self.project_view
+            .read(cx)
+            .project_root()
+            .map(|root| root.to_string_lossy().into_owned())
+    }
+
+    /// Asks the stopped script for the value of an expression in the shown frame.
+    fn evaluate(&mut self, target: EvalTarget, expression: String) {
+        if !self.debugging.paused {
+            return;
+        }
+        let Some(session) = &self.debugging.session else {
+            return;
+        };
+        let frame = self
+            .debugging
+            .frames
+            .get(self.debugging.selected_frame)
+            .map_or(0, |frame| frame.level);
+        let id = self.debugging.next_eval;
+        self.debugging.next_eval += 1;
+        self.debugging.evals.insert(id, target);
+        session.send(Control::Evaluate {
+            id,
+            frame,
+            expression,
+        });
+    }
+
+    /// Shows the watches of the project and asks for their values.
+    pub(super) fn refresh_watches(&mut self, cx: &mut Context<Self>) {
+        let watches = self
+            .watch_key(cx)
+            .map(|key| self.session.watches(&key))
+            .unwrap_or_default();
+        self.debug_view
+            .update(cx, |view, cx| view.set_watches(watches.clone(), cx));
+        for expression in watches {
+            self.evaluate(EvalTarget::Watch(expression.clone()), expression);
+        }
+    }
+
+    /// Watches an expression; it is saved with the project.
+    fn add_watch(&mut self, expression: String, cx: &mut Context<Self>) {
+        let Some(key) = self.watch_key(cx) else {
+            return;
+        };
+        let mut watches = self.session.watches(&key);
+        if !watches.contains(&expression) {
+            watches.push(expression);
+            self.session.set_watches(key, watches);
+            self.session.save();
+        }
+        self.refresh_watches(cx);
+    }
+
+    pub(super) fn remove_watch(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(key) = self.watch_key(cx) else {
+            return;
+        };
+        let mut watches = self.session.watches(&key);
+        if index < watches.len() {
+            watches.remove(index);
+            self.session.set_watches(key, watches);
+            self.session.save();
+        }
+        self.refresh_watches(cx);
+    }
+
+    /// `Evaluate Expression...` (`Alt+F8`), or the dialog that asks for a new watch.
+    pub(super) fn open_evaluate_dialog(
+        &mut self,
+        mode: EvaluateMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.evaluate_dialog.is_some() || self.popup.is_some() || self.find_dialog.is_some() {
+            return;
+        }
+        if mode == EvaluateMode::Evaluate && !self.debugging.paused {
+            self.show_message("The program is not stopped".to_owned(), cx);
+            return;
+        }
+        let selected = self
+            .active_editor()
+            .and_then(|editor| editor.read(cx).selected_text())
+            .filter(|text| !text.contains('\n'));
+        let theme = self.theme.clone();
+        let dialog =
+            cx.new(|cx| EvaluateDialog::new(theme, mode, selected.as_deref().unwrap_or(""), cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            move |this, _dialog, event, window, cx| match event {
+                EvaluateDialogEvent::Submit(expression) => {
+                    this.evaluate(EvalTarget::Dialog(expression.clone()), expression.clone());
+                }
+                EvaluateDialogEvent::AddToWatches(expression) => {
+                    this.add_watch(expression.clone(), cx);
+                    if mode == EvaluateMode::AddWatch {
+                        this.close_evaluate_dialog(window, cx);
+                    }
+                }
+                EvaluateDialogEvent::Dismissed => this.close_evaluate_dialog(window, cx),
+            },
+        )
+        .detach();
+        self.evaluate_dialog = Some(dialog);
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_evaluate_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.evaluate_dialog = None;
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+}
+
+impl MainWindow {
+    /// The mouse rests on a variable of the editor.
+    pub(super) fn show_value_of(&mut self, expression: String, at: Point<Pixels>) {
+        self.debugging.hovering = Some(expression.clone());
+        self.evaluate(
+            EvalTarget::Hover {
+                expression: expression.clone(),
+                at,
+            },
+            expression,
+        );
+    }
+
+    /// The popup with the value on hover, if one is to be shown.
+    pub(super) fn value_popup_overlay(&self) -> Option<AnyElement> {
+        let popup = self.debugging.value_popup.as_ref()?;
+        let ui = &self.theme.ui;
+        let editor = &self.theme.editor;
+        let tint = if popup.failed {
+            crate::window::color(editor.error)
+        } else {
+            crate::window::color(ui.foreground)
+        };
+        Some(
+            div()
+                .absolute()
+                .left(popup.at.x)
+                .top(popup.at.y + px(20.0))
+                .max_w(px(640.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(crate::window::color(ui.popup_border))
+                .bg(crate::window::color(ui.popup_background))
+                .text_color(tint)
+                .font_family("JetBrains Mono")
+                .children(popup.lines.iter().map(|(depth, line)| {
+                    div()
+                        .pl(px(14.0 * *depth as f32))
+                        .whitespace_nowrap()
+                        .child(SharedString::from(line.clone()))
+                }))
+                .into_any_element(),
+        )
     }
 }
 

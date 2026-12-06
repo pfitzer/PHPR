@@ -1955,6 +1955,14 @@ fn fake_xdebug(addr: std::net::SocketAddr) -> std::thread::JoinHandle<Vec<String
                         r#"<property name="$line" fullname="$line" type="int"><![CDATA[{line}]]></property><property name="$cart" fullname="$cart" type="object" classname="App\Cart" children="1" numchildren="1"/>"#
                     ),
                 ),
+                "eval" if command.ends_with(" -- Ym9vbQ==") => (
+                    r#"status="break" reason="ok""#,
+                    r#"<error code="206"><message><![CDATA[error evaluating code: boom]]></message></error>"#.to_owned(),
+                ),
+                "eval" => (
+                    "",
+                    r#"<property type="int"><![CDATA[42]]></property>"#.to_owned(),
+                ),
                 "property_get" => (
                     "",
                     r#"<property name="$cart" fullname="$cart" type="object" classname="App\Cart" children="1" numchildren="1"><property name="limit" fullname="$cart-&gt;limit" type="int"><![CDATA[10]]></property></property>"#.to_owned(),
@@ -2100,4 +2108,161 @@ $b;
     assert_eq!(view(&ui).0.len(), 0);
     let seen = xdebug.join().unwrap();
     assert!(seen.iter().any(|c| c.starts_with("step_over")), "{seen:?}");
+}
+
+#[gpui_kit::test]
+fn expressions_are_evaluated_and_watched(cx: &mut TestAppContext) {
+    use crate::evaluate_dialog::EvaluateMode;
+
+    let mut ui = Ui::start(
+        cx,
+        "evaluate",
+        "<?php
+$a;
+$b;
+",
+        Settings::default(),
+        true,
+    );
+    let file = ui.dir.join("test.php");
+    ui.window.update_in(&mut ui.cx, |w, window, cx| {
+        w.session.set_breakpoints(vec![phpr_settings::Breakpoint {
+            path: file.to_string_lossy().into_owned(),
+            line: 1,
+        }]);
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+        w.toggle_listening(window, cx);
+    });
+    let addr = ui.window.read_with(&ui.cx, |w, _| {
+        w.debugging.listener.as_ref().unwrap().local_addr()
+    });
+    let xdebug = fake_xdebug(addr);
+    let tick = |ui: &mut Ui, done: &dyn Fn(&Ui) -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done(ui) {
+            ui.cx.executor().advance_clock(Duration::from_millis(60));
+            ui.cx.run_until_parked();
+            assert!(Instant::now() < end, "timed out waiting for the debugger");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    tick(&mut ui, &|ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.debugging.paused)
+    });
+    let dialog_lines = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.evaluate_dialog
+                .as_ref()
+                .map(|d| d.read(cx).result_lines())
+        })
+    };
+
+    // Alt+F8 opens the dialog; Enter runs the expression in the stopped script.
+    ui.keys("alt-f8");
+    assert!(dialog_lines(&ui).is_some(), "the dialog is open");
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.evaluate_dialog
+            .as_ref()
+            .unwrap()
+            .update(cx, |d, _| d.type_text("$line + 40"));
+    });
+    ui.keys("enter");
+    tick(&mut ui, &|ui| {
+        dialog_lines(ui).is_some_and(|lines| !lines.is_empty())
+    });
+    assert_eq!(
+        dialog_lines(&ui),
+        Some(vec!["$line + 40 = {int} 42".to_owned()])
+    );
+
+    // An error of the expression is shown, and the session goes on.
+    ui.keys("escape");
+    assert!(dialog_lines(&ui).is_none(), "Escape closes the dialog");
+    ui.keys("alt-f8");
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.evaluate_dialog
+            .as_ref()
+            .unwrap()
+            .update(cx, |d, _| d.type_text("boom"));
+    });
+    ui.keys("enter");
+    tick(&mut ui, &|ui| {
+        dialog_lines(ui).is_some_and(|lines| !lines.is_empty())
+    });
+    assert_eq!(
+        dialog_lines(&ui),
+        Some(vec!["error evaluating code: boom".to_owned()])
+    );
+    ui.keys("escape");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.session.is_some())
+    );
+
+    // A watch is saved with the project and evaluated at the stop.
+    ui.window.update_in(&mut ui.cx, |w, window, cx| {
+        w.open_evaluate_dialog(EvaluateMode::AddWatch, window, cx);
+        w.evaluate_dialog
+            .as_ref()
+            .unwrap()
+            .update(cx, |d, _| d.type_text("$line * 2"));
+    });
+    ui.keys("enter");
+    let summary = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.debug_view.read(cx).watch_summary())
+    };
+    tick(&mut ui, &|ui| summary(ui) == ["$line * 2 = {int} 42"]);
+    let key = ui.dir.to_string_lossy().into_owned();
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.session.watches(&key)),
+        ["$line * 2"]
+    );
+    assert!(
+        dialog_lines(&ui).is_none(),
+        "adding a watch closes the dialog"
+    );
+
+    ui.window.update(&mut ui.cx, |w, cx| w.remove_watch(0, cx));
+    assert!(summary(&ui).is_empty());
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.watches(&key).is_empty())
+    );
+
+    // The value of a variable shows when the mouse rests on it, and goes when it leaves.
+    let popup = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.debugging.value_popup.as_ref().map(|p| p.text())
+        })
+    };
+    let on_variable = ui.point_of(7);
+    ui.cx
+        .simulate_mouse_move(on_variable, None::<MouseButton>, Modifiers::default());
+    tick(&mut ui, &|ui| popup(ui).is_some());
+    assert_eq!(popup(&ui), Some(vec!["$a = {int} 42".to_owned()]));
+    // Still in the editor, but on no variable.
+    let mut on_nothing = ui.point_of(7);
+    on_nothing.x += px(300.0);
+    ui.cx
+        .simulate_mouse_move(on_nothing, None::<MouseButton>, Modifiers::default());
+    ui.cx.run_until_parked();
+    assert_eq!(popup(&ui), None);
+    // Resting on the variable again shows it again; leaving the editor hides it.
+    ui.cx
+        .simulate_mouse_move(on_variable, None::<MouseButton>, Modifiers::default());
+    tick(&mut ui, &|ui| popup(ui).is_some());
+    let mut outside = ui.point_of(7);
+    outside.x -= px(600.0);
+    ui.cx
+        .simulate_mouse_move(outside, None::<MouseButton>, Modifiers::default());
+    ui.cx.run_until_parked();
+    assert_eq!(popup(&ui), None);
+
+    ui.keys("f9");
+    tick(&mut ui, &|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.session.is_none())
+    });
+    xdebug.join().unwrap();
 }
