@@ -13,6 +13,7 @@ trap 'rm -f "$tmp"' EXIT
     cargo about generate about.hbs
     cat docs/notices/backend.md
     cat docs/notices/typescript.md
+    cat docs/notices/intellij-platform.md
     cat docs/notices/web-data.md
     cargo about generate --manifest-path backend/Cargo.toml --config backend/about.toml about-backend.hbs
 } | tr -d '\r' > "$tmp"

@@ -2689,28 +2689,10 @@
       "description": "Show online documentation"
     },
     {
-      "id": "Help.JetBrainsTV",
-      "group": "Help",
-      "text": "Product on YouTube",
-      "description": "View short live demos introducing features of JetBrains products"
-    },
-    {
-      "id": "Help.KeymapReference",
-      "group": "Help",
-      "text": "_Keyboard Shortcuts PDF",
-      "description": "Open a PDF file with the default keymap reference card"
-    },
-    {
-      "id": "TechnicalSupport",
-      "group": "Help",
-      "text": "Contact _Support…",
-      "description": "Contact technical support on the JetBrains website"
-    },
-    {
       "id": "ReportProblem",
       "group": "Help",
       "text": "Submit a Bug Report…",
-      "description": "Submit a bug report in JetBrains issue tracker"
+      "description": "Submit a bug report in the PHPR issue tracker"
     },
     {
       "id": "SendFeedback",

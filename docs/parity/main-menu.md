@@ -33,6 +33,7 @@ Reference for the menu bar (ticket #23). Builds on the action system, see [keyma
   (`Menu.maxGutterIconWidth`); measure them in PhpStorm.
 - Mouse: submenus open immediately on hover (PhpStorm uses a short delay). Mouse wheel and touch are not handled.
 - Menu text variants (`action.X.MainMenu.text`) are not used; the general text is shown.
+- The Help items that lead to JetBrains services (Product on YouTube, Contact Support, the keymap PDF) are left out; see [jetbrains-references.md](../jetbrains-references.md).
 
 ## Behavior
 
