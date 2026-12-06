@@ -131,6 +131,13 @@ impl Syntax {
             .map(|tree| tree.root_node().to_sexp())
     }
 
+    /// The syntax trees with their languages: the text's own first, then the embedded ones.
+    pub(crate) fn trees(&self) -> impl Iterator<Item = (Language, &Tree)> {
+        self.layers
+            .iter()
+            .filter_map(|layer| Some((layer.language, layer.tree.as_ref()?)))
+    }
+
     /// The languages of the layers: the language of the text, then the embedded ones.
     #[must_use]
     pub fn layer_languages(&self) -> Vec<Language> {

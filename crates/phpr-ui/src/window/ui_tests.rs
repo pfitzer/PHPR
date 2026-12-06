@@ -290,6 +290,29 @@ fn folding_keys_hide_and_show_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn css_files_fold_and_show_syntax_errors(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "css-fold",
+        "a {
+  color: red;
+}
+b {
+  color: ;
+  }}
+",
+    );
+    let regions = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            let editor = w.active_editor().unwrap().read(cx);
+            (editor.region_at(0).is_some(), editor.syntax_errors().len())
+        })
+    };
+    ui.wait(|ui| regions(ui).0);
+    assert!(regions(&ui).1 > 0, "the stray brace is an error");
+}
+
+#[gpui_kit::test]
 fn css_files_are_completed_from_static_data(cx: &mut TestAppContext) {
     let mut ui = Ui::open(
         cx,
