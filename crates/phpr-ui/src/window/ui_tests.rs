@@ -1629,3 +1629,66 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
     };
     ui.wait(|_| merged() == 2);
 }
+
+#[gpui_kit::test]
+fn rollback_asks_first_restores_the_file_and_reloads_the_editor(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "rollback", "<?php\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    std::fs::write(&file, "<?php echo 'changed';\n").unwrap();
+    // The file is open in an editor; it shows the changed text.
+    let opened = file.clone();
+    ui.cx.update(|w, cx| {
+        ui.window
+            .update(cx, |this, cx| this.open_file(&opened, w, cx))
+    });
+    ui.wait(|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.active_editor().is_some())
+    });
+    ui.keys("ctrl-k");
+    let window = ui.window.clone();
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        commit.read_with(&ui.cx, |v, _| v.changes_count() == 1)
+    });
+    // Nothing is asked for while no file is checked or selected.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_rollback_dialog(w, cx)));
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.rollback_dialog.is_none())
+    );
+    ui.cx
+        .update(|_, cx| commit.update(cx, |v, cx| v.check_all(cx)));
+    // `Ctrl+Alt+Z` in the Commit window is `Rollback...`.
+    ui.keys("ctrl-alt-z");
+    let count = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.rollback_dialog.as_ref().map(|d| d.count()))
+    };
+    assert_eq!(count(&ui), Some(1));
+    // `Cancel` has the focus: Enter changes nothing.
+    ui.keys("enter");
+    assert_eq!(count(&ui), None);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "<?php echo 'changed';\n"
+    );
+    // `Rollback` after moving the focus to it.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_rollback_dialog(w, cx)));
+    ui.keys("right enter");
+    ui.wait(|ui| count(ui).is_none());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "<?php\n");
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).document().buffer().text() == "<?php\n")
+        })
+    });
+}

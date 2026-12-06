@@ -1037,3 +1037,117 @@ fn the_base_of_a_conflict_comes_from_the_stages_of_the_index() {
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].base, "base\n");
 }
+
+#[test]
+fn rollback_restores_modified_deleted_and_renamed_files_and_unstages_new_ones() {
+    let folder = Folder::new("rollback");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write(
+        "kept.php",
+        "kept 1
+kept 2
+kept 3
+kept 4
+",
+    );
+    folder.write(
+        "gone.php", "gone
+",
+    );
+    folder.write(
+        "old name.php",
+        "same content of a file to be renamed
+",
+    );
+    let repository = open(&folder.0).unwrap();
+    let all = [
+        file("kept.php", None, true),
+        file("gone.php", None, true),
+        file("old name.php", None, true),
+    ];
+    repository.commit(&all, "base", false).unwrap();
+
+    folder.write(
+        "kept.php", "changed
+",
+    );
+    std::fs::remove_file(folder.0.join("gone.php")).unwrap();
+    folder.git(&["mv", "old name.php", "new name.php"]);
+    folder.write(
+        "added.php",
+        "new
+",
+    );
+    folder.git(&["add", "added.php"]);
+    folder.write(
+        "keep me.php",
+        "unversioned
+",
+    );
+    let changes = [
+        file("kept.php", None, false),
+        file("gone.php", None, false),
+        file("new name.php", Some("old name.php"), false),
+        file("added.php", None, false),
+    ];
+    repository.rollback(&changes, false).unwrap();
+
+    let read = |name: &str| std::fs::read_to_string(folder.0.join(name)).unwrap();
+    assert_eq!(
+        read("kept.php"),
+        "kept 1
+kept 2
+kept 3
+kept 4
+"
+    );
+    assert_eq!(
+        read("gone.php"),
+        "gone
+"
+    );
+    assert!(folder.0.join("old name.php").exists());
+    assert!(!folder.0.join("new name.php").exists());
+    // The new file is not added any more, but stays on disk, like the unversioned one.
+    assert_eq!(
+        read("added.php"),
+        "new
+"
+    );
+    let status = repository.status().unwrap();
+    let mut left: Vec<_> = status
+        .entries
+        .iter()
+        .map(|e| (e.path.as_str(), e.kind))
+        .collect();
+    left.sort_by_key(|(path, _)| *path);
+    assert_eq!(
+        left,
+        [
+            ("added.php", EntryKind::Untracked),
+            ("keep me.php", EntryKind::Untracked)
+        ]
+    );
+
+    // Added files can be deleted with the rollback; the commit-less case works as well.
+    folder.git(&["add", "added.php"]);
+    repository
+        .rollback(&[file("added.php", None, false)], true)
+        .unwrap();
+    assert!(!folder.0.join("added.php").exists());
+    let fresh = Folder::new("rollback fresh");
+    fresh.git(&["init", "-q", "-b", "main"]);
+    fresh.write(
+        "a.php", "a
+",
+    );
+    fresh.git(&["add", "a.php"]);
+    open(&fresh.0)
+        .unwrap()
+        .rollback(&[file("a.php", None, false)], false)
+        .unwrap();
+    assert_eq!(
+        open(&fresh.0).unwrap().status().unwrap().entries[0].kind,
+        EntryKind::Untracked
+    );
+}

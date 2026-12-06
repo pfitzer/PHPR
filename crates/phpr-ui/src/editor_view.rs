@@ -267,6 +267,8 @@ pub(crate) struct EditorView {
     lossy: bool,
     /// A save or reload is running.
     busy: bool,
+    /// A reload was asked for while one was running: it runs again afterwards.
+    reload_again: bool,
     /// Why the last save failed.
     save_error: Option<String>,
     /// Where the caret has to be revealed after the next paint.
@@ -368,6 +370,7 @@ impl EditorView {
             disk_change: None,
             lossy: file.lossy,
             busy: false,
+            reload_again: false,
             save_error: None,
             reveal_caret: false,
             center_caret: false,
@@ -1577,6 +1580,7 @@ impl EditorView {
             return;
         };
         if self.busy {
+            self.reload_again = true;
             return;
         }
         self.busy = true;
@@ -1585,6 +1589,8 @@ impl EditorView {
             let result = cx.background_spawn(async move { read_file(&target) }).await;
             this.update(cx, |this, cx| {
                 this.busy = false;
+                // What was read may be older than the change that asked again.
+                let again = std::mem::take(&mut this.reload_again);
                 match result {
                     Ok(file) => this.apply_loaded(file, cx),
                     Err(err) => {
@@ -1592,6 +1598,9 @@ impl EditorView {
                         this.disk_change = Some(DiskChange::Deleted);
                         cx.notify();
                     }
+                }
+                if again {
+                    this.reload(cx);
                 }
             })
             .ok();

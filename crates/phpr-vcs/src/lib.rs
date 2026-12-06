@@ -9,6 +9,7 @@ mod console;
 mod git;
 mod history;
 mod push;
+mod rollback;
 mod status;
 mod sync;
 mod trust;

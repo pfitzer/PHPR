@@ -219,6 +219,29 @@ impl CommitView {
     }
 
     /// The header box of a group: checks all its files, or none if all are checked.
+    /// The files `Rollback` is about: the checked ones, else the selected one. Conflicts are
+    /// not among them.
+    pub(crate) fn rollback_candidates(&self) -> Vec<Change> {
+        let wanted = |change: &&Change| change.status != FileStatus::Conflict;
+        let checked: Vec<Change> = self
+            .changes
+            .iter()
+            .filter(wanted)
+            .filter(|c| self.checked.contains(&c.file.path))
+            .cloned()
+            .collect();
+        if !checked.is_empty() {
+            return checked;
+        }
+        self.changes
+            .iter()
+            .filter(wanted)
+            .find(|c| Some(&c.file.path) == self.selected.as_ref())
+            .cloned()
+            .into_iter()
+            .collect()
+    }
+
     /// The number of changed files, for the tests.
     #[cfg(test)]
     pub(crate) fn changes_count(&self) -> usize {

@@ -421,6 +421,7 @@
         "Vcs.UpdateProject",
         "-",
         "CheckinProject",
+        "ChangesView.Revert",
         "Vcs.Push",
         "-",
         "Git.Fetch",

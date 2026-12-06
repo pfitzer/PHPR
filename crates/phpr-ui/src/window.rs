@@ -33,6 +33,7 @@ mod new_element;
 mod paste_history;
 mod places;
 mod push_dialog;
+mod rollback_dialog;
 mod search;
 mod search_everywhere;
 mod sync_dialog;
@@ -126,6 +127,8 @@ pub struct MainWindow {
     branch_menu: Option<branch_menu::BranchMenu>,
     /// The open `Pull` dialog.
     pull_dialog: Option<sync_dialog::PullDialog>,
+    /// The open question of `Rollback`.
+    rollback_dialog: Option<rollback_dialog::RollbackDialog>,
     /// The open merge dialog of a file in conflict.
     merge_dialog: Option<merge_dialog::MergeDialog>,
     /// A fetch or pull is running.
@@ -369,6 +372,7 @@ impl MainWindow {
             delete_dialog: None,
             branch_menu: None,
             pull_dialog: None,
+            rollback_dialog: None,
             merge_dialog: None,
             syncing: false,
             menu_hover_seq: 0,
@@ -1196,6 +1200,7 @@ impl MainWindow {
             || self.delete_dialog.is_some()
             || self.branch_menu.is_some()
             || self.pull_dialog.is_some()
+            || self.rollback_dialog.is_some()
             || self.merge_dialog.is_some()
         {
             // The window itself takes the keys of the modal dialog.
@@ -1382,6 +1387,7 @@ impl MainWindow {
                 || self.delete_dialog.is_some()
                 || self.branch_menu.is_some()
                 || self.pull_dialog.is_some()
+                || self.rollback_dialog.is_some()
                 || self.merge_dialog.is_some())
                 && action.as_str() != "Exit"
             {
@@ -1419,6 +1425,7 @@ impl MainWindow {
                 "OpenFile" => self.open_dialog(window, cx),
                 "Vcs.Push" => self.open_push_dialog(window, cx),
                 "Git.Branches" => self.open_branch_menu(window, cx),
+                "ChangesView.Revert" => self.open_rollback_dialog(window, cx),
                 "Git.Fetch" => self.fetch(cx),
                 "Git.Pull" => self.open_pull_dialog(window, cx),
                 "Vcs.UpdateProject" => self.update_project(cx),
@@ -1963,6 +1970,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.rollback_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.merge_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2148,7 +2159,8 @@ impl Render for MainWindow {
         if self.push_dialog.is_some() {
             root = root.key_context(PUSH_CONTEXT);
         }
-        root.children(self.merge_overlay())
+        root.children(self.rollback_overlay(cx))
+            .children(self.merge_overlay())
             .children(self.pull_overlay(cx))
             .children(self.branch_menu_overlay(cx))
             .children(self.delete_overlay(cx))

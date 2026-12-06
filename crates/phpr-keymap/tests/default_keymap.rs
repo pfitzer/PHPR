@@ -17,7 +17,8 @@ fn default_keymap_has_no_conflicts() {
     let keymap = Keymap::default_keymap().expect("keymap");
     // PhpStorm binds Tab to `EditorTab` and `EditorIndentSelection`; the enabled state (a
     // selection spanning lines) decides which one runs. Ctrl+Enter is `EditorSplitLine` in the
-    // editor and `ViewSource` for a selected item elsewhere. Both are known, intended overlaps.
+    // editor and `ViewSource` for a selected item elsewhere. Ctrl+Alt+Z is `Vcs.RollbackChangedLines`
+    // in the editor and `ChangesView.Revert` in the Commit window. All are known, intended overlaps.
     let conflicts: Vec<_> = keymap
         .conflicts(&registry)
         .into_iter()
@@ -25,6 +26,7 @@ fn default_keymap_has_no_conflicts() {
             let ids: Vec<&str> = c.actions.iter().map(|a| a.as_str()).collect();
             ids != ["EditorIndentSelection", "EditorTab"]
                 && ids != ["EditorSplitLine", "ViewSource"]
+                && ids != ["ChangesView.Revert", "Vcs.RollbackChangedLines"]
         })
         .collect();
     assert!(conflicts.is_empty(), "conflicts: {conflicts:?}");
