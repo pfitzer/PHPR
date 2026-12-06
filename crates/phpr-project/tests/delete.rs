@@ -1,6 +1,8 @@
 //! Deleting on real file systems. Only throwaway folders are deleted.
 
 #![allow(clippy::unwrap_used, reason = "test code")]
+// Everything here is about the Windows recycle bin.
+#![cfg(windows)]
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -8,7 +10,6 @@ use std::process::Command;
 use phpr_project::{Disposal, delete};
 
 /// Needs `PHPR_TEST_RECYCLE_BIN=1`: it leaves a small folder in the recycle bin.
-#[cfg(windows)]
 #[test]
 fn the_recycle_bin_takes_a_folder_without_following_junctions() {
     if std::env::var("PHPR_TEST_RECYCLE_BIN").is_err() {
@@ -40,7 +41,6 @@ fn the_recycle_bin_takes_a_folder_without_following_junctions() {
 }
 
 /// Needs `PHPR_TEST_WSL_DISTRO`.
-#[cfg(windows)]
 #[test]
 fn deleting_in_wsl_removes_links_but_not_what_they_point_to() {
     let Ok(distro) = std::env::var("PHPR_TEST_WSL_DISTRO") else {

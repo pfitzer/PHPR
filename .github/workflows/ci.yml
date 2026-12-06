@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -16,8 +17,9 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
-# Linux only: Windows runners cost more, and development happens on Windows, where the quality gate
-# runs before every commit (docs/development.md).
+# Public repository: the GitHub-hosted runners are free. The workflow must be enabled with
+# `gh workflow enable ci.yml` (it was disabled while the repository was private, see #100/#229).
+# Windows is where development happens, so clippy and the tests run there as well.
 jobs:
   secrets:
     name: Secret scan
@@ -41,14 +43,19 @@ jobs:
       - run: cargo fmt --all --check
 
   clippy:
-    name: Clippy
-    runs-on: ubuntu-latest
+    name: Clippy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Install system libraries (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev             libx11-xcb-dev libxcb1-dev libfontconfig-dev libvulkan-dev libasound2-dev libssl-dev
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libvulkan-dev libasound2-dev libssl-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -56,14 +63,19 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
   test:
-    name: Test
-    runs-on: ubuntu-latest
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Install system libraries (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev             libx11-xcb-dev libxcb1-dev libfontconfig-dev libvulkan-dev libasound2-dev libssl-dev
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libvulkan-dev libasound2-dev libssl-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features
@@ -114,7 +126,8 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: |
-          export PHPR_TEST_LSP_BACKEND="$(scripts/backend.sh path)"
+          PHPR_TEST_LSP_BACKEND="$(scripts/backend.sh path)"
+          export PHPR_TEST_LSP_BACKEND
           test -x "$PHPR_TEST_LSP_BACKEND"
           cargo test -p phpr-lsp --all-features
       - name: Build the static Linux backend for WSL
@@ -130,3 +143,12 @@ jobs:
       - name: Evaluate the backend on the fixture questions
         shell: bash
         run: python spikes/php-intelligence/eval_fixtures.py "$(scripts/backend.sh path)"
+      - name: Install the pinned TypeScript server and talk to it
+        shell: bash
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          scripts/typescript.sh install
+          export PHPR_TEST_TYPESCRIPT="$PWD/target/release/typescript/tsc"
+          test -x "$PHPR_TEST_TYPESCRIPT"
+          cargo test -p phpr-lsp --test server real_typescript

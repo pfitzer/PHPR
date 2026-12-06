@@ -29,6 +29,18 @@ impl Folder {
             .output()
             .unwrap();
         assert!(status.status.success(), "git {args:?}: {status:?}");
+        // The code under test runs git without these `-c` options, so a new repository carries
+        // them itself: CI runners have no identity, and Git for Windows converts line endings.
+        if args.first() == Some(&"init") && !args.contains(&"--bare") {
+            for (key, value) in [
+                ("user.name", "t"),
+                ("user.email", "t@example.com"),
+                ("commit.gpgsign", "false"),
+                ("core.autocrlf", "false"),
+            ] {
+                self.git(&["config", key, value]);
+            }
+        }
     }
 
     fn write(&self, name: &str, text: &str) {
