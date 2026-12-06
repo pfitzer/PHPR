@@ -331,12 +331,36 @@ fn injections(
                 vec![(Language::Html, ranges)]
             }
         }
+        Language::Twig => {
+            // The HTML between the Twig tags, also inside `{% if %}` and `{% block %}` bodies.
+            let mut ranges = Vec::new();
+            collect_text(tree.root_node(), &mut ranges);
+            if ranges.is_empty() {
+                Vec::new()
+            } else {
+                vec![(Language::Html, ranges)]
+            }
+        }
         Language::Html => {
             let mut found = Vec::new();
             collect_blocks(tree.root_node(), text, &mut found);
             found
         }
         _ => Vec::new(),
+    }
+}
+
+/// The ranges of the `text` nodes (everything that is not Twig) below `node`.
+fn collect_text(node: Node<'_>, ranges: &mut Vec<tree_sitter::Range>) {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "text" {
+            if child.end_byte() > child.start_byte() {
+                ranges.push(child.range());
+            }
+        } else {
+            collect_text(child, ranges);
+        }
     }
 }
 
@@ -999,5 +1023,66 @@ $primary: #333;
         assert!(has(&spans, "darken", HighlightGroup::Function), "{spans:?}");
         assert!(has(&spans, "@import", HighlightGroup::Keyword), "{spans:?}");
         assert!(has(&spans, "\"foo\"", HighlightGroup::String), "{spans:?}");
+    }
+
+    #[test]
+    fn highlights_twig_with_html_around_it() {
+        let syntax = lang(
+            Language::Twig,
+            "{# note #}
+{% extends 'base.html.twig' %}
+{% block body %}
+<ul class=\"x\">
+{% for item in items %}
+  <li>{{ item.name|upper }} {{ 42 }}</li>
+{% endfor %}
+</ul>
+{% if active and true %}<b>on</b>{% endif %}
+{% endblock %}
+",
+        );
+        assert_eq!(syntax.layer_languages(), [Language::Twig, Language::Html]);
+        let spans = all(&syntax);
+        assert!(
+            has(&spans, "{# note #}", HighlightGroup::Comment),
+            "{spans:?}"
+        );
+        // Delimiters; spans of neighbors may merge with the whitespace between them.
+        assert!(has(&spans, "{{", HighlightGroup::PhpTag), "{spans:?}");
+        assert!(
+            spans
+                .iter()
+                .any(|(t, g)| t.starts_with("{%") && *g == HighlightGroup::PhpTag),
+            "{spans:?}"
+        );
+        assert!(has(&spans, "extends", HighlightGroup::Keyword), "{spans:?}");
+        assert!(has(&spans, "for", HighlightGroup::Keyword), "{spans:?}");
+        assert!(
+            has(&spans, "'base.html.twig'", HighlightGroup::String),
+            "{spans:?}"
+        );
+        assert!(has(&spans, "42", HighlightGroup::Number), "{spans:?}");
+        assert!(has(&spans, "name", HighlightGroup::Property), "{spans:?}");
+        assert!(has(&spans, "upper", HighlightGroup::Function), "{spans:?}");
+        assert!(has(&spans, "true", HighlightGroup::Keyword), "{spans:?}");
+        // The HTML around and between the tags, also inside a block.
+        assert!(has(&spans, "ul", HighlightGroup::Tag), "{spans:?}");
+        assert!(has(&spans, "class", HighlightGroup::Attribute), "{spans:?}");
+        assert!(has(&spans, "li", HighlightGroup::Tag), "{spans:?}");
+        assert!(has(&spans, "b", HighlightGroup::Tag), "{spans:?}");
+    }
+
+    #[test]
+    fn script_blocks_in_twig_are_highlighted() {
+        let syntax = lang(
+            Language::Twig,
+            "<script>
+  var a = {{ n }};
+</script>
+",
+        );
+        assert!(syntax.layer_languages().contains(&Language::Html));
+        let spans = all(&syntax);
+        assert!(has(&spans, "script", HighlightGroup::Tag), "{spans:?}");
     }
 }

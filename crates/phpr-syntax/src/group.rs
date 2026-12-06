@@ -30,7 +30,7 @@ pub enum HighlightGroup {
     Function,
     /// Property names.
     Property,
-    /// PHP open/close tags (`<?php`, `?>`).
+    /// PHP open/close tags (`<?php`, `?>`) and Twig delimiters (`{{`, `{%`, `{#`).
     PhpTag,
     /// HTML and CSS tag names, JSX elements.
     Tag,

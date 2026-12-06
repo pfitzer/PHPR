@@ -27,6 +27,8 @@ pub enum Language {
     Less,
     /// YAML.
     Yaml,
+    /// Twig templates, with HTML around the Twig syntax.
+    Twig,
 }
 
 /// Mapping keys of YAML; they come before the generic scalar patterns, which would win otherwise.
@@ -76,6 +78,7 @@ impl Language {
             "scss" => Self::Scss,
             "less" => Self::Less,
             "yml" | "yaml" => Self::Yaml,
+            "twig" => Self::Twig,
             _ => return None,
         })
     }
@@ -91,6 +94,7 @@ impl Language {
             Self::Scss => tree_sitter_scss::language(),
             Self::Less => tree_sitter_less::language(),
             Self::Yaml => tree_sitter_yaml::LANGUAGE.into(),
+            Self::Twig => tree_sitter_jinja_dialects::LANGUAGE.into(),
         }
     }
 
@@ -130,6 +134,9 @@ impl Language {
 {}",
                 tree_sitter_yaml::HIGHLIGHTS_QUERY
             ),
+            // The delimiters of a comment belong to the comment, not to the tag color.
+            Self::Twig => tree_sitter_jinja_dialects::HIGHLIGHTS_QUERY
+                .replace("\"{#\" \"{#-\" \"{#~\" \"#}\" \"-#}\" \"~#}\"", ""),
         }
     }
 
@@ -168,6 +175,17 @@ impl Language {
                 "keyword" => G::Keyword,
                 "string" => G::String,
                 "number" | "string.special" | "type" => G::Number,
+                _ => return None,
+            }),
+            Self::Twig => Some(match capture {
+                "keyword" | "boolean" | "constant.builtin" => G::Keyword,
+                "string" => G::String,
+                "number" => G::Number,
+                "comment" => G::Comment,
+                "function" | "function.builtin" => G::Function,
+                "property" => G::Property,
+                // `{{`, `{%`, `{#` and their closing counterparts.
+                "punctuation.special" => G::PhpTag,
                 _ => return None,
             }),
             Self::Yaml => Some(match capture {
@@ -247,6 +265,7 @@ mod tests {
             Language::Scss,
             Language::Less,
             Language::Yaml,
+            Language::Twig,
         ] {
             assert!(grammar(language).is_ok(), "{language:?}");
         }
