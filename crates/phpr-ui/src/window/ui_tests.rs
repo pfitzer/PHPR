@@ -660,8 +660,8 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
             this.open_project_menu(folder.clone(), Point::default(), cx);
         });
     });
-    // `Open In | Terminal` by keyboard.
-    ui.keys("down down down down down down right down enter");
+    // `Open In | Terminal` by keyboard: New, Find, Replace, Git, Delete, Bookmarks, Open In.
+    ui.keys("down down down down down down down right down enter");
     ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
@@ -1260,4 +1260,97 @@ fn delete_asks_first_and_does_not_bring_files_back(cx: &mut TestAppContext) {
     // Saving everything does not create it again.
     ui.keys("ctrl-s");
     assert!(!file.exists());
+}
+
+#[gpui_kit::test]
+fn history_and_annotations_follow_the_commits_and_the_edits(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "git history",
+        "one
+two
+three
+",
+        Settings::default(),
+        true,
+    );
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "First version"]);
+    std::fs::write(
+        dir.join("test.php"),
+        "one
+TWO
+three
+",
+    )
+    .unwrap();
+    git(
+        &dir,
+        &["-c", "user.name=Bob", "commit", "-qam", "Change two"],
+    );
+    let window = ui.window.clone();
+    let file = dir.join("test.php");
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&file, w, cx));
+    });
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+
+    // The history shows both commits and the change of the first one.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.show_file_history(&file, w, cx));
+    });
+    let history = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            let tab = w.git_tabs.histories.first()?;
+            let view = tab.view.read(cx);
+            Some((view.subjects()?, view.has_diff()))
+        })
+    };
+    ui.wait(|ui| history(ui).is_some_and(|(_, diff)| diff));
+    assert_eq!(
+        history(&ui).unwrap().0,
+        ["Change two".to_owned(), "First version".to_owned()]
+    );
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.git_tabs.count()), 1);
+    // Asking again does not open a second tab.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.show_file_history(&file, w, cx));
+    });
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.git_tabs.count()), 1);
+
+    // Annotate: who wrote line 2 (index 1), and the lines follow an edit.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.change_tool_windows(w, cx, crate::tool_window::ToolWindows::deactivate);
+        });
+    });
+    ui.keys("ctrl-home");
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| this.toggle_annotation(cx));
+    });
+    let blame = |ui: &Ui, line: usize| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .and_then(|e| e.read(cx).blame_of(line))
+                .map(|b| b.author)
+        })
+    };
+    ui.wait(|ui| blame(ui, 1).is_some());
+    assert_eq!(blame(&ui, 1).as_deref(), Some("Bob"));
+    // A line typed at the top is not blamed, the old ones move down.
+    ui.type_text(
+        "new line
+",
+    );
+    ui.wait(|ui| blame(ui, 0).is_none() && blame(ui, 2).as_deref() == Some("Bob"));
+    // Annotating again hides the column.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| this.toggle_annotation(cx));
+    });
+    assert_eq!(blame(&ui, 2), None);
 }

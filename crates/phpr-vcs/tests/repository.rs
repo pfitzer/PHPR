@@ -594,3 +594,91 @@ fn the_console_shows_changing_commands_and_their_output() {
     assert_eq!(lines.last().unwrap().kind, LineKind::Error);
     assert!(lines.last().unwrap().text.starts_with("failed"));
 }
+
+#[test]
+fn history_and_blame_of_a_file() {
+    let folder = Folder::new("history");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write(
+        "old name.php",
+        "one
+two
+three
+four
+",
+    );
+    folder.git(&["add", "-A"]);
+    folder.git(&["commit", "-qm", "Add the file"]);
+    folder.git(&["mv", "old name.php", "new name.php"]);
+    folder.git(&["commit", "-qm", "Rename it"]);
+    folder.write(
+        "new name.php",
+        "one
+TWO
+three
+four
+",
+    );
+    folder.git(&["add", "-A"]);
+    folder.git(&["-c", "user.name=Bob", "commit", "-qm", "Change two"]);
+    let repository = open(&folder.0).unwrap();
+    let file = folder.0.join("new name.php");
+
+    let history = repository.file_history(&file).unwrap();
+    let subjects: Vec<_> = history.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["Change two", "Rename it", "Add the file"]);
+    // The name at that time.
+    let paths: Vec<_> = history.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, ["new name.php", "new name.php", "old name.php"]);
+    assert_eq!(history[0].author, "Bob");
+    assert_eq!(history[2].parent, None);
+    // The file as it was.
+    let old = repository
+        .text_at(&history[2].id, &folder.0.join("old name.php"))
+        .unwrap();
+    assert_eq!(
+        old.as_deref(),
+        Some(
+            "one
+two
+three
+four
+"
+        )
+    );
+
+    // Blame of what the editor holds: line 3 is not committed.
+    let text = "one
+TWO
+EDITED
+four
+";
+    let lines = repository.blame(&file, text).unwrap().unwrap();
+    let who: Vec<_> = lines
+        .iter()
+        .map(|l| {
+            if l.is_uncommitted() {
+                "-"
+            } else {
+                l.author.as_str()
+            }
+        })
+        .collect();
+    assert_eq!(who, ["t", "Bob", "-", "t"]);
+    assert_eq!(lines[1].summary, "Change two");
+    // A file git does not know.
+    folder.write(
+        "new.php", "x
+",
+    );
+    assert!(
+        repository
+            .blame(
+                &folder.0.join("new.php"),
+                "x
+"
+            )
+            .unwrap()
+            .is_none()
+    );
+}

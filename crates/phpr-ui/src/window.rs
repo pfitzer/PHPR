@@ -24,6 +24,7 @@ use phpr_settings::LayoutState;
 mod context_menu;
 mod delete_dialog;
 mod git_status;
+mod git_tabs;
 mod intelligence;
 mod menu_bar;
 mod new_element;
@@ -120,6 +121,8 @@ pub struct MainWindow {
     navigator: MenuNavigator,
     /// The open question of `Delete`.
     delete_dialog: Option<delete_dialog::DeleteDialog>,
+    /// The tabs of the Git tool window.
+    git_tabs: git_tabs::GitTabs,
     /// The open `New` popup.
     new_element: Option<new_element::NewElement>,
     /// The open context menu.
@@ -346,6 +349,7 @@ impl MainWindow {
             navigator: MenuNavigator::new(),
             context_menu: None,
             new_element: None,
+            git_tabs: git_tabs::GitTabs::default(),
             delete_dialog: None,
             menu_hover_seq: 0,
             alt_pending: false,
@@ -1220,7 +1224,10 @@ impl MainWindow {
                 self.commit.read(cx).focus_handle(cx)
             }
             Focus::ToolWindow if self.tool_windows.active() == Some("Git") => {
-                self.console_view.read(cx).focus_handle(cx)
+                match self.git_tabs.active_view() {
+                    Some(view) => view.read(cx).focus_handle(cx),
+                    None => self.console_view.read(cx).focus_handle(cx),
+                }
             }
             Focus::ToolWindow if self.tool_windows.active() == Some("Find") => {
                 self.find_view.read(cx).focus_handle(cx)
@@ -1385,6 +1392,8 @@ impl MainWindow {
                 }
                 "OpenFile" => self.open_dialog(window, cx),
                 "Vcs.Push" => self.open_push_dialog(window, cx),
+                "Vcs.ShowTabbedFileHistory" => self.show_history_of_active_file(window, cx),
+                "Annotate" => self.toggle_annotation(cx),
                 "NewElement" => {
                     if let Some(folder) = self.new_element_folder(cx) {
                         self.open_new_element(folder, window, cx);
@@ -1577,7 +1586,7 @@ impl MainWindow {
                             .then(|| self.terminal_header(cx))
                             .or_else(|| {
                                 // The only tab so far; `Log` and `Worktrees` have their tickets.
-                                (id == "Git").then(|| self.header_tab("Console"))
+                                (id == "Git").then(|| self.git_header(cx))
                             }),
                     ),
             )
@@ -1665,16 +1674,6 @@ impl MainWindow {
                 }
             }))
             .child("+")
-            .into_any_element()
-    }
-
-    /// A tab in the header of a tool window.
-    fn header_tab(&self, title: &'static str) -> AnyElement {
-        div()
-            .px(px(8.0))
-            .rounded(px(4.0))
-            .bg(color(self.theme.ui.tab_selected_background))
-            .child(title)
             .into_any_element()
     }
 

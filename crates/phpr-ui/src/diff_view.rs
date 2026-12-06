@@ -37,6 +37,15 @@ pub(crate) struct DiffFile {
     pub(crate) name: String,
     /// The last commit does not have it.
     pub(crate) new: bool,
+    /// Compare two commits instead of the last commit and the file on disk.
+    pub(crate) revisions: Option<Revisions>,
+}
+
+/// Two commits to compare: the older one with the path the file had there, and the newer one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Revisions {
+    pub(crate) old: Option<(String, PathBuf)>,
+    pub(crate) new: (String, PathBuf),
 }
 
 /// What the view asks the window to do.
@@ -96,7 +105,18 @@ enum State {
 
 /// Reads and compares both versions. Runs off the UI thread.
 fn load(repository: &Repository, file: &DiffFile) -> Result<Content, String> {
-    let old = if file.new {
+    let text_at = |revision: &str, path: &Path| {
+        repository
+            .text_at(revision, path)
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| "The version is not UTF-8 text".to_owned())
+    };
+    let old = if let Some(revisions) = &file.revisions {
+        match &revisions.old {
+            Some((revision, path)) => text_at(revision, path)?,
+            None => String::new(),
+        }
+    } else if file.new {
         String::new()
     } else {
         repository
@@ -104,11 +124,15 @@ fn load(repository: &Repository, file: &DiffFile) -> Result<Content, String> {
             .map_err(|err| err.to_string())?
             .ok_or("The committed version is not UTF-8 text")?
     };
-    let new = match std::fs::read(&file.path) {
-        Ok(bytes) => String::from_utf8(bytes).map_err(|_| "The file is not UTF-8 text")?,
-        // Deleted.
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(err.to_string()),
+    let new = if let Some(revisions) = &file.revisions {
+        text_at(&revisions.new.0, &revisions.new.1)?
+    } else {
+        match std::fs::read(&file.path) {
+            Ok(bytes) => String::from_utf8(bytes).map_err(|_| "The file is not UTF-8 text")?,
+            // Deleted.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(err.to_string()),
+        }
     };
     if old.len().max(new.len()) > SIZE_LIMIT {
         return Err("The file is too large to compare".to_owned());
@@ -148,6 +172,8 @@ pub(crate) struct DiffView {
     index: usize,
     state: State,
     unified: bool,
+    /// Shown inside another view: no title, no stepping through files.
+    embedded: bool,
     /// The difference last jumped to.
     difference: usize,
     /// Columns scrolled sideways.
@@ -183,12 +209,26 @@ impl DiffView {
             index,
             state: State::Loading,
             unified: false,
+            embedded: false,
             difference: 0,
             column: 0,
             scroll: UniformListScrollHandle::new(),
             revision: 0,
         };
         view.show(index, cx);
+        view
+    }
+
+    /// A diff inside another view, of the one file in `files`.
+    pub(crate) fn embedded(
+        theme: Theme,
+        syntax: SyntaxTheme,
+        repository: Repository,
+        file: DiffFile,
+        cx: &mut Context<Self>,
+    ) -> DiffView {
+        let mut view = DiffView::new(theme, syntax, repository, vec![file], 0, cx);
+        view.embedded = true;
         view
     }
 
@@ -468,19 +508,24 @@ impl DiffView {
             .child(self.button("next-difference", "\u{2193}").on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| this.step_difference(true, cx)),
             ))
-            .child(
-                self.button("edit-source", "Edit")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.edit(cx))),
-            )
-            .child(
-                self.button("previous-file", "\u{2190}")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.step_file(false, cx))),
-            )
-            .child(SharedString::from(position))
-            .child(
-                self.button("next-file", "\u{2192}")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.step_file(true, cx))),
-            )
+            .children((!self.embedded).then(|| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        self.button("edit-source", "Edit")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.edit(cx))),
+                    )
+                    .child(self.button("previous-file", "\u{2190}").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.step_file(false, cx)),
+                    ))
+                    .child(SharedString::from(position))
+                    .child(self.button("next-file", "\u{2192}").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.step_file(true, cx)),
+                    ))
+            }))
             .child(div().flex_1())
             .child(
                 div()
@@ -536,9 +581,19 @@ impl Render for DiffView {
                 .child(text)
         };
         let mut headings = div().flex().flex_row().flex_none().py(px(2.0));
-        headings = headings.child(heading(format!("Last commit  {name}").into()));
+        // Two commits are compared as before and after; else the last commit and the file.
+        let compares_commits = self
+            .files
+            .get(self.index)
+            .is_some_and(|file| file.revisions.is_some());
+        let (left, right) = if compares_commits {
+            (format!("Before  {name}"), "After")
+        } else {
+            (format!("Last commit  {name}"), "Current version")
+        };
+        headings = headings.child(heading(left.into()));
         if !self.unified {
-            headings = headings.child(heading("Current version".into()));
+            headings = headings.child(heading(right.into()));
         }
         let body: AnyElement = match &self.state {
             State::Loading => div().p(px(12.0)).child("Loading...").into_any_element(),
@@ -579,7 +634,7 @@ impl Render for DiffView {
                 }),
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.wheel(event, cx)))
-            .child(tab)
+            .children((!self.embedded).then_some(tab))
             .child(self.toolbar(cx))
             .child(headings)
             .child(
