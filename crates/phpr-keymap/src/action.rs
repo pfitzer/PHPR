@@ -309,6 +309,16 @@ impl ActionRegistry {
         Ok(())
     }
 
+    /// Replaces the text shown in menus, for actions whose text follows a state ("Start Listening"
+    /// / "Stop Listening"). The text has no mnemonic marker.
+    ///
+    /// # Errors
+    /// Returns [`DispatchError::Unknown`] if the action is not registered.
+    pub fn set_text(&mut self, id: &ActionId, text: &str) -> Result<(), DispatchError> {
+        self.action_mut(id)?.text = text.to_owned();
+        Ok(())
+    }
+
     /// Attaches the handler that performs the action.
     ///
     /// # Errors

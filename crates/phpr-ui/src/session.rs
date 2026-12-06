@@ -1,7 +1,7 @@
 //! Persisted UI state: the window rectangle and the layout, saved through `phpr-settings`.
 
 use phpr_editor::IndentStyle;
-use phpr_settings::{Bookmark, EditorSettings};
+use phpr_settings::{Bookmark, Breakpoint, EditorSettings};
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
@@ -94,6 +94,14 @@ impl Session {
 
     pub(crate) fn set_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
         self.settings.bookmarks = bookmarks;
+    }
+
+    pub(crate) fn breakpoints(&self) -> &[Breakpoint] {
+        &self.settings.breakpoints
+    }
+
+    pub(crate) fn set_breakpoints(&mut self, breakpoints: Vec<Breakpoint>) {
+        self.settings.breakpoints = breakpoints;
     }
 
     pub(crate) fn set_log_dir(&mut self, dir: Option<std::path::PathBuf>) {

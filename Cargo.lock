@@ -5603,6 +5603,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "jiff",
+ "phpr-debug",
  "phpr-editor",
  "phpr-keymap",
  "phpr-lsp",

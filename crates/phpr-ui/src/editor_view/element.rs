@@ -32,6 +32,11 @@ pub(super) fn change_marker_zone(gutter_width: f32) -> std::ops::Range<f32> {
     gutter_width - 11.0..gutter_width - 5.0
 }
 
+/// The breakpoint area at the left edge of the gutter: a click there toggles a breakpoint.
+pub(super) const BREAKPOINT_ZONE: f32 = 16.0;
+/// Diameter of the breakpoint mark.
+const BREAKPOINT_SIZE: f32 = 11.0;
+
 /// Space between the line numbers and the gutter edges.
 const GUTTER_PADDING: f32 = 12.0;
 /// Space between the gutter and the text.
@@ -296,6 +301,11 @@ impl Element for EditorElement {
             if row_index == caret_row && primary.is_empty() {
                 under_text.push(fill(row, hsla(editor.caret_row)));
             }
+            if first_row && view.execution_line() == Some(line) {
+                under_text.push(fill(row, hsla(editor.execution_line)));
+            } else if first_row && view.has_breakpoint(line) {
+                under_text.push(fill(row, hsla(editor.breakpoint_line)));
+            }
             if appearance.show_indent_guides && first_row {
                 let indent = indent_columns(&text, tab_width).unwrap_or_else(|| {
                     // The nearest lines with text, within a screen.
@@ -438,6 +448,14 @@ impl Element for EditorElement {
                         (range.start..range.end.min(text.len()), style)
                     })
                     .collect();
+                // Light text on the blue line; with the editor's own color the syntax colors stay.
+                let on_execution_line = view.execution_line() == Some(line)
+                    && editor.execution_text != editor.foreground;
+                let (highlights, foreground) = if on_execution_line {
+                    (Vec::new(), hsla(editor.execution_text))
+                } else {
+                    (highlights, foreground)
+                };
                 let runs = build_runs(&slice, &highlights, &font, foreground);
                 let shaped = window.text_system().shape_line(
                     SharedString::from(slice.text.clone()),
@@ -484,6 +502,20 @@ impl Element for EditorElement {
                         hsla(shade),
                     ));
                 }
+            }
+            if first_row && view.has_breakpoint(line) {
+                let mut dot = fill(
+                    Bounds::new(
+                        point(
+                            bounds.left() + px(2.0),
+                            top + px((line_height - BREAKPOINT_SIZE) / 2.0),
+                        ),
+                        size(px(BREAKPOINT_SIZE), px(BREAKPOINT_SIZE)),
+                    ),
+                    hsla(editor.breakpoint),
+                );
+                dot.corner_radii = px(BREAKPOINT_SIZE / 2.0).into();
+                under_gutter.push(dot);
             }
             if first_row && view.is_bookmarked(line) {
                 under_gutter.push(fill(

@@ -17,6 +17,7 @@ phpr-lsp.workspace = true
 phpr-project.workspace = true
 phpr-settings.workspace = true
 phpr-syntax.workspace = true
+phpr-debug.workspace = true
 phpr-terminal.workspace = true
 phpr-vcs.workspace = true
 serde.workspace = true
