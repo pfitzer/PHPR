@@ -44,7 +44,12 @@ impl Ui {
     ) -> Ui {
         let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("test.php");
+        // A name that starts with `css` opens a stylesheet.
+        let file = dir.join(if name.starts_with("css") {
+            "test.css"
+        } else {
+            "test.php"
+        });
         std::fs::write(&file, text).unwrap();
         let target = if project {
             StartTarget::Project(dir.clone())
@@ -282,6 +287,38 @@ fn folding_keys_hide_and_show_lines(cx: &mut TestAppContext) {
     assert_eq!(ui.selections()[0].1, closing);
     ui.keys("up ctrl-=");
     assert!(folded(&ui).is_empty());
+}
+
+#[gpui_kit::test]
+fn css_files_are_completed_from_static_data(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "css-complete",
+        "a {
+  back",
+    );
+    ui.keys("ctrl-end ctrl-space");
+    let labels = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .map(|editor| editor.read(cx).completion_labels())
+                .unwrap_or_default()
+        })
+    };
+    ui.wait(|ui| !labels(ui).is_empty());
+    let shown = labels(&ui);
+    assert!(
+        shown.iter().all(|label| label.starts_with("back")),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&"background-color".to_owned()), "{shown:?}");
+    ui.keys("enter");
+    // The first of the alphabetical list, with `: ;` after it.
+    assert_eq!(
+        ui.text(),
+        "a {
+  backdrop-filter: ;"
+    );
 }
 
 /// A language server that never says anything.

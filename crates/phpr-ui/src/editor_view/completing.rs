@@ -39,6 +39,71 @@ impl EditorView {
             .ok()
     }
 
+    /// The suggestions for HTML and CSS files, from static data (ADR 0006): `None` for other
+    /// files, `Some` (maybe empty) where the editor completes by itself.
+    pub(crate) fn web_completion(&self) -> Option<Vec<CompletionItem>> {
+        let language = self
+            .path
+            .as_deref()?
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .and_then(phpr_syntax::Language::from_extension)?;
+        if !matches!(
+            language,
+            phpr_syntax::Language::Html | phpr_syntax::Language::Css
+        ) {
+            return None;
+        }
+        let buffer = self.document.buffer();
+        let head = self.document.selections().primary().head;
+        let offset = buffer.char_to_byte(head);
+        let found = phpr_syntax::complete_web(language, &buffer.text(), offset);
+        let Some(found) = found else {
+            return Some(Vec::new());
+        };
+        let start = buffer
+            .offset_to_position(buffer.byte_to_char(found.start))
+            .ok()
+            .map(|position| self.lsp_position(position));
+        Some(
+            found
+                .items
+                .into_iter()
+                .map(|item| CompletionItem {
+                    filter_text: item.label.clone(),
+                    label: item.label,
+                    type_text: String::new(),
+                    origin: String::new(),
+                    kind: match item.kind {
+                        phpr_syntax::WebKind::Tag | phpr_syntax::WebKind::AtRule => 14,
+                        phpr_syntax::WebKind::Attribute
+                        | phpr_syntax::WebKind::Property
+                        | phpr_syntax::WebKind::Pseudo => 10,
+                        phpr_syntax::WebKind::Value => 12,
+                    },
+                    start,
+                    insert: item.insert,
+                    caret: item.caret,
+                    additional: Vec::new(),
+                })
+                .collect(),
+        )
+    }
+
+    /// The labels of the open completion list (for tests).
+    #[cfg(test)]
+    pub(crate) fn completion_labels(&self) -> Vec<String> {
+        self.completion
+            .as_ref()
+            .map(|completion| {
+                completion
+                    .rows()
+                    .map(|(_, item, _)| item.label.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Opens the list with the answer to a request made at `asked`. Returns whether there is
     /// anything to show or insert. A single suggestion is inserted right away if
     /// `insert_single`.
