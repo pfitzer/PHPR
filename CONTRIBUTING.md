@@ -46,6 +46,10 @@ PHPR is an independent implementation. Do **not** copy source code, icons, image
 JetBrains products or from their decompiled or proprietary parts. Observing documented behavior,
 default keymaps and default color values is fine; record their source in `docs/parity/`.
 
+## AI agent instructions
+
+`CLAUDE.md` and `.claude/skills/` hold the instructions the maintainer's coding agent follows (workflow, quality gate, parity notes). They describe the same rules as this file; you can ignore them.
+
 ## Licensing of contributions
 
 By submitting a contribution you agree that it is licensed under the Apache License 2.0, as stated
