@@ -1,0 +1,23 @@
+{
+ "label": "vscode-css",
+ "command": [
+  "<scratch>/js/node_modules/.bin/vscode-css-language-server.cmd",
+  "--stdio"
+ ],
+ "language": "css",
+ "initialize_s": 0.375,
+ "completion_items": 888,
+ "completion_first_ms": 18.3,
+ "wanted_found": true,
+ "sample_labels": [
+  "additive-symbols",
+  "align-content",
+  "align-items",
+  "justify-items",
+  "justify-self",
+  "align-self",
+  "all",
+  "alt"
+ ],
+ "working_set_mb": 69.3
+}

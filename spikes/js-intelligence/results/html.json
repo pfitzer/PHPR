@@ -1,0 +1,23 @@
+{
+ "label": "vscode-html",
+ "command": [
+  "<scratch>/js/node_modules/.bin/vscode-html-language-server.cmd",
+  "--stdio"
+ ],
+ "language": "html",
+ "initialize_s": 0.621,
+ "completion_items": 116,
+ "completion_first_ms": 7.8,
+ "wanted_found": true,
+ "sample_labels": [
+  "html",
+  "head",
+  "title",
+  "base",
+  "link",
+  "meta",
+  "style",
+  "body"
+ ],
+ "working_set_mb": 102.5
+}

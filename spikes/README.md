@@ -81,3 +81,19 @@ spikes/terminal/target/release/terminal-spike [WSL distribution]
 ```
 
 With a distribution it creates and removes `/tmp/phpr term spike` there and needs `vim` and `htop`.
+
+## js-intelligence (ticket #183)
+
+Measures language servers for JavaScript/TypeScript, HTML, CSS and YAML (see
+`docs/adr/0006-js-ts-intelligence.md`). Needs Python 3, Node and the servers, for example
+`npm i typescript typescript-language-server @vtsls/language-server vscode-langservers-extracted yaml-language-server`
+(plus `typescript@5` for `typescript-language-server`) and a checkout of `colinhacks/zod`.
+
+```
+python spikes/js-intelligence/bench.py ts <label> out.json <project root> <src dir> -- <server command>
+python spikes/js-intelligence/bench.py web <label> out.json html|css|yaml -- <server command>
+```
+
+`typescript-language-server` needs `INIT_OPTIONS='{"tsserver":{"path":"<typescript>/lib/tsserver.js"}}'`
+or a TypeScript 5 in the project's `node_modules`; TypeScript 7 runs as `tsc --lsp --stdio`.
+
