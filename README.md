@@ -126,6 +126,16 @@ Every change starts with an issue. Please read [CONTRIBUTING.md](CONTRIBUTING.md
 [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems as described in
 [SECURITY.md](SECURITY.md).
 
+## AI-assisted development
+
+PHPR is developed with an AI coding agent ([Claude Code](https://claude.com/claude-code)), and
+**contributions made with AI tools are expressly welcome**: code, tests, docs, issues and reviews.
+You do not have to say that a tool helped. What counts is that you stand behind the change: you
+have read and understood it, it passes the [quality gate](docs/development.md#quality-gate), it
+follows the [clean-room rule](CONTRIBUTING.md#clean-room-rule) (no code, icons or text copied from
+JetBrains products) and you may license it under the Apache License 2.0. The instructions the
+maintainer's agent follows are in [`CLAUDE.md`](CLAUDE.md) and `.claude/skills/`.
+
 ## License
 
 PHPR is licensed under the [Apache License 2.0](LICENSE). Third-party licenses are listed in
