@@ -1,7 +1,7 @@
 # Debugging with Xdebug: breakpoints, listening, stepping and the Debug window
 
 Tickets: #186 (decision, [ADR 0007](../adr/0007-xdebug-debugging.md)), #187 (breakpoints and
-listening), #188 (stepping and the Debug tool window), #189 (expressions, not done).
+listening), #188 (stepping and the Debug tool window), #189 (expressions, watches, value on hover).
 
 ## PhpStorm reference
 
@@ -21,6 +21,7 @@ side by side with a running PhpStorm.
 | `RunToCursor` | Run to Cursor | `Alt+F9` | Run menu, Debug window |
 | `ShowExecutionPoint` | Show Execution Point | `Alt+F10` | Run menu, Debug window |
 | `ActivateDebugToolWindow` | Debug | `Alt+5` | Window menu, stripe |
+| `EvaluateExpression` | Evaluate Expression... | `Alt+F8` | Run menu |
 | `ViewBreakpoints` | View Breakpoints... | `Ctrl+Shift+F8` | not in PHPR yet |
 
 Colors (from the color schemes of the installation): the line of a breakpoint is `#3A2323` in
@@ -64,6 +65,24 @@ circle), not PhpStorm's icon.
 - `Run to Cursor` sets a temporary breakpoint on the caret line of the active editor and runs.
 - Stepping on a frame whose file is not in the project keeps the stop but shows no line.
 
+## Expressions, watches and the value on hover (#189)
+
+- `Alt+F8` opens `Evaluate` while the script is stopped; it starts with the selected text. `Enter` runs
+  the expression in the script, the value (and its children, as far as they came with it) is shown
+  below; an error of the expression, such as a syntax error or an exception, is shown in red and the
+  session goes on. `Add to Watches` under a result watches it; `Esc` closes. **Evaluating runs
+  code in the debugged program**, with its side effects.
+- Xdebug evaluates in the innermost frame only. For a chosen outer frame a plain variable path
+  (`$a`, `$this->items`, `$a['x']`) is read from that frame; any other expression still runs in the
+  innermost frame.
+- `Watches` is a third pane of the Debug window. `+` asks for an expression (the dialog in its
+  `Add Watch` form), `x` removes one. The values are asked for again at every stop and when another
+  frame is chosen. The expressions are saved per project folder in the settings.
+- With the script stopped, resting the mouse on a variable in the editor for 0.4 s shows its value
+  in a popup (`$this->items` for the word `items` of `$this->items`); it goes when the mouse moves
+  on or leaves the editor. Only variables and property chains are shown: nothing that calls a
+  function or method is ever run by hovering.
+
 ## Known deviations
 
 - No `Incoming Connection From Xdebug` dialog and no `Settings | PHP | Servers` page: the mapping is
@@ -78,3 +97,11 @@ circle), not PhpStorm's icon.
   editor. Only the locals are listed; the superglobals and constants of Xdebug's other contexts are
   not shown.
 - The buttons use Lucide icons, not PhpStorm's.
+- No `Set Value` (out of scope of #189), no `Quick Evaluate Expression` (`Ctrl+Alt+F8`), no code
+  fragment mode in the dialog, no completion in the expression field.
+- Watches cannot be edited (remove and add again), are not trees (one line each), cannot be
+  added from the editor's context menu and are not reordered. The result of an evaluation shows only the
+  children that came with it, one level, because Xdebug gives such a value no expression to ask
+  for more.
+- The value on hover is a plain list of lines, not a tree, and does not follow `Ctrl+hover`
+  (PhpStorm's `Quick Evaluate` selection) or an editor selection.

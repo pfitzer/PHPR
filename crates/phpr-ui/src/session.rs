@@ -104,6 +104,23 @@ impl Session {
         self.settings.breakpoints = breakpoints;
     }
 
+    /// The watched expressions of a project.
+    pub(crate) fn watches(&self, project: &str) -> Vec<String> {
+        self.settings
+            .watches
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_watches(&mut self, project: String, watches: Vec<String>) {
+        if watches.is_empty() {
+            self.settings.watches.remove(&project);
+        } else {
+            self.settings.watches.insert(project, watches);
+        }
+    }
+
     pub(crate) fn set_log_dir(&mut self, dir: Option<std::path::PathBuf>) {
         self.log_dir = dir;
     }

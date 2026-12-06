@@ -38,6 +38,7 @@ mod decorations;
 mod element;
 mod folds;
 pub(crate) mod highlight;
+mod hovering;
 mod searching;
 mod wrapping;
 
@@ -255,6 +256,7 @@ pub(crate) struct EditorView {
     braces: Option<(usize, usize)>,
     /// The lines with a bookmark.
     bookmarked: Vec<usize>,
+    hover: hovering::Hover,
     /// Lines with a breakpoint.
     breakpoints: Vec<usize>,
     /// The line where the debugged script stands.
@@ -324,6 +326,15 @@ pub(crate) enum EditorViewEvent {
     CommitClicked(String),
     /// A click on the breakpoint area of the gutter: toggle the breakpoint on this line.
     ToggleBreakpoint(usize),
+    /// The mouse rests on a variable while a script is stopped: show its value there.
+    ValueHover {
+        /// The expression, such as `$this->items`.
+        expression: String,
+        /// Where the mouse is, in window coordinates.
+        at: Point<Pixels>,
+    },
+    /// The mouse left the variable.
+    ValueHoverEnded,
 }
 
 impl gpui_kit::gpui::EventEmitter<EditorViewEvent> for EditorView {}
@@ -371,6 +382,7 @@ impl EditorView {
             folds_to_restore: Vec::new(),
             braces: None,
             bookmarked: Vec::new(),
+            hover: hovering::Hover::default(),
             breakpoints: Vec::new(),
             execution_line: None,
             caret_visible: true,
@@ -1972,7 +1984,13 @@ impl Render for EditorView {
                     this.mouse_down(event, window, cx);
                 }),
             )
+            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                if !*hovered {
+                    this.hover_left(cx);
+                }
+            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                this.hover_move(event, cx);
                 this.mouse_move(event, cx);
             }))
             .on_mouse_up(

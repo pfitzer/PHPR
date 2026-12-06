@@ -272,6 +272,8 @@ pub struct Settings {
     pub bookmarks: Vec<Bookmark>,
     /// Line breakpoints of all projects.
     pub breakpoints: Vec<Breakpoint>,
+    /// The watched expressions of the debugger, per project folder.
+    pub watches: BTreeMap<String, Vec<String>>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
 }
@@ -292,6 +294,7 @@ impl Default for Settings {
             folds: BTreeMap::new(),
             bookmarks: Vec::new(),
             breakpoints: Vec::new(),
+            watches: BTreeMap::new(),
             recent_projects: Vec::new(),
         }
     }

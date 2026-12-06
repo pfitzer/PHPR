@@ -54,6 +54,7 @@ use crate::console_view::ConsoleView;
 use crate::debug_view::DebugView;
 use crate::diff_view::{DiffView, DiffViewEvent};
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
+use crate::evaluate_dialog::EvaluateDialog;
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
 use crate::find_view::{FindView, FindViewEvent};
 use crate::metrics;
@@ -193,6 +194,8 @@ pub struct MainWindow {
     git_generation: u64,
     /// The open Find in Files dialog, if any.
     find_dialog: Option<Entity<FindDialog>>,
+    /// The `Evaluate` dialog of the debugger.
+    evaluate_dialog: Option<Entity<EvaluateDialog>>,
     /// The options and text of the last search, offered again by the next dialog.
     last_find: SearchQuery,
     last_replacement: String,
@@ -414,6 +417,7 @@ impl MainWindow {
             focus_after_dialog: false,
             git_generation: 0,
             find_dialog: None,
+            evaluate_dialog: None,
             last_find: SearchQuery::default(),
             last_replacement: String::new(),
             search: None,
@@ -1061,6 +1065,15 @@ impl MainWindow {
                 EditorViewEvent::ToggleBreakpoint(line) => {
                     this.toggle_breakpoint_on(editor, *line, cx);
                 }
+                EditorViewEvent::ValueHover { expression, at } => {
+                    this.show_value_of(expression.clone(), *at);
+                }
+                EditorViewEvent::ValueHoverEnded => {
+                    this.debugging.hovering = None;
+                    if this.debugging.value_popup.take().is_some() {
+                        cx.notify();
+                    }
+                }
             },
         )
         .detach();
@@ -1229,10 +1242,11 @@ impl MainWindow {
             window.defer(cx, move |window, cx| window.focus(&target, cx));
             return;
         }
-        let overlay = match (&self.popup, &self.find_dialog) {
-            (Some(popup), _) => Some(popup.read(cx).focus_handle(cx)),
-            (None, Some(dialog)) => Some(dialog.read(cx).focus_handle(cx)),
-            (None, None) => None,
+        let overlay = match (&self.popup, &self.find_dialog, &self.evaluate_dialog) {
+            (Some(popup), _, _) => Some(popup.read(cx).focus_handle(cx)),
+            (None, Some(dialog), _) => Some(dialog.read(cx).focus_handle(cx)),
+            (None, None, Some(dialog)) => Some(dialog.read(cx).focus_handle(cx)),
+            (None, None, None) => None,
         };
         if let Some(target) = overlay {
             self.shortcuts.set_focus(Focus::Popup);
@@ -1477,6 +1491,11 @@ impl MainWindow {
                 "ToggleLineBreakpoint" => self.toggle_breakpoint_here(cx),
                 "Resume" => self.resume_debugging(cx),
                 "Stop" => self.stop_debugging(cx),
+                "EvaluateExpression" => self.open_evaluate_dialog(
+                    crate::evaluate_dialog::EvaluateMode::Evaluate,
+                    window,
+                    cx,
+                ),
                 "StepOver" => self.continue_debugging(phpr_debug::Control::StepOver, cx),
                 "StepInto" => self.continue_debugging(phpr_debug::Control::StepInto, cx),
                 "StepOut" => self.continue_debugging(phpr_debug::Control::StepOut, cx),
@@ -2149,6 +2168,11 @@ impl Render for MainWindow {
                 self.find_dialog
                     .as_ref()
                     .map(|dialog| dialog.clone().into_any_element())
+            })
+            .or_else(|| {
+                self.evaluate_dialog
+                    .as_ref()
+                    .map(|dialog| dialog.clone().into_any_element())
             });
         if let Some(popup) = self.paste_history_popup(cx) {
             root = root.child(popup);
@@ -2174,8 +2198,10 @@ impl Render for MainWindow {
                         cx.listener(|this, _event: &MouseDownEvent, window, cx| {
                             if this.popup.is_some() {
                                 this.close_popup(window, cx);
-                            } else {
+                            } else if this.find_dialog.is_some() {
                                 this.close_find_dialog(window, cx);
+                            } else {
+                                this.close_evaluate_dialog(window, cx);
                             }
                         }),
                     )
@@ -2189,7 +2215,8 @@ impl Render for MainWindow {
         if self.push_dialog.is_some() {
             root = root.key_context(PUSH_CONTEXT);
         }
-        root.children(self.rollback_overlay(cx))
+        root.children(self.value_popup_overlay())
+            .children(self.rollback_overlay(cx))
             .children(self.merge_overlay())
             .children(self.pull_overlay(cx))
             .children(self.branch_menu_overlay(cx))

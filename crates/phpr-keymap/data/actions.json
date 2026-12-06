@@ -2344,6 +2344,12 @@
       "description": "Show the current program execution point"
     },
     {
+      "id": "EvaluateExpression",
+      "group": "Run",
+      "text": "Evaluate E_xpression…",
+      "description": "Evaluate arbitrary expression"
+    },
+    {
       "id": "ToggleLineBreakpoint",
       "group": "Run",
       "text": "Toggle _Line Breakpoint",

@@ -69,6 +69,15 @@ pub enum Event {
         /// The variables.
         properties: Vec<Property>,
     },
+    /// The answer to [`Control::Evaluate`].
+    Evaluated {
+        /// The session.
+        session: SessionId,
+        /// The id the request carried.
+        id: u64,
+        /// The value, or what Xdebug said about the expression (a syntax error, an exception).
+        result: Result<Property, String>,
+    },
     /// The script continues after the UI asked for it.
     Resumed {
         /// The session.
@@ -101,6 +110,19 @@ pub enum Control {
     StepOut,
     /// Run until this line or the next breakpoint (Alt+F9).
     RunToCursor(LineBreakpoint),
+    /// Evaluate an expression. This runs code in the debugged script.
+    ///
+    /// Xdebug evaluates in the innermost frame only. For another frame the expression is read
+    /// with `property_get` when it is a plain variable path such as `$this->items['a']`; anything
+    /// else is evaluated in the innermost frame.
+    Evaluate {
+        /// Comes back in [`Event::Evaluated`].
+        id: u64,
+        /// The frame whose variables the expression means, 0 for the innermost.
+        frame: u32,
+        /// The PHP expression.
+        expression: String,
+    },
     /// Ask for the variables of a frame.
     LoadVariables {
         /// The frame, 0 for the innermost.
@@ -280,6 +302,13 @@ impl Driver {
                     self.set_breakpoint(target, true)?;
                     return Ok(Some("run"));
                 }
+                Ok(Control::Evaluate {
+                    id,
+                    frame,
+                    expression,
+                }) => {
+                    self.evaluate(id, frame, &expression)?;
+                }
                 Ok(Control::LoadVariables { frame }) => self.send_variables(frame, None, 0)?,
                 Ok(Control::LoadChildren {
                     frame,
@@ -302,6 +331,35 @@ impl Driver {
                 }
             }
         }
+    }
+
+    /// Evaluates an expression and reports the result or Xdebug's complaint.
+    fn evaluate(&mut self, id: u64, frame: u32, expression: &str) -> Result<(), DebugError> {
+        let response = if frame > 0 && is_variable_path(expression) {
+            let depth = frame.to_string();
+            self.connection.command(
+                "property_get",
+                &[("n", expression), ("d", &depth), ("c", "0"), ("p", "0")],
+                None,
+            )
+        } else {
+            self.connection.command("eval", &[], Some(expression))
+        };
+        let result = match response {
+            Ok(response) => response
+                .properties
+                .into_iter()
+                .next()
+                .ok_or_else(|| "The expression has no value".to_owned()),
+            Err(DebugError::Remote { message, .. }) => Err(message),
+            Err(error) => return Err(error),
+        };
+        let _ = self.events.send(Event::Evaluated {
+            session: self.id,
+            id,
+            result,
+        });
+        Ok(())
     }
 
     /// Reads the variables of a frame, or the children of one of them, and reports them. A
@@ -397,5 +455,72 @@ impl Driver {
                 line: frame.location.line,
             })
             .collect())
+    }
+}
+
+/// Whether `text` is a plain variable path: `$name`, then any number of `->name` and `[...]`.
+/// Such an expression can be read from any frame without running code.
+pub(crate) fn is_variable_path(text: &str) -> bool {
+    fn identifier(text: &str) -> Option<&str> {
+        let end = text
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(text.len());
+        let (name, rest) = text.split_at(end);
+        (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit())).then_some(rest)
+    }
+    let Some(mut rest) = text.trim().strip_prefix('$').and_then(identifier) else {
+        return false;
+    };
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("->") {
+            match identifier(after) {
+                Some(next) => rest = next,
+                None => return false,
+            }
+        } else if let Some(after) = rest.strip_prefix('[') {
+            match after.split_once(']') {
+                Some((index, next)) if !index.is_empty() && !index.contains(['[', '(', '$']) => {
+                    rest = next;
+                }
+                _ => return false,
+            }
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_variable_path;
+
+    #[test]
+    fn plain_variable_paths_are_recognised() {
+        for yes in [
+            "$a",
+            "$this->items",
+            "$a->b->c",
+            "$a['x']",
+            "$this->items['a'][0]",
+            " $a ",
+        ] {
+            assert!(is_variable_path(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "a",
+            "$",
+            "$1a",
+            "$a->",
+            "$a->b()",
+            "count($a)",
+            "$a + 1",
+            "$a[",
+            "$a[$b]",
+            "$a['x'] . 'y'",
+        ] {
+            assert!(!is_variable_path(no), "{no}");
+        }
     }
 }

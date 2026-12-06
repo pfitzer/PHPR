@@ -23,6 +23,10 @@ pub(crate) enum DebugViewEvent {
     Action(&'static str),
     /// A frame of the call stack was chosen (index into the stack).
     SelectFrame(usize),
+    /// `+` in the Watches pane: the user wants to add a watch.
+    AddWatch,
+    /// `x` on a watch (index into the watches).
+    RemoveWatch(usize),
     /// A variable was opened that has children that are not there yet.
     LoadChildren {
         /// The frame whose variable it is.
@@ -74,6 +78,34 @@ impl Node {
             children,
             expanded: false,
         }
+    }
+
+    /// The node of an evaluation: named after the expression. Xdebug gives such a result no
+    /// expression of its own, so its children cannot be asked for; only the ones that came with it
+    /// are shown.
+    pub(crate) fn from_result(expression: &str, property: &Property) -> Node {
+        let mut node = Node::from_property(property);
+        node.name = expression.to_owned();
+        node.full_name = String::new();
+        node.num_children = node.children.len();
+        node
+    }
+
+    /// The node and the children that came with it as indented lines, for places that show a
+    /// result without a tree: at most `limit` lines.
+    pub(crate) fn lines(&self, limit: usize) -> Vec<(usize, String)> {
+        fn walk(node: &Node, depth: usize, limit: usize, out: &mut Vec<(usize, String)>) {
+            if out.len() >= limit {
+                return;
+            }
+            out.push((depth, node.label()));
+            for child in &node.children {
+                walk(child, depth + 1, limit, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, 0, limit, &mut out);
+        out
     }
 
     /// `$sku = {string} "KB-100"`, like PhpStorm's variables list.
@@ -197,6 +229,15 @@ pub(crate) struct DebugView {
     connected: bool,
     /// The script is stopped, so it can be told to run on.
     paused: bool,
+    /// The watched expressions with their latest values.
+    watches: Vec<Watch>,
+}
+
+/// A watched expression and what it was worth at the last stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Watch {
+    expression: String,
+    value: Option<Result<Node, String>>,
 }
 
 impl EventEmitter<DebugViewEvent> for DebugView {}
@@ -217,7 +258,40 @@ impl DebugView {
             variables: Vec::new(),
             connected: false,
             paused: false,
+            watches: Vec::new(),
         }
+    }
+
+    /// Replaces the watched expressions; their values are asked for again.
+    pub(crate) fn set_watches(&mut self, expressions: Vec<String>, cx: &mut Context<Self>) {
+        self.watches = expressions
+            .into_iter()
+            .map(|expression| Watch {
+                expression,
+                value: None,
+            })
+            .collect();
+        cx.notify();
+    }
+
+    /// Takes the value of a watch (every watch of that expression).
+    pub(crate) fn set_watch_value(
+        &mut self,
+        expression: &str,
+        value: Result<&Property, String>,
+        cx: &mut Context<Self>,
+    ) {
+        for watch in self
+            .watches
+            .iter_mut()
+            .filter(|w| w.expression == expression)
+        {
+            watch.value = Some(match &value {
+                Ok(property) => Ok(Node::from_result(expression, property)),
+                Err(message) => Err(message.clone()),
+            });
+        }
+        cx.notify();
     }
 
     /// The script stopped: show the stack with its innermost frame chosen.
@@ -233,6 +307,9 @@ impl DebugView {
     /// The script runs: the old stack and variables are no longer true.
     pub(crate) fn running(&mut self, cx: &mut Context<Self>) {
         self.paused = false;
+        for watch in &mut self.watches {
+            watch.value = None;
+        }
         cx.notify();
     }
 
@@ -454,6 +531,77 @@ impl Render for DebugView {
             .font_family("JetBrains Mono")
             .children(variables);
 
+        let error = color(editor.error);
+        let watch_rows = self.watches.iter().enumerate().map(|(index, watch)| {
+            let (shown, tint) = match &watch.value {
+                None => (format!("{} = ...", watch.expression), muted),
+                Some(Ok(node)) => (node.label(), normal),
+                Some(Err(message)) => (format!("{} = {message}", watch.expression), error),
+            };
+            div()
+                .id(SharedString::from(format!("debug-watch-{index}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .pl(px(8.0))
+                .pr(px(4.0))
+                .min_h(px(20.0))
+                .whitespace_nowrap()
+                .text_color(tint)
+                .child(SharedString::from(shown))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("debug-unwatch-{index}")))
+                        .px(px(4.0))
+                        .text_color(muted)
+                        .hover(move |style| style.text_color(normal))
+                        .child("\u{00D7}")
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            cx.emit(DebugViewEvent::RemoveWatch(index));
+                        })),
+                )
+        });
+        let watches = div()
+            .flex()
+            .flex_col()
+            .w(px(300.0))
+            .flex_none()
+            .border_l_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(px(8.0))
+                    .min_h(px(22.0))
+                    .text_color(muted)
+                    .child("Watches")
+                    .child(
+                        div()
+                            .id("debug-add-watch")
+                            .px(px(4.0))
+                            .hover(move |style| style.text_color(normal))
+                            .child("+")
+                            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                cx.emit(DebugViewEvent::AddWatch);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("debug-watch-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .overflow_scroll()
+                    .font_family("JetBrains Mono")
+                    .children(watch_rows),
+            );
+
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -476,7 +624,8 @@ impl Render for DebugView {
                             .flex_1()
                             .min_h(px(0.0))
                             .child(frames)
-                            .child(variables),
+                            .child(variables)
+                            .child(watches),
                     ),
             )
             .into_any_element()
@@ -527,6 +676,18 @@ impl DebugView {
                 .collect(),
             self.variables.iter().map(Node::label).collect(),
         )
+    }
+
+    /// The watches as text: `$a = {int} 1`, or the complaint.
+    pub(crate) fn watch_summary(&self) -> Vec<String> {
+        self.watches
+            .iter()
+            .map(|watch| match &watch.value {
+                None => format!("{} = ...", watch.expression),
+                Some(Ok(node)) => node.label(),
+                Some(Err(message)) => format!("{} = {message}", watch.expression),
+            })
+            .collect()
     }
 }
 

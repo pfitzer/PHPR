@@ -1280,6 +1280,12 @@
       ]
     },
     {
+      "action": "EvaluateExpression",
+      "shortcuts": [
+        "alt F8"
+      ]
+    },
+    {
       "action": "ToggleLineBreakpoint",
       "shortcuts": [
         "control F8"
