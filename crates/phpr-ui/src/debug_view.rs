@@ -3,15 +3,106 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
-    App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, px, rgba,
 };
 use phpr_debug::Property;
+use phpr_syntax::HighlightGroup;
 
 use crate::icons::{SMALL_ICON_SIZE, icon};
-use crate::theme::Theme;
+use crate::theme::{Theme, ThemeKind};
 use crate::window::color;
+
+/// What a piece of a variable's text is, so it gets its color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpanClass {
+    /// The name of the variable and the punctuation around it.
+    Name,
+    /// The `{type}` tag and counts.
+    Muted,
+    /// A string value.
+    String,
+    /// An integer or float value.
+    Number,
+    /// `true`, `false` and `null`.
+    Constant,
+    /// What went wrong.
+    Error,
+}
+
+/// A piece of text of one class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub(crate) text: String,
+    pub(crate) class: SpanClass,
+}
+
+impl Span {
+    pub(crate) fn new(text: impl Into<String>, class: SpanClass) -> Span {
+        Span {
+            text: text.into(),
+            class,
+        }
+    }
+
+    /// A complaint.
+    pub(crate) fn new_error(text: impl Into<String>) -> Span {
+        Span::new(text, SpanClass::Error)
+    }
+}
+
+/// The colors of the pieces. PhpStorm draws values like code, so the syntax colors of the theme
+/// are used: its color scheme has no keys of its own for the debugger's values.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ValueColors {
+    name: Rgba,
+    muted: Rgba,
+    string: Rgba,
+    number: Rgba,
+    constant: Rgba,
+    error: Rgba,
+}
+
+impl ValueColors {
+    pub(crate) fn new(theme: &Theme, kind: ThemeKind) -> ValueColors {
+        let syntax = kind.syntax_theme();
+        let group = |group| rgba((syntax.style(group).foreground.to_hex() << 8) | 0xFF);
+        ValueColors {
+            name: color(theme.editor.foreground),
+            muted: color(theme.ui.menu_disabled_foreground),
+            string: group(HighlightGroup::String),
+            number: group(HighlightGroup::Number),
+            constant: group(HighlightGroup::BuiltinConstant),
+            error: color(theme.editor.error),
+        }
+    }
+
+    fn of(&self, class: SpanClass) -> Rgba {
+        match class {
+            SpanClass::Name => self.name,
+            SpanClass::Muted => self.muted,
+            SpanClass::String => self.string,
+            SpanClass::Number => self.number,
+            SpanClass::Constant => self.constant,
+            SpanClass::Error => self.error,
+        }
+    }
+}
+
+/// The pieces in a row, each in its color.
+pub(crate) fn spans_element(spans: &[Span], colors: &ValueColors) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .whitespace_nowrap()
+        .children(spans.iter().map(|span| {
+            div()
+                .flex_none()
+                .text_color(colors.of(span.class))
+                .child(SharedString::from(span.text.clone()))
+        }))
+}
 
 /// Children Xdebug sends per page (`xdebug.var_display_max_children`).
 const PAGE_SIZE: usize = 32;
@@ -31,6 +122,8 @@ pub(crate) enum DebugViewEvent {
     LoadChildren {
         /// The frame whose variable it is.
         frame: u32,
+        /// Xdebug's context of the variable: 0 for locals, 1 for superglobals.
+        context: u32,
         /// The expression of the variable.
         full_name: String,
         /// The page of children to load, from 0.
@@ -62,6 +155,8 @@ pub(crate) struct Node {
     expanded: bool,
     /// The first page was asked for, so a second click does not ask again.
     requested: bool,
+    /// Xdebug's context: 0 for locals, 1 for superglobals.
+    context: u32,
 }
 
 impl Node {
@@ -77,7 +172,24 @@ impl Node {
             requested: !children.is_empty(),
             children,
             expanded: false,
+            context: 0,
         }
+    }
+
+    /// The node and its children belong to this context of Xdebug.
+    pub(crate) fn in_context(mut self, context: u32) -> Node {
+        self.context = context;
+        self.children = self
+            .children
+            .into_iter()
+            .map(|c| c.in_context(context))
+            .collect();
+        self
+    }
+
+    /// A superglobal that PhpStorm leaves out by default: an array without elements.
+    fn is_empty_array(&self) -> bool {
+        self.kind == "array" && self.num_children == 0
     }
 
     /// The node of an evaluation: named after the expression. Xdebug gives such a result no
@@ -93,12 +205,12 @@ impl Node {
 
     /// The node and the children that came with it as indented lines, for places that show a
     /// result without a tree: at most `limit` lines.
-    pub(crate) fn lines(&self, limit: usize) -> Vec<(usize, String)> {
-        fn walk(node: &Node, depth: usize, limit: usize, out: &mut Vec<(usize, String)>) {
+    pub(crate) fn lines(&self, limit: usize) -> Vec<(usize, Vec<Span>)> {
+        fn walk(node: &Node, depth: usize, limit: usize, out: &mut Vec<(usize, Vec<Span>)>) {
             if out.len() >= limit {
                 return;
             }
-            out.push((depth, node.label()));
+            out.push((depth, node.spans()));
             for child in &node.children {
                 walk(child, depth + 1, limit, out);
             }
@@ -108,23 +220,47 @@ impl Node {
         out
     }
 
-    /// `$sku = {string} "KB-100"`, like PhpStorm's variables list.
-    pub(crate) fn label(&self) -> String {
+    /// `$sku = {string} "KB-100"`, like PhpStorm's variables list, in pieces to color.
+    pub(crate) fn spans(&self) -> Vec<Span> {
+        use SpanClass::{Constant, Muted, Name, Number, String};
         let value = self.value.clone().unwrap_or_default();
-        let shown = match self.kind.as_str() {
-            "string" => format!("{{string}} \"{value}\""),
-            "bool" => format!("{{bool}} {}", if value == "1" { "true" } else { "false" }),
-            "null" => "null".to_owned(),
-            "uninitialized" => "{uninitialized}".to_owned(),
-            "array" => format!("{{array}} [{}]", self.num_children),
-            "object" => format!(
-                "{{{}}} [{}]",
-                self.class_name.as_deref().unwrap_or("object"),
-                self.num_children
-            ),
-            other => format!("{{{other}}} {value}"),
-        };
-        format!("{} = {shown}", self.name)
+        let mut spans = vec![Span::new(self.name.clone(), Name), Span::new(" = ", Name)];
+        match self.kind.as_str() {
+            // PhpStorm shows a string by its quotes alone.
+            "string" => spans.push(Span::new(format!("\"{value}\""), String)),
+            "bool" => {
+                spans.push(Span::new("{bool} ", Muted));
+                spans.push(Span::new(
+                    if value == "1" { "true" } else { "false" },
+                    Constant,
+                ));
+            }
+            "null" => spans.push(Span::new("null", Constant)),
+            "uninitialized" => spans.push(Span::new("{uninitialized}", Muted)),
+            "array" => spans.push(Span::new(
+                format!("{{array[{}]}}", self.num_children),
+                Muted,
+            )),
+            "object" => {
+                let class = self.class_name.as_deref().unwrap_or("object");
+                spans.push(Span::new(format!("{{{class}}}"), Muted));
+            }
+            "int" | "float" => {
+                spans.push(Span::new(format!("{{{}}} ", self.kind), Muted));
+                spans.push(Span::new(value, Number));
+            }
+            other => {
+                spans.push(Span::new(format!("{{{other}}} "), Muted));
+                spans.push(Span::new(value, Name));
+            }
+        }
+        spans
+    }
+
+    /// The text of [`Node::spans`].
+    #[cfg(test)]
+    pub(crate) fn label(&self) -> String {
+        self.spans().into_iter().map(|span| span.text).collect()
     }
 
     fn expandable(&self) -> bool {
@@ -157,7 +293,7 @@ struct Row {
     /// Indexes from the root to the node (to its parent for [`RowKind::More`]).
     path: Vec<usize>,
     kind: RowKind,
-    label: String,
+    spans: Vec<Span>,
     expandable: bool,
     expanded: bool,
 }
@@ -171,7 +307,7 @@ fn rows(nodes: &[Node]) -> Vec<Row> {
                 depth,
                 path: path.clone(),
                 kind: RowKind::Variable,
-                label: node.label(),
+                spans: node.spans(),
                 expandable: node.expandable(),
                 expanded: node.expanded,
             });
@@ -182,7 +318,7 @@ fn rows(nodes: &[Node]) -> Vec<Row> {
                         depth: depth + 1,
                         path: path.clone(),
                         kind: RowKind::More,
-                        label: "... more".to_owned(),
+                        spans: vec![Span::new("... more", SpanClass::Muted)],
                         expandable: false,
                         expanded: false,
                     });
@@ -221,6 +357,7 @@ fn find<'a>(nodes: &'a mut [Node], full_name: &str) -> Option<&'a mut Node> {
 /// The content of the Debug tool window.
 pub(crate) struct DebugView {
     theme: Theme,
+    colors: ValueColors,
     focus: FocusHandle,
     frames: Vec<FrameRow>,
     selected: usize,
@@ -249,8 +386,9 @@ impl Focusable for DebugView {
 }
 
 impl DebugView {
-    pub(crate) fn new(theme: Theme, cx: &mut Context<Self>) -> DebugView {
+    pub(crate) fn new(theme: Theme, kind: ThemeKind, cx: &mut Context<Self>) -> DebugView {
         DebugView {
+            colors: ValueColors::new(&theme, kind),
             theme,
             focus: cx.focus_handle(),
             frames: Vec::new(),
@@ -343,6 +481,7 @@ impl DebugView {
     pub(crate) fn set_variables(
         &mut self,
         frame: u32,
+        context: u32,
         parent: Option<&str>,
         page: u32,
         properties: &[Property],
@@ -351,9 +490,26 @@ impl DebugView {
         if frame != self.selected_level() {
             return;
         }
-        let nodes = properties.iter().map(Node::from_property);
+        let nodes = properties
+            .iter()
+            .map(|property| Node::from_property(property).in_context(context));
         match parent {
-            None => self.variables = nodes.collect(),
+            // The superglobals follow the locals in the same list; PhpStorm leaves out the empty
+            // ones by default.
+            None if context == 1 => {
+                self.variables.retain(|node| node.context != 1);
+                self.variables
+                    .extend(nodes.filter(|node| !node.is_empty_array()));
+            }
+            None => {
+                let superglobals: Vec<Node> = self
+                    .variables
+                    .drain(..)
+                    .filter(|node| node.context == 1)
+                    .collect();
+                self.variables = nodes.collect();
+                self.variables.extend(superglobals);
+            }
             Some(name) => {
                 if let Some(node) = find(&mut self.variables, name) {
                     if page == 0 {
@@ -489,6 +645,7 @@ impl Render for DebugView {
             .children(frames);
 
         let level = self.selected_level();
+        let colors = self.colors;
         let variables = rows(&self.variables)
             .into_iter()
             .enumerate()
@@ -502,23 +659,25 @@ impl Render for DebugView {
                 };
                 let path = row.path.clone();
                 let kind = row.kind.clone();
-                let text = row.label.clone();
-                {
-                    div()
-                        .id(SharedString::from(format!("debug-variable-{index}")))
-                        .flex()
-                        .flex_row()
-                        .gap(px(4.0))
-                        .pl(px(8.0 + 14.0 * row.depth as f32))
-                        .min_h(px(20.0))
-                        .whitespace_nowrap()
-                        .text_color(if kind == RowKind::More { muted } else { normal })
-                        .child(div().w(px(10.0)).flex_none().child(marker))
-                        .child(SharedString::from(text))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.click_row(level, &path, &kind, cx);
-                        }))
-                }
+                div()
+                    .id(SharedString::from(format!("debug-variable-{index}")))
+                    .flex()
+                    .flex_row()
+                    .gap(px(4.0))
+                    .pl(px(8.0 + 14.0 * row.depth as f32))
+                    .min_h(px(20.0))
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .w(px(10.0))
+                            .flex_none()
+                            .text_color(muted)
+                            .child(marker),
+                    )
+                    .child(spans_element(&row.spans, &colors))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.click_row(level, &path, &kind, cx);
+                    }))
             });
         let variables = div()
             .id("debug-variables")
@@ -531,12 +690,17 @@ impl Render for DebugView {
             .font_family("JetBrains Mono")
             .children(variables);
 
-        let error = color(editor.error);
         let watch_rows = self.watches.iter().enumerate().map(|(index, watch)| {
-            let (shown, tint) = match &watch.value {
-                None => (format!("{} = ...", watch.expression), muted),
-                Some(Ok(node)) => (node.label(), normal),
-                Some(Err(message)) => (format!("{} = {message}", watch.expression), error),
+            let shown = match &watch.value {
+                None => vec![Span::new(
+                    format!("{} = ...", watch.expression),
+                    SpanClass::Muted,
+                )],
+                Some(Ok(node)) => node.spans(),
+                Some(Err(message)) => vec![Span::new(
+                    format!("{} = {message}", watch.expression),
+                    SpanClass::Error,
+                )],
             };
             div()
                 .id(SharedString::from(format!("debug-watch-{index}")))
@@ -549,8 +713,7 @@ impl Render for DebugView {
                 .pr(px(4.0))
                 .min_h(px(20.0))
                 .whitespace_nowrap()
-                .text_color(tint)
-                .child(SharedString::from(shown))
+                .child(spans_element(&shown, &colors))
                 .child(
                     div()
                         .id(SharedString::from(format!("debug-unwatch-{index}")))
@@ -641,8 +804,10 @@ impl DebugView {
         match kind {
             RowKind::More => {
                 let (full_name, page) = (node.full_name.clone(), node.next_page());
+                let context = node.context;
                 cx.emit(DebugViewEvent::LoadChildren {
                     frame,
+                    context,
                     full_name,
                     page,
                 });
@@ -651,9 +816,10 @@ impl DebugView {
                 node.expanded = !node.expanded;
                 if node.expanded && !node.requested {
                     node.requested = true;
-                    let full_name = node.full_name.clone();
+                    let (full_name, context) = (node.full_name.clone(), node.context);
                     cx.emit(DebugViewEvent::LoadChildren {
                         frame,
+                        context,
                         full_name,
                         page: 0,
                     });
@@ -718,7 +884,7 @@ mod tests {
         let label = |p: Property| Node::from_property(&p).label();
         assert_eq!(
             label(property("sku", "string", Some("KB-100"), vec![], 0)),
-            "sku = {string} \"KB-100\""
+            "sku = \"KB-100\""
         );
         assert_eq!(
             label(property("n", "int", Some("1"), vec![], 0)),
@@ -735,12 +901,55 @@ mod tests {
         assert_eq!(label(property("c", "null", None, vec![], 0)), "c = null");
         assert_eq!(
             label(property("items", "array", None, vec![], 3)),
-            "items = {array} [3]"
+            "items = {array[3]}"
         );
         assert_eq!(
             label(property("this", "object", None, vec![], 3)),
-            "this = {App\\Cart} [3]"
+            "this = {App\\Cart}"
         );
+    }
+
+    #[test]
+    fn the_pieces_of_a_value_get_their_classes() {
+        use SpanClass::{Constant, Muted, Name, Number, String};
+        let classes = |p: Property| {
+            Node::from_property(&p)
+                .spans()
+                .into_iter()
+                .map(|span| span.class)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            classes(property("s", "string", Some("x"), vec![], 0)),
+            [Name, Name, String]
+        );
+        assert_eq!(
+            classes(property("n", "int", Some("1"), vec![], 0)),
+            [Name, Name, Muted, Number]
+        );
+        assert_eq!(
+            classes(property("b", "bool", Some("1"), vec![], 0)),
+            [Name, Name, Muted, Constant]
+        );
+        assert_eq!(
+            classes(property("c", "null", None, vec![], 0)),
+            [Name, Name, Constant]
+        );
+        assert_eq!(
+            classes(property("a", "array", None, vec![], 2)),
+            [Name, Name, Muted]
+        );
+    }
+
+    #[test]
+    fn empty_superglobal_arrays_are_left_out() {
+        let empty = Node::from_property(&property("_GET", "array", None, vec![], 0));
+        let full = Node::from_property(&property("_SERVER", "array", None, vec![], 64));
+        let session = Node::from_property(&property("_SESSION", "object", None, vec![], 0));
+        assert!(empty.is_empty_array());
+        assert!(!full.is_empty_array());
+        assert!(!session.is_empty_array());
+        assert_eq!(full.in_context(1).context, 1);
     }
 
     #[test]

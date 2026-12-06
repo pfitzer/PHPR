@@ -59,9 +59,17 @@ circle), not PhpStorm's icon.
   greyed while it runs.
 - **Frames:** the call stack, innermost first, as `function  File.php:line`. A click shows the
   frame's file and line (the execution line moves there) and its variables.
-- **Variables:** a tree like PhpStorm's, `$sku = {string} "KB-100"`, `$items = {array} [3]`,
-  `$this = {App\Cart} [3]`. A variable with children opens on a click; its children are loaded then
-  and in pages of 32 (`... more` loads the next page).
+- **Variables:** a tree like PhpStorm's (checked against a screenshot of PhpStorm 2026.3):
+  `$sku = "KB-100"` (a string by its quotes alone), `$quantity = {int} 1`, `$items = {array[3]}`,
+  `$this = {App\Cart}`, `$c = null`. A variable with children opens on a click; its children are
+  loaded then and in pages of 32 (`... more` loads the next page).
+- **Superglobals** (`$_COOKIE`, `$_SERVER`, `$_SESSION`, ...) follow the locals in the same list, as
+  in PhpStorm, and empty ones (`$_GET`, `$_POST` without data) are left out. Xdebug lists them in its
+  own context and leaves out `$_SESSION`, so PHPR asks for `$_SESSION` by name.
+- **Colors:** the `{type}` tag and counts are grey, strings green, numbers blue, `true`, `false` and
+  `null` like built-in constants. PhpStorm's color scheme has no keys for the debugger's values, so
+  PHPR takes the syntax colors of the theme (Darcula and IntelliJ Light) for them. The same colors
+  are used in the Watches pane, the Evaluate dialog and the value on hover.
 - `Run to Cursor` sets a temporary breakpoint on the caret line of the active editor and runs.
 - Stepping on a frame whose file is not in the project keeps the stop but shows no line.
 
@@ -94,8 +102,12 @@ circle), not PhpStorm's icon.
 - A stopped script is shown only when its file is in the project.
 - The Debug window has no `Console` tab, no `Threads` or `Watches` panes, no `Force Step Into`,
   `Smart Step Into`, `Pause Program`, `Mute Breakpoints` or `Rerun`, and no inline values in the
-  editor. Only the locals are listed; the superglobals and constants of Xdebug's other contexts are
-  not shown.
+  editor. The user-defined constants of Xdebug's third context are not shown, and the empty
+  superglobals cannot be shown (PhpStorm's `Hide Empty Superglobals` toggle is not offered; they are
+  always hidden, which is PhpStorm's default). The variables have no type icons, and PhpStorm's
+  `{string[3]}` form for a list of strings is shown as a plain array.
+- PhpStorm has an evaluate bar above the variables (`Evaluate expression (Enter) or add a watch
+  (Ctrl+Shift+Enter)`); PHPR uses the `Alt+F8` dialog and the `+` of the Watches pane instead.
 - The buttons use Lucide icons, not PhpStorm's.
 - No `Set Value` (out of scope of #189), no `Quick Evaluate Expression` (`Ctrl+Alt+F8`), no code
   fragment mode in the dialog, no completion in the expression field.

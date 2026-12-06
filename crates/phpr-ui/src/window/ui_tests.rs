@@ -1949,6 +1949,14 @@ fn fake_xdebug(addr: std::net::SocketAddr) -> std::thread::JoinHandle<Vec<String
                         r#"<stack where="{{main}}" level="0" type="file" filename="file:///app/test.php" lineno="{line}"/>"#
                     ),
                 ),
+                "context_get" if command.contains("-c 1") => (
+                    r#"context="1""#,
+                    r#"<property name="$_GET" fullname="$_GET" type="array" children="0" numchildren="0"/><property name="$_SERVER" fullname="$_SERVER" type="array" children="1" numchildren="64"/>"#.to_owned(),
+                ),
+                "property_get" if command.contains("-n $_SESSION") => (
+                    "",
+                    r#"<property name="$_SESSION" fullname="$_SESSION" type="array" children="1" numchildren="1"><property name="cart" fullname="$_SESSION[&quot;cart&quot;]" type="int"><![CDATA[3]]></property></property>"#.to_owned(),
+                ),
                 "context_get" => (
                     r#"context="0""#,
                     format!(
@@ -2081,10 +2089,19 @@ $b;
     };
 
     // The window opens with the stack and the variables of the stop.
-    tick(&mut ui, &|ui| view(ui).1.len() == 2);
+    tick(&mut ui, &|ui| view(ui).1.len() == 4);
     let (frames, variables) = view(&ui);
     assert_eq!(frames, ["{main} test.php:2"]);
-    assert_eq!(variables, ["$line = {int} 2", r"$cart = {App\Cart} [1]"]);
+    // The locals, then the superglobals that are not empty; `$_SESSION` is asked for by name.
+    assert_eq!(
+        variables,
+        [
+            "$line = {int} 2",
+            r"$cart = {App\Cart}",
+            "$_SERVER = {array[64]}",
+            "$_SESSION = {array[1]}"
+        ]
+    );
     assert!(
         ui.window
             .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Debug"))
