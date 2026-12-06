@@ -42,6 +42,7 @@ streaming-iterator = "0.1.9"
 thiserror = "2.0.21"
 trash = "5.4.0"
 tracing = "0.1.44"
+tar = { version = "0.4.46", default-features = false }
 tree-sitter = "0.27.2"
 tree-sitter-css = "0.25.0"
 tree-sitter-html = "0.23.2"

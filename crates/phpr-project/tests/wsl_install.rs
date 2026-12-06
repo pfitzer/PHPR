@@ -69,3 +69,62 @@ fn installs_once_updates_and_runs() {
     std::fs::remove_file(other).unwrap();
     inside(&distro, &["rm", "-rf", &cache]);
 }
+
+/// Installs a directory (the program and its files) once, replaces it on an update and reports a
+/// program that does not run. Needs `PHPR_TEST_WSL_DISTRO`; the program is a shell script.
+#[test]
+fn installs_a_bundle_and_replaces_it() {
+    use phpr_project::{Bundle, install_bundle_in_wsl};
+    let Ok(distro) = std::env::var("PHPR_TEST_WSL_DISTRO") else {
+        eprintln!("skipped: PHPR_TEST_WSL_DISTRO is not set");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("phpr-bundle-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = |text: &str| {
+        std::fs::write(
+            dir.join("prog"),
+            format!("#!/bin/sh\ncat \"$(dirname \"$0\")/data.txt\" >/dev/null && echo {text}\n"),
+        )
+        .unwrap();
+    };
+    std::fs::write(dir.join("data.txt"), "x").unwrap();
+    program("one");
+    let cache = format!("/tmp/phpr bundle test {}", std::process::id());
+    let one = Bundle {
+        folder: "bundle",
+        tag: "1",
+        program: "prog",
+    };
+    let path = install_bundle_in_wsl(&distro, &one, &dir, Some(&cache)).unwrap();
+    assert!(
+        path.starts_with(&cache) && path.ends_with("/1/prog"),
+        "{path}"
+    );
+    assert_eq!(inside(&distro, &[&path]).trim(), "one");
+    let changed = inside(&distro, &["stat", "-c", "%Y %i", &path]);
+    assert_eq!(
+        install_bundle_in_wsl(&distro, &one, &dir, Some(&cache)).unwrap(),
+        path
+    );
+    assert_eq!(inside(&distro, &["stat", "-c", "%Y %i", &path]), changed);
+
+    // Another version replaces the old one.
+    program("two");
+    let two = Bundle { tag: "2", ..one };
+    let updated = install_bundle_in_wsl(&distro, &two, &dir, Some(&cache)).unwrap();
+    assert_ne!(updated, path);
+    assert_eq!(inside(&distro, &[&updated]).trim(), "two");
+    let left = inside(&distro, &["ls", &format!("{cache}/phpr/bundle")]);
+    assert_eq!(left.lines().count(), 1, "{left}");
+
+    // A program that does not run is reported.
+    std::fs::write(dir.join("prog"), "not a program").unwrap();
+    let three = Bundle { tag: "3", ..one };
+    assert!(matches!(
+        install_bundle_in_wsl(&distro, &three, &dir, Some(&cache)),
+        Err(InstallError::Command { .. })
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+    inside(&distro, &["rm", "-rf", &cache]);
+}

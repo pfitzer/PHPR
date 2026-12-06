@@ -70,6 +70,32 @@ for other in "$(dirname "$dir")"/*; do
 done
 "#;
 
+/// Unpacks the tar archive on standard input into the directory of `$1` (a program inside it),
+/// checks that the program `$2` is there and removes other versions.
+const UNPACK: &str = r#"
+set -eu
+file="$1"
+dir="$(dirname "$file")"
+tmp="$dir.new.$$"
+rm -rf "$tmp"
+mkdir -p "$tmp"
+if ! tar -x -C "$tmp"; then
+    rm -rf "$tmp"
+    echo "the transfer was cut short" >&2
+    exit 1
+fi
+if [ ! -x "$tmp/$2" ]; then
+    rm -rf "$tmp"
+    echo "the archive has no program $2" >&2
+    exit 1
+fi
+rm -rf "$dir"
+mv "$tmp" "$dir"
+for other in "$(dirname "$dir")"/*; do
+    [ "$other" = "$dir" ] || rm -rf "$other"
+done
+"#;
+
 /// A name for the content of a binary: its FNV-1a hash and length. For telling versions apart,
 /// not for security.
 fn tag(bytes: &[u8]) -> String {
@@ -202,6 +228,98 @@ pub fn install(
     Ok(path.to_owned())
 }
 
+/// A program with the files it needs, installed as a directory: `program` is the file name of
+/// the executable inside `source`, `tag` names the version.
+#[derive(Debug, Clone, Copy)]
+pub struct Bundle<'a> {
+    /// The folder below `phpr/` (also names the program's cache directory).
+    pub folder: &'a str,
+    /// The version; an update installs next to the old one, which is removed.
+    pub tag: &'a str,
+    /// The file name of the executable.
+    pub program: &'a str,
+}
+
+/// Archives the files of a flat directory; the program is executable.
+fn archive(source: &Path, program: &str) -> Result<Vec<u8>, InstallError> {
+    let failed = |err: std::io::Error| InstallError::Binary {
+        path: source.display().to_string(),
+        source: err,
+    };
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut names: Vec<_> = std::fs::read_dir(source)
+        .map_err(failed)?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.file_name())
+        .collect();
+    names.sort();
+    for name in names {
+        let bytes = std::fs::read(source.join(&name)).map_err(failed)?;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(if name == program { 0o755 } else { 0o644 });
+        header.set_cksum();
+        builder
+            .append_data(&mut header, &name, bytes.as_slice())
+            .map_err(failed)?;
+    }
+    builder.into_inner().map_err(failed)
+}
+
+/// Like [`install`] for a program that comes with files (a directory), for example the native
+/// TypeScript server. Returns the path of the executable in `distro`; it must answer
+/// `--version`.
+///
+/// # Errors
+/// As [`install`]; also if `source` cannot be read.
+pub fn install_bundle(
+    distro: &str,
+    bundle: &Bundle<'_>,
+    source: &Path,
+    cache: Option<&str>,
+) -> Result<String, InstallError> {
+    let found = run(
+        distro,
+        &[
+            "sh",
+            "-c",
+            LOCATE,
+            "sh",
+            bundle.tag,
+            cache.unwrap_or_default(),
+            bundle.folder,
+            bundle.program,
+        ],
+        &[],
+    )?;
+    let mut lines = found.lines();
+    let (Some(machine), Some(state), Some(path)) = (lines.next(), lines.next(), lines.next())
+    else {
+        return Err(InstallError::Command {
+            distro: distro.to_owned(),
+            message: format!("unexpected answer: {found}"),
+        });
+    };
+    if machine != "x86_64" {
+        return Err(InstallError::Machine {
+            distro: distro.to_owned(),
+            machine: machine.to_owned(),
+        });
+    }
+    if state != "present" {
+        let bytes = archive(source, bundle.program)?;
+        run(
+            distro,
+            &["sh", "-c", UNPACK, "sh", path, bundle.program],
+            &bytes,
+        )?;
+        tracing::info!(distro, path, "installed in WSL");
+    }
+    run(distro, &[path, "--version"], &[])?;
+    Ok(path.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +329,32 @@ mod tests {
         assert_eq!(tag(b""), "cbf29ce484222325-0");
         assert_ne!(tag(b"ab"), tag(b"ba"));
         assert!(tag(b"ab").ends_with("-2"));
+    }
+
+    #[test]
+    fn archives_a_flat_directory_with_an_executable_program() {
+        let dir = std::env::temp_dir().join(format!("phpr-archive-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tsc"), b"program").unwrap();
+        std::fs::write(dir.join("lib.d.ts"), b"declare").unwrap();
+        let bytes = archive(&dir, "tsc").unwrap();
+        let mut found = Vec::new();
+        for entry in tar::Archive::new(bytes.as_slice()).entries().unwrap() {
+            let entry = entry.unwrap();
+            found.push((
+                entry.path().unwrap().to_string_lossy().into_owned(),
+                entry.header().mode().unwrap(),
+            ));
+        }
+        assert_eq!(
+            found,
+            [("lib.d.ts".to_owned(), 0o644), ("tsc".to_owned(), 0o755)]
+        );
+        assert!(matches!(
+            archive(&dir.join("missing"), "tsc"),
+            Err(InstallError::Binary { .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

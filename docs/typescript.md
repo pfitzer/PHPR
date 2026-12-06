@@ -13,8 +13,8 @@ In this order (`phpr_lsp::backend::resolve_typescript`):
 2. The project's own TypeScript 7 or later: `node_modules/typescript` (version from its
    `package.json`) with the native program in `node_modules/@typescript/typescript-<platform>/lib`.
    TypeScript 5 and 6 have no native server and are ignored.
-3. The copy next to the `phpr` executable, in `typescript/` (a project in WSL does not get this
-   one: there is no Linux build yet; it uses its own `typescript-linux-x64` package).
+3. The copy next to the `phpr` executable, in `typescript/`. A project in WSL gets the Linux
+   build in `typescript-linux-x64/` instead (see below).
 
 **The server only starts in trusted projects** (`trusted_projects`), whatever the source. ADR 0006
 allowed the bundled one in untrusted projects as well, if TypeScript 7 loads no project code;
@@ -32,15 +32,33 @@ standard library `.d.ts` files, about 28 MB) plus `LICENSE` and `NOTICE.txt` to
 `THIRD_PARTY_NOTICES.md`. To update, change `version` and the hashes
 (`npm view @typescript/typescript-<platform>@<version> dist.integrity`) and run `scripts/notices.sh`.
 
+## Projects in WSL
+
+```
+scripts/typescript.sh linux      # downloads @typescript/typescript-linux-x64, no Docker needed
+```
+
+puts `typescript-linux-x64/` (program, `lib*.d.ts`, `LICENSE`, `NOTICE.txt`, `VERSION`) next to
+`phpr`. When the server of a WSL project starts, `phpr_project::install_bundle_in_wsl` copies the
+directory as a tar stream into `~/.cache/phpr/typescript/<version>/` of the distribution (once;
+an update goes next to the old one, which is removed), checks that `tsc --version` runs and
+starts it with `wsl.exe -d <distro> --cd <folder> --exec`. Only x86_64 distributions are
+supported. A project's own `typescript-linux-x64` package in `node_modules` is preferred.
+
 ## Test against the real server
 
 ```
 PHPR_TEST_TYPESCRIPT=target/debug/typescript/tsc.exe cargo test -p phpr-lsp --test server real_typescript
 ```
 
+Against a real distribution (installs into the user's cache there):
+
+```
+PHPR_TEST_WSL_DISTRO=Ubuntu-24.04 PHPR_TEST_LINUX_TYPESCRIPT=target/debug/typescript-linux-x64   cargo test -p phpr-lsp --test wsl_server typescript
+PHPR_TEST_WSL_DISTRO=Ubuntu-24.04 cargo test -p phpr-project --test wsl_install bundle
+```
+
 ## Not done yet
 
-- Linux build of the bundled copy for projects in WSL (needs the install into the distribution as
-  for `phpantom_lsp`).
 - Diagnostics (errors), hover and auto-import are not used by the editor; only completion and
   Go to Declaration are wired.

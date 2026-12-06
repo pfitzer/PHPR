@@ -2,7 +2,9 @@
 # Installs the bundled native TypeScript language server (ADR 0006) next to the PHPR executables
 # (`target/debug/typescript`, `target/release/typescript`), where `phpr` looks for it.
 #
-# Usage: scripts/typescript.sh [install|version]
+# Usage: scripts/typescript.sh [install|linux|version]
+#   linux    the same for the Linux x86_64 package, into `typescript-linux-x64/` (with a `VERSION`
+#            file), which `phpr` installs into WSL distributions for projects there
 #   install  download the pinned `@typescript/typescript-<platform>` package from npm, check its
 #            integrity hash and copy `lib/` (the program and the standard library `.d.ts` files)
 #            plus LICENSE and NOTICE.txt
@@ -43,9 +45,11 @@ platform() {
     echo "$os-$arch"
 }
 
+# Downloads and checks the package of `$1` and installs it to `typescript` (`$2`) in both
+# profiles of `target/`.
 install() {
     local plat tarball actual
-    plat="${TYPESCRIPT_PLATFORM:-$(platform)}"
+    plat="$1"
     tmp="$(mktemp -d)"  # global: the trap runs after the function returns
     trap 'rm -rf "$tmp"' EXIT
     echo "downloading @typescript/typescript-$plat@$version" >&2
@@ -58,17 +62,19 @@ install() {
     fi
     tar -xzf "$tarball" -C "$tmp"
     for profile in debug release; do
-        local dest="$root/target/$profile/typescript"
+        local dest="$root/target/$profile/$2"
         rm -rf "$dest"
         mkdir -p "$dest"
         cp "$tmp"/package/lib/* "$dest/"
         cp "$tmp/package/LICENSE" "$tmp/package/NOTICE.txt" "$dest/"
-        echo "installed target/$profile/typescript" >&2
+        echo "$version" > "$dest/VERSION"
+        echo "installed target/$profile/$2" >&2
     done
 }
 
 case "${1:-install}" in
-    install) install ;;
+    install) install "${TYPESCRIPT_PLATFORM:-$(platform)}" typescript ;;
+    linux) install linux-x64 typescript-linux-x64 ;;
     version) echo "$version" ;;
-    *) echo "usage: $0 [install|version]" >&2; exit 2 ;;
+    *) echo "usage: $0 [install|linux|version]" >&2; exit 2 ;;
 esac

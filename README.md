@@ -87,7 +87,8 @@ PHPR_LOG=debug cargo run       # log filter
 ```
 
 For JavaScript and TypeScript intelligence run `scripts/typescript.sh install` (downloads the pinned
-TypeScript 7 server); a project can also bring its own in `node_modules`.
+TypeScript 7 server; `scripts/typescript.sh linux` for WSL projects); a project can also bring its
+own in `node_modules`.
 
 For projects inside WSL (opened through `\\wsl.localhost\...`) also build the Linux programs (language server and file watcher)
 with `scripts/backend.sh linux` (needs Docker); it then runs inside the distribution.

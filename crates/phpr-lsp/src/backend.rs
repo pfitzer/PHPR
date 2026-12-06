@@ -75,9 +75,16 @@ pub enum TypeScriptSource {
 pub struct TypeScriptBackend {
     /// Where the command comes from.
     pub source: TypeScriptSource,
-    /// The command. For a project in WSL the program is a path of the distribution.
+    /// The command. For a project in WSL the program is a path of the distribution, or, with
+    /// `install`, a placeholder that is replaced by the installed program.
     pub command: ServerCommand,
+    /// For a project in WSL: the directory with the Linux build that is installed into the
+    /// distribution first (on the server's thread).
+    pub install: Option<PathBuf>,
 }
+
+/// The directory (next to the executable) with the Linux build of the bundled TypeScript.
+pub const TYPESCRIPT_LINUX_DIR: &str = "typescript-linux-x64";
 
 /// The directory (next to the executable) with the bundled native TypeScript.
 pub const TYPESCRIPT_DIR: &str = "typescript";
@@ -158,8 +165,9 @@ fn typescript_command(program: impl Into<PathBuf>) -> ServerCommand {
 /// the `typescript_command` of the settings, the native TypeScript 7 of the project's
 /// `node_modules`, the bundled copy in `install_dir`. `None` if there is none.
 ///
-/// A project in WSL only gets its own TypeScript (the Linux package in its `node_modules`); a
-/// Linux build of the bundled copy is not shipped yet.
+/// A project in WSL gets its own TypeScript (the Linux package in its `node_modules`) or the
+/// Linux build of the bundled copy (`typescript-linux-x64/`), which is installed into the
+/// distribution.
 #[must_use]
 pub fn resolve_typescript(
     settings: &IntelligenceSettings,
@@ -172,6 +180,7 @@ pub fn resolve_typescript(
         return Some(TypeScriptBackend {
             source: TypeScriptSource::Custom,
             command,
+            install: None,
         });
     }
     let wsl = matches!(
@@ -187,10 +196,20 @@ pub fn resolve_typescript(
         return Some(TypeScriptBackend {
             source: TypeScriptSource::Project,
             command: typescript_command(program),
+            install: None,
         });
     }
     if wsl {
-        return None;
+        // The Linux build is installed into the distribution when the server starts.
+        let linux = install_dir.join(TYPESCRIPT_LINUX_DIR);
+        return linux
+            .join(tsc_name(false))
+            .is_file()
+            .then(|| TypeScriptBackend {
+                source: TypeScriptSource::Bundled,
+                command: typescript_command(tsc_name(false)),
+                install: Some(linux),
+            });
     }
     let bundled = install_dir
         .join(TYPESCRIPT_DIR)
@@ -198,6 +217,7 @@ pub fn resolve_typescript(
     bundled.is_file().then(|| TypeScriptBackend {
         source: TypeScriptSource::Bundled,
         command: typescript_command(bundled),
+        install: None,
     })
 }
 
@@ -324,5 +344,23 @@ mod tests {
         assert!(typescript_package().is_some_and(|name| name.starts_with("typescript-")));
         assert_eq!(tsc_name(true), "tsc.exe");
         assert_eq!(tsc_name(false), "tsc");
+    }
+
+    #[test]
+    fn a_wsl_project_gets_the_linux_build_to_install() {
+        let install = scratch("wsl-install");
+        let root = Path::new(r"\\wsl.localhost\Ubuntu\home\u\app");
+        assert!(resolve_typescript(&IntelligenceSettings::default(), &install, root).is_none());
+        let linux = install.join(TYPESCRIPT_LINUX_DIR);
+        std::fs::create_dir_all(&linux).unwrap();
+        std::fs::write(linux.join("tsc"), b"").unwrap();
+        // The Windows copy is of no use there.
+        let windows = install.join(TYPESCRIPT_DIR);
+        std::fs::create_dir_all(&windows).unwrap();
+        std::fs::write(windows.join(tsc_name(cfg!(windows))), b"").unwrap();
+        let found = resolve_typescript(&IntelligenceSettings::default(), &install, root).unwrap();
+        assert_eq!(found.source, TypeScriptSource::Bundled);
+        assert_eq!(found.install, Some(linux));
+        assert_eq!(found.command.args, ["--lsp", "--stdio"]);
     }
 }
