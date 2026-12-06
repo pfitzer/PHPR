@@ -1,4 +1,4 @@
-//! PHP intelligence in the main window: the language server of the open project, the
+//! Language intelligence in the main window: the language servers of the open project, the
 //! synchronization of open documents with it, and Go to Declaration.
 
 use std::path::{Path, PathBuf};
@@ -7,11 +7,11 @@ use std::time::Duration;
 use gpui_kit::gpui::{AppContext as _, Context};
 use gpui_kit::gpui::{Entity, Window};
 use phpr_editor::{Position, TextChange};
-use phpr_lsp::{LanguageServer, Location, ServerHandle};
+use phpr_lsp::{LanguageServer, Location, ServerHandle, ServerKind};
 
 use super::MainWindow;
 use crate::editor_view::EditorView;
-use crate::navigation::{chooser_texts, is_php_file, without_self};
+use crate::navigation::{chooser_texts, without_self};
 use crate::popup_list::PopupItem;
 
 /// Documents up to this size are sent whole with every change batch, so that the server can
@@ -39,7 +39,9 @@ struct Source {
 }
 
 impl MainWindow {
-    /// Starts the language server for the project at `root`; a previous one is stopped.
+    /// Starts the language servers for the project at `root`; previous ones are stopped. The PHP
+    /// server is always started; the JavaScript/TypeScript server only if one is configured and
+    /// the project is trusted (it may run code of the project, ADR 0006).
     pub(super) fn start_intelligence(&mut self, root: &Path, cx: &mut Context<Self>) {
         self.stop_intelligence();
         let Some(dir) = phpr_lsp::backend::install_dir() else {
@@ -48,22 +50,22 @@ impl MainWindow {
         };
         let settings = self.session.intelligence();
         // A project in WSL gets the server inside its distribution.
-        let server = match LanguageServer::for_project(&settings, &dir, root) {
-            Ok(server) => server,
+        match LanguageServer::for_project(&settings, &dir, root) {
+            Ok(server) => self.add_server(ServerKind::Php, server),
             Err(err) => {
                 tracing::warn!(%err, "PHP intelligence is unavailable");
                 self.show_message(format!("PHP intelligence is unavailable: {err}"), cx);
-                return;
             }
-        };
-        let handle = match ServerHandle::spawn(server) {
-            Ok(handle) => handle,
-            Err(err) => {
-                tracing::warn!(%err, "cannot start the language server thread");
-                return;
+        }
+        if let Some(command) = phpr_lsp::backend::resolve_typescript(&settings) {
+            if self.session.is_trusted(root) {
+                self.add_server(ServerKind::TypeScript, LanguageServer::new(command, root));
+            } else {
+                tracing::info!(
+                    "the JavaScript/TypeScript server is not started: untrusted project"
+                );
             }
-        };
-        handle.start();
+        }
         for editor in self.tabs.iter() {
             let (path, text) = editor.update(cx, |editor, _| {
                 // The text sent now contains every change so far.
@@ -73,25 +75,38 @@ impl MainWindow {
                     editor.document().buffer().text(),
                 )
             });
-            if let Some(path) = path.filter(|path| is_php_file(path)) {
-                handle.open(path, text);
+            if let Some(path) = path {
+                self.intelligence.open(path, text);
             }
         }
-        self.intelligence = Some(handle);
     }
 
-    /// Stops the language server without waiting for it on the UI thread.
+    /// Runs `server` on its own thread and adds it to the running servers.
+    fn add_server(&mut self, kind: ServerKind, server: LanguageServer) {
+        match ServerHandle::spawn(server) {
+            Ok(handle) => {
+                handle.start();
+                self.intelligence.insert(kind, handle);
+            }
+            Err(err) => {
+                tracing::warn!(%err, ?kind, "cannot start the language server thread");
+            }
+        }
+    }
+
+    /// Stops the language servers without waiting for them on the UI thread.
     pub(super) fn stop_intelligence(&mut self) {
-        if let Some(handle) = self.intelligence.take() {
-            crate::shutdown::in_background(handle);
+        let stopped = std::mem::take(&mut self.intelligence);
+        if !stopped.is_empty() {
+            crate::shutdown::in_background(stopped);
         }
     }
 
     /// Tells the server about a newly opened document.
     pub(super) fn sync_open(&self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
-        let Some(handle) = &self.intelligence else {
+        if self.intelligence.is_empty() {
             return;
-        };
+        }
         let (path, text) = editor.update(cx, |editor, _| {
             editor.take_lsp_changes();
             (
@@ -99,8 +114,8 @@ impl MainWindow {
                 editor.document().buffer().text(),
             )
         });
-        if let Some(path) = path.filter(|path| is_php_file(path)) {
-            handle.open(path, text);
+        if let Some(path) = path {
+            self.intelligence.open(path, text);
         }
     }
 
@@ -108,9 +123,9 @@ impl MainWindow {
     pub(super) fn sync_changes(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
         let changes = editor.update(cx, |editor, _| editor.take_lsp_changes());
         self.note_changes(editor, &changes, cx);
-        let handle = self.intelligence.as_ref();
+        let servers = &self.intelligence;
         let pending = editor.update(cx, |editor, _| {
-            if changes.is_empty() || handle.is_none() {
+            if changes.is_empty() || servers.is_empty() {
                 return None;
             }
             let path = editor.path()?.to_owned();
@@ -119,19 +134,20 @@ impl MainWindow {
                 || buffer.len_bytes() <= FULL_TEXT_LIMIT;
             Some((path, changes, with_text.then(|| buffer.text())))
         });
-        if let (Some(handle), Some((path, changes, text))) = (handle, pending)
-            && is_php_file(&path)
-        {
-            handle.change(path, changes, text);
+        if let Some((path, changes, text)) = pending {
+            servers.change(path, changes, text);
         }
     }
 
     /// Tells the server that a document was closed.
     pub(super) fn sync_close(&self, path: &Path) {
-        if let Some(handle) = &self.intelligence
-            && is_php_file(path)
-        {
-            handle.close(path.to_owned());
+        self.intelligence.close(path.to_owned());
+    }
+
+    /// Says that no server handles `path`, if one could (a file kind that has servers).
+    fn note_no_server(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(kind) = ServerKind::of_path(path) {
+            self.show_message(format!("{} intelligence is not available", kind.name()), cx);
         }
     }
 
@@ -209,19 +225,18 @@ impl MainWindow {
     ) {
         // The server must know every change before it is asked.
         self.sync_changes(editor, cx);
-        let Some(handle) = &self.intelligence else {
-            self.show_message("PHP intelligence is not available".to_owned(), cx);
-            return;
-        };
         let (path, asked, (line, character)) = editor.update(cx, |editor, _| {
             let asked = editor.caret_position();
             let path = editor.path().map(Path::to_owned);
             (path, asked, editor.lsp_position(asked))
         });
-        let Some(path) = path.filter(|path| is_php_file(path)) else {
+        let Some(path) = path else {
             return;
         };
-        let reply = handle.completion(path, line, character);
+        let Some(reply) = self.intelligence.completion(path.clone(), line, character) else {
+            self.note_no_server(&path, cx);
+            return;
+        };
         let seq = self.begin_request(cx);
         let editor = editor.downgrade();
         cx.spawn(async move |this, cx| {
@@ -269,10 +284,6 @@ impl MainWindow {
     ) {
         // The server must know every change before it is asked.
         self.sync_changes(editor, cx);
-        let Some(handle) = &self.intelligence else {
-            self.show_message("PHP intelligence is not available".to_owned(), cx);
-            return;
-        };
         let request = editor.update(cx, |editor, _| {
             let path = editor.path()?.to_owned();
             let position = at.unwrap_or_else(|| editor.caret_position());
@@ -283,10 +294,10 @@ impl MainWindow {
         let Some((path, line, character, word)) = request else {
             return;
         };
-        if !is_php_file(&path) {
+        let Some(reply) = self.intelligence.definition(path.clone(), line, character) else {
+            self.note_no_server(&path, cx);
             return;
-        }
-        let reply = handle.definition(path.clone(), line, character);
+        };
         let seq = self.begin_request(cx);
         let source = Source { path, line, word };
         cx.spawn_in(window, async move |this, cx| {

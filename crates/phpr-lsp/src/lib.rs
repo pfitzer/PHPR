@@ -17,6 +17,7 @@ pub mod navigation;
 mod paths;
 pub mod process;
 pub mod server;
+pub mod servers;
 pub mod sync;
 pub mod uri;
 
@@ -30,5 +31,6 @@ pub use navigation::Location;
 pub use phpr_project::InstallError;
 pub use process::{ServerCommand, ServerProcess};
 pub use server::{LanguageServer, Launcher};
+pub use servers::{ServerKind, ServerSet};
 pub use sync::{DocumentSync, Outgoing};
 pub use uri::{path_to_uri, uri_to_path};

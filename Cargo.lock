@@ -5500,6 +5500,7 @@ dependencies = [
  "phpr-editor",
  "phpr-project",
  "phpr-settings",
+ "phpr-syntax",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",

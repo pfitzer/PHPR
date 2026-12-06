@@ -12,6 +12,7 @@ publish.workspace = true
 phpr-editor.workspace = true
 phpr-project.workspace = true
 phpr-settings.workspace = true
+phpr-syntax.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

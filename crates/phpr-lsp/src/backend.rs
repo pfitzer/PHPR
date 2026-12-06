@@ -59,6 +59,15 @@ pub fn resolve(
     }
 }
 
+/// The command of the server for JavaScript and TypeScript files, `None` if none is configured.
+#[must_use]
+pub fn resolve_typescript(settings: &IntelligenceSettings) -> Option<ServerCommand> {
+    let (program, args) = settings.typescript_command.split_first()?;
+    let mut command = ServerCommand::new(program);
+    command.args = args.to_vec();
+    Some(command)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,10 +94,23 @@ mod tests {
     }
 
     #[test]
+    fn the_typescript_server_is_optional() {
+        assert!(resolve_typescript(&IntelligenceSettings::default()).is_none());
+        let settings = IntelligenceSettings {
+            typescript_command: vec!["tsc".into(), "--lsp".into(), "--stdio".into()],
+            ..IntelligenceSettings::default()
+        };
+        let command = resolve_typescript(&settings).unwrap();
+        assert_eq!(command.program, Path::new("tsc"));
+        assert_eq!(command.args, ["--lsp", "--stdio"]);
+    }
+
+    #[test]
     fn a_custom_backend_uses_its_command() {
         let settings = IntelligenceSettings {
             backend: Backend::Custom,
             command: vec!["node".into(), "server.js".into(), "--stdio".into()],
+            ..IntelligenceSettings::default()
         };
         let command = resolve(&settings, Path::new(".")).unwrap();
         assert_eq!(command.program, Path::new("node"));
@@ -96,6 +118,7 @@ mod tests {
         let empty = IntelligenceSettings {
             backend: Backend::Custom,
             command: Vec::new(),
+            ..IntelligenceSettings::default()
         };
         assert!(matches!(
             resolve(&empty, Path::new(".")),
