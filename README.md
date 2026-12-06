@@ -42,8 +42,9 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **PHP intelligence** through the bundled language server: code completion with `use` imports
   (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`).
 - **Git:** [file status colors, the branch and change markers with rollback, committing, pushing, diffs, the history of a file, `Annotate with Git Blame`, the
-  [branch popup](docs/parity/git.md) (switch, create, rename, delete) and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
-  distribution). No pull, merge or project-wide log yet.
+  [branch popup](docs/parity/git.md) (switch, create, rename, delete), `Fetch`, `Pull...` and
+  `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
+  distribution). No merge, rebase or project-wide log yet.
 - **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
   project in WSL the shell of its distribution. Several tabs, a menu to choose the shell, and `Open in Terminal` in the Project view.
@@ -56,7 +57,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 ## Not there yet
 
 Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol,
-pull, merge and the Git log, running, testing and debugging, a settings dialog, and Docker
+merge, rebase and the Git log, running, testing and debugging, a settings dialog, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.
 

@@ -247,6 +247,24 @@
       "description": ""
     },
     {
+      "id": "Vcs.UpdateProject",
+      "group": "Git",
+      "text": "Update Project\u2026",
+      "description": ""
+    },
+    {
+      "id": "Git.Pull",
+      "group": "Git",
+      "text": "Pull\u2026",
+      "description": ""
+    },
+    {
+      "id": "Git.Fetch",
+      "group": "Git",
+      "text": "Fetch",
+      "description": ""
+    },
+    {
       "id": "Git.Branches",
       "group": "Git",
       "text": "_Branches…",

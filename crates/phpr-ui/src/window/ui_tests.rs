@@ -1422,3 +1422,39 @@ fn branches_are_listed_created_and_switched_from_the_popup(cx: &mut TestAppConte
     ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none()));
     assert_eq!(current(), "main");
 }
+
+#[gpui_kit::test]
+fn pull_asks_for_the_mode_and_reports_what_git_says(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "pull dialog", "<?php\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    let window = ui.window.clone();
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_pull_dialog(w, cx));
+    });
+    let mode = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.pull_dialog.as_ref().map(|d| d.mode()))
+    };
+    assert_eq!(mode(&ui), Some(phpr_vcs::PullMode::Merge));
+    ui.keys("down");
+    assert_eq!(mode(&ui), Some(phpr_vcs::PullMode::Rebase));
+    // The repository has no remote: git's message stays in the dialog.
+    ui.keys("enter");
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.pull_dialog
+                .as_ref()
+                .and_then(|d| d.problem())
+                .is_some_and(|p| !p.is_empty())
+        })
+    });
+    ui.keys("escape");
+    assert_eq!(mode(&ui), None);
+}
