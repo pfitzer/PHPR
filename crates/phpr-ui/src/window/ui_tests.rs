@@ -1493,3 +1493,52 @@ fn the_history_button_lists_recent_messages_and_inserts_one(cx: &mut TestAppCont
     ui.wait(|ui| commit.read_with(&ui.cx, |v, cx| v.message(cx) == "Add the cart"));
     assert!(commit.read_with(&ui.cx, |v, _| v.recent_shown().is_empty()));
 }
+
+#[gpui_kit::test]
+fn a_merge_with_conflicts_stops_and_is_aborted_from_the_popup(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "merge popup", "base\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["switch", "-qc", "topic"]);
+    std::fs::write(&file, "topic\n").unwrap();
+    git(&dir, &["commit", "-qam", "topic"]);
+    git(&dir, &["switch", "-q", "main"]);
+    std::fs::write(&file, "main\n").unwrap();
+    git(&dir, &["commit", "-qam", "main"]);
+    let window = ui.window.clone();
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_branch_menu(w, cx));
+    });
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.branch_menu
+                .as_ref()
+                .and_then(|m| m.local_names())
+                .is_some()
+        })
+    });
+    // Filter for `topic`, open its actions and choose `Merge 'topic' into 'main'`.
+    ui.keys("t->t o->o p->p i->i c->c enter down down down enter");
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.branch_menu
+                .as_ref()
+                .and_then(|m| m.problem())
+                .is_some_and(|p| p.contains("Stopped with conflicts in 1 file"))
+        })
+    });
+    // The popup now offers to continue or abort; abort restores the file.
+    ui.keys("escape down enter");
+    ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none()));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "main\n");
+}

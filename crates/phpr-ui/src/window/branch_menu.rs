@@ -39,6 +39,10 @@ enum Stage {
 #[derive(Clone, PartialEq, Eq)]
 enum Entry {
     New,
+    /// Ends the merge or rebase that stopped.
+    Continue(phpr_vcs::Operation),
+    /// Gives it up.
+    Abort(phpr_vcs::Operation),
     Local(String),
     Remote(String),
 }
@@ -63,6 +67,18 @@ fn actions_of(
         ("checkout", "Checkout".to_owned(), !is_current),
         ("new", format!("New Branch from '{branch}'\u{2026}"), true),
     ];
+    if let Some(current) = current {
+        actions.push((
+            "rebase",
+            format!("Rebase '{current}' onto '{branch}'"),
+            !is_current,
+        ));
+        actions.push((
+            "merge",
+            format!("Merge '{branch}' into '{current}'"),
+            !is_current,
+        ));
+    }
     if !remote {
         actions.push(("rename", "Rename\u{2026}".to_owned(), true));
         actions.push(("delete", "Delete".to_owned(), !is_current));
@@ -79,6 +95,10 @@ impl BranchMenu {
         let Some(branches) = &self.branches else {
             return entries;
         };
+        if let Some(operation) = branches.operation {
+            entries.push(Entry::Continue(operation));
+            entries.push(Entry::Abort(operation));
+        }
         entries.extend(
             branches
                 .local
@@ -115,6 +135,18 @@ enum Operation {
     Create { name: String, from: Option<String> },
     Rename { old: String, new: String },
     Delete { name: String, force: bool },
+    Merge(String),
+    Rebase(String),
+    Finish(phpr_vcs::Operation),
+    Abort(phpr_vcs::Operation),
+}
+
+/// `Merge` or `Rebase`, for texts.
+fn noun(operation: phpr_vcs::Operation) -> &'static str {
+    match operation {
+        phpr_vcs::Operation::Merging => "Merge",
+        phpr_vcs::Operation::Rebasing => "Rebase",
+    }
 }
 
 impl MainWindow {
@@ -184,6 +216,10 @@ impl MainWindow {
             Operation::Create { name, .. } => format!("Created and checked out {name}"),
             Operation::Rename { new, .. } => format!("Renamed to {new}"),
             Operation::Delete { name, .. } => format!("Deleted {name}"),
+            Operation::Merge(name) => format!("Merged {name}"),
+            Operation::Rebase(name) => format!("Rebased onto {name}"),
+            Operation::Finish(operation) => format!("{} finished", noun(*operation)),
+            Operation::Abort(operation) => format!("{} aborted", noun(*operation)),
         };
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -197,6 +233,10 @@ impl MainWindow {
                         }
                         Operation::Rename { old, new } => repository.rename_branch(old, new),
                         Operation::Delete { name, force } => repository.delete_branch(name, *force),
+                        Operation::Merge(name) => repository.merge(name),
+                        Operation::Rebase(name) => repository.rebase(name),
+                        Operation::Finish(operation) => repository.continue_operation(*operation),
+                        Operation::Abort(operation) => repository.abort(*operation),
                     }
                 })
                 .await;
@@ -272,6 +312,12 @@ impl MainWindow {
                 };
             }
             (Stage::List { selected }, "enter") => match menu.entries().get(selected).cloned() {
+                Some(Entry::Continue(operation)) => {
+                    self.run_branch_operation(Operation::Finish(operation), cx);
+                }
+                Some(Entry::Abort(operation)) => {
+                    self.run_branch_operation(Operation::Abort(operation), cx);
+                }
                 Some(Entry::New) => {
                     menu.stage = Stage::Name(Purpose::New { from: None });
                     menu.field = TextField::new();
@@ -399,6 +445,8 @@ impl MainWindow {
         }
         match kind {
             "checkout" => self.run_branch_operation(Operation::Checkout(branch.to_owned()), cx),
+            "merge" => self.run_branch_operation(Operation::Merge(branch.to_owned()), cx),
+            "rebase" => self.run_branch_operation(Operation::Rebase(branch.to_owned()), cx),
             "new" => {
                 menu.stage = Stage::Name(Purpose::New {
                     from: Some(branch.to_owned()),
@@ -515,6 +563,12 @@ impl MainWindow {
                     };
                     let (label, mark) = match &entry {
                         Entry::New => ("New Branch\u{2026}".to_owned(), "+"),
+                        Entry::Continue(operation) => {
+                            (format!("Continue {}", noun(*operation)), "\u{25b6}")
+                        }
+                        Entry::Abort(operation) => {
+                            (format!("Abort {}", noun(*operation)), "\u{2715}")
+                        }
                         Entry::Local(name) => {
                             if !shown_local {
                                 shown_local = true;
@@ -664,6 +718,14 @@ impl MainWindow {
             return;
         };
         match entry {
+            Entry::Continue(operation) => {
+                self.run_branch_operation(Operation::Finish(*operation), cx);
+                return;
+            }
+            Entry::Abort(operation) => {
+                self.run_branch_operation(Operation::Abort(*operation), cx);
+                return;
+            }
             Entry::New => {
                 menu.stage = Stage::Name(Purpose::New { from: None });
                 menu.field = TextField::new();

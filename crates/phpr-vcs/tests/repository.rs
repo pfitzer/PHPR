@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use phpr_vcs::{
-    Change, CommitFile, EntryKind, Git, GitError, GitPaths, LineKind, PullMode, PushOptions, System,
+    Change, CommitFile, EntryKind, Git, GitError, GitPaths, LineKind, Operation, PullMode,
+    PushOptions, System,
 };
 
 struct Folder(PathBuf);
@@ -849,4 +850,66 @@ With a body."
         ]
     );
     assert_eq!(repository.recent_messages(1).unwrap(), ["Fix the cart"]);
+}
+
+#[test]
+fn merge_and_rebase_stop_on_conflicts_and_can_be_aborted_or_continued() {
+    let folder = Folder::new("integrate");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write("a.php", "base\n");
+    let repository = open(&folder.0).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "base", false)
+        .unwrap();
+    repository.create_branch("topic", None).unwrap();
+    folder.write("a.php", "topic\n");
+    repository
+        .commit(&[file("a.php", None, true)], "topic change", false)
+        .unwrap();
+    repository.checkout("main").unwrap();
+    folder.write("a.php", "main\n");
+    repository
+        .commit(&[file("a.php", None, true)], "main change", false)
+        .unwrap();
+
+    // A merge with a conflict stops and says so; aborting restores the file.
+    let err = repository.merge("topic").unwrap_err().to_string();
+    assert!(err.contains("Stopped with conflicts in 1 file"), "{err}");
+    assert_eq!(
+        repository.branches().unwrap().operation,
+        Some(Operation::Merging)
+    );
+    repository.abort(Operation::Merging).unwrap();
+    assert_eq!(repository.branches().unwrap().operation, None);
+    assert_eq!(
+        std::fs::read_to_string(folder.0.join("a.php")).unwrap(),
+        "main\n"
+    );
+
+    // The same for a rebase; resolving and continuing finishes it.
+    repository.checkout("topic").unwrap();
+    let err = repository.rebase("main").unwrap_err().to_string();
+    assert!(err.contains("Stopped with conflicts"), "{err}");
+    assert_eq!(
+        repository.branches().unwrap().operation,
+        Some(Operation::Rebasing)
+    );
+    // Still in conflict: continuing is refused.
+    assert!(repository.continue_operation(Operation::Rebasing).is_err());
+    folder.write("a.php", "resolved\n");
+    folder.git(&["add", "a.php"]);
+    repository.continue_operation(Operation::Rebasing).unwrap();
+    assert_eq!(repository.branches().unwrap().operation, None);
+    assert_eq!(
+        log(&folder, &["--format=%s"]).lines().next(),
+        Some("topic change")
+    );
+
+    // A merge without conflicts just happens.
+    repository.checkout("main").unwrap();
+    repository.merge("topic").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(folder.0.join("a.php")).unwrap(),
+        "resolved\n"
+    );
 }
