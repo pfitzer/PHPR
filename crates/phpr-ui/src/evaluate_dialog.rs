@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
 };
 use phpr_debug::Property;
 
-use crate::debug_view::Node;
+use crate::debug_view::{Node, ValueColors, spans_element};
 use crate::find_dialog::KEY_CONTEXT;
 use crate::metrics;
 use crate::text_field::{FieldKey, TextField};
@@ -41,6 +41,7 @@ pub(crate) enum EvaluateDialogEvent {
 /// The dialog entity.
 pub(crate) struct EvaluateDialog {
     theme: Theme,
+    colors: ValueColors,
     mode: EvaluateMode,
     field: TextField,
     /// The expression the result belongs to, and its value or the complaint.
@@ -62,12 +63,14 @@ impl EvaluateDialog {
     /// Creates the dialog; `text` is the selected text of the editor, if any.
     pub(crate) fn new(
         theme: Theme,
+        colors: ValueColors,
         mode: EvaluateMode,
         text: &str,
         cx: &mut Context<Self>,
     ) -> EvaluateDialog {
         EvaluateDialog {
             theme,
+            colors,
             mode,
             field: TextField::with_text(text),
             result: None,
@@ -102,7 +105,7 @@ impl EvaluateDialog {
             Some((_, Ok(node))) => node
                 .lines(RESULT_LINES)
                 .into_iter()
-                .map(|(_, l)| l)
+                .map(|(_, spans)| spans.into_iter().map(|span| span.text).collect())
                 .collect(),
             Some((_, Err(message))) => vec![message.clone()],
             None => Vec::new(),
@@ -219,12 +222,11 @@ impl Render for EvaluateDialog {
             }
             Some((expression, Ok(node))) => {
                 watch = Some(expression.clone());
-                for (depth, line) in node.lines(RESULT_LINES) {
+                for (depth, spans) in node.lines(RESULT_LINES) {
                     result = result.child(
                         div()
                             .pl(px(14.0 * depth as f32))
-                            .whitespace_nowrap()
-                            .child(SharedString::from(line)),
+                            .child(spans_element(&spans, &self.colors)),
                     );
                 }
             }

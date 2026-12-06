@@ -314,7 +314,7 @@ impl MainWindow {
             },
         )
         .detach();
-        let debug_view = cx.new(|cx| DebugView::new(theme.clone(), cx));
+        let debug_view = cx.new(|cx| DebugView::new(theme.clone(), kind, cx));
         cx.subscribe_in(&debug_view, window, |this, _view, event, window, cx| {
             this.on_debug_view(event.clone(), window, cx);
         })

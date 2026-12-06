@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Pixels, Point,
-    SharedString, Styled, Window, div, px,
+    Styled, Window, div, px,
 };
 use phpr_debug::{
     Control, Event, Incoming, LineBreakpoint, Listener, PathMap, Session as DebugSession,
@@ -19,7 +19,7 @@ use phpr_editor::TextChange;
 use phpr_project::WslPath;
 
 use super::MainWindow;
-use crate::debug_view::{DebugViewEvent, FrameRow, Node};
+use crate::debug_view::{DebugViewEvent, FrameRow, Node, Span, ValueColors, spans_element};
 use crate::editor_view::EditorView;
 use crate::evaluate_dialog::{EvaluateDialog, EvaluateDialogEvent, EvaluateMode};
 use crate::places::{shift_breakpoints, toggle_breakpoint};
@@ -48,15 +48,17 @@ pub(super) enum EvalTarget {
 #[cfg(test)]
 impl ValuePopup {
     pub(super) fn text(&self) -> Vec<String> {
-        self.lines.iter().map(|(_, line)| line.clone()).collect()
+        self.lines
+            .iter()
+            .map(|(_, spans)| spans.iter().map(|span| span.text.as_str()).collect())
+            .collect()
     }
 }
 
 /// The value shown next to a variable the mouse rests on.
 pub(super) struct ValuePopup {
     at: Point<Pixels>,
-    lines: Vec<(usize, String)>,
-    failed: bool,
+    lines: Vec<(usize, Vec<Span>)>,
 }
 
 /// What the window knows about debugging.
@@ -238,13 +240,14 @@ impl MainWindow {
             }
             Event::Variables {
                 frame,
+                context,
                 parent,
                 page,
                 properties,
                 ..
             } => {
                 self.debug_view.update(cx, |view, cx| {
-                    view.set_variables(frame, parent.as_deref(), page, &properties, cx);
+                    view.set_variables(frame, context, parent.as_deref(), page, &properties, cx);
                 });
             }
             Event::Evaluated { id, result, .. } => {
@@ -272,12 +275,10 @@ impl MainWindow {
                             Ok(property) => ValuePopup {
                                 at,
                                 lines: Node::from_result(&expression, property).lines(30),
-                                failed: false,
                             },
                             Err(message) => ValuePopup {
                                 at,
-                                lines: vec![(0, message)],
-                                failed: true,
+                                lines: vec![(0, vec![Span::new_error(message)])],
                             },
                         });
                         cx.notify();
@@ -463,6 +464,7 @@ impl MainWindow {
             DebugViewEvent::RemoveWatch(index) => self.remove_watch(index, cx),
             DebugViewEvent::LoadChildren {
                 frame,
+                context,
                 full_name,
                 page,
             } => {
@@ -471,6 +473,7 @@ impl MainWindow {
                 {
                     session.send(Control::LoadChildren {
                         frame,
+                        context,
                         full_name,
                         page,
                     });
@@ -662,8 +665,10 @@ impl MainWindow {
             .and_then(|editor| editor.read(cx).selected_text())
             .filter(|text| !text.contains('\n'));
         let theme = self.theme.clone();
-        let dialog =
-            cx.new(|cx| EvaluateDialog::new(theme, mode, selected.as_deref().unwrap_or(""), cx));
+        let colors = ValueColors::new(&self.theme, self.kind);
+        let dialog = cx.new(|cx| {
+            EvaluateDialog::new(theme, colors, mode, selected.as_deref().unwrap_or(""), cx)
+        });
         cx.subscribe_in(
             &dialog,
             window,
@@ -711,11 +716,8 @@ impl MainWindow {
         let popup = self.debugging.value_popup.as_ref()?;
         let ui = &self.theme.ui;
         let editor = &self.theme.editor;
-        let tint = if popup.failed {
-            crate::window::color(editor.error)
-        } else {
-            crate::window::color(ui.foreground)
-        };
+        let colors = ValueColors::new(&self.theme, self.kind);
+        let _ = editor;
         Some(
             div()
                 .absolute()
@@ -728,13 +730,11 @@ impl MainWindow {
                 .border_1()
                 .border_color(crate::window::color(ui.popup_border))
                 .bg(crate::window::color(ui.popup_background))
-                .text_color(tint)
                 .font_family("JetBrains Mono")
-                .children(popup.lines.iter().map(|(depth, line)| {
+                .children(popup.lines.iter().map(|(depth, spans)| {
                     div()
                         .pl(px(14.0 * *depth as f32))
-                        .whitespace_nowrap()
-                        .child(SharedString::from(line.clone()))
+                        .child(spans_element(spans, &colors))
                 }))
                 .into_any_element(),
         )

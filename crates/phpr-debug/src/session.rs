@@ -61,6 +61,8 @@ pub enum Event {
         session: SessionId,
         /// The frame, 0 for the innermost.
         frame: u32,
+        /// Xdebug's context: 0 for the local variables, 1 for the superglobals.
+        context: u32,
         /// The variable whose children these are (its expression); `None` for the frame's
         /// own variables.
         parent: Option<String>,
@@ -123,7 +125,7 @@ pub enum Control {
         /// The PHP expression.
         expression: String,
     },
-    /// Ask for the variables of a frame.
+    /// Ask for the variables of a frame: its locals and the superglobals.
     LoadVariables {
         /// The frame, 0 for the innermost.
         frame: u32,
@@ -132,6 +134,8 @@ pub enum Control {
     LoadChildren {
         /// The frame, 0 for the innermost.
         frame: u32,
+        /// Xdebug's context of the variable: 0 for locals, 1 for superglobals.
+        context: u32,
         /// The expression of the variable, as in [`Property::full_name`].
         full_name: String,
         /// The page of children, from 0.
@@ -272,7 +276,7 @@ impl Driver {
                     {
                         return Ok(());
                     }
-                    self.send_variables(0, None, 0)?;
+                    self.send_frame_variables(0)?;
                     let Some(command) = self.wait_for_command()? else {
                         return Ok(());
                     };
@@ -309,13 +313,14 @@ impl Driver {
                 }) => {
                     self.evaluate(id, frame, &expression)?;
                 }
-                Ok(Control::LoadVariables { frame }) => self.send_variables(frame, None, 0)?,
+                Ok(Control::LoadVariables { frame }) => self.send_frame_variables(frame)?,
                 Ok(Control::LoadChildren {
                     frame,
+                    context,
                     full_name,
                     page,
                 }) => {
-                    self.send_variables(frame, Some(full_name), page)?;
+                    self.send_variables(frame, context, Some(full_name), page)?;
                 }
                 Ok(Control::AddBreakpoint(breakpoint)) => self.set_breakpoint(breakpoint, false)?,
                 Ok(Control::RemoveBreakpoint(breakpoint)) => {
@@ -362,26 +367,31 @@ impl Driver {
         Ok(())
     }
 
-    /// Reads the variables of a frame, or the children of one of them, and reports them. A
-    /// variable Xdebug cannot show is reported as having no children.
+    /// The locals and the superglobals of a frame.
+    fn send_frame_variables(&mut self, frame: u32) -> Result<(), DebugError> {
+        self.send_variables(frame, 0, None, 0)?;
+        self.send_variables(frame, 1, None, 0)
+    }
+
+    /// Reads the variables of a context of a frame, or the children of one of them, and reports
+    /// them. A variable Xdebug cannot show is reported as having no children.
     fn send_variables(
         &mut self,
         frame: u32,
+        context: u32,
         parent: Option<String>,
         page: u32,
     ) -> Result<(), DebugError> {
         let depth = frame.to_string();
+        let context_id = context.to_string();
         let result = match &parent {
-            None => self
-                .connection
-                .command("context_get", &[("d", &depth), ("c", "0")], None)
-                .map(|response| response.properties),
+            None => self.context_variables(&depth, &context_id),
             Some(name) => {
                 let page = page.to_string();
                 self.connection
                     .command(
                         "property_get",
-                        &[("n", name), ("d", &depth), ("c", "0"), ("p", &page)],
+                        &[("n", name), ("d", &depth), ("c", &context_id), ("p", &page)],
                         None,
                     )
                     // The answer is the variable itself; its children are what is wanted.
@@ -405,11 +415,42 @@ impl Driver {
         let _ = self.events.send(Event::Variables {
             session: self.id,
             frame,
+            context,
             parent,
             page,
             properties,
         });
         Ok(())
+    }
+
+    /// The variables of a context. Xdebug's superglobals leave out `$_SESSION`, so it is asked for
+    /// by name, and the list is sorted like PhpStorm shows it.
+    fn context_variables(
+        &mut self,
+        depth: &str,
+        context: &str,
+    ) -> Result<Vec<Property>, DebugError> {
+        let mut properties = self
+            .connection
+            .command("context_get", &[("d", depth), ("c", context)], None)?
+            .properties;
+        if context == "1" && !properties.iter().any(|p| p.name == "$_SESSION") {
+            let session = self.connection.command(
+                "property_get",
+                &[("n", "$_SESSION"), ("d", depth), ("c", context), ("p", "0")],
+                None,
+            );
+            if let Ok(response) = session
+                && let Some(property) = response
+                    .properties
+                    .into_iter()
+                    .find(|p| p.kind != "null" && p.kind != "uninitialized")
+            {
+                properties.push(property);
+            }
+            properties.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        Ok(properties)
     }
 
     fn set_breakpoint(

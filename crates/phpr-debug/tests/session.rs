@@ -93,6 +93,19 @@ fn breakpoint() -> LineBreakpoint {
     }
 }
 
+/// Takes the two reports that follow a stop: the locals and the superglobals of frame 0.
+fn both_variable_events(events: &Receiver<Event>) {
+    for context in [0, 1] {
+        assert!(
+            matches!(
+                next(events),
+                Event::Variables { frame: 0, context: c, parent: None, .. } if c == context
+            ),
+            "variables of context {context}"
+        );
+    }
+}
+
 fn next(events: &Receiver<Event>) -> Event {
     events.recv_timeout(WAIT).unwrap()
 }
@@ -130,14 +143,7 @@ fn stops_at_a_breakpoint_and_runs_to_the_end() {
         frames[1].path,
         Some(PathBuf::from("/work/shop/public/index.php"))
     );
-    assert!(matches!(
-        next(&events),
-        Event::Variables {
-            frame: 0,
-            parent: None,
-            ..
-        }
-    ));
+    both_variable_events(&events);
 
     assert!(session.send(Control::Resume));
     assert!(matches!(next(&events), Event::Resumed { .. }));
@@ -164,7 +170,7 @@ fn stopping_a_paused_session_detaches() {
     };
     let session = incoming.accept(vec![breakpoint()], map(), sender);
     assert!(matches!(next(&events), Event::Stopped { .. }));
-    assert!(matches!(next(&events), Event::Variables { .. }));
+    both_variable_events(&events);
 
     session.stop();
     let Event::Finished { error, .. } = next(&events) else {
@@ -254,6 +260,16 @@ fn stepping_xdebug(addr: SocketAddr) -> std::thread::JoinHandle<Vec<String>> {
                         r#"<stack where="App\Cart-&gt;add" level="0" type="file" filename="file:///app/src/Cart.php" lineno="{line}"/><stack where="{{main}}" level="1" type="file" filename="file:///app/public/index.php" lineno="33"/>"#
                     ),
                 ),
+                "context_get" if command.contains("-c 1") => response(
+                    &command,
+                    r#"context="1""#,
+                    r#"<property name="$_SERVER" fullname="$_SERVER" type="array" children="1" numchildren="1" page="0" pagesize="32"/><property name="$_GET" fullname="$_GET" type="array" children="0" numchildren="0" page="0" pagesize="32"/>"#,
+                ),
+                "property_get" if command.contains("-n $_SESSION") => response(
+                    &command,
+                    "",
+                    r#"<property name="$_SESSION" fullname="$_SESSION" type="array" children="1" numchildren="1" page="0" pagesize="32"><property name="cart" fullname="$_SESSION[&quot;cart&quot;]" type="int"><![CDATA[3]]></property></property>"#,
+                ),
                 "context_get" if command.contains("-d 1") => response(
                     &command,
                     r#"context="0""#,
@@ -334,9 +350,10 @@ fn steps_and_reports_variables() {
         panic!("expected a stop");
     };
     assert_eq!(frames[0].line, 25);
-    // The variables of the innermost frame arrive unasked.
+    // The variables of the innermost frame arrive unasked: the locals, then the superglobals.
     let Event::Variables {
         frame,
+        context,
         parent,
         properties,
         ..
@@ -344,13 +361,32 @@ fn steps_and_reports_variables() {
     else {
         panic!("expected variables");
     };
-    assert_eq!((frame, parent), (0, None));
+    assert_eq!((frame, context, parent), (0, 0, None));
     assert_eq!(properties[0].value.as_deref(), Some("KB-100"));
     assert_eq!(properties[1].num_children, 2);
     assert!(properties[1].children.is_empty());
+    let Event::Variables {
+        context,
+        properties,
+        ..
+    } = next(&events)
+    else {
+        panic!("expected the superglobals");
+    };
+    assert_eq!(context, 1);
+    // `$_SESSION` is not in Xdebug's list; it is asked for and sorted in.
+    assert_eq!(
+        properties
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["$_GET", "$_SERVER", "$_SESSION"]
+    );
+    assert_eq!(properties[2].children[0].value.as_deref(), Some("3"));
 
     session.send(Control::LoadChildren {
         frame: 0,
+        context: 0,
         full_name: "$this".into(),
         page: 0,
     });
@@ -378,6 +414,14 @@ fn steps_and_reports_variables() {
         panic!("expected variables");
     };
     assert_eq!((frame, properties[0].value.as_deref()), (1, Some("hi")));
+    assert!(matches!(
+        next(&events),
+        Event::Variables {
+            frame: 1,
+            context: 1,
+            ..
+        }
+    ));
 
     session.send(Control::StepOver);
     assert!(matches!(next(&events), Event::Resumed { .. }));
@@ -385,12 +429,12 @@ fn steps_and_reports_variables() {
         panic!("expected a stop after the step");
     };
     assert_eq!(frames[0].line, 26);
-    assert!(matches!(next(&events), Event::Variables { frame: 0, .. }));
+    both_variable_events(&events);
 
     session.send(Control::StepInto);
     assert!(matches!(next(&events), Event::Resumed { .. }));
     assert!(matches!(next(&events), Event::Stopped { .. }));
-    assert!(matches!(next(&events), Event::Variables { .. }));
+    both_variable_events(&events);
     session.send(Control::StepOut);
     assert!(matches!(next(&events), Event::Resumed { .. }));
     let Event::Finished { error, .. } = next(&events) else {
@@ -422,7 +466,7 @@ fn run_to_cursor_sets_a_temporary_breakpoint() {
     let xdebug = stepping_xdebug(listener.local_addr());
     let session = accept(&listener, &events, sender, vec![breakpoint()]);
     assert!(matches!(next(&events), Event::Stopped { .. }));
-    assert!(matches!(next(&events), Event::Variables { .. }));
+    both_variable_events(&events);
 
     session.send(Control::RunToCursor(LineBreakpoint {
         path: PathBuf::from("/work/shop/src/Cart.php"),
@@ -449,7 +493,7 @@ fn evaluates_expressions_and_reports_errors() {
     let xdebug = stepping_xdebug(listener.local_addr());
     let session = accept(&listener, &events, sender, vec![breakpoint()]);
     assert!(matches!(next(&events), Event::Stopped { .. }));
-    assert!(matches!(next(&events), Event::Variables { .. }));
+    both_variable_events(&events);
 
     let evaluate = |id: u64, frame: u32, expression: &str| {
         session.send(Control::Evaluate {
