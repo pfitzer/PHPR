@@ -1,5 +1,13 @@
 # PHPR
 
+[![CI](https://github.com/pfitzer/PHPR/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pfitzer/PHPR/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
+[![Status: alpha](https://img.shields.io/badge/status-alpha-yellow.svg)](#what-works)
+[![Platform: Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)](#building-and-running)
+[![Issues](https://img.shields.io/github/issues/pfitzer/PHPR.svg)](https://github.com/pfitzer/PHPR/issues)
+[![AI-assisted contributions welcome](https://img.shields.io/badge/AI--assisted%20contributions-welcome-brightgreen.svg)](#ai-assisted-development)
+
 PHPR is an open source re-implementation of the [PhpStorm](https://www.jetbrains.com/phpstorm/) IDE
 in Rust. The goal is the same look and feel, the same default keymap and the same features, on a
 native, fast code base.
