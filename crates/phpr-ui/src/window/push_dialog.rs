@@ -182,7 +182,16 @@ impl MainWindow {
                     Err(err) => {
                         if let Some(dialog) = &mut this.push_dialog {
                             dialog.pushing = false;
-                            dialog.problem = Some(err.to_string());
+                            let mut problem = err.to_string();
+                            // Somebody else pushed first.
+                            if problem.contains("rejected") || problem.contains("non-fast-forward")
+                            {
+                                problem.push_str(
+                                    "
+Pull the new commits first (Git | Pull...), then push again.",
+                                );
+                            }
+                            dialog.problem = Some(problem);
                         }
                     }
                 }

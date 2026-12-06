@@ -3,6 +3,12 @@
   "platform": "windows-linux",
   "bindings": [
     {
+      "action": "Vcs.UpdateProject",
+      "shortcuts": [
+        "control T"
+      ]
+    },
+    {
       "action": "Vcs.Push",
       "shortcuts": [
         "control shift K"

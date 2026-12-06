@@ -53,6 +53,11 @@ pub(crate) type FileStatuses = Arc<HashMap<PathBuf, FileStatus>>;
 pub(super) struct GitState {
     /// The branch, or the abbreviated commit with a detached head.
     pub(super) branch: Option<String>,
+    /// The branch it tracks, if any.
+    pub(super) upstream: Option<String>,
+    /// Commits that are not pushed and commits that are not pulled.
+    pub(super) ahead: u32,
+    pub(super) behind: u32,
     pub(super) files: FileStatuses,
     /// The same for the Commit window, ordered by path.
     changes: Vec<crate::commit_view::Change>,
@@ -93,6 +98,9 @@ impl GitState {
         changes.sort_by(|a, b| a.file.path.cmp(&b.file.path));
         GitState {
             branch,
+            upstream: status.branch.upstream.clone(),
+            ahead: status.branch.ahead,
+            behind: status.branch.behind,
             files: Arc::new(files),
             changes,
         }

@@ -9,6 +9,7 @@ mod git;
 mod history;
 mod push;
 mod status;
+mod sync;
 mod trust;
 
 pub use branches::{Branches, LocalBranch};
@@ -17,4 +18,5 @@ pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, 
 pub use history::{BlameLine, FileCommit};
 pub use push::{CommitChange, OutgoingCommit, PushOptions, PushTarget};
 pub use status::{Branch, Change, Entry, EntryKind, Status};
+pub use sync::PullMode;
 pub use trust::is_trusted;

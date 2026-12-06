@@ -34,6 +34,7 @@ mod places;
 mod push_dialog;
 mod search;
 mod search_everywhere;
+mod sync_dialog;
 mod tab_bar;
 mod terminal_tabs;
 mod trust_dialog;
@@ -122,6 +123,10 @@ pub struct MainWindow {
     navigator: MenuNavigator,
     /// The open branch popup.
     branch_menu: Option<branch_menu::BranchMenu>,
+    /// The open `Pull` dialog.
+    pull_dialog: Option<sync_dialog::PullDialog>,
+    /// A fetch or pull is running.
+    syncing: bool,
     /// The open question of `Delete`.
     delete_dialog: Option<delete_dialog::DeleteDialog>,
     /// The tabs of the Git tool window.
@@ -355,6 +360,8 @@ impl MainWindow {
             git_tabs: git_tabs::GitTabs::default(),
             delete_dialog: None,
             branch_menu: None,
+            pull_dialog: None,
+            syncing: false,
             menu_hover_seq: 0,
             alt_pending: false,
             alt_held: false,
@@ -1179,6 +1186,7 @@ impl MainWindow {
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
             || self.branch_menu.is_some()
+            || self.pull_dialog.is_some()
         {
             // The window itself takes the keys of the modal dialog.
             self.shortcuts.set_focus(Focus::Popup);
@@ -1362,7 +1370,8 @@ impl MainWindow {
             if (self.trust_dialog.is_some()
                 || self.push_dialog.is_some()
                 || self.delete_dialog.is_some()
-                || self.branch_menu.is_some())
+                || self.branch_menu.is_some()
+                || self.pull_dialog.is_some())
                 && action.as_str() != "Exit"
             {
                 continue;
@@ -1399,6 +1408,9 @@ impl MainWindow {
                 "OpenFile" => self.open_dialog(window, cx),
                 "Vcs.Push" => self.open_push_dialog(window, cx),
                 "Git.Branches" => self.open_branch_menu(window, cx),
+                "Git.Fetch" => self.fetch(cx),
+                "Git.Pull" => self.open_pull_dialog(window, cx),
+                "Vcs.UpdateProject" => self.update_project(cx),
                 "Vcs.ShowTabbedFileHistory" => self.show_history_of_active_file(window, cx),
                 "Annotate" => self.toggle_annotation(cx),
                 "NewElement" => {
@@ -1856,9 +1868,17 @@ impl MainWindow {
                     .items_center()
                     .children(notice.map(widget))
                     .children(self.git.branch.clone().map(|branch| {
-                        widget(branch).on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.open_branch_menu(window, cx);
-                        }))
+                        let counts = match (self.git.ahead, self.git.behind) {
+                            (0, 0) => String::new(),
+                            (ahead, 0) => format!(" \u{2191}{ahead}"),
+                            (0, behind) => format!(" \u{2193}{behind}"),
+                            (ahead, behind) => format!(" \u{2191}{ahead} \u{2193}{behind}"),
+                        };
+                        widget(format!("{branch}{counts}")).on_click(cx.listener(
+                            |this, _: &ClickEvent, window, cx| {
+                                this.open_branch_menu(window, cx);
+                            },
+                        ))
                     }))
                     .child(widget(caret))
                     .child(widget(line_ending))
@@ -1929,6 +1949,10 @@ impl Render for MainWindow {
                 // An open context menu takes the keys before the view under it.
                 if this.context_menu.is_some() {
                     this.menu_key_down(event, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.pull_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -2109,7 +2133,8 @@ impl Render for MainWindow {
         if self.push_dialog.is_some() {
             root = root.key_context(PUSH_CONTEXT);
         }
-        root.children(self.branch_menu_overlay(cx))
+        root.children(self.pull_overlay(cx))
+            .children(self.branch_menu_overlay(cx))
             .children(self.delete_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))

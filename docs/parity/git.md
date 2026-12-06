@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191)
 
 ## Reference
 
@@ -182,6 +182,26 @@ bar. Texts are those of the installed PhpStorm (`GitBundle.properties`).
 
 Not there: `Checkout Tag or Revision...`, recent branches, grouping, favorites, smart checkout
 (stash and reapply), `Checkout and Rebase onto Current`, and the incoming/outgoing counters.
+
+## Fetch, pull and update (#191)
+
+Reference: PhpStorm's `Git | Fetch` (`Git.Fetch`), `Git | Pull...` (`Git.Pull`) and `Update
+Project...` (`Vcs.UpdateProject`, `Ctrl+T`).
+
+- `Fetch` asks all remotes and prunes deleted branches; the result is a message in the status bar.
+- `Pull...` opens a dialog `Pull <upstream> into <branch>` with `Merge` and `Rebase` (Up/Down or
+  Space switch, Enter pulls, Escape closes). Git's message stays in the dialog when it fails.
+- `Update Project...` (`Ctrl+T`) pulls with a merge without asking.
+- The status bar shows `↑n` (commits not pushed) and `↓n` (commits not pulled) after the branch;
+  `↓` is as current as the last fetch.
+- A pull that ends in conflicts says so, with how many files; resolving them is #193.
+- A rejected push adds a hint to pull first.
+- Commands run in the user's shell environment and appear in the console tab; the Project view
+  reloads afterwards. Credentials are never prompted for (same limits as push).
+
+Not there: choosing another remote or branch to pull, `Update Project...` with its dialog and
+the choice of `Update Method`, `Fetch` of one remote only, and automatic fetching in the
+background.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

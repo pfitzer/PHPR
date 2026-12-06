@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use phpr_vcs::{
-    Change, CommitFile, EntryKind, Git, GitError, GitPaths, LineKind, PushOptions, System,
+    Change, CommitFile, EntryKind, Git, GitError, GitPaths, LineKind, PullMode, PushOptions, System,
 };
 
 struct Folder(PathBuf);
@@ -743,4 +743,78 @@ fn switching_creating_renaming_and_deleting_branches() {
         .map(|b| b.name)
         .collect();
     assert_eq!(names, ["main", "topic"]);
+}
+
+/// A second working copy of `server` where somebody else commits `name`.
+fn push_from_elsewhere(server: &Folder, label: &str, name: &str, text: &str) -> Folder {
+    let other = Folder::new(&format!("{label} other"));
+    other.git(&["clone", "-q", &server.0.to_string_lossy(), "."]);
+    for (key, value) in [("user.name", "o"), ("user.email", "o@example.com")] {
+        other.git(&["config", key, value]);
+    }
+    other.git(&["config", "commit.gpgsign", "false"]);
+    other.write(name, text);
+    other.git(&["add", "-A"]);
+    other.git(&["commit", "-qm", &format!("add {name}")]);
+    other.git(&["push", "-q"]);
+    other
+}
+
+#[test]
+fn fetch_counts_the_incoming_commits_and_pull_brings_them_in() {
+    let (folder, server) = repository_with_remote("pull");
+    folder.write("a.php", "1");
+    let repository = open(&folder.0).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "first", false)
+        .unwrap();
+    repository
+        .push(&repository.push_target().unwrap(), PushOptions::default())
+        .unwrap();
+    let _other = push_from_elsewhere(&server, "pull", "b.php", "2");
+
+    // Nothing is known about it before `fetch`.
+    assert_eq!(repository.status().unwrap().branch.behind, 0);
+    repository.fetch().unwrap();
+    assert_eq!(repository.status().unwrap().branch.behind, 1);
+    repository.pull(PullMode::Merge).unwrap();
+    assert!(folder.0.join("b.php").exists());
+    assert_eq!(repository.status().unwrap().branch.behind, 0);
+}
+
+#[test]
+fn pull_rebases_local_commits_and_reports_a_conflict() {
+    let (folder, server) = repository_with_remote("rebase");
+    folder.write("a.php", "1");
+    let repository = open(&folder.0).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "first", false)
+        .unwrap();
+    repository
+        .push(&repository.push_target().unwrap(), PushOptions::default())
+        .unwrap();
+    let _other = push_from_elsewhere(&server, "rebase", "b.php", "remote");
+    folder.write("c.php", "local");
+    repository
+        .commit(&[file("c.php", None, true)], "local", false)
+        .unwrap();
+    repository.pull(PullMode::Rebase).unwrap();
+    // The local commit is on top and the history is linear.
+    let history = log(&folder, &["--format=%s"]);
+    assert_eq!(
+        history.lines().collect::<Vec<_>>(),
+        ["local", "add b.php", "first"]
+    );
+
+    // The same file changed on both sides cannot be integrated by itself.
+    let _more = push_from_elsewhere(&server, "rebase2", "d.php", "remote");
+    folder.write("d.php", "local");
+    repository
+        .commit(&[file("d.php", None, true)], "same file", false)
+        .unwrap();
+    let err = repository.pull(PullMode::Merge).unwrap_err().to_string();
+    assert!(
+        err.to_lowercase().contains("conflict") || err.contains("overwritten"),
+        "{err}"
+    );
 }

@@ -418,8 +418,13 @@
       "id": "VcsGroups",
       "text": "_Git",
       "items": [
+        "Vcs.UpdateProject",
+        "-",
         "CheckinProject",
         "Vcs.Push",
+        "-",
+        "Git.Fetch",
+        "Git.Pull",
         "-",
         "Git.Branches",
         "-",
