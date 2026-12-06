@@ -2308,6 +2308,24 @@
       "description": "Stop the process"
     },
     {
+      "id": "Resume",
+      "group": "Run",
+      "text": "Resume Pro_gram",
+      "description": "Resume program execution"
+    },
+    {
+      "id": "ToggleLineBreakpoint",
+      "group": "Run",
+      "text": "Toggle _Line Breakpoint",
+      "description": "Toggle line breakpoint at caret"
+    },
+    {
+      "id": "PhpListenDebugAction",
+      "group": "Run",
+      "text": "Start Listening for PHP Debug Connections",
+      "description": "Listen for debug connections"
+    },
+    {
       "id": "StopBackgroundProcesses",
       "group": "Run",
       "text": "Stop Background Processes…",

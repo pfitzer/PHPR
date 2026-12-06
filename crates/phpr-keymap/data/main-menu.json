@@ -406,7 +406,12 @@
         "-",
         "Stop",
         "StopBackgroundProcesses",
-        "ShowLiveRunConfigurations"
+        "ShowLiveRunConfigurations",
+        "-",
+        "Resume",
+        "ToggleLineBreakpoint",
+        "-",
+        "PhpListenDebugAction"
       ]
     },
     {

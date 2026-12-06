@@ -255,6 +255,10 @@ pub(crate) struct EditorView {
     braces: Option<(usize, usize)>,
     /// The lines with a bookmark.
     bookmarked: Vec<usize>,
+    /// Lines with a breakpoint.
+    breakpoints: Vec<usize>,
+    /// The line where the debugged script stands.
+    execution_line: Option<usize>,
     /// The search of the `Find` bar.
     search: Option<SearchState>,
     caret_visible: bool,
@@ -318,6 +322,8 @@ pub(crate) enum EditorViewEvent {
     FoldsChanged,
     /// A click on an annotation of `Annotate with Git Blame`: the commit that wrote the line.
     CommitClicked(String),
+    /// A click on the breakpoint area of the gutter: toggle the breakpoint on this line.
+    ToggleBreakpoint(usize),
 }
 
 impl gpui_kit::gpui::EventEmitter<EditorViewEvent> for EditorView {}
@@ -365,6 +371,8 @@ impl EditorView {
             folds_to_restore: Vec::new(),
             braces: None,
             bookmarked: Vec::new(),
+            breakpoints: Vec::new(),
+            execution_line: None,
             caret_visible: true,
             last_activity: Instant::now(),
             path: Some(path),
@@ -907,6 +915,30 @@ impl EditorView {
         }
     }
 
+    /// Sets the lines with a breakpoint.
+    pub(crate) fn set_breakpoint_lines(&mut self, lines: Vec<usize>, cx: &mut Context<Self>) {
+        if self.breakpoints != lines {
+            self.breakpoints = lines;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn has_breakpoint(&self, line: usize) -> bool {
+        self.breakpoints.contains(&line)
+    }
+
+    /// Sets the line where the debugged script stands.
+    pub(crate) fn set_execution_line(&mut self, line: Option<usize>, cx: &mut Context<Self>) {
+        if self.execution_line != line {
+            self.execution_line = line;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn execution_line(&self) -> Option<usize> {
+        self.execution_line
+    }
+
     pub(crate) fn is_bookmarked(&self, line: usize) -> bool {
         self.bookmarked.contains(&line)
     }
@@ -916,6 +948,13 @@ impl EditorView {
     pub(crate) fn point_of(&self, offset: usize) -> Option<Point<Pixels>> {
         let bounds = self.bounds_of_offset(offset)?;
         Some(point(bounds.origin.x + px(1.0), bounds.center().y))
+    }
+
+    /// The breakpoint area of the gutter at the line of a char offset, once painted.
+    #[cfg(test)]
+    pub(crate) fn gutter_point_of(&self, offset: usize) -> Option<Point<Pixels>> {
+        let at = self.point_of(offset)?;
+        Some(point(self.layout?.bounds.left() + px(6.0), at.y))
     }
 
     /// Takes the pending "reveal the caret" request.
@@ -1023,6 +1062,16 @@ impl EditorView {
                 cx.emit(EditorViewEvent::CommitClicked(blame.commit));
                 return;
             }
+        }
+        // A click in the breakpoint area at the left edge of the gutter.
+        if let Some(layout) = self.layout
+            && event.button == MouseButton::Left
+            && event.click_count == 1
+            && !event.modifiers.shift
+            && f32::from(event.position.x - layout.bounds.left()) < element::BREAKPOINT_ZONE
+        {
+            cx.emit(EditorViewEvent::ToggleBreakpoint(position.line));
+            return;
         }
         // A click on a change marker opens its popup.
         if let Some(layout) = self.layout

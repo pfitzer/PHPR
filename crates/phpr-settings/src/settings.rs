@@ -167,6 +167,15 @@ pub struct Bookmark {
     pub mnemonic: Option<char>,
 }
 
+/// A line breakpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Breakpoint {
+    /// The file.
+    pub path: String,
+    /// The line, from 0.
+    pub line: usize,
+}
+
 /// How code is indented. The defaults follow PSR-12.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -261,6 +270,8 @@ pub struct Settings {
     pub folds: BTreeMap<String, Vec<usize>>,
     /// Bookmarks of all projects.
     pub bookmarks: Vec<Bookmark>,
+    /// Line breakpoints of all projects.
+    pub breakpoints: Vec<Breakpoint>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
 }
@@ -280,6 +291,7 @@ impl Default for Settings {
             trusted_projects: Vec::new(),
             folds: BTreeMap::new(),
             bookmarks: Vec::new(),
+            breakpoints: Vec::new(),
             recent_projects: Vec::new(),
         }
     }

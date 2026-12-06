@@ -23,6 +23,7 @@ use phpr_settings::LayoutState;
 
 mod branch_menu;
 mod context_menu;
+mod debugging;
 mod delete_dialog;
 mod git_status;
 mod git_tabs;
@@ -173,6 +174,8 @@ pub struct MainWindow {
     find_view: Entity<FindView>,
     /// The sessions of the Terminal tool window.
     terminals: terminal_tabs::TerminalTabs,
+    /// Breakpoints, listening and the debug session.
+    debugging: debugging::Debugging,
     /// The question whether a folder to open is trusted.
     trust_dialog: Option<trust_dialog::TrustDialog>,
     /// The branch and the changed files of the project.
@@ -393,6 +396,7 @@ impl MainWindow {
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
+            debugging: debugging::Debugging::default(),
             trust_dialog: None,
             git: git_status::GitState::default(),
             repository: None,
@@ -1045,6 +1049,9 @@ impl MainWindow {
                     let id = id.clone();
                     this.show_commit_in_log(&id, window, cx);
                 }
+                EditorViewEvent::ToggleBreakpoint(line) => {
+                    this.toggle_breakpoint_on(editor, *line, cx);
+                }
             },
         )
         .detach();
@@ -1458,6 +1465,10 @@ impl MainWindow {
                 "Forward" => self.navigate_history(true, window, cx),
                 "RecentLocations" => self.open_recent_locations(window, cx),
                 "JumpToLastChange" => self.go_to_last_edit(window, cx),
+                "ToggleLineBreakpoint" => self.toggle_breakpoint_here(cx),
+                "Resume" => self.resume_debugging(cx),
+                "Stop" => self.stop_debugging(cx),
+                "PhpListenDebugAction" => self.toggle_listening(window, cx),
                 "ToggleBookmark" => self.toggle_bookmark_here(None, cx),
                 "ToggleBookmarkWithMnemonic" => self.choose_mnemonic(window, cx),
                 "ShowBookmarks" => self.open_bookmarks(window, cx),
@@ -1889,6 +1900,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .children(notice.map(widget))
+                    .children(self.debugging.status().map(widget))
                     .children(self.git.branch.clone().map(|branch| {
                         let counts = match (self.git.ahead, self.git.behind) {
                             (0, 0) => String::new(),

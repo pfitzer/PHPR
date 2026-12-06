@@ -1244,6 +1244,18 @@
       ]
     },
     {
+      "action": "Resume",
+      "shortcuts": [
+        "F9"
+      ]
+    },
+    {
+      "action": "ToggleLineBreakpoint",
+      "shortcuts": [
+        "control F8"
+      ]
+    },
+    {
       "action": "StopBackgroundProcesses",
       "shortcuts": [
         "control shift F2"

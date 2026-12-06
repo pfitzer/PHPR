@@ -1847,3 +1847,173 @@ fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut Tes
     });
     ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.changed_paths() == ["test.php"]));
 }
+
+#[gpui_kit::test]
+fn breakpoints_are_toggled_by_key_and_follow_edits(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "breakpoints", "<?php\n$a;\n$b;\n");
+    let on_line = |ui: &Ui, line: usize| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor().unwrap().read(cx).has_breakpoint(line)
+        })
+    };
+    ui.keys("down ctrl-f8");
+    assert!(on_line(&ui, 1));
+    assert_eq!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.breakpoints().len()),
+        1
+    );
+
+    // A line inserted above pushes the breakpoint down with its text.
+    ui.keys("up home enter");
+    assert!(on_line(&ui, 2) && !on_line(&ui, 1));
+
+    ui.keys("down ctrl-f8");
+    assert!(!on_line(&ui, 2));
+    assert_eq!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.breakpoints().len()),
+        0
+    );
+}
+
+#[gpui_kit::test]
+fn a_click_in_the_gutter_toggles_a_breakpoint(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "gutterclick", "<?php\n$a;\n$b;\n");
+    let gutter = ui
+        .window
+        .read_with(&ui.cx, |w, cx| {
+            w.active_editor().unwrap().read(cx).gutter_point_of(7)
+        })
+        .unwrap();
+    ui.cx.simulate_click(gutter, Modifiers::default());
+    ui.cx.run_until_parked();
+    assert!(ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().unwrap().read(cx).has_breakpoint(1)
+    }));
+    ui.cx.simulate_click(gutter, Modifiers::default());
+    ui.cx.run_until_parked();
+    assert!(!ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().unwrap().read(cx).has_breakpoint(1)
+    }));
+}
+
+/// Plays Xdebug for a script that stops once on line 2 of `/app/test.php`.
+fn fake_xdebug(addr: std::net::SocketAddr) -> std::thread::JoinHandle<Vec<String>> {
+    use std::io::{BufRead, BufReader, Write};
+
+    fn packet(xml: &str) -> Vec<u8> {
+        let mut bytes = format!("{}\0{xml}", xml.len()).into_bytes();
+        bytes.push(0);
+        bytes
+    }
+    std::thread::spawn(move || {
+        let stream = std::net::TcpStream::connect(addr).unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        writer
+            .write_all(&packet(r#"<init xmlns="urn:debugger_protocol_v1" fileuri="file:///app/test.php" language="PHP" appid="1"><engine version="3.5.3"><![CDATA[Xdebug]]></engine></init>"#))
+            .unwrap();
+        let (mut seen, mut runs) = (Vec::new(), 0);
+        loop {
+            let mut bytes = Vec::new();
+            if reader.read_until(0, &mut bytes).unwrap() == 0 {
+                return seen;
+            }
+            bytes.pop();
+            let command = String::from_utf8(bytes).unwrap();
+            let name = command.split(' ').next().unwrap().to_owned();
+            let id = command
+                .split(' ')
+                .skip_while(|p| *p != "-i")
+                .nth(1)
+                .unwrap()
+                .to_owned();
+            seen.push(command.clone());
+            let (attributes, body) = match name.as_str() {
+                "breakpoint_set" => (r#"id="7""#, ""),
+                "run" if runs == 0 => {
+                    runs += 1;
+                    (
+                        r#"status="break" reason="ok""#,
+                        r#"<xdebug:message xmlns:xdebug="https://xdebug.org/dbgp/xdebug" filename="file:///app/test.php" lineno="2"/>"#,
+                    )
+                }
+                "run" => (r#"status="stopping" reason="ok""#, ""),
+                "stack_get" => (
+                    "",
+                    r#"<stack where="{main}" level="0" type="file" filename="file:///app/test.php" lineno="2"/>"#,
+                ),
+                _ => {
+                    return seen;
+                }
+            };
+            let xml = format!(
+                r#"<response xmlns="urn:debugger_protocol_v1" command="{name}" transaction_id="{id}" {attributes}>{body}</response>"#
+            );
+            writer.write_all(&packet(&xml)).unwrap();
+        }
+    })
+}
+
+#[gpui_kit::test]
+fn a_debug_session_stops_at_a_breakpoint_and_resumes(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "debugsession",
+        "<?php\n$a;\n$b;\n",
+        Settings::default(),
+        true,
+    );
+    let file = ui.dir.join("test.php");
+    ui.window.update_in(&mut ui.cx, |w, window, cx| {
+        w.session.set_breakpoints(vec![phpr_settings::Breakpoint {
+            path: file.to_string_lossy().into_owned(),
+            line: 1,
+        }]);
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+        w.toggle_listening(window, cx);
+    });
+    let addr = ui.window.read_with(&ui.cx, |w, _| {
+        w.debugging.listener.as_ref().unwrap().local_addr()
+    });
+    let xdebug = fake_xdebug(addr);
+
+    // The polling timer needs the test clock to move.
+    let tick = |ui: &mut Ui, done: &dyn Fn(&Ui) -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done(ui) {
+            ui.cx.executor().advance_clock(Duration::from_millis(60));
+            ui.cx.run_until_parked();
+            assert!(Instant::now() < end, "timed out waiting for the debugger");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    tick(&mut ui, &|ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).execution_line() == Some(1))
+        })
+    });
+    let status = ui.window.read_with(&ui.cx, |w, _| w.debugging.status());
+    assert_eq!(status.as_deref(), Some("Debugging: test.php:2"));
+
+    ui.window
+        .update_in(&mut ui.cx, |w, _, cx| w.resume_debugging(cx));
+    tick(&mut ui, &|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.session.is_none())
+    });
+    assert!(ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor()
+            .unwrap()
+            .read(cx)
+            .execution_line()
+            .is_none()
+    }));
+    let seen = xdebug.join().unwrap();
+    assert!(
+        seen[0].starts_with("breakpoint_set -i 1 -t line -f file:///app/test.php -n 2"),
+        "{seen:?}"
+    );
+}

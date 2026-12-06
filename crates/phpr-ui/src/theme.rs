@@ -210,6 +210,14 @@ pub struct EditorColors {
     pub diff_deleted: Color,
     /// Background of the matches of a search in the file.
     pub search_match: Color,
+    /// Background of a line with a breakpoint.
+    pub breakpoint_line: Color,
+    /// The mark of a breakpoint in the gutter.
+    pub breakpoint: Color,
+    /// Background of the line where the debugged script stands.
+    pub execution_line: Color,
+    /// Text color on the execution line; the editor's own color keeps the syntax colors.
+    pub execution_text: Color,
 }
 
 /// Colors of the terminal; text and background are the editor's.

@@ -50,8 +50,10 @@ Windows 11, PHPR's listener stand-in on the Windows host. Sequence: accept, read
   `default via` of `ip route`); the connection arrives from the distribution's own address
   (`172.19.60.33`). With `networkingMode=mirrored` in `.wslconfig` loopback works in both
   directions; this was **not** tried.
-- A PHP with Xdebug inside WSL was not available, so only the TCP path was measured, not Xdebug
-  itself.
+- Xdebug itself inside WSL (PHP 8.5.13 and Xdebug 3.5.3 from a Nix devenv, with
+  `xdebug.client_host` set to the gateway address) connected to the spike's listener on
+  `0.0.0.0:9003` from `172.19.60.33`, stopped on a breakpoint and delivered stack and variables
+  like the Docker and Windows runs. Windows PHP 8.5 with Xdebug connected to `127.0.0.1:9003`.
 - Xdebug 3 reads `start_with_request` **only from an ini file**, not from `XDEBUG_CONFIG`. The
   test project's `docker-compose.yml` had it there and Xdebug silently did not connect; it is an
   ini file now.
@@ -96,7 +98,9 @@ Windows 11, PHPR's listener stand-in on the Windows host. Sequence: accept, read
   for local, Docker and WSL sessions.
 - Negative: PHPR maintains a DBGp client, including Xdebug's quirks (base64 values, paging,
   `max_depth`/`max_children` settings, the `breakpoint_update` and `property_set` variants).
-- Open: `mirrored` networking and Xdebug inside WSL (a #187 task, with the test project run inside
-  a distribution); PHPR's own Windows firewall rule; several simultaneous sessions in the UI (#188).
+- Done in #187: listener, sessions and the path mapping derived from the entry script; the
+  connection prompt is not built yet (see `docs/parity/debugging.md`).
+- Open: `mirrored` networking; PHPR itself against a project opened from WSL (the spike was run
+  without PHPR's UI); PHPR's own Windows firewall rule; several simultaneous sessions in the UI (#188).
 - Follow-up: #187 builds the crate, listener and breakpoints; #188 the Debug tool window; #189
   expressions. Update the Xdebug note in the test project's documentation if one is added.

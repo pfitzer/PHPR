@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use phpr_editor::TextChange;
-use phpr_settings::Bookmark;
+use phpr_settings::{Bookmark, Breakpoint};
 
 /// Places closer than this in one file count as the same one.
 const NEAR_LINES: usize = 5;
@@ -127,8 +127,8 @@ pub(crate) fn toggle_bookmark(
     }
 }
 
-/// Keeps the bookmarks of a file on their text after a change.
-pub(crate) fn shift_bookmarks(bookmarks: &mut [Bookmark], path: &str, change: &TextChange) {
+/// Where a marked line is after a change: the line stays on its text.
+fn shifted_line(line: usize, change: &TextChange) -> usize {
     let TextChange::Replace {
         start_at,
         end_at,
@@ -136,20 +136,56 @@ pub(crate) fn shift_bookmarks(bookmarks: &mut [Bookmark], path: &str, change: &T
         ..
     } = change
     else {
-        return;
+        return line;
     };
     let (first, last) = (start_at.0, end_at.0);
     let added = text.matches('\n').count();
-    for bookmark in bookmarks.iter_mut().filter(|b| b.path == path) {
-        let line = bookmark.line;
-        // Whole lines inserted in front of the bookmarked line push it down.
-        let pushed = line == first && start_at.1 == 0 && first == last && text.ends_with('\n');
-        if line > last || pushed {
-            bookmark.line = line - (last - first) + added;
-        } else if line > first {
-            bookmark.line = first + (line - first).min(added);
-        }
+    // Whole lines inserted in front of the marked line push it down.
+    let pushed = line == first && start_at.1 == 0 && first == last && text.ends_with('\n');
+    if line > last || pushed {
+        line - (last - first) + added
+    } else if line > first {
+        first + (line - first).min(added)
+    } else {
+        line
     }
+}
+
+/// Keeps the bookmarks of a file on their text after a change.
+pub(crate) fn shift_bookmarks(bookmarks: &mut [Bookmark], path: &str, change: &TextChange) {
+    for bookmark in bookmarks.iter_mut().filter(|b| b.path == path) {
+        bookmark.line = shifted_line(bookmark.line, change);
+    }
+}
+
+/// Adds a breakpoint at the line or removes the one there.
+pub(crate) fn toggle_breakpoint(breakpoints: &mut Vec<Breakpoint>, path: &str, line: usize) {
+    match breakpoints
+        .iter()
+        .position(|b| b.path == path && b.line == line)
+    {
+        Some(index) => {
+            breakpoints.remove(index);
+        }
+        None => breakpoints.push(Breakpoint {
+            path: path.to_owned(),
+            line,
+        }),
+    }
+}
+
+/// Keeps the breakpoints of a file on their text after a change. Two breakpoints that end up on
+/// one line (the lines between them were deleted) become one.
+pub(crate) fn shift_breakpoints(
+    breakpoints: &mut Vec<Breakpoint>,
+    path: &str,
+    change: &TextChange,
+) {
+    for breakpoint in breakpoints.iter_mut().filter(|b| b.path == path) {
+        breakpoint.line = shifted_line(breakpoint.line, change);
+    }
+    let mut seen = std::collections::HashSet::new();
+    breakpoints.retain(|b| seen.insert((b.path.clone(), b.line)));
 }
 
 #[cfg(test)]
@@ -230,5 +266,83 @@ mod tests {
         assert_eq!(shifted(5, (1, 0), (3, 0), ""), 3);
         assert_eq!(shifted(2, (1, 0), (3, 0), ""), 1);
         assert_eq!(shifted(0, (1, 0), (3, 0), "x\n"), 0);
+    }
+
+    #[test]
+    fn toggles_breakpoints() {
+        let mut points = Vec::new();
+        toggle_breakpoint(&mut points, "a", 3);
+        toggle_breakpoint(&mut points, "a", 4);
+        toggle_breakpoint(&mut points, "b", 3);
+        assert_eq!(points.len(), 3);
+        toggle_breakpoint(&mut points, "a", 3);
+        assert_eq!(
+            points,
+            [
+                Breakpoint {
+                    path: "a".into(),
+                    line: 4
+                },
+                Breakpoint {
+                    path: "b".into(),
+                    line: 3
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn breakpoints_move_with_their_lines_and_merge() {
+        let replace = |from: (usize, usize), to: (usize, usize), text: &str| TextChange::Replace {
+            start: 0,
+            end: 0,
+            text: text.to_owned(),
+            start_at: from,
+            end_at: to,
+        };
+        let mut points = vec![
+            Breakpoint {
+                path: "a".into(),
+                line: 5,
+            },
+            Breakpoint {
+                path: "b".into(),
+                line: 5,
+            },
+        ];
+        shift_breakpoints(
+            &mut points,
+            "a",
+            &replace(
+                (1, 0),
+                (1, 0),
+                "x
+",
+            ),
+        );
+        assert_eq!(
+            (points[0].line, points[1].line),
+            (6, 5),
+            "only the file's own"
+        );
+        // Deleting the lines between two breakpoints leaves one.
+        let mut points = vec![
+            Breakpoint {
+                path: "a".into(),
+                line: 2,
+            },
+            Breakpoint {
+                path: "a".into(),
+                line: 4,
+            },
+        ];
+        shift_breakpoints(&mut points, "a", &replace((2, 0), (4, 0), ""));
+        assert_eq!(
+            points,
+            [Breakpoint {
+                path: "a".into(),
+                line: 2
+            }]
+        );
     }
 }

@@ -5492,6 +5492,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "phpr-debug"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "roxmltree 0.21.2",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "phpr-editor"
 version = "0.1.0"
 dependencies = [
@@ -5593,6 +5603,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "jiff",
+ "phpr-debug",
  "phpr-editor",
  "phpr-keymap",
  "phpr-lsp",

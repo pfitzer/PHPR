@@ -55,6 +55,7 @@ impl MainWindow {
             self.places.visit(place);
         }
         self.show_bookmarks_in(editor, cx);
+        self.show_breakpoints_in(editor, cx);
     }
 
     /// Remembers where an editor was changed and moves its bookmarks along.
@@ -72,6 +73,7 @@ impl MainWindow {
         };
         let path = place.path.to_string_lossy().into_owned();
         self.places.edited(place);
+        self.shift_breakpoints_of(&path, changes);
         let mut bookmarks = self.session.bookmarks().to_vec();
         for change in changes {
             shift_bookmarks(&mut bookmarks, &path, change);
