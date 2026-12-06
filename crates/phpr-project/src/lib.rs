@@ -41,7 +41,10 @@ pub use search::{
 pub use tree::{Project, Row};
 pub use vfs::{DirEntry, EntryKind, OsFs, Vfs};
 pub use watcher::ProjectWatcher;
-pub use wsl_install::{InstallError, Program, install as install_in_wsl};
+pub use wsl_install::{
+    Bundle, InstallError, Program, install as install_in_wsl,
+    install_bundle as install_bundle_in_wsl,
+};
 pub use wsl_watch::HELPER_BINARY_NAME;
 
 #[cfg(test)]

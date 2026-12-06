@@ -116,3 +116,65 @@ fn resolves_and_completes_with_windows_paths() {
     assert_eq!(servers_in(&distro, &folder), 0, "a server was left behind");
     inside(&distro, &["rm", "-rf", &folder]);
 }
+
+/// The bundled Linux TypeScript is installed into the distribution and answers for a project
+/// there. Runs if `PHPR_TEST_WSL_DISTRO` and `PHPR_TEST_LINUX_TYPESCRIPT` (the
+/// `typescript-linux-x64` directory made by `scripts/typescript.sh linux`) are set.
+#[test]
+fn the_typescript_server_runs_in_the_distribution() {
+    let (Ok(distro), Ok(linux)) = (
+        std::env::var("PHPR_TEST_WSL_DISTRO"),
+        std::env::var("PHPR_TEST_LINUX_TYPESCRIPT"),
+    ) else {
+        eprintln!("skipped: PHPR_TEST_WSL_DISTRO or PHPR_TEST_LINUX_TYPESCRIPT is not set");
+        return;
+    };
+    let linux = PathBuf::from(linux);
+    // The directory next to the executable that holds `typescript-linux-x64`.
+    let install_dir = linux.parent().unwrap().to_owned();
+    let folder = format!("/tmp/phpr wsl ts project {}", std::process::id());
+    let tmp = WslPath::parse(Path::new(&format!(r"\\wsl.localhost\{distro}\tmp"))).unwrap();
+    let root = tmp.to_windows(&folder).unwrap();
+    inside(&distro, &["mkdir", "-p", &folder]);
+    std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
+    let util = root.join("util.ts");
+    let util_text = "export function greetEveryone(name: string): string { return name; }\n";
+    std::fs::write(&util, util_text).unwrap();
+    let main = root.join("main.ts");
+    let main_text = "import { greetEveryone } from \"./util\";\ngreetEveryone(\"a\");\ngre";
+    std::fs::write(&main, main_text).unwrap();
+
+    let backend = phpr_lsp::backend::resolve_typescript(
+        &IntelligenceSettings::default(),
+        &install_dir,
+        &root,
+    )
+    .unwrap();
+    assert!(backend.install.is_some(), "{backend:?}");
+    let server = LanguageServer::for_typescript(&backend, &root);
+    let handle = ServerHandle::spawn(server).unwrap();
+    handle.open(util.clone(), util_text.to_owned());
+    handle.open(main.clone(), main_text.to_owned());
+
+    let definition = handle
+        .definition(main.clone(), 1, 3)
+        .recv_timeout(Duration::from_secs(120))
+        .unwrap()
+        .unwrap();
+    assert!(
+        definition.iter().any(|l| l.path.ends_with("util.ts")),
+        "{definition:?}"
+    );
+    let completion = handle
+        .completion(main, 2, 3)
+        .recv_timeout(Duration::from_secs(120))
+        .unwrap()
+        .unwrap();
+    assert!(
+        completion.items.iter().any(|i| i.label == "greetEveryone"),
+        "{} items",
+        completion.items.len()
+    );
+    drop(handle);
+    inside(&distro, &["rm", "-rf", &folder]);
+}

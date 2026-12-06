@@ -20,7 +20,9 @@ use crate::navigation::{Location, parse_locations, position_params};
 use crate::paths::Paths;
 use crate::process::{ServerCommand, ServerProcess};
 use crate::sync::{DocumentSync, Outgoing};
-use phpr_project::{Location as CodeLocation, Program, install_in_wsl};
+use phpr_project::{
+    Bundle, Location as CodeLocation, Program, install_bundle_in_wsl, install_in_wsl,
+};
 use phpr_settings::{Backend, IntelligenceSettings};
 
 /// How many restarts are allowed within [`RESTART_WINDOW`].
@@ -136,21 +138,26 @@ impl LanguageServer {
         let CodeLocation::Wsl(project) = CodeLocation::of(root) else {
             return LanguageServer::new(backend.command.clone(), root);
         };
-        let mut command = ServerCommand::new("wsl.exe");
-        command.args = [
-            "-d",
-            project.distro(),
-            "--cd",
-            project.linux_path(),
-            "--exec",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        command
-            .args
-            .push(backend.command.program.to_string_lossy().into_owned());
-        command.args.extend(backend.command.args.iter().cloned());
-        let mut server = LanguageServer::new(command, root);
+        let distro = project.distro().to_owned();
+        let folder = project.linux_path().to_owned();
+        let command = backend.command.clone();
+        let install = backend.install.clone();
+        let launcher: Launcher = Box::new(move || {
+            // The bundled Linux build is installed on the worker thread, the first time and
+            // after updates.
+            let program = match &install {
+                Some(dir) => install_typescript(&distro, dir)?,
+                None => command.program.to_string_lossy().into_owned(),
+            };
+            let mut wsl = ServerCommand::new("wsl.exe");
+            wsl.args = ["-d", &distro, "--cd", &folder, "--exec"]
+                .map(str::to_owned)
+                .to_vec();
+            wsl.args.push(program);
+            wsl.args.extend(command.args.iter().cloned());
+            ServerProcess::spawn(&wsl)
+        });
+        let mut server = LanguageServer::with_launcher(launcher, root);
         server.paths = Paths::Wsl(project);
         server
     }
@@ -382,4 +389,17 @@ impl std::fmt::Debug for LanguageServer {
             .field("running", &self.client.is_some())
             .finish_non_exhaustive()
     }
+}
+
+/// Installs the Linux build of the bundled TypeScript from `dir` into the distribution and
+/// returns the path of its program there.
+fn install_typescript(distro: &str, dir: &Path) -> Result<String, LspError> {
+    let tag = std::fs::read_to_string(dir.join("VERSION"))
+        .map_err(|_| LspError::BackendNotFound(dir.join("VERSION")))?;
+    let bundle = Bundle {
+        folder: "typescript",
+        tag: tag.trim(),
+        program: "tsc",
+    };
+    Ok(install_bundle_in_wsl(distro, &bundle, dir, None)?)
 }
