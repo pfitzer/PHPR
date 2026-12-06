@@ -147,7 +147,12 @@ impl MainWindow {
     }
 
     /// Closes the tabs of files that are gone, without writing them.
-    fn close_deleted_tabs(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_deleted_tabs(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let gone: Vec<usize> = self
             .tabs
             .iter()

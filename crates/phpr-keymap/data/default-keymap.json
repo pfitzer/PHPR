@@ -9,6 +9,12 @@
       ]
     },
     {
+      "action": "ChangesView.Revert",
+      "shortcuts": [
+        "control alt Z"
+      ]
+    },
+    {
       "action": "Vcs.Push",
       "shortcuts": [
         "control shift K"

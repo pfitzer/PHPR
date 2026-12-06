@@ -265,6 +265,15 @@
       "description": ""
     },
     {
+      "id": "ChangesView.Revert",
+      "group": "Git",
+      "text": "Rollback\u2026",
+      "description": "",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
       "id": "Git.Branches",
       "group": "Git",
       "text": "_Branches…",

@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194)
 
 ## Reference
 
@@ -265,6 +265,28 @@ There are no connecting lines between the columns, no word differences, no `Show
 `Apply non-conflicting changes` (git has merged those already, only conflicts are listed). Not
 there: binary files, conflicts of deleted or renamed files (use the `Accept` buttons), and the
 `Resolve` banner in the editor.
+
+## Rollback (#194)
+
+Reference: `Rollback...` (`ChangesView.Revert`, `Ctrl+Alt+Z`) in PhpStorm's Commit window and the
+`Git` menu.
+
+- Acts on the checked files of the Commit window, else the selected one (never on conflicts). It is
+  available while a tool window has the focus, because `Ctrl+Alt+Z` in the editor is `Rollback
+  Lines` (#127); the `Git` menu entry is greyed out while the editor has the focus.
+- The dialog `Rollback Changes` lists the files, with `Delete local copies of added files`
+  (`Alt+D`, off by default) where files are new to git, a note that unversioned files go to the
+  recycle bin, and a warning for unsaved changes in open editors. Because rolling back cannot be
+  undone, `Cancel` has the focus; Left/Right switch, `Enter` answers, `Escape` cancels.
+- Changed and deleted files are restored from the last commit (`git restore --source=HEAD
+  --staged --worktree`). Added files are removed from the index and stay on disk unless the box is
+  checked. A rename is undone: the old name comes back and the new file is removed.
+- Open editors reload the disk (an undo step, so unsaved text can be brought back); tabs of files
+  that are gone are closed.
+
+Deviation: the list has no checkboxes to leave single files out (check fewer files in the Commit
+window instead), and there is no `Rollback` button in a toolbar of the Commit window yet. Not there:
+rolling back single lines (that is the change marker's `Rollback`, #127) and rolling back a commit.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 
