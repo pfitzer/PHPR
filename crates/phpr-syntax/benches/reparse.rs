@@ -12,7 +12,7 @@
 use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use phpr_syntax::{PhpSyntax, TextEdit};
+use phpr_syntax::{Language, Syntax, TextEdit};
 
 const MB: usize = 1024 * 1024;
 
@@ -39,7 +39,7 @@ fn bench_size(c: &mut Criterion, megabytes: usize) {
 
     group.bench_function("parse_full", |b| {
         b.iter_batched(
-            || PhpSyntax::new().unwrap(),
+            || Syntax::new(Language::Php).unwrap(),
             |mut syntax| {
                 syntax.set_text(black_box(text.clone())).unwrap();
                 syntax
@@ -48,7 +48,7 @@ fn bench_size(c: &mut Criterion, megabytes: usize) {
         );
     });
 
-    let mut syntax = PhpSyntax::new().unwrap();
+    let mut syntax = Syntax::new(Language::Php).unwrap();
     syntax.set_text(text.clone()).unwrap();
 
     // Type one char in the middle of the file and delete it again (two incremental reparses).

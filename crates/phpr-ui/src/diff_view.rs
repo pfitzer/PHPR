@@ -11,7 +11,7 @@ use gpui_kit::gpui::{
     UniformListScrollHandle, Window, div, px, rgb, uniform_list,
 };
 use phpr_editor::{ChangeKind, DiffRow, diff_rows, slice_line, unified_rows};
-use phpr_syntax::{PhpSyntax, SyntaxTheme};
+use phpr_syntax::{Language, Syntax, SyntaxTheme};
 use phpr_vcs::Repository;
 
 use crate::editor_view::highlight::{LineCache, LineSpans};
@@ -63,13 +63,13 @@ struct Side {
 }
 
 impl Side {
-    fn new(text: &str, php: bool) -> Side {
+    fn new(text: &str, language: Option<Language>) -> Side {
         let lines: Vec<String> = text
             .split('\n')
             .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
             .collect();
         let mut colors = LineCache::default();
-        if php {
+        if let Some(language) = language {
             // Offsets of the spans are bytes of the text as it was given.
             let mut starts = Vec::with_capacity(lines.len());
             let mut at = 0;
@@ -77,7 +77,7 @@ impl Side {
                 starts.push(at..at + line.strip_suffix('\r').unwrap_or(line).len());
                 at += line.len() + 1;
             }
-            let spans = PhpSyntax::new().and_then(|mut syntax| {
+            let spans = Syntax::new(language).and_then(|mut syntax| {
                 syntax.set_text(text)?;
                 syntax.highlights(0..text.len())
             });
@@ -138,16 +138,17 @@ fn load(repository: &Repository, file: &DiffFile) -> Result<Content, String> {
         return Err("The file is too large to compare".to_owned());
     }
     let new = new.trim_start_matches(|c| u32::from(c) == 0xFEFF);
-    let php = file
+    let language = file
         .path
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("php"));
+        .and_then(|e| e.to_str())
+        .and_then(Language::from_extension);
     let rows = diff_rows(&old, new);
     Ok(Content {
         unified: unified_rows(&rows),
         rows,
-        old: Side::new(&old, php),
-        new: Side::new(new, php),
+        old: Side::new(&old, language),
+        new: Side::new(new, language),
     })
 }
 
