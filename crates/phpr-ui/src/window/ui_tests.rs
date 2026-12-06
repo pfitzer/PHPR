@@ -1692,3 +1692,92 @@ fn rollback_asks_first_restores_the_file_and_reloads_the_editor(cx: &mut TestApp
         })
     });
 }
+
+#[gpui_kit::test]
+fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "git log",
+        "one\ntwo\nthree\n",
+        Settings::default(),
+        true,
+    );
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "First version"]);
+    std::fs::write(&file, "one\nTWO\nthree\n").unwrap();
+    git(
+        &dir,
+        &["-c", "user.name=Bob", "commit", "-qam", "Change two"],
+    );
+    std::fs::write(dir.join("other.php"), "x\n").unwrap();
+    git(&dir, &["add", "other.php"]);
+    git(&dir, &["commit", "-qm", "Add another file"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&file, w, cx)));
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.show_log(w, cx)));
+    let log = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.log_view().cloned().unwrap());
+    // Newest first; the newest is selected and its file is listed.
+    ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.subjects().len() == 3 && l.has_diff()));
+    assert_eq!(
+        log.read_with(&ui.cx, |l, _| l.subjects()),
+        ["Add another file", "Change two", "First version"]
+    );
+    assert_eq!(
+        log.read_with(&ui.cx, |l, _| l.changed_paths()),
+        ["other.php"]
+    );
+    // The search narrows the list.
+    ui.cx
+        .update(|_, cx| log.update(cx, |l, cx| l.set_search("two", cx)));
+    ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.subjects() == ["Change two"]));
+    ui.cx
+        .update(|_, cx| log.update(cx, |l, cx| l.set_search("", cx)));
+    ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.subjects().len() == 3));
+
+    // Annotate and click the annotation of line two: the log selects the commit of Bob.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.change_tool_windows(w, cx, crate::tool_window::ToolWindows::deactivate);
+        });
+    });
+    ui.keys("ctrl-home");
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, cx| this.toggle_annotation(cx)));
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).blame_of(1).is_some())
+        })
+    });
+    let expected = ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor()
+            .and_then(|e| e.read(cx).blame_of(1))
+            .map(|b| b.commit)
+            .unwrap()
+    });
+    let mut at = ui.point_of(4);
+    at.x = px(ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor()
+            .and_then(|e| e.read(cx).annotation_left())
+            .unwrap()
+    }));
+    ui.cx.simulate_click(at, Modifiers::default());
+    ui.wait(|ui| {
+        log.read_with(&ui.cx, |l, _| {
+            l.selected_id().as_deref() == Some(expected.as_str())
+        })
+    });
+    ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.changed_paths() == ["test.php"]));
+}

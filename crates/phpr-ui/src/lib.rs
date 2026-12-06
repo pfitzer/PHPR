@@ -15,6 +15,7 @@ mod find_dialog;
 mod find_view;
 mod history_view;
 mod icons;
+mod log_view;
 mod merge_view;
 pub mod metrics;
 mod navigation;

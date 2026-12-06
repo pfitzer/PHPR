@@ -1151,3 +1151,54 @@ kept 4
         EntryKind::Untracked
     );
 }
+
+#[test]
+fn the_log_lists_all_branches_in_pages_and_finds_text_and_ids() {
+    let folder = Folder::new("log");
+    folder.git(&["init", "-q", "-b", "main"]);
+    let repository = open(&folder.0).unwrap();
+    for n in 1..=5 {
+        folder.write(&format!("f{n}.php"), "x");
+        repository
+            .commit(
+                &[file(&format!("f{n}.php"), None, true)],
+                &format!("Change {n}"),
+                false,
+            )
+            .unwrap();
+    }
+    repository.create_branch("topic", None).unwrap();
+    folder.write("t.php", "t");
+    repository
+        .commit(&[file("t.php", None, true)], "On the topic", false)
+        .unwrap();
+    repository.checkout("main").unwrap();
+    folder.git(&["tag", "v1"]);
+
+    let all = repository.log(0, 100, None).unwrap();
+    let subjects: Vec<_> = all.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects.len(), 6);
+    assert!(
+        subjects.contains(&"On the topic"),
+        "all branches are listed"
+    );
+    // Pages follow each other without overlapping.
+    let first = repository.log(0, 4, None).unwrap();
+    let second = repository.log(4, 4, None).unwrap();
+    assert_eq!((first.len(), second.len()), (4, 2));
+    assert!(first.iter().all(|c| second.iter().all(|d| d.id != c.id)));
+    // The labels of the commits.
+    let tip = all.iter().find(|c| c.subject == "Change 5").unwrap();
+    assert!(tip.refs.iter().any(|r| r.name == "main" && r.head));
+    assert!(tip.refs.iter().any(|r| r.name == "v1"));
+    // Text and ids.
+    let found = repository.log(0, 100, Some("CHANGE 3")).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].subject, "Change 3");
+    let by_id = repository.log(0, 100, Some(&all[2].id[..8])).unwrap();
+    assert_eq!(by_id[0].id, all[2].id);
+    assert_eq!(
+        repository.log_commit(&all[1].id).unwrap().unwrap().id,
+        all[1].id
+    );
+}

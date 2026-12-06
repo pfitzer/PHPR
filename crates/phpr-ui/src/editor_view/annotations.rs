@@ -82,11 +82,17 @@ impl EditorView {
     }
 
     /// The blame of a line: the commit and its message.
-    #[cfg(test)]
     pub(crate) fn blame_of(&self, line: usize) -> Option<BlameLine> {
         let annotation = self.annotation.as_ref()?;
         let origin = annotation.origin.get(line).copied().flatten()?;
         annotation.lines.get(origin).cloned()
+    }
+
+    /// The left edge of the annotation column in window coordinates, for the tests.
+    #[cfg(test)]
+    pub(crate) fn annotation_left(&self) -> Option<f32> {
+        self.layout
+            .map(|layout| f32::from(layout.bounds.left()) + 10.0)
     }
 
     /// Follows the edits: compares the current text with the blamed one in the background.
