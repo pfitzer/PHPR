@@ -316,6 +316,7 @@ impl MainWindow {
                     this.run_commit(files, message, *amend, *push, window, cx);
                 }
                 CommitViewEvent::LastMessage => this.load_last_message(window, cx),
+                CommitViewEvent::RecentMessages => this.load_recent_messages(window, cx),
                 CommitViewEvent::Open(path) => this.open_file(path, window, cx),
                 CommitViewEvent::ShowDiff(path) => this.show_diff(path, window, cx),
             },

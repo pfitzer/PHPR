@@ -1458,3 +1458,38 @@ fn pull_asks_for_the_mode_and_reports_what_git_says(cx: &mut TestAppContext) {
     ui.keys("escape");
     assert_eq!(mode(&ui), None);
 }
+
+#[gpui_kit::test]
+fn the_history_button_lists_recent_messages_and_inserts_one(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "message history", "<?php\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "Add the cart"]);
+    git(
+        &dir,
+        &["commit", "-q", "--allow-empty", "-m", "Fix the total"],
+    );
+    ui.keys("ctrl-k");
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx
+        .update(|w, cx| commit.update(cx, |view, cx| view.toggle_recent(w, cx)));
+    ui.wait(|ui| commit.read_with(&ui.cx, |v, _| v.recent_shown().len() == 2));
+    assert_eq!(
+        commit.read_with(&ui.cx, |v, _| v.recent_shown()),
+        ["Fix the total", "Add the cart"]
+    );
+    // Typing filters, Enter inserts the selected message and closes the list.
+    ui.keys("c->c a->a r->r t->t");
+    assert_eq!(
+        commit.read_with(&ui.cx, |v, _| v.recent_shown()),
+        ["Add the cart"]
+    );
+    ui.keys("enter");
+    ui.wait(|ui| commit.read_with(&ui.cx, |v, cx| v.message(cx) == "Add the cart"));
+    assert!(commit.read_with(&ui.cx, |v, _| v.recent_shown().is_empty()));
+}

@@ -18,6 +18,7 @@ License of every icon below: ISC (Lucide); icons derived from Feather are MIT. B
 | Find tool window          | `search`                | text color             |
 | Problems tool window      | `circle-alert`          | text color             |
 | Git tool window           | `git-branch`            | text color             |
+| Commit message history    | `rotate-ccw-clock`      | text color             |
 | Database tool window      | `database`              | text color             |
 | Notifications tool window | `bell`                  | text color             |
 | Window minimize / close   | `minus` / `x`           | menu bar text          |

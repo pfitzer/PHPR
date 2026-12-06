@@ -27,6 +27,7 @@ icon_assets!(
         GitBranch,
         GitCommitHorizontal,
         Hash,
+        RotateCcwClock,
         ListTree,
         Minus,
         Search,

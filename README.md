@@ -43,7 +43,8 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`).
 - **Git:** [file status colors, the branch and change markers with rollback, committing, pushing, diffs, the history of a file, `Annotate with Git Blame`, the
   [branch popup](docs/parity/git.md) (switch, create, rename, delete), `Fetch`, `Pull...` and
-  `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
+  `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, the history of
+  commit messages and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
   distribution). No merge, rebase or project-wide log yet.
 - **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
