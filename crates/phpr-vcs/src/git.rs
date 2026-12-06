@@ -237,6 +237,8 @@ impl Git {
         variables: &[(&str, &str)],
         environment: Environment,
     ) -> Command {
+        // Only changed on Windows (below).
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut command = match (&self.system, WslPath::parse(&self.directory)) {
             (System::Wsl(distro), Some(wsl)) => {
                 let mut command = Command::new("wsl.exe");

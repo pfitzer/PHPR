@@ -855,6 +855,11 @@ fn git(dir: &std::path::Path, args: &[&str]) {
         .output()
         .unwrap();
     assert!(output.status.success(), "git {args:?}: {output:?}");
+    if args.first() == Some(&"init") {
+        // Git for Windows converts line endings by default (`core.autocrlf=true`, also on the
+        // hosted runners); the tests compare exact file contents, so the repositories do not.
+        git(dir, &["config", "core.autocrlf", "false"]);
+    }
 }
 
 #[gpui_kit::test]
