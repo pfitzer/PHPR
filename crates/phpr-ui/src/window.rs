@@ -21,6 +21,7 @@ use phpr_project::{
 };
 use phpr_settings::LayoutState;
 
+mod branch_menu;
 mod context_menu;
 mod delete_dialog;
 mod git_status;
@@ -119,6 +120,8 @@ pub struct MainWindow {
     focus: FocusHandle,
     main_menu: MainMenu,
     navigator: MenuNavigator,
+    /// The open branch popup.
+    branch_menu: Option<branch_menu::BranchMenu>,
     /// The open question of `Delete`.
     delete_dialog: Option<delete_dialog::DeleteDialog>,
     /// The tabs of the Git tool window.
@@ -351,6 +354,7 @@ impl MainWindow {
             new_element: None,
             git_tabs: git_tabs::GitTabs::default(),
             delete_dialog: None,
+            branch_menu: None,
             menu_hover_seq: 0,
             alt_pending: false,
             alt_held: false,
@@ -1174,6 +1178,7 @@ impl MainWindow {
             || self.push_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
+            || self.branch_menu.is_some()
         {
             // The window itself takes the keys of the modal dialog.
             self.shortcuts.set_focus(Focus::Popup);
@@ -1356,7 +1361,8 @@ impl MainWindow {
             // The menu bar stays usable for closing the window only.
             if (self.trust_dialog.is_some()
                 || self.push_dialog.is_some()
-                || self.delete_dialog.is_some())
+                || self.delete_dialog.is_some()
+                || self.branch_menu.is_some())
                 && action.as_str() != "Exit"
             {
                 continue;
@@ -1392,6 +1398,7 @@ impl MainWindow {
                 }
                 "OpenFile" => self.open_dialog(window, cx),
                 "Vcs.Push" => self.open_push_dialog(window, cx),
+                "Git.Branches" => self.open_branch_menu(window, cx),
                 "Vcs.ShowTabbedFileHistory" => self.show_history_of_active_file(window, cx),
                 "Annotate" => self.toggle_annotation(cx),
                 "NewElement" => {
@@ -1848,7 +1855,11 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .children(notice.map(widget))
-                    .children(self.git.branch.clone().map(widget))
+                    .children(self.git.branch.clone().map(|branch| {
+                        widget(branch).on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_branch_menu(window, cx);
+                        }))
+                    }))
                     .child(widget(caret))
                     .child(widget(line_ending))
                     .child(widget(encoding))
@@ -1918,6 +1929,10 @@ impl Render for MainWindow {
                 // An open context menu takes the keys before the view under it.
                 if this.context_menu.is_some() {
                     this.menu_key_down(event, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.branch_menu_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -2094,7 +2109,8 @@ impl Render for MainWindow {
         if self.push_dialog.is_some() {
             root = root.key_context(PUSH_CONTEXT);
         }
-        root.children(self.delete_overlay(cx))
+        root.children(self.branch_menu_overlay(cx))
+            .children(self.delete_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))
             .children(self.push_overlay(cx))

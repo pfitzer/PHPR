@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190)
 
 ## Reference
 
@@ -162,6 +162,26 @@ Blame` (`Annotate`), as the actions are called in the installed PhpStorm.
 Not there: opening the history of a folder or a selection, the commit details popup when
 clicking an annotation, colors by age, ignoring white space, and the history of a file that was
 deleted. The history lists at most 1,000 commits. Not compared with PhpStorm side by side.
+
+## Branches (#190)
+
+Reference: PhpStorm's `Git | Branches...` (`Git.Branches`) and the branch widget of the status
+bar. Texts are those of the installed PhpStorm (`GitBundle.properties`).
+
+- Clicking the branch in the status bar, or `Git | Branches...`, opens a popup: a search field,
+  `New Branch...`, then `Local Branches` (the checked out one marked) and `Remote Branches`.
+  Typing filters; Up/Down, Enter and Escape work as in a menu, Escape goes one step back.
+- Enter on a branch shows its actions: `Checkout`, `New Branch from '<branch>'...`, and for local
+  branches `Rename...` and `Delete`. `Checkout` and `Delete` are disabled for the current branch.
+- Checking out a remote branch creates a local one that tracks it.
+- Names are checked with `git check-ref-format` before anything runs; the popup stays open and
+  shows git's message when it fails (for example changes that would be overwritten).
+- `Delete` refuses a branch with unmerged commits and asks whether to `Delete Anyway`.
+- Commands run in the user's shell environment and appear in the console tab; afterwards the
+  tree and the markers update.
+
+Not there: `Checkout Tag or Revision...`, recent branches, grouping, favorites, smart checkout
+(stash and reapply), `Checkout and Rebase onto Current`, and the incoming/outgoing counters.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 
