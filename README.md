@@ -68,7 +68,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
   project in WSL the shell of its distribution. Several tabs, a menu to choose the shell, and `Open in Terminal` in the Project view.
 - **Debugging (first step):** [`Ctrl+F8`](docs/parity/debugging.md) or a click at the left edge of the gutter sets a
-  line breakpoint; `Run | Start Listening for PHP Debug Connections` waits for Xdebug on port 9003; a script
+  line breakpoint; `Run | Start Listening for PHP Debug Connections` waits for Xdebug on port 9003 and asks about a new connection (`Incoming Connection From Xdebug`, which saves the path mapping); a script
   that reaches a breakpoint is shown on its line and the Debug window (`Alt+5`) lists the call stack and
   the variables; `F8`, `F7`, `Shift+F8`, `Alt+F9` step, `F9` resumes and `Ctrl+F2` ends the session. `Alt+F8` evaluates an expression, the Debug window
   has Watches (saved per project), and resting the mouse on a variable shows its value.

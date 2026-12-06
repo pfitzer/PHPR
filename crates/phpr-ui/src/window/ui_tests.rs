@@ -1917,7 +1917,8 @@ fn fake_xdebug(addr: std::net::SocketAddr) -> std::thread::JoinHandle<Vec<String
         let (mut seen, mut runs, mut line) = (Vec::new(), 0, 2);
         loop {
             let mut bytes = Vec::new();
-            if reader.read_until(0, &mut bytes).unwrap() == 0 {
+            // PHPR may close the connection, for example when the connection is ignored.
+            if !matches!(reader.read_until(0, &mut bytes), Ok(read) if read > 0) {
                 return seen;
             }
             bytes.pop();
@@ -1982,7 +1983,9 @@ fn fake_xdebug(addr: std::net::SocketAddr) -> std::thread::JoinHandle<Vec<String
             let xml = format!(
                 r#"<response xmlns="urn:debugger_protocol_v1" command="{name}" transaction_id="{id}" {attributes}>{body}</response>"#
             );
-            writer.write_all(&packet(&xml)).unwrap();
+            if writer.write_all(&packet(&xml)).is_err() {
+                return seen;
+            }
         }
     })
 }
@@ -1997,11 +2000,19 @@ fn a_debug_session_stops_at_a_breakpoint_and_resumes(cx: &mut TestAppContext) {
         true,
     );
     let file = ui.dir.join("test.php");
+    let mapped = ui.dir.to_string_lossy().into_owned();
     ui.window.update_in(&mut ui.cx, |w, window, cx| {
         w.session.set_breakpoints(vec![phpr_settings::Breakpoint {
             path: file.to_string_lossy().into_owned(),
             line: 1,
         }]);
+        w.session.set_path_mappings(
+            mapped.clone(),
+            vec![phpr_settings::PathMapping {
+                server: "/app".to_owned(),
+                local: mapped.clone(),
+            }],
+        );
         w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
         w.toggle_listening(window, cx);
     });
@@ -2044,7 +2055,8 @@ fn a_debug_session_stops_at_a_breakpoint_and_resumes(cx: &mut TestAppContext) {
     }));
     let seen = xdebug.join().unwrap();
     assert!(
-        seen[0].starts_with("breakpoint_set -i 1 -t line -f file:///app/test.php -n 2"),
+        seen.iter().any(|c| c.starts_with("breakpoint_set")
+            && c.contains("-t line -f file:///app/test.php -n 2")),
         "{seen:?}"
     );
 }
@@ -2062,11 +2074,19 @@ $b;
         true,
     );
     let file = ui.dir.join("test.php");
+    let mapped = ui.dir.to_string_lossy().into_owned();
     ui.window.update_in(&mut ui.cx, |w, window, cx| {
         w.session.set_breakpoints(vec![phpr_settings::Breakpoint {
             path: file.to_string_lossy().into_owned(),
             line: 1,
         }]);
+        w.session.set_path_mappings(
+            mapped.clone(),
+            vec![phpr_settings::PathMapping {
+                server: "/app".to_owned(),
+                local: mapped.clone(),
+            }],
+        );
         w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
         w.toggle_listening(window, cx);
     });
@@ -2142,11 +2162,19 @@ $b;
         true,
     );
     let file = ui.dir.join("test.php");
+    let mapped = ui.dir.to_string_lossy().into_owned();
     ui.window.update_in(&mut ui.cx, |w, window, cx| {
         w.session.set_breakpoints(vec![phpr_settings::Breakpoint {
             path: file.to_string_lossy().into_owned(),
             line: 1,
         }]);
+        w.session.set_path_mappings(
+            mapped.clone(),
+            vec![phpr_settings::PathMapping {
+                server: "/app".to_owned(),
+                local: mapped.clone(),
+            }],
+        );
         w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
         w.toggle_listening(window, cx);
     });
@@ -2282,4 +2310,186 @@ $b;
             .read_with(&ui.cx, |w, _| w.debugging.session.is_none())
     });
     xdebug.join().unwrap();
+}
+
+/// Runs the window until `done`, moving the clock the polling timers wait for.
+fn run_until(ui: &mut Ui, done: &dyn Fn(&Ui) -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !done(ui) {
+        ui.cx.executor().advance_clock(Duration::from_millis(60));
+        ui.cx.run_until_parked();
+        assert!(Instant::now() < end, "timed out waiting for the window");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A project window that listens on a free port, with a breakpoint on line 2 of `test.php`, and
+/// a fake Xdebug that has not connected yet.
+fn listening_project(
+    cx: &mut TestAppContext,
+    name: &str,
+    mappings: bool,
+) -> (Ui, std::net::SocketAddr) {
+    let mut ui = Ui::start(
+        cx,
+        name,
+        "<?php
+$a;
+$b;
+",
+        Settings::default(),
+        true,
+    );
+    let file = ui.dir.join("test.php");
+    let key = ui.dir.to_string_lossy().into_owned();
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.file_index.as_ref().is_some_and(|i| i.is_ready())
+        })
+    });
+    ui.window.update_in(&mut ui.cx, |w, window, cx| {
+        w.session.set_breakpoints(vec![phpr_settings::Breakpoint {
+            path: file.to_string_lossy().into_owned(),
+            line: 1,
+        }]);
+        if mappings {
+            w.session.set_path_mappings(
+                key.clone(),
+                vec![phpr_settings::PathMapping {
+                    server: "/app".to_owned(),
+                    local: key.clone(),
+                }],
+            );
+        }
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+        w.toggle_listening(window, cx);
+    });
+    let addr = ui.window.read_with(&ui.cx, |w, _| {
+        w.debugging.listener.as_ref().unwrap().local_addr()
+    });
+    (ui, addr)
+}
+
+fn asking(ui: &Ui) -> bool {
+    ui.window
+        .read_with(&ui.cx, |w, _| w.incoming_dialog.is_some())
+}
+
+#[gpui_kit::test]
+fn a_connection_without_a_mapping_is_asked_about_and_accepted(cx: &mut TestAppContext) {
+    let (mut ui, addr) = listening_project(cx, "incomingaccept", false);
+    let xdebug = fake_xdebug(addr);
+    run_until(&mut ui, &asking);
+
+    // The dialog says what connected and offers the project's files of that name.
+    let file = ui.dir.join("test.php");
+    let (details, candidates) = ui.window.read_with(&ui.cx, |w, cx| {
+        let dialog = w.incoming_dialog.as_ref().unwrap().read(cx);
+        (dialog.details().clone(), dialog.candidates())
+    });
+    assert_eq!(details.server_file, "/app/test.php");
+    assert_eq!(candidates, [file]);
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.session.is_none()),
+        "nothing runs before the answer"
+    );
+
+    // Enter accepts: the mapping is saved and the script stops at the breakpoint.
+    ui.keys("enter");
+    run_until(&mut ui, &|ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.debugging.paused)
+    });
+    let key = ui.dir.to_string_lossy().into_owned();
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.path_mappings(&key));
+    assert_eq!(
+        saved,
+        [phpr_settings::PathMapping {
+            server: "/app".to_owned(),
+            local: key.clone()
+        }]
+    );
+    assert!(!asking(&ui));
+    ui.keys("f9");
+    run_until(&mut ui, &|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.session.is_none())
+    });
+    xdebug.join().unwrap();
+}
+
+#[gpui_kit::test]
+fn ignoring_a_connection_closes_it_and_remembers_nothing(cx: &mut TestAppContext) {
+    let (mut ui, addr) = listening_project(cx, "incomingignore", false);
+    let xdebug = fake_xdebug(addr);
+    run_until(&mut ui, &asking);
+    ui.keys("escape");
+    assert!(!asking(&ui));
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.session.is_none())
+    );
+    let key = ui.dir.to_string_lossy().into_owned();
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.path_mappings(&key).is_empty())
+    );
+    assert!(
+        ui.window.read_with(&ui.cx, |w, _| w.is_listening()),
+        "listening goes on"
+    );
+    let seen = xdebug.join().unwrap();
+    assert!(!seen.iter().any(|c| c.starts_with("run")), "{seen:?}");
+}
+
+#[gpui_kit::test]
+fn disable_debug_listening_closes_the_connection_and_stops_listening(cx: &mut TestAppContext) {
+    use crate::incoming_dialog::IncomingDialogEvent;
+
+    let (mut ui, addr) = listening_project(cx, "incomingdisable", false);
+    let xdebug = fake_xdebug(addr);
+    run_until(&mut ui, &asking);
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.incoming_dialog
+            .as_ref()
+            .unwrap()
+            .update(cx, |_, cx| cx.emit(IncomingDialogEvent::DisableListening));
+    });
+    ui.cx.run_until_parked();
+    assert!(!asking(&ui));
+    assert!(!ui.window.read_with(&ui.cx, |w, _| w.is_listening()));
+    xdebug.join().unwrap();
+}
+
+#[gpui_kit::test]
+fn the_path_mappings_can_be_looked_at_and_removed(cx: &mut TestAppContext) {
+    let (mut ui, _addr) = listening_project(cx, "mappingsdialog", true);
+    let key = ui.dir.to_string_lossy().into_owned();
+    ui.window.update_in(&mut ui.cx, |w, window, cx| {
+        w.open_mappings_dialog(window, cx)
+    });
+    let shown = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.mappings_dialog
+                .as_ref()
+                .map(|d| d.read(cx).mappings().to_vec())
+        })
+    };
+    assert_eq!(shown(&ui), Some(vec![("/app".to_owned(), key.clone())]));
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.mappings_dialog
+            .as_ref()
+            .unwrap()
+            .update(cx, |d, cx| d.remove(0, cx));
+    });
+    ui.cx.run_until_parked();
+    assert_eq!(shown(&ui), Some(Vec::new()));
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.path_mappings(&key).is_empty())
+    );
+    ui.keys("escape");
+    assert_eq!(shown(&ui), None);
 }

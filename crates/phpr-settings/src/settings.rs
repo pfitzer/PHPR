@@ -176,6 +176,15 @@ pub struct Breakpoint {
     pub line: usize,
 }
 
+/// A directory (or file) of the server and the project directory (or file) it is the same as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathMapping {
+    /// The path on the server, with `/`.
+    pub server: String,
+    /// The path in the project.
+    pub local: String,
+}
+
 /// How code is indented. The defaults follow PSR-12.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -274,6 +283,8 @@ pub struct Settings {
     pub breakpoints: Vec<Breakpoint>,
     /// The watched expressions of the debugger, per project folder.
     pub watches: BTreeMap<String, Vec<String>>,
+    /// The path mappings of the debugger, per project folder.
+    pub path_mappings: BTreeMap<String, Vec<PathMapping>>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
 }
@@ -295,6 +306,7 @@ impl Default for Settings {
             bookmarks: Vec::new(),
             breakpoints: Vec::new(),
             watches: BTreeMap::new(),
+            path_mappings: BTreeMap::new(),
             recent_projects: Vec::new(),
         }
     }

@@ -98,8 +98,9 @@ Windows 11, PHPR's listener stand-in on the Windows host. Sequence: accept, read
   for local, Docker and WSL sessions.
 - Negative: PHPR maintains a DBGp client, including Xdebug's quirks (base64 values, paging,
   `max_depth`/`max_children` settings, the `breakpoint_update` and `property_set` variants).
-- Done in #187: listener, sessions and the path mapping derived from the entry script; the
-  connection prompt is not built yet (see `docs/parity/debugging.md`).
+- Done in #187 and #243: listener, sessions, the connection prompt (`Incoming Connection From
+  Xdebug`, with the request read from `$_SERVER`) and path mappings saved per project (see
+  `docs/parity/debugging.md`).
 - Open: `mirrored` networking; PHPR itself against a project opened from WSL (the spike was run
   without PHPR's UI); PHPR's own Windows firewall rule; several simultaneous sessions in the UI (#188).
 - Follow-up: #187 builds the crate, listener and breakpoints; #188 the Debug tool window; #189

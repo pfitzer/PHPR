@@ -154,7 +154,8 @@ fn stops_at_a_breakpoint_and_runs_to_the_end() {
 
     let seen = xdebug.join().unwrap();
     assert!(
-        seen[0].starts_with("breakpoint_set -i 1 -t line -f file:///app/src/Cart.php -n 25"),
+        seen.iter().any(|c| c.starts_with("breakpoint_set")
+            && c.contains("-t line -f file:///app/src/Cart.php -n 25")),
         "{seen:?}"
     );
     assert!(seen.iter().any(|c| c.starts_with("run")));
@@ -196,7 +197,10 @@ fn a_refused_connection_is_closed() {
         panic!("expected an incoming connection");
     };
     incoming.refuse();
-    assert!(client.join().unwrap().is_empty());
+    // Only the questions about the request were asked; nothing that runs or steers the script.
+    let received = String::from_utf8_lossy(&client.join().unwrap()).into_owned();
+    assert!(!received.contains("run -i"), "{received}");
+    assert!(!received.contains("breakpoint_set"), "{received}");
 }
 
 #[test]
@@ -540,4 +544,83 @@ fn evaluates_expressions_and_reports_errors() {
             .any(|c| c.starts_with("property_get") && c.contains("-n $request -d 1 -c 0 -p 0")),
         "{seen:?}"
     );
+}
+
+/// A script that came in over HTTP: Xdebug answers the questions about the request.
+#[test]
+fn a_connection_tells_where_its_request_went() {
+    use base64::Engine as _;
+
+    let (listener, events, _sender) = listen();
+    let addr = listener.local_addr();
+    let client = std::thread::spawn(move || {
+        let stream = TcpStream::connect(addr).unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        writer.write_all(&packet(INIT)).unwrap();
+        loop {
+            let mut bytes = Vec::new();
+            if !matches!(reader.read_until(0, &mut bytes), Ok(read) if read > 0) {
+                return;
+            }
+            bytes.pop();
+            let command = String::from_utf8(bytes).unwrap();
+            let value = if command.contains("SERVER_NAME") {
+                Some("shop.test".to_owned())
+            } else if command.contains("SERVER_PORT") {
+                Some("8001".to_owned())
+            } else if command.contains("REQUEST_URI") {
+                Some("/api/cart/items".to_owned())
+            } else {
+                None
+            };
+            let body = match value {
+                Some(value) => format!(
+                    r#"<property type="string" encoding="base64"><![CDATA[{}]]></property>"#,
+                    base64::engine::general_purpose::STANDARD.encode(value)
+                ),
+                None => String::new(),
+            };
+            writer.write_all(&response(&command, "", &body)).unwrap();
+        }
+    });
+    let Event::Incoming(incoming) = next(&events) else {
+        panic!("expected an incoming connection");
+    };
+    let request = incoming.request();
+    assert_eq!(request.server_name.as_deref(), Some("shop.test"));
+    assert_eq!(request.server_port, Some(8001));
+    assert_eq!(request.request_uri.as_deref(), Some("/api/cart/items"));
+    incoming.refuse();
+    client.join().unwrap();
+}
+
+/// A script on the command line has no request: nothing is guessed.
+#[test]
+fn a_connection_without_a_request_has_no_request_info() {
+    let (listener, events, _sender) = listen();
+    let addr = listener.local_addr();
+    let client = std::thread::spawn(move || {
+        let stream = TcpStream::connect(addr).unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        writer.write_all(&packet(INIT)).unwrap();
+        loop {
+            let mut bytes = Vec::new();
+            if !matches!(reader.read_until(0, &mut bytes), Ok(read) if read > 0) {
+                return;
+            }
+            bytes.pop();
+            let command = String::from_utf8(bytes).unwrap();
+            let error =
+                r#"<error code="300"><message><![CDATA[can not get property]]></message></error>"#;
+            writer.write_all(&response(&command, "", error)).unwrap();
+        }
+    });
+    let Event::Incoming(incoming) = next(&events) else {
+        panic!("expected an incoming connection");
+    };
+    assert_eq!(incoming.request(), &phpr_debug::RequestInfo::default());
+    incoming.refuse();
+    client.join().unwrap();
 }

@@ -418,7 +418,8 @@
         "-",
         "ToggleLineBreakpoint",
         "-",
-        "PhpListenDebugAction"
+        "PhpListenDebugAction",
+        "PhprDebugPathMappings"
       ]
     },
     {

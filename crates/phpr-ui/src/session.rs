@@ -1,7 +1,7 @@
 //! Persisted UI state: the window rectangle and the layout, saved through `phpr-settings`.
 
 use phpr_editor::IndentStyle;
-use phpr_settings::{Bookmark, Breakpoint, EditorSettings};
+use phpr_settings::{Bookmark, Breakpoint, EditorSettings, PathMapping};
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
@@ -102,6 +102,23 @@ impl Session {
 
     pub(crate) fn set_breakpoints(&mut self, breakpoints: Vec<Breakpoint>) {
         self.settings.breakpoints = breakpoints;
+    }
+
+    /// The path mappings of a project.
+    pub(crate) fn path_mappings(&self, project: &str) -> Vec<PathMapping> {
+        self.settings
+            .path_mappings
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_path_mappings(&mut self, project: String, mappings: Vec<PathMapping>) {
+        if mappings.is_empty() {
+            self.settings.path_mappings.remove(&project);
+        } else {
+            self.settings.path_mappings.insert(project, mappings);
+        }
     }
 
     /// The watched expressions of a project.

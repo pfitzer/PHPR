@@ -12,7 +12,8 @@ pub use error::SettingsError;
 pub use settings::{
     Backend, Bookmark, Breakpoint, CURRENT_VERSION, CodeStyleSettings,
     DEFAULT_HIGHLIGHT_LIMIT_BYTES, DisplayRect, EditorSettings, IntelligenceSettings, LayoutState,
-    MAX_RECENT_PROJECTS, MIN_WINDOW_SIZE, RecentProject, Settings, ToolWindowState, WindowState,
+    MAX_RECENT_PROJECTS, MIN_WINDOW_SIZE, PathMapping, RecentProject, Settings, ToolWindowState,
+    WindowState,
 };
 pub use store::{
     CONFIG_DIR_ENV, LoadNotice, LoadOutcome, MIGRATIONS, Migration, Os, SETTINGS_FILE,

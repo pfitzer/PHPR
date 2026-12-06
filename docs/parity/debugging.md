@@ -41,14 +41,32 @@ circle), not PhpStorm's icon.
   default network mode cannot reach the loopback address of Windows (ADR 0007). `PHPR_DEBUG_ADDR`
   (`host:port`) overrides it. Connections from public addresses are closed; local, private and
   link-local networks (containers, WSL, a LAN) are allowed.
-- When Xdebug connects, PHPR looks for the entry script's path in the project: the longest tail
-  of it that exists below the project root gives the path mapping (`/app/public/index.php` and
-  `public/index.php` give `/app` = the project root). Without a match the connection is closed and
-  the status bar says why. One session at a time; another connection is closed.
+- When Xdebug connects, a saved path mapping that covers the entry script starts the session at
+  once. Otherwise `Incoming Connection From Xdebug` asks (see below). One session at a time;
+  another connection is closed. A connection with no project open is closed.
 - The breakpoints are sent, the script runs and stops on the first breakpoint: the file opens at
   that line, which is highlighted in the execution color; the status bar shows `Debugging: file:line`.
 - `F9` runs on to the next breakpoint or to the end; `Ctrl+F2` ends the session (the script runs on
   without a debugger). Setting or removing a breakpoint while stopped reaches Xdebug at once.
+
+## `Incoming Connection From Xdebug` (#243)
+
+Layout and texts are from a screenshot of PhpStorm 2026.3 (Darcula).
+
+- Shown when a script connects and no saved mapping covers its file. The script waits for the answer.
+- `Server name:`, `Server port:`, `Request URI:` (from `$_SERVER` of the script, empty for a
+  script on the command line) and `File path on server:` (the entry script as Xdebug reports it).
+- `Configure Local File Path` with the radio buttons `Import mappings from deployment` (greyed out)
+  and `Manually choose local file or project`. Below, `Select a project or a file to debug`: the
+  files of the project with the name of the file on the server, the one that shares most of its path
+  first. `Up` and `Down` choose, a double click or `Enter` accepts.
+- `Accept` (default button) saves the mapping and starts the session: the chosen file and the
+  server's file are the same, so what lies above their common tail is the mapping
+  (`/app/public/index.php` and `C:\shop\public\index.php` give `/app` = `C:\shop`). When the file
+  names differ the two files are mapped to each other. `Ignore` (`Esc`) lets the script run without
+  the debugger, this once. `Disable Debug Listening` does that and stops listening.
+- Saved mappings are used for every later connection; `Run | Debug Path Mappings...` lists and removes
+  them.
 
 ## The Debug tool window (#188)
 
@@ -93,9 +111,15 @@ circle), not PhpStorm's icon.
 
 ## Known deviations
 
-- No `Incoming Connection From Xdebug` dialog and no `Settings | PHP | Servers` page: the mapping is
-  derived, not configured. ADR 0007 planned a prompt; it is left for a later ticket together with
-  configurable mappings and a list of known peers.
+- No `Settings | PHP | Servers` page: the mappings are saved per project and can be looked at and
+  removed in `Run | Debug Path Mappings...` (a PHPR action, `PhprDebugPathMappings`); they are not
+  edited, only added when a connection is accepted and removed there.
+- `Incoming Connection From Xdebug` shows the server, port and request URI read from `$_SERVER`
+  and cannot change them (PhpStorm creates a named server from them). The server name, port and
+  URI are shown for information; the mapping is what is saved.
+- The dialog lists only the files of the project that have the name of the file on the server
+  (PhpStorm shows the project tree). `Import mappings from deployment` is shown greyed out: PHPR
+  has no deployment configurations.
 - No toolbar button (PHPR has no main toolbar yet), no `View Breakpoints` dialog, no conditional,
   exception or temporary breakpoints, no disabled breakpoints, no breakpoint tooltip.
 - A breakpoint changed while the script runs reaches Xdebug at the next stop.
