@@ -1,9 +1,10 @@
-//! What the editor reads from one parse of a PHP file: foldable regions, bracket pairs and
+//! What the editor reads from one parse of a file: foldable regions, bracket pairs and
 //! syntax errors.
 
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Node, Parser};
 
-use crate::folding;
+use crate::language::grammar;
+use crate::{Language, Syntax, folding};
 
 /// The result of [`analyze`]. Offsets are UTF-8 byte offsets, lines count from 0.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -54,26 +55,56 @@ fn walk(node: Node<'_>, analysis: &mut Analysis) {
     }
 }
 
-/// Parses `text` once and collects what the editor needs.
+/// Parses PHP `text` once and collects what the editor needs.
 #[must_use]
 pub fn analyze(text: &str) -> Analysis {
-    let mut parser = Parser::new();
-    if parser
-        .set_language(&Language::from(tree_sitter_php::LANGUAGE_PHP))
-        .is_err()
-    {
-        return Analysis::default();
+    analyze_as(Language::Php, text)
+}
+
+/// Parses `text` of `language` once and collects what the editor needs. HTML files include
+/// their `<script>` and `<style>` blocks; for PHP only the PHP code counts (the HTML around it
+/// is cut into pieces by the PHP tags and would report errors that are none).
+#[must_use]
+pub fn analyze_as(language: Language, text: &str) -> Analysis {
+    let mut analysis = Analysis::default();
+    if language == Language::Html {
+        let mut syntax = match Syntax::new(language) {
+            Ok(syntax) => syntax,
+            Err(err) => {
+                tracing::warn!(%err, "cannot analyze the text");
+                return analysis;
+            }
+        };
+        if syntax.set_text(text).is_err() {
+            return analysis;
+        }
+        for (language, tree) in syntax.trees() {
+            collect(language, tree.root_node(), &mut analysis);
+        }
+    } else {
+        let Ok(grammar) = grammar(language) else {
+            return analysis;
+        };
+        let mut parser = Parser::new();
+        if parser.set_language(&grammar.language).is_err() {
+            return analysis;
+        }
+        let Some(tree) = parser.parse(text, None) else {
+            return analysis;
+        };
+        collect(language, tree.root_node(), &mut analysis);
     }
-    let Some(tree) = parser.parse(text, None) else {
-        return Analysis::default();
-    };
-    let mut analysis = Analysis {
-        folds: folding::regions(tree.root_node()),
-        ..Analysis::default()
-    };
-    walk(tree.root_node(), &mut analysis);
+    analysis
+        .folds
+        .sort_unstable_by_key(|&(header, last)| (header, std::cmp::Reverse(last)));
+    analysis.folds.dedup_by_key(|region| region.0);
     analysis.brackets.sort_unstable();
     analysis
+}
+
+fn collect(language: Language, root: Node<'_>, analysis: &mut Analysis) {
+    analysis.folds.extend(folding::regions(language, root));
+    walk(root, analysis);
 }
 
 #[cfg(test)]
@@ -103,6 +134,39 @@ mod tests {
         let broken = analyze("<?php\n$a = 1\n$b = 2;\n");
         assert_eq!(broken.errors.len(), 1, "{:?}", broken.errors);
         assert!(!analyze("<?php function (\n").errors.is_empty());
+    }
+
+    #[test]
+    fn other_languages_report_errors_and_folds() {
+        let ok = analyze_as(Language::JavaScript, "function f() {\n  g();\n}\n");
+        assert!(ok.errors.is_empty());
+        assert_eq!(ok.folds, [(0, 1)]);
+        assert!(
+            !analyze_as(Language::JavaScript, "function f( {\n")
+                .errors
+                .is_empty()
+        );
+        assert!(
+            analyze_as(Language::Css, "a { color: red; }\n")
+                .errors
+                .is_empty()
+        );
+        assert!(
+            !analyze_as(Language::Yaml, "a: [1, 2\nb: 3\n")
+                .errors
+                .is_empty()
+        );
+        // Errors inside a script block of an HTML file are found, too.
+        let html = analyze_as(Language::Html, "<p>x</p>\n<script>\nlet a = ;\n</script>\n");
+        assert!(!html.errors.is_empty(), "{html:?}");
+    }
+
+    #[test]
+    fn brackets_of_other_languages() {
+        let text = "const a = f([1], {b: 2});";
+        let found = analyze_as(Language::JavaScript, text);
+        let pairs: Vec<&str> = found.brackets.iter().map(|&(o, c)| &text[o..=c]).collect();
+        assert_eq!(pairs, ["([1], {b: 2})", "[1]", "{b: 2}"]);
     }
 
     #[test]

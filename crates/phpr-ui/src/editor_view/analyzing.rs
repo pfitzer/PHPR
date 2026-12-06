@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use gpui_kit::gpui::{AppContext as _, Context};
 use phpr_editor::{CommentLanguage, FoldRegion};
-use phpr_syntax::analyze;
+use phpr_syntax::analyze_as;
 
 use super::EditorView;
 
@@ -35,17 +35,18 @@ impl EditorView {
         // The offsets of the last result no longer fit.
         self.brackets.clear();
         let buffer = self.document.buffer();
-        if self.language() != Some(CommentLanguage::Php)
-            || buffer.len_bytes() > self.highlight_limit
-        {
+        let language = self.highlight_language();
+        let Some(language) = language.filter(|_| buffer.len_bytes() <= self.highlight_limit) else {
             self.foldable.clear();
             self.errors.clear();
             return;
-        }
+        };
         let text = buffer.text();
         let revision = self.analysis_revision;
         cx.spawn(async move |this, cx| {
-            let found = cx.background_spawn(async move { analyze(&text) }).await;
+            let found = cx
+                .background_spawn(async move { analyze_as(language, &text) })
+                .await;
             this.update(cx, |this, cx| {
                 if this.analysis_revision != revision {
                     return;
