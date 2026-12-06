@@ -87,8 +87,8 @@ Requirements: the current stable Rust toolchain (see `rust-version` in `Cargo.to
 - **Windows:** MSVC build tools (Visual Studio Build Tools). This is the platform PHPR is developed
   and tested on.
 - **Linux:** system packages for GPUI, see [docs/development.md](docs/development.md#system-libraries).
-  Automated checks are [disabled while the repository is private](docs/development.md#quality-gate), so Linux builds are
-  not verified.
+  CI builds and tests on Ubuntu and Windows ([quality gate](docs/development.md#quality-gate));
+  Linux is less tested in daily use than Windows.
 - macOS is not supported yet.
 
 ```

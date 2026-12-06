@@ -2,12 +2,10 @@
 
 ## Quality gate
 
-**While the repository is private CI is disabled** (GitHub-hosted minutes are too expensive); the
-local quality gate below is the only check. Once the repository is public the hosted runners are
-free: enable the workflow with `gh workflow enable ci.yml` and protect `main` with
-`scripts/protect-main.sh` (see "Branch protection"). #100 (self-hosted runner) is then not needed.
-When enabled, CI (`.github/workflows/ci.yml`) runs on every push to `main`, on every pull request
-and on demand (`gh workflow run ci.yml`):
+CI (`.github/workflows/ci.yml`, GitHub-hosted runners) runs on every push to `main`, on every pull
+request and on demand (`gh workflow run ci.yml`; a run on a branch is replaced by a newer push to
+the same branch). Run the same checks locally before committing; `main` is protected and needs the
+checks listed under "Branch protection".
 
 | Job | What it checks |
 |---|---|
@@ -114,13 +112,13 @@ exceptions there).
 
 ## Branch protection
 
-Not available for a private repository on the free GitHub plan: while it is private CI is advisory
-and you check the local gate. For the public repository run `scripts/protect-main.sh` once. It
-requires these checks on `main`: `Format`, `Clippy` and `Test` on Ubuntu and Windows,
-`Dependencies (cargo-deny)`, `Third-party notices` and `Secret scan`, and refuses force pushes and
-deleting `main`. Administrators can still merge, because there is one maintainer; no reviews are
-required. The `Language server backend` job (builds the backend, needs Docker) is not required: it
-takes long and depends on downloads. Keep the names in the script in sync with `ci.yml`.
+`main` is protected (`scripts/protect-main.sh`, run once for the public repository). These checks
+must pass: `Format`, `Clippy` and `Test` on Ubuntu and Windows, `Dependencies (cargo-deny)`,
+`Third-party notices` and `Secret scan`. Force pushes and deleting `main` are refused.
+Administrators can still merge, because there is one maintainer; no reviews are required. The
+`Language server backend` job (builds the backend, needs Docker) is not required: it takes long
+and depends on downloads. Keep the names in the script in sync with `ci.yml`. A pull request whose
+checks are red is not merged.
 
 ## Secret scan
 
