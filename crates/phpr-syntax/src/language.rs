@@ -21,6 +21,10 @@ pub enum Language {
     Html,
     /// CSS.
     Css,
+    /// SCSS.
+    Scss,
+    /// Less.
+    Less,
     /// YAML.
     Yaml,
 }
@@ -31,6 +35,31 @@ const YAML_KEYS: &str = r#"
 (block_mapping_pair key: (flow_node (plain_scalar (string_scalar) @property)))
 (flow_mapping (_ key: (flow_node [(double_quote_scalar) (single_quote_scalar)] @property)))
 (flow_mapping (_ key: (flow_node (plain_scalar (string_scalar) @property))))
+"#;
+
+/// What SCSS adds to CSS (the grammar of `tree-sitter-scss` ships a query that colors every plain
+/// value as a string, which is not what an editor wants). Comes first, so it wins ties.
+const SCSS_EXTRA: &str = r#"
+(js_comment) @comment
+(variable) @variable
+(mixin_statement name: (identifier) @function)
+(function_statement name: (identifier) @function)
+(include_statement (identifier) @function)
+((property_name) @variable (#match? @variable "^\$"))
+[
+  "@at-root" "@debug" "@error" "@extend" "@forward" "@mixin" "@use" "@warn" "@function"
+  "@return" "@include" "@while" "@each" "@for" "from" "through" "in"
+] @keyword
+"#;
+
+/// What Less adds to CSS.
+const LESS_EXTRA: &str = r#"
+(js_comment) @comment
+(variable) @variable
+(mixin_definition (class_name) @function)
+(mixin_statement (function_name) @function)
+((property_name) @variable (#match? @variable "^@"))
+["@import" "@namespace" "@charset"] @keyword
 "#;
 
 impl Language {
@@ -44,6 +73,8 @@ impl Language {
             "tsx" => Self::Tsx,
             "html" | "htm" | "xhtml" => Self::Html,
             "css" => Self::Css,
+            "scss" => Self::Scss,
+            "less" => Self::Less,
             "yml" | "yaml" => Self::Yaml,
             _ => return None,
         })
@@ -57,6 +88,8 @@ impl Language {
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Self::Html => tree_sitter_html::LANGUAGE.into(),
             Self::Css => tree_sitter_css::LANGUAGE.into(),
+            Self::Scss => tree_sitter_scss::language(),
+            Self::Less => tree_sitter_less::language(),
             Self::Yaml => tree_sitter_yaml::LANGUAGE.into(),
         }
     }
@@ -82,6 +115,16 @@ impl Language {
                 tree_sitter_html::HIGHLIGHTS_QUERY
             ),
             Self::Css => tree_sitter_css::HIGHLIGHTS_QUERY.to_owned(),
+            Self::Scss => format!(
+                "{SCSS_EXTRA}
+{}",
+                tree_sitter_css::HIGHLIGHTS_QUERY
+            ),
+            Self::Less => format!(
+                "{LESS_EXTRA}
+{}",
+                tree_sitter_css::HIGHLIGHTS_QUERY
+            ),
             Self::Yaml => format!(
                 "{YAML_KEYS}
 {}",
@@ -115,7 +158,7 @@ impl Language {
                 "comment" => G::Comment,
                 _ => return None,
             }),
-            Self::Css => Some(match capture {
+            Self::Css | Self::Scss | Self::Less => Some(match capture {
                 "comment" => G::Comment,
                 "tag" => G::Tag,
                 "attribute" => G::Attribute,
@@ -201,6 +244,8 @@ mod tests {
             Language::Tsx,
             Language::Html,
             Language::Css,
+            Language::Scss,
+            Language::Less,
             Language::Yaml,
         ] {
             assert!(grammar(language).is_ok(), "{language:?}");

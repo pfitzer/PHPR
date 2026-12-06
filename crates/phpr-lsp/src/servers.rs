@@ -26,7 +26,9 @@ impl ServerKind {
         match Language::from_extension(extension)? {
             Language::Php => Some(Self::Php),
             Language::JavaScript | Language::TypeScript | Language::Tsx => Some(Self::TypeScript),
-            Language::Html | Language::Css | Language::Yaml => None,
+            Language::Html | Language::Css | Language::Scss | Language::Less | Language::Yaml => {
+                None
+            }
         }
     }
 

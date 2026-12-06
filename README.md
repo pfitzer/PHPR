@@ -24,7 +24,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
   start.
 - **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher), undo/redo, autosave, encodings and
-  line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS and YAML ([parity notes](docs/parity/web-highlighting.md)).
+  line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS, SCSS, Less and YAML ([parity notes](docs/parity/web-highlighting.md)).
 - **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
   (`Alt+Shift+Click`, `Alt+J`), [line-wise paste and paste history](docs/parity/clipboard.md)
   (`Ctrl+Shift+V`).

@@ -98,6 +98,11 @@ pub fn analyze_as(language: Language, text: &str) -> Analysis {
         .folds
         .sort_unstable_by_key(|&(header, last)| (header, std::cmp::Reverse(last)));
     analysis.folds.dedup_by_key(|region| region.0);
+    if matches!(language, Language::Scss | Language::Less) {
+        // The grammars do not know every construct (`@extend %placeholder`, `@each` lists, Less
+        // guards), so their errors would mark valid code.
+        analysis.errors.clear();
+    }
     analysis.brackets.sort_unstable();
     analysis
 }
@@ -159,6 +164,29 @@ mod tests {
         // Errors inside a script block of an HTML file are found, too.
         let html = analyze_as(Language::Html, "<p>x</p>\n<script>\nlet a = ;\n</script>\n");
         assert!(!html.errors.is_empty(), "{html:?}");
+    }
+
+    #[test]
+    fn scss_and_less_report_no_errors() {
+        // Valid SCSS that the grammar cannot parse: `@extend` of a placeholder.
+        let scss = analyze_as(
+            Language::Scss,
+            ".a {
+  @extend %ph;
+}
+",
+        );
+        assert!(scss.errors.is_empty());
+        assert_eq!(scss.folds, [(0, 1)]);
+        assert!(
+            analyze_as(
+                Language::Less,
+                ".b when (@a > 1) { c: d }
+"
+            )
+            .errors
+            .is_empty()
+        );
     }
 
     #[test]
