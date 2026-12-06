@@ -3,12 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, Focusable, InteractiveElement,
+    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::{MainWindow, color};
 use crate::history_view::HistoryView;
+use crate::log_view::LogView;
 
 /// A tab other than the console.
 pub(super) struct HistoryTab {
@@ -17,11 +18,16 @@ pub(super) struct HistoryTab {
     pub(super) view: Entity<HistoryView>,
 }
 
-/// The tabs and the one shown; `None` is the console.
+/// The tabs and the one shown; neither `log_active` nor `active` is the console.
 #[derive(Default)]
 pub(super) struct GitTabs {
     pub(super) histories: Vec<HistoryTab>,
     active: Option<usize>,
+    /// The log of the repository, made when it is first shown.
+    pub(super) log: Option<Entity<LogView>>,
+    log_active: bool,
+    /// The commit `HEAD` had when the log was read; the log is read again when it moves.
+    pub(super) head: Option<String>,
 }
 
 impl GitTabs {
@@ -30,6 +36,32 @@ impl GitTabs {
         self.active
             .and_then(|index| self.histories.get(index))
             .map(|tab| &tab.view)
+    }
+
+    /// The focus handle of the tab that is shown, if the console is not.
+    pub(super) fn active_focus(
+        &self,
+        cx: &gpui_kit::gpui::App,
+    ) -> Option<gpui_kit::gpui::FocusHandle> {
+        if self.log_active
+            && let Some(log) = &self.log
+        {
+            return Some(log.read(cx).focus_handle(cx));
+        }
+        self.active_view()
+            .map(|view| view.read(cx).focus_handle(cx))
+    }
+
+    /// Forgets the log, for another repository.
+    pub(super) fn drop_log(&mut self) {
+        self.log = None;
+        self.log_active = false;
+        self.head = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn log_view(&self) -> Option<&Entity<LogView>> {
+        self.log.as_ref()
     }
 
     #[cfg(test)]
@@ -73,6 +105,7 @@ impl MainWindow {
             }
         };
         self.git_tabs.active = Some(index);
+        self.git_tabs.log_active = false;
         self.sync_git_view(cx);
         self.change_tool_windows(window, cx, |tool_windows| {
             tool_windows.show("Git");
@@ -82,13 +115,20 @@ impl MainWindow {
 
     /// The tool window shows the console or the history that is active.
     pub(super) fn sync_git_view(&mut self, cx: &Context<Self>) {
-        let view = match self
+        let log = self
             .git_tabs
-            .active
-            .and_then(|i| self.git_tabs.histories.get(i))
-        {
-            Some(tab) => tab.view.clone().into(),
-            None => self.console_view.clone().into(),
+            .log
+            .clone()
+            .filter(|_| self.git_tabs.log_active);
+        let view = match (
+            log,
+            self.git_tabs
+                .active
+                .and_then(|i| self.git_tabs.histories.get(i)),
+        ) {
+            (Some(log), _) => log.into(),
+            (None, Some(tab)) => tab.view.clone().into(),
+            (None, None) => self.console_view.clone().into(),
         };
         self.tool_windows.set_view("Git", Some(view));
         let _ = cx;
@@ -96,9 +136,42 @@ impl MainWindow {
 
     fn select_git_tab(&mut self, tab: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.git_tabs.active = tab;
+        self.git_tabs.log_active = false;
         self.sync_git_view(cx);
         self.sync_focus(window, cx);
         cx.notify();
+    }
+
+    /// Shows the `Log` tab, reading it first if it has not been shown yet.
+    pub(super) fn show_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository.clone() else {
+            self.show_message("There is no Git repository".to_owned(), cx);
+            return;
+        };
+        if self.git_tabs.log.is_none() {
+            let (theme, syntax) = (self.theme.clone(), self.kind.syntax_theme());
+            self.git_tabs.log = Some(cx.new(|cx| LogView::new(theme, syntax, repository, cx)));
+        }
+        self.git_tabs.log_active = true;
+        self.git_tabs.active = None;
+        self.sync_git_view(cx);
+        self.change_tool_windows(window, cx, |tool_windows| {
+            tool_windows.show("Git");
+            tool_windows.activate("Git");
+        });
+    }
+
+    /// A click on an annotation: the commit is selected in the log.
+    pub(super) fn show_commit_in_log(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_log(window, cx);
+        if let Some(log) = self.git_tabs.log.clone() {
+            log.update(cx, |log, cx| log.reveal_commit(id, cx));
+        }
     }
 
     fn close_git_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -137,15 +210,21 @@ impl MainWindow {
             }
             tab
         };
-        let mut header = div().flex().flex_row().items_center().gap(px(4.0)).child(
-            tab(
-                "git-console".into(),
-                "Console".to_owned(),
-                self.git_tabs.active.is_none(),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.select_git_tab(None, window, cx);
-            })),
+        let console_active = self.git_tabs.active.is_none() && !self.git_tabs.log_active;
+        let mut header = div().flex().flex_row().items_center().gap(px(4.0));
+        if self.repository.is_some() {
+            header = header.child(
+                tab("git-log".into(), "Log".to_owned(), self.git_tabs.log_active).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.show_log(window, cx)),
+                ),
+            );
+        }
+        let mut header = header.child(
+            tab("git-console".into(), "Console".to_owned(), console_active).on_click(cx.listener(
+                |this, _: &ClickEvent, window, cx| {
+                    this.select_git_tab(None, window, cx);
+                },
+            )),
         );
         for (index, history) in self.git_tabs.histories.iter().enumerate() {
             let active = self.git_tabs.active == Some(index);

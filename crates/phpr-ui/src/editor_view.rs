@@ -305,7 +305,7 @@ impl Drag {
 }
 
 /// What the editor asks the window to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EditorViewEvent {
     /// Ctrl+click on a position: navigate to the declaration of the symbol there.
     GotoDeclarationAt(Position),
@@ -314,6 +314,8 @@ pub(crate) enum EditorViewEvent {
     CompletionRequested { explicit: bool },
     /// Regions were folded or unfolded.
     FoldsChanged,
+    /// A click on an annotation of `Annotate with Git Blame`: the commit that wrote the line.
+    CommitClicked(String),
 }
 
 impl gpui_kit::gpui::EventEmitter<EditorViewEvent> for EditorView {}
@@ -991,6 +993,20 @@ impl EditorView {
             let y = f32::from(event.position.y - layout.bounds.top());
             if let Some(line) = self.mark_line_at(y, f32::from(layout.bounds.size.height)) {
                 self.goto(line + 1, None, cx);
+                return;
+            }
+        }
+        // A click on an annotation selects its commit in the log.
+        if let Some(layout) = self.layout
+            && event.button == MouseButton::Left
+        {
+            let x = f32::from(event.position.x - layout.bounds.left());
+            let width = self.annotation_columns() as f32 * layout.char_width;
+            if width > 0.0
+                && x < width
+                && let Some(blame) = self.blame_of(position.line).filter(|b| !b.is_uncommitted())
+            {
+                cx.emit(EditorViewEvent::CommitClicked(blame.commit));
                 return;
             }
         }

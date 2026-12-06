@@ -1041,6 +1041,10 @@ impl MainWindow {
                 EditorViewEvent::CompletionRequested { explicit } => {
                     this.complete(editor, *explicit, cx);
                 }
+                EditorViewEvent::CommitClicked(id) => {
+                    let id = id.clone();
+                    this.show_commit_in_log(&id, window, cx);
+                }
             },
         )
         .detach();
@@ -1252,8 +1256,8 @@ impl MainWindow {
                 self.commit.read(cx).focus_handle(cx)
             }
             Focus::ToolWindow if self.tool_windows.active() == Some("Git") => {
-                match self.git_tabs.active_view() {
-                    Some(view) => view.read(cx).focus_handle(cx),
+                match self.git_tabs.active_focus(cx) {
+                    Some(handle) => handle,
                     None => self.console_view.read(cx).focus_handle(cx),
                 }
             }

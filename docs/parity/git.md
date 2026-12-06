@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
 
 ## Reference
 
@@ -287,6 +287,26 @@ Reference: `Rollback...` (`ChangesView.Revert`, `Ctrl+Alt+Z`) in PhpStorm's Comm
 Deviation: the list has no checkboxes to leave single files out (check fewer files in the Commit
 window instead), and there is no `Rollback` button in a toolbar of the Commit window yet. Not there:
 rolling back single lines (that is the change marker's `Rollback`, #127) and rolling back a commit.
+
+## Log (#175)
+
+Reference: the `Log` tab of PhpStorm's Git tool window (`Alt+9`).
+
+- The tab `Log` (next to `Console`) lists the commits of all branches, newest first: the branch
+  and tag labels (green local branches, blue remote ones, yellow tags; the checked out branch
+  filled), the subject, the author and the date. Commits are read 300 at a time while you scroll;
+  the whole history is never loaded.
+- The field above the list searches the messages (ignoring case) and finds a commit by the start
+  of its id (four characters or more). `Escape` clears it. Up/Down move the selection.
+- The right side shows the selected commit, the files it changed (coloured by added, changed,
+  deleted) and the diff of the selected file, side by side.
+- The log is read again when `HEAD` moves (commit, pull, checkout).
+- `Annotate with Git Blame` (#129): a click on an annotation selects that commit in the log, reading
+  pages until it is found, and shows its changes.
+
+Not there yet: the commit graph (#204), the branch tree and the filters by branch, user, date and
+path (#205), `Regex` and `Match Case`, cherry-pick, the context menu of a commit, and the
+details of merge commits against the second parent.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

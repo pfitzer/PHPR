@@ -155,6 +155,8 @@ impl MainWindow {
     pub(super) fn start_git(&mut self, root: &Path, cx: &mut Context<Self>) {
         self.git_generation += 1;
         self.repository = None;
+        self.git_tabs.drop_log();
+        self.sync_git_view(cx);
         self.set_git_state(GitState::default(), cx);
         self.clear_bases(cx);
         let git = match Git::for_directory(root, &self.session.git_paths(), self.session.trusted())
@@ -194,6 +196,17 @@ impl MainWindow {
                     match &result {
                         Ok((repository, status)) => {
                             this.repository = Some(repository.clone());
+                            // The log follows `HEAD`: a commit, a pull, a checkout.
+                            let head = commit_of(status);
+                            if this
+                                .git_tabs
+                                .head
+                                .replace(head.clone())
+                                .is_some_and(|old| old != head)
+                                && let Some(log) = this.git_tabs.log.clone()
+                            {
+                                log.update(cx, |log, cx| log.reload(cx));
+                            }
                             let state = GitState::new(repository.root(), status);
                             this.set_git_state(state, cx);
                             this.set_bases(Some(commit_of(status)), &bases, cx);
