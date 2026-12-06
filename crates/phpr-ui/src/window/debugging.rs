@@ -41,6 +41,8 @@ pub(super) enum EvalTarget {
     Watch(String),
     /// The Evaluate dialog.
     Dialog(String),
+    /// The evaluate bar of the Debug window.
+    Result,
     /// The mouse rests on a variable in the editor; the value goes into a popup at the point.
     Hover {
         expression: String,
@@ -256,7 +258,12 @@ impl MainWindow {
                     view.set_variables(frame, context, parent.as_deref(), page, &properties, cx);
                 });
             }
-            Event::Evaluated { id, result, .. } => {
+            Event::Evaluated {
+                id,
+                context,
+                result,
+                ..
+            } => {
                 let Some(target) = self.debugging.evals.remove(&id) else {
                     return;
                 };
@@ -264,13 +271,18 @@ impl MainWindow {
                 match target {
                     EvalTarget::Watch(expression) => {
                         self.debug_view.update(cx, |view, cx| {
-                            view.set_watch_value(&expression, value, cx);
+                            view.set_watch_value(&expression, value, context, cx);
                         });
+                    }
+                    EvalTarget::Result => {
+                        self.debug_view
+                            .update(cx, |view, cx| view.set_result(value, context, cx));
                     }
                     EvalTarget::Dialog(expression) => {
                         if let Some(dialog) = &self.evaluate_dialog {
-                            dialog
-                                .update(cx, |dialog, cx| dialog.set_result(&expression, value, cx));
+                            dialog.update(cx, |dialog, cx| {
+                                dialog.set_result(&expression, value, context, cx);
+                            });
                         }
                     }
                     EvalTarget::Hover { expression, at } => {
@@ -280,7 +292,7 @@ impl MainWindow {
                         self.debugging.value_popup = Some(match value {
                             Ok(property) => ValuePopup {
                                 at,
-                                lines: Node::from_result(&expression, property).lines(30),
+                                lines: Node::from_result(&expression, property, context).lines(30),
                             },
                             Err(message) => ValuePopup {
                                 at,
@@ -653,6 +665,14 @@ impl MainWindow {
                 other => tracing::warn!(action = other, "unknown Debug window button"),
             },
             DebugViewEvent::SelectFrame(index) => self.show_frame(index, true, window, cx),
+            DebugViewEvent::Evaluate(expression) => self.evaluate(EvalTarget::Result, expression),
+            DebugViewEvent::AddWatchExpression(expression) => self.add_watch(expression, cx),
+            DebugViewEvent::EditWatch { index, expression } => {
+                self.edit_watch(index, expression, cx);
+            }
+            DebugViewEvent::Focused => {
+                self.change_tool_windows(window, cx, |tool_windows| tool_windows.activate("Debug"));
+            }
             DebugViewEvent::AddWatch => {
                 self.open_evaluate_dialog(EvaluateMode::AddWatch, window, cx)
             }
@@ -822,6 +842,20 @@ impl MainWindow {
         let mut watches = self.session.watches(&key);
         if !watches.contains(&expression) {
             watches.push(expression);
+            self.session.set_watches(key, watches);
+            self.session.save();
+        }
+        self.refresh_watches(cx);
+    }
+
+    /// Replaces a watch by another expression, keeping its place.
+    fn edit_watch(&mut self, index: usize, expression: String, cx: &mut Context<Self>) {
+        let Some(key) = self.watch_key(cx) else {
+            return;
+        };
+        let mut watches = self.session.watches(&key);
+        if index < watches.len() && !watches.contains(&expression) {
+            watches[index] = expression;
             self.session.set_watches(key, watches);
             self.session.save();
         }

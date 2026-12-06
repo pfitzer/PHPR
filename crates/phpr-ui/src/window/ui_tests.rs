@@ -1972,6 +1972,10 @@ fn fake_xdebug(addr: std::net::SocketAddr) -> std::thread::JoinHandle<Vec<String
                     "",
                     r#"<property type="int"><![CDATA[42]]></property>"#.to_owned(),
                 ),
+                "property_get" if command.contains("-n $a ") => (
+                    "",
+                    r#"<property name="$a" fullname="$a" type="int"><![CDATA[42]]></property>"#.to_owned(),
+                ),
                 "property_get" => (
                     "",
                     r#"<property name="$cart" fullname="$cart" type="object" classname="App\Cart" children="1" numchildren="1"><property name="limit" fullname="$cart-&gt;limit" type="int"><![CDATA[10]]></property></property>"#.to_owned(),
@@ -2492,4 +2496,95 @@ fn the_path_mappings_can_be_looked_at_and_removed(cx: &mut TestAppContext) {
     );
     ui.keys("escape");
     assert_eq!(shown(&ui), None);
+}
+
+#[gpui_kit::test]
+fn the_evaluate_bar_evaluates_adds_watches_and_edits_them(cx: &mut TestAppContext) {
+    let (mut ui, addr) = listening_project(cx, "evaluatebar", true);
+    let xdebug = fake_xdebug(addr);
+    run_until(&mut ui, &|ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.debugging.paused)
+    });
+    let key = ui.dir.to_string_lossy().into_owned();
+    let result = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.debug_view.read(cx).result_summary())
+    };
+    let watches = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.debug_view.read(cx).watch_summary())
+    };
+
+    // A click into the bar gives the view the keyboard; `Enter` evaluates, the result is the
+    // first line of the list.
+    let view = ui.window.read_with(&ui.cx, |w, _| w.debug_view.clone());
+    ui.cx
+        .update(|window, cx| view.update(cx, |v, cx| v.click_bar(window, cx)));
+    ui.cx.run_until_parked();
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.debug_view.read(cx).bar_is_active())
+    );
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, _| v.type_into_bar("$line + 40")));
+    ui.keys("enter");
+    run_until(&mut ui, &|ui| result(ui).is_some());
+    assert_eq!(result(&ui).as_deref(), Some("result = {int} 42"));
+
+    // `Ctrl+Shift+Enter` adds the text as a watch and empties the bar.
+    ui.keys("ctrl-shift-enter");
+    run_until(&mut ui, &|ui| watches(ui) == ["$line + 40 = {int} 42"]);
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.session.watches(&key)),
+        ["$line + 40"]
+    );
+
+    // A watch is edited in place: a double click, new text, `Enter`.
+    ui.cx
+        .update(|window, cx| view.update(cx, |v, cx| v.click_watch(0, 2, window, cx)));
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.debug_view.update(cx, |v, _| v.type_into_bar("$a"));
+    });
+    ui.keys("enter");
+    run_until(&mut ui, &|ui| watches(ui) == ["$a = {int} 42"]);
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.session.watches(&key)),
+        ["$a"]
+    );
+
+    // `Delete` removes the chosen watch.
+    ui.cx
+        .update(|window, cx| view.update(cx, |v, cx| v.click_watch(0, 1, window, cx)));
+    ui.cx.run_until_parked();
+    ui.keys("delete");
+    ui.cx.run_until_parked();
+    assert!(watches(&ui).is_empty());
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.watches(&key).is_empty())
+    );
+
+    // Add to Watches on a variable of the list; Copy Value puts its value on the clipboard.
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.variable_menu(0, true, cx)));
+    run_until(&mut ui, &|ui| !watches(ui).is_empty());
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.session.watches(&key)),
+        ["$line"]
+    );
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.variable_menu(0, false, cx)));
+    let copied = ui.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some("2"),
+        "the value of $line, without its type"
+    );
+
+    ui.keys("f9");
+    run_until(&mut ui, &|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.session.is_none())
+    });
+    xdebug.join().unwrap();
 }
