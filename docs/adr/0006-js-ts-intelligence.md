@@ -1,6 +1,6 @@
 # ADR 0006: Language intelligence for JavaScript, TypeScript, HTML, CSS and YAML
 
-- Status: **Proposed** (needs the maintainer's acceptance)
+- Status: **Accepted** (maintainer, 2026-12-06)
 - Ticket: #183
 - Date: 2026-12-06
 
