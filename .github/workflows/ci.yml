@@ -19,6 +19,17 @@ env:
 # Linux only: Windows runners cost more, and development happens on Windows, where the quality gate
 # runs before every commit (docs/development.md).
 jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history, not only the tip.
+          fetch-depth: 0
+      - name: Scan the history for secrets (gitleaks)
+        run: scripts/secret-scan.sh
+
   fmt:
     name: Format
     runs-on: ubuntu-latest

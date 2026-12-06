@@ -113,3 +113,7 @@ Branch protection and required status checks are not available for the private r
 free GitHub plan, so CI is advisory: always check `gh pr checks` before merging. Revisit this when
 the repository is public (required checks: `Format`, `Clippy`, `Test` on Ubuntu and Windows,
 `Dependencies (cargo-deny)`, `Third-party notices`).
+
+## Secret scan
+
+`scripts/secret-scan.sh` runs gitleaks over the whole history (all refs) with a pinned version, in Docker or with a local `gitleaks`, and prints findings redacted. Run it before making a repository public and after anything that touched credentials; CI runs it as the `Secret scan` job.
