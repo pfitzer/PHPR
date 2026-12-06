@@ -19,6 +19,7 @@ mod language;
 mod statement;
 mod syntax;
 mod theme;
+mod web_completion;
 mod worker;
 
 /// Name of this crate, used in diagnostics and log targets.
@@ -31,6 +32,7 @@ pub use language::Language;
 pub use statement::{StatementMove, statement_move};
 pub use syntax::{Syntax, TextEdit};
 pub use theme::{Rgb, SyntaxTheme, TextStyle};
+pub use web_completion::{WebCompletion, WebItem, WebKind, complete_web};
 pub use worker::{HighlightResponse, SyntaxWorker};
 
 #[cfg(test)]

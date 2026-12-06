@@ -5539,6 +5539,7 @@ name = "phpr-syntax"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "serde_json",
  "streaming-iterator",
  "thiserror 2.0.21",
  "tracing",

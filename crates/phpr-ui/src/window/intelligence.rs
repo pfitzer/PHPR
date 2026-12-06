@@ -238,6 +238,16 @@ impl MainWindow {
         let Some(path) = path else {
             return;
         };
+        // HTML and CSS are completed from static data, without a server.
+        if let Some(items) = editor.update(cx, |editor, _| editor.web_completion()) {
+            let shown = editor.update(cx, |editor, cx| {
+                editor.show_completion(items, false, asked, explicit, cx)
+            });
+            if explicit && !shown {
+                self.show_message("No suggestions".to_owned(), cx);
+            }
+            return;
+        }
         let Some(reply) = self.intelligence.completion(path.clone(), line, character) else {
             self.note_no_server(&path, cx);
             return;

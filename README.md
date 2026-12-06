@@ -43,6 +43,8 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`); the same for JavaScript and
   TypeScript files through the native TypeScript 7 server in trusted projects
   ([docs/typescript.md](docs/typescript.md)).
+  HTML and CSS files (and `<style>` blocks and `style=""` attributes) complete tags, attributes,
+  properties and values from static data ([parity notes](docs/parity/web-completion.md)).
 - **Git:** [file status colors, the branch and change markers with rollback, committing, pushing, diffs, the history of a file, `Annotate with Git Blame`, the
   [branch popup](docs/parity/git.md) (switch, create, rename, delete), `Fetch`, `Pull...` and
   `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, the history of
