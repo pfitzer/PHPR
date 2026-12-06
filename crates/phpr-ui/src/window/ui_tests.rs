@@ -1914,7 +1914,7 @@ fn fake_xdebug(addr: std::net::SocketAddr) -> std::thread::JoinHandle<Vec<String
         writer
             .write_all(&packet(r#"<init xmlns="urn:debugger_protocol_v1" fileuri="file:///app/test.php" language="PHP" appid="1"><engine version="3.5.3"><![CDATA[Xdebug]]></engine></init>"#))
             .unwrap();
-        let (mut seen, mut runs) = (Vec::new(), 0);
+        let (mut seen, mut runs, mut line) = (Vec::new(), 0, 2);
         loop {
             let mut bytes = Vec::new();
             if reader.read_until(0, &mut bytes).unwrap() == 0 {
@@ -1931,18 +1931,33 @@ fn fake_xdebug(addr: std::net::SocketAddr) -> std::thread::JoinHandle<Vec<String
                 .to_owned();
             seen.push(command.clone());
             let (attributes, body) = match name.as_str() {
-                "breakpoint_set" => (r#"id="7""#, ""),
-                "run" if runs == 0 => {
+                "breakpoint_set" => (r#"id="7""#, String::new()),
+                "run" | "step_over" if runs < 2 && (name == "step_over" || runs == 0) => {
                     runs += 1;
+                    line = if runs == 1 { 2 } else { 3 };
                     (
                         r#"status="break" reason="ok""#,
-                        r#"<xdebug:message xmlns:xdebug="https://xdebug.org/dbgp/xdebug" filename="file:///app/test.php" lineno="2"/>"#,
+                        format!(
+                            r#"<xdebug:message xmlns:xdebug="https://xdebug.org/dbgp/xdebug" filename="file:///app/test.php" lineno="{line}"/>"#
+                        ),
                     )
                 }
-                "run" => (r#"status="stopping" reason="ok""#, ""),
+                "run" | "step_over" => (r#"status="stopping" reason="ok""#, String::new()),
                 "stack_get" => (
                     "",
-                    r#"<stack where="{main}" level="0" type="file" filename="file:///app/test.php" lineno="2"/>"#,
+                    format!(
+                        r#"<stack where="{{main}}" level="0" type="file" filename="file:///app/test.php" lineno="{line}"/>"#
+                    ),
+                ),
+                "context_get" => (
+                    r#"context="0""#,
+                    format!(
+                        r#"<property name="$line" fullname="$line" type="int"><![CDATA[{line}]]></property><property name="$cart" fullname="$cart" type="object" classname="App\Cart" children="1" numchildren="1"/>"#
+                    ),
+                ),
+                "property_get" => (
+                    "",
+                    r#"<property name="$cart" fullname="$cart" type="object" classname="App\Cart" children="1" numchildren="1"><property name="limit" fullname="$cart-&gt;limit" type="int"><![CDATA[10]]></property></property>"#.to_owned(),
                 ),
                 _ => {
                     return seen;
@@ -2016,4 +2031,73 @@ fn a_debug_session_stops_at_a_breakpoint_and_resumes(cx: &mut TestAppContext) {
         seen[0].starts_with("breakpoint_set -i 1 -t line -f file:///app/test.php -n 2"),
         "{seen:?}"
     );
+}
+
+#[gpui_kit::test]
+fn the_debug_window_shows_the_stack_and_variables_and_steps(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "debugwindow",
+        "<?php
+$a;
+$b;
+",
+        Settings::default(),
+        true,
+    );
+    let file = ui.dir.join("test.php");
+    ui.window.update_in(&mut ui.cx, |w, window, cx| {
+        w.session.set_breakpoints(vec![phpr_settings::Breakpoint {
+            path: file.to_string_lossy().into_owned(),
+            line: 1,
+        }]);
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+        w.toggle_listening(window, cx);
+    });
+    let addr = ui.window.read_with(&ui.cx, |w, _| {
+        w.debugging.listener.as_ref().unwrap().local_addr()
+    });
+    let xdebug = fake_xdebug(addr);
+    let tick = |ui: &mut Ui, done: &dyn Fn(&Ui) -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done(ui) {
+            ui.cx.executor().advance_clock(Duration::from_millis(60));
+            ui.cx.run_until_parked();
+            assert!(Instant::now() < end, "timed out waiting for the debugger");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let view = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.debug_view.read(cx).summary())
+    };
+
+    // The window opens with the stack and the variables of the stop.
+    tick(&mut ui, &|ui| view(ui).1.len() == 2);
+    let (frames, variables) = view(&ui);
+    assert_eq!(frames, ["{main} test.php:2"]);
+    assert_eq!(variables, ["$line = {int} 2", r"$cart = {App\Cart} [1]"]);
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Debug"))
+    );
+
+    // F8 steps to the next line; the execution line and the variables follow.
+    ui.keys("f8");
+    tick(&mut ui, &|ui| {
+        view(ui).1.first().is_some_and(|v| v == "$line = {int} 3")
+    });
+    assert!(ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().unwrap().read(cx).execution_line() == Some(2)
+    }));
+
+    // F9 runs to the end.
+    ui.keys("f9");
+    tick(&mut ui, &|ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.session.is_none())
+    });
+    assert_eq!(view(&ui).0.len(), 0);
+    let seen = xdebug.join().unwrap();
+    assert!(seen.iter().any(|c| c.starts_with("step_over")), "{seen:?}");
 }

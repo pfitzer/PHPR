@@ -409,6 +409,12 @@
         "ShowLiveRunConfigurations",
         "-",
         "Resume",
+        "StepOver",
+        "StepInto",
+        "StepOut",
+        "RunToCursor",
+        "ShowExecutionPoint",
+        "-",
         "ToggleLineBreakpoint",
         "-",
         "PhpListenDebugAction"

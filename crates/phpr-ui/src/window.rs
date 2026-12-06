@@ -51,6 +51,7 @@ mod window_header;
 
 use crate::commit_view::{CommitView, CommitViewEvent};
 use crate::console_view::ConsoleView;
+use crate::debug_view::DebugView;
 use crate::diff_view::{DiffView, DiffViewEvent};
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
@@ -172,6 +173,7 @@ pub struct MainWindow {
     diff: Option<Entity<DiffView>>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
+    debug_view: Entity<DebugView>,
     /// The sessions of the Terminal tool window.
     terminals: terminal_tabs::TerminalTabs,
     /// Breakpoints, listening and the debug session.
@@ -309,6 +311,11 @@ impl MainWindow {
             },
         )
         .detach();
+        let debug_view = cx.new(|cx| DebugView::new(theme.clone(), cx));
+        cx.subscribe_in(&debug_view, window, |this, _view, event, window, cx| {
+            this.on_debug_view(event.clone(), window, cx);
+        })
+        .detach();
         let commit_theme = theme.clone();
         let commit = cx.new(|cx| CommitView::new(commit_theme, window, cx));
         cx.subscribe_in(
@@ -345,6 +352,7 @@ impl MainWindow {
             terminal: None,
             project: Some(project_view.clone().into()),
             find: Some(find_view.clone().into()),
+            debug: Some(debug_view.clone().into()),
         };
         let mut this = Self {
             move_pending: false,
@@ -391,6 +399,7 @@ impl MainWindow {
             search_seq: 0,
             recent_files: Vec::new(),
             find_view,
+            debug_view,
             commit,
             diff: None,
             console,
@@ -1468,6 +1477,11 @@ impl MainWindow {
                 "ToggleLineBreakpoint" => self.toggle_breakpoint_here(cx),
                 "Resume" => self.resume_debugging(cx),
                 "Stop" => self.stop_debugging(cx),
+                "StepOver" => self.continue_debugging(phpr_debug::Control::StepOver, cx),
+                "StepInto" => self.continue_debugging(phpr_debug::Control::StepInto, cx),
+                "StepOut" => self.continue_debugging(phpr_debug::Control::StepOut, cx),
+                "RunToCursor" => self.run_to_cursor(cx),
+                "ShowExecutionPoint" => self.show_execution_point(window, cx),
                 "PhpListenDebugAction" => self.toggle_listening(window, cx),
                 "ToggleBookmark" => self.toggle_bookmark_here(None, cx),
                 "ToggleBookmarkWithMnemonic" => self.choose_mnemonic(window, cx),

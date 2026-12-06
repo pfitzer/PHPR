@@ -2314,6 +2314,36 @@
       "description": "Resume program execution"
     },
     {
+      "id": "StepOver",
+      "group": "Run",
+      "text": "Step _Over",
+      "description": "Step to the next line in this file"
+    },
+    {
+      "id": "StepInto",
+      "group": "Run",
+      "text": "Step _Into",
+      "description": "Step to the next line executed"
+    },
+    {
+      "id": "StepOut",
+      "group": "Run",
+      "text": "Step Ou_t",
+      "description": "Step to the first line executed after returning from this method"
+    },
+    {
+      "id": "RunToCursor",
+      "group": "Run",
+      "text": "Run to _Cursor",
+      "description": "Run to the line where the caret is"
+    },
+    {
+      "id": "ShowExecutionPoint",
+      "group": "Run",
+      "text": "Show E_xecution Point",
+      "description": "Show the current program execution point"
+    },
+    {
       "id": "ToggleLineBreakpoint",
       "group": "Run",
       "text": "Toggle _Line Breakpoint",

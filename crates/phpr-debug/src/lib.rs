@@ -14,4 +14,4 @@ pub use error::DebugError;
 pub use listener::{Incoming, Listener, is_local_network};
 pub use message::{Frame, Init, Location, Property, Response, Status};
 pub use path_map::{Mapping, PathMap, file_uri_to_path, path_to_file_uri};
-pub use session::{Control, Event, LineBreakpoint, Session, SessionId};
+pub use session::{Control, Event, LineBreakpoint, Session, SessionId, StackFrame};
