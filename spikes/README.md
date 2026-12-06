@@ -97,3 +97,14 @@ python spikes/js-intelligence/bench.py web <label> out.json html|css|yaml -- <se
 `typescript-language-server` needs `INIT_OPTIONS='{"tsserver":{"path":"<typescript>/lib/tsserver.js"}}'`
 or a TypeScript 5 in the project's `node_modules`; TypeScript 7 runs as `tsc --lsp --stdio`.
 
+## xdebug-dbgp (ticket #186)
+
+Standard-library-only DBGp client for `docs/adr/0007-xdebug-debugging.md`: listens, accepts one
+Xdebug connection, sets a line breakpoint, runs and prints the stop, stack and variables.
+
+```
+(cd spikes/xdebug-dbgp && cargo build --release)
+spikes/xdebug-dbgp/target/release/xdebug-dbgp-spike 127.0.0.1:9003 file:///app/src/Cart.php 25
+```
+
+Then start a request against a PHP with Xdebug (`xdebug.start_with_request=yes`).
