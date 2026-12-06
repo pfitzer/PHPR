@@ -264,6 +264,39 @@ fn stepping_xdebug(addr: SocketAddr) -> std::thread::JoinHandle<Vec<String>> {
                     r#"context="0""#,
                     r#"<property name="$sku" fullname="$sku" type="string" size="6" encoding="base64"><![CDATA[S0ItMTAw]]></property><property name="$this" fullname="$this" type="object" classname="App\Cart" children="1" numchildren="2" page="0" pagesize="32"/>"#,
                 ),
+                "eval" => {
+                    use base64::Engine as _;
+                    let data = command.split(" -- ").nth(1).unwrap();
+                    let code = String::from_utf8(
+                        base64::engine::general_purpose::STANDARD
+                            .decode(data)
+                            .unwrap(),
+                    )
+                    .unwrap();
+                    if code == "boom" {
+                        response(
+                            &command,
+                            r#"status="break" reason="ok""#,
+                            r#"<error code="206"><message><![CDATA[error evaluating code: boom]]></message></error>"#,
+                        )
+                    } else {
+                        response(
+                            &command,
+                            "",
+                            &format!(
+                                r#"<property type="string" size="{}" encoding="base64"><![CDATA[{}]]></property>"#,
+                                code.len(),
+                                base64::engine::general_purpose::STANDARD
+                                    .encode(format!("got {code}"))
+                            ),
+                        )
+                    }
+                }
+                "property_get" if command.contains("-n $request") => response(
+                    &command,
+                    "",
+                    r#"<property name="$request" fullname="$request" type="int"><![CDATA[7]]></property>"#,
+                ),
                 "property_get" => response(
                     &command,
                     "",
@@ -406,6 +439,61 @@ fn run_to_cursor_sets_a_temporary_breakpoint() {
     assert!(
         seen.iter()
             .any(|c| c.starts_with("breakpoint_set") && c.contains("-n 26 -r 1")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn evaluates_expressions_and_reports_errors() {
+    let (listener, events, sender) = listen();
+    let xdebug = stepping_xdebug(listener.local_addr());
+    let session = accept(&listener, &events, sender, vec![breakpoint()]);
+    assert!(matches!(next(&events), Event::Stopped { .. }));
+    assert!(matches!(next(&events), Event::Variables { .. }));
+
+    let evaluate = |id: u64, frame: u32, expression: &str| {
+        session.send(Control::Evaluate {
+            id,
+            frame,
+            expression: expression.to_owned(),
+        });
+        match next(&events) {
+            Event::Evaluated {
+                id: answered,
+                result,
+                ..
+            } => {
+                assert_eq!(answered, id);
+                result
+            }
+            _ => panic!("expected an evaluation"),
+        }
+    };
+    // Code is run in the innermost frame.
+    let value = evaluate(1, 0, "1+1").unwrap();
+    assert_eq!(value.value.as_deref(), Some("got 1+1"));
+    // A plain variable of an outer frame is read from that frame.
+    let outer = evaluate(2, 1, "$request").unwrap();
+    assert_eq!(outer.value.as_deref(), Some("7"));
+    // Anything else runs in the innermost frame, whatever frame is chosen.
+    assert_eq!(
+        evaluate(3, 1, "1+2").unwrap().value.as_deref(),
+        Some("got 1+2")
+    );
+    // Xdebug's complaint comes back as text and the session goes on.
+    let error = evaluate(4, 0, "boom").unwrap_err();
+    assert!(error.contains("boom"), "{error}");
+    assert_eq!(
+        evaluate(5, 0, "ok").unwrap().value.as_deref(),
+        Some("got ok")
+    );
+
+    session.stop();
+    drop(session);
+    let seen = xdebug.join().unwrap();
+    assert!(
+        seen.iter()
+            .any(|c| c.starts_with("property_get") && c.contains("-n $request -d 1 -c 0 -p 0")),
         "{seen:?}"
     );
 }
