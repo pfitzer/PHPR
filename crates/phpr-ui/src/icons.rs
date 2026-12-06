@@ -10,9 +10,10 @@ use gpui_kit::gpui::{AssetSource, Result, Rgba, SharedString, Styled, Svg, px, r
 icon_assets!(
     Selected,
     [
+        ArrowDownToDot,
         ArrowDownToLine,
         ArrowRightToLine,
-        ArrowUpFromLine,
+        ArrowUpFromDot,
         Bell,
         Braces,
         Bug,
@@ -21,7 +22,6 @@ icon_assets!(
         CircleAlert,
         CodeXml,
         Copy,
-        CornerDownRight,
         Crosshair,
         Database,
         File,
@@ -36,6 +36,7 @@ icon_assets!(
         ListTree,
         Minus,
         Play,
+        RedoDot,
         Search,
         Square,
         SquareTerminal,

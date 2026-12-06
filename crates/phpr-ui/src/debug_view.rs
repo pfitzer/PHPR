@@ -370,9 +370,9 @@ impl Render for DebugView {
             .border_b_1()
             .border_color(border)
             .child(self.press("ShowExecutionPoint", IconName::Crosshair, paused, cx))
-            .child(self.press("StepOver", IconName::CornerDownRight, paused, cx))
-            .child(self.press("StepInto", IconName::ArrowDownToLine, paused, cx))
-            .child(self.press("StepOut", IconName::ArrowUpFromLine, paused, cx))
+            .child(self.press("StepOver", IconName::RedoDot, paused, cx))
+            .child(self.press("StepInto", IconName::ArrowDownToDot, paused, cx))
+            .child(self.press("StepOut", IconName::ArrowUpFromDot, paused, cx))
             .child(self.press("RunToCursor", IconName::ArrowRightToLine, paused, cx));
 
         let frames = self.frames.iter().enumerate().map(|(index, frame)| {
