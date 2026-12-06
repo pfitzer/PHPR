@@ -3,14 +3,17 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
-    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px, rgba,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, Render, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window, anchored, deferred, div, px, rgba,
 };
 use phpr_debug::Property;
 use phpr_syntax::HighlightGroup;
 
+use crate::find_dialog::KEY_CONTEXT;
 use crate::icons::{SMALL_ICON_SIZE, icon};
+use crate::text_field::{FieldKey, TextField};
 use crate::theme::{Theme, ThemeKind};
 use crate::window::color;
 
@@ -118,6 +121,19 @@ pub(crate) enum DebugViewEvent {
     AddWatch,
     /// `x` on a watch (index into the watches).
     RemoveWatch(usize),
+    /// `Enter` in the evaluate bar: evaluate the expression.
+    Evaluate(String),
+    /// `Ctrl+Shift+Enter` in the evaluate bar, or `Add to Watches` on a variable.
+    AddWatchExpression(String),
+    /// A watch was edited in place.
+    EditWatch {
+        /// The index of the watch.
+        index: usize,
+        /// The new expression.
+        expression: String,
+    },
+    /// The user clicked into the view to type: the window gives it the keyboard.
+    Focused,
     /// A variable was opened that has children that are not there yet.
     LoadChildren {
         /// The frame whose variable it is.
@@ -192,15 +208,62 @@ impl Node {
         self.kind == "array" && self.num_children == 0
     }
 
-    /// The node of an evaluation: named after the expression. Xdebug gives such a result no
-    /// expression of its own, so its children cannot be asked for; only the ones that came with it
-    /// are shown.
-    pub(crate) fn from_result(expression: &str, property: &Property) -> Node {
-        let mut node = Node::from_property(property);
-        node.name = expression.to_owned();
-        node.full_name = String::new();
-        node.num_children = node.children.len();
+    /// The node of an evaluation, shown under `name`. A value that was read with `property_get`
+    /// has an expression of its own, so its children can be asked for; the answer of `eval` has
+    /// none, and only the children that came with it are shown.
+    pub(crate) fn from_result(name: &str, property: &Property, context: u32) -> Node {
+        let mut node = Node::from_property(property).in_context(context);
+        node.name = name.to_owned();
+        if node.full_name.is_empty() {
+            node.num_children = node.children.len();
+        }
         node
+    }
+
+    /// A watch that has no value yet.
+    pub(crate) fn pending(expression: &str) -> Node {
+        Node::message(expression, "pending", "")
+    }
+
+    /// An expression that could not be evaluated.
+    pub(crate) fn failed(expression: &str, message: &str) -> Node {
+        Node::message(expression, "error", message)
+    }
+
+    fn message(name: &str, kind: &str, text: &str) -> Node {
+        Node {
+            name: name.to_owned(),
+            full_name: String::new(),
+            kind: kind.to_owned(),
+            class_name: None,
+            value: Some(text.to_owned()),
+            num_children: 0,
+            children: Vec::new(),
+            expanded: false,
+            requested: true,
+            context: 0,
+        }
+    }
+
+    /// The expression that reads the value again, if there is one.
+    fn expression(&self) -> Option<&str> {
+        (!self.full_name.is_empty()).then_some(self.full_name.as_str())
+    }
+
+    /// What `Copy Value` puts on the clipboard: the value itself, a string without its quotes.
+    pub(crate) fn copy_text(&self) -> String {
+        let value = self.value.clone().unwrap_or_default();
+        match self.kind.as_str() {
+            "bool" => (if value == "1" { "true" } else { "false" }).to_owned(),
+            "null" => "null".to_owned(),
+            "string" | "int" | "float" | "error" => value,
+            _ => self
+                .spans()
+                .into_iter()
+                .skip(2)
+                .map(|span| span.text)
+                .collect(),
+        }
     }
 
     /// The node and the children that came with it as indented lines, for places that show a
@@ -236,6 +299,8 @@ impl Node {
                 ));
             }
             "null" => spans.push(Span::new("null", Constant)),
+            "pending" => spans.push(Span::new("...", Muted)),
+            "error" => spans.push(Span::new(value, SpanClass::Error)),
             "uninitialized" => spans.push(Span::new("{uninitialized}", Muted)),
             "array" => spans.push(Span::new(
                 format!("{{array[{}]}}", self.num_children),
@@ -342,6 +407,34 @@ fn node_at<'a>(nodes: &'a mut [Node], path: &[usize]) -> Option<&'a mut Node> {
     }
 }
 
+/// Gives every node that is `name` the children that arrived: a first page replaces them, later
+/// pages add to them.
+fn fill(nodes: &mut [Node], name: &str, page: u32, fresh: &[Node]) {
+    for node in nodes {
+        if node.full_name == name {
+            if page == 0 {
+                node.children = fresh.to_vec();
+            } else {
+                node.children.extend(fresh.iter().cloned());
+            }
+            node.requested = true;
+        } else {
+            fill(&mut node.children, name, page, fresh);
+        }
+    }
+}
+
+fn node_ref<'a>(nodes: &'a [Node], path: &[usize]) -> Option<&'a Node> {
+    let (first, rest) = path.split_first()?;
+    let node = nodes.get(*first)?;
+    if rest.is_empty() {
+        Some(node)
+    } else {
+        node_ref(&node.children, rest)
+    }
+}
+
+#[cfg(test)]
 fn find<'a>(nodes: &'a mut [Node], full_name: &str) -> Option<&'a mut Node> {
     for node in nodes {
         if node.full_name == full_name {
@@ -367,14 +460,66 @@ pub(crate) struct DebugView {
     /// The script is stopped, so it can be told to run on.
     paused: bool,
     /// The watched expressions with their latest values.
-    watches: Vec<Watch>,
+    watches: Vec<Node>,
+    /// The value of the last expression of the evaluate bar.
+    result: Option<Node>,
+    /// The text of the evaluate bar, and whether it has the keyboard.
+    input: TextField,
+    input_active: bool,
+    /// The watch that is being edited, with its text.
+    editing: Option<(usize, TextField)>,
+    /// The watch the `Delete` key removes.
+    selected_watch: Option<usize>,
+    menu: Option<Menu>,
 }
 
-/// A watched expression and what it was worth at the last stop.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Watch {
-    expression: String,
-    value: Option<Result<Node, String>>,
+/// The three lists of nodes the view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TreeList {
+    /// The result of the evaluate bar.
+    Result,
+    /// The variables of the chosen frame.
+    Variables,
+    /// The watched expressions.
+    Watches,
+}
+
+impl TreeList {
+    fn name(self) -> &'static str {
+        match self {
+            TreeList::Result => "result",
+            TreeList::Variables => "variable",
+            TreeList::Watches => "watch",
+        }
+    }
+}
+
+/// A click on a row of one of the lists.
+struct RowClick {
+    list: TreeList,
+    /// The frame whose variables are shown.
+    frame: u32,
+    /// Indexes from the root of the list to the node.
+    path: Vec<usize>,
+    kind: RowKind,
+    /// 1 for a click, 2 for a double click.
+    count: usize,
+}
+
+/// The context menu of a variable.
+#[derive(Debug, Clone, PartialEq)]
+struct Menu {
+    list: TreeList,
+    path: Vec<usize>,
+    at: Point<Pixels>,
+}
+
+/// What a menu item does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuItem {
+    AddToWatches,
+    CopyValue,
+    RemoveWatch,
 }
 
 impl EventEmitter<DebugViewEvent> for DebugView {}
@@ -397,18 +542,20 @@ impl DebugView {
             connected: false,
             paused: false,
             watches: Vec::new(),
+            result: None,
+            input: TextField::new(),
+            input_active: false,
+            editing: None,
+            selected_watch: None,
+            menu: None,
         }
     }
 
     /// Replaces the watched expressions; their values are asked for again.
     pub(crate) fn set_watches(&mut self, expressions: Vec<String>, cx: &mut Context<Self>) {
-        self.watches = expressions
-            .into_iter()
-            .map(|expression| Watch {
-                expression,
-                value: None,
-            })
-            .collect();
+        self.watches = expressions.iter().map(|e| Node::pending(e)).collect();
+        self.editing = None;
+        self.selected_watch = None;
         cx.notify();
     }
 
@@ -417,18 +564,29 @@ impl DebugView {
         &mut self,
         expression: &str,
         value: Result<&Property, String>,
+        context: u32,
         cx: &mut Context<Self>,
     ) {
-        for watch in self
-            .watches
-            .iter_mut()
-            .filter(|w| w.expression == expression)
-        {
-            watch.value = Some(match &value {
-                Ok(property) => Ok(Node::from_result(expression, property)),
-                Err(message) => Err(message.clone()),
-            });
+        for watch in self.watches.iter_mut().filter(|w| w.name == expression) {
+            *watch = match &value {
+                Ok(property) => Node::from_result(expression, property, context),
+                Err(message) => Node::failed(expression, message),
+            };
         }
+        cx.notify();
+    }
+
+    /// Takes the value of the expression of the evaluate bar.
+    pub(crate) fn set_result(
+        &mut self,
+        value: Result<&Property, String>,
+        context: u32,
+        cx: &mut Context<Self>,
+    ) {
+        self.result = Some(match value {
+            Ok(property) => Node::from_result("result", property, context),
+            Err(message) => Node::failed("result", &message),
+        });
         cx.notify();
     }
 
@@ -437,6 +595,7 @@ impl DebugView {
         self.frames = frames;
         self.selected = 0;
         self.variables.clear();
+        self.result = None;
         self.connected = true;
         self.paused = true;
         cx.notify();
@@ -445,8 +604,9 @@ impl DebugView {
     /// The script runs: the old stack and variables are no longer true.
     pub(crate) fn running(&mut self, cx: &mut Context<Self>) {
         self.paused = false;
+        self.result = None;
         for watch in &mut self.watches {
-            watch.value = None;
+            *watch = Node::pending(&watch.name);
         }
         cx.notify();
     }
@@ -455,6 +615,7 @@ impl DebugView {
     pub(crate) fn ended(&mut self, cx: &mut Context<Self>) {
         self.frames.clear();
         self.variables.clear();
+        self.result = None;
         self.connected = false;
         self.paused = false;
         cx.notify();
@@ -465,6 +626,7 @@ impl DebugView {
         if index < self.frames.len() {
             self.selected = index;
             self.variables.clear();
+            self.result = None;
             cx.notify();
         }
     }
@@ -511,13 +673,12 @@ impl DebugView {
                 self.variables.extend(superglobals);
             }
             Some(name) => {
-                if let Some(node) = find(&mut self.variables, name) {
-                    if page == 0 {
-                        node.children = nodes.collect();
-                    } else {
-                        node.children.extend(nodes);
-                    }
-                    node.requested = true;
+                // The same variable can be in the list, the watches and the result.
+                let fresh: Vec<Node> = nodes.collect();
+                fill(&mut self.variables, name, page, &fresh);
+                fill(&mut self.watches, name, page, &fresh);
+                if let Some(result) = &mut self.result {
+                    fill(std::slice::from_mut(result), name, page, &fresh);
                 }
             }
         }
@@ -645,87 +806,29 @@ impl Render for DebugView {
             .children(frames);
 
         let level = self.selected_level();
-        let colors = self.colors;
-        let variables = rows(&self.variables)
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let marker = if !row.expandable {
-                    " "
-                } else if row.expanded {
-                    "\u{25BE}"
-                } else {
-                    "\u{25B8}"
-                };
-                let path = row.path.clone();
-                let kind = row.kind.clone();
-                div()
-                    .id(SharedString::from(format!("debug-variable-{index}")))
-                    .flex()
-                    .flex_row()
-                    .gap(px(4.0))
-                    .pl(px(8.0 + 14.0 * row.depth as f32))
-                    .min_h(px(20.0))
-                    .whitespace_nowrap()
-                    .child(
-                        div()
-                            .w(px(10.0))
-                            .flex_none()
-                            .text_color(muted)
-                            .child(marker),
-                    )
-                    .child(spans_element(&row.spans, &colors))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.click_row(level, &path, &kind, cx);
-                    }))
-            });
+        let bar = self.evaluate_bar(cx);
+        let result_rows = self.tree(TreeList::Result, level, cx);
+        let variable_rows = self.tree(TreeList::Variables, level, cx);
         let variables = div()
-            .id("debug-variables")
             .flex()
             .flex_col()
             .flex_1()
             .min_w(px(0.0))
-            .overflow_scroll()
-            .py(px(4.0))
-            .font_family("JetBrains Mono")
-            .children(variables);
+            .child(bar)
+            .child(
+                div()
+                    .id("debug-variables")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .overflow_scroll()
+                    .py(px(4.0))
+                    .font_family("JetBrains Mono")
+                    .children(result_rows)
+                    .children(variable_rows),
+            );
 
-        let watch_rows = self.watches.iter().enumerate().map(|(index, watch)| {
-            let shown = match &watch.value {
-                None => vec![Span::new(
-                    format!("{} = ...", watch.expression),
-                    SpanClass::Muted,
-                )],
-                Some(Ok(node)) => node.spans(),
-                Some(Err(message)) => vec![Span::new(
-                    format!("{} = {message}", watch.expression),
-                    SpanClass::Error,
-                )],
-            };
-            div()
-                .id(SharedString::from(format!("debug-watch-{index}")))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .pl(px(8.0))
-                .pr(px(4.0))
-                .min_h(px(20.0))
-                .whitespace_nowrap()
-                .child(spans_element(&shown, &colors))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("debug-unwatch-{index}")))
-                        .px(px(4.0))
-                        .text_color(muted)
-                        .hover(move |style| style.text_color(normal))
-                        .child("\u{00D7}")
-                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                            cx.emit(DebugViewEvent::RemoveWatch(index));
-                        })),
-                )
-        });
+        let watch_rows = self.tree(TreeList::Watches, level, cx);
         let watches = div()
             .flex()
             .flex_col()
@@ -765,13 +868,28 @@ impl Render for DebugView {
                     .children(watch_rows),
             );
 
-        div()
+        let mut root = div()
+            .id("debug-view")
             .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_row()
             .bg(color(editor.background))
             .text_color(normal)
+            // Typed text must reach the fields, not the widget library's Tab and Ctrl+C.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if this.key_down(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
+                    if this.menu.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(side)
             .child(
                 div()
@@ -790,15 +908,76 @@ impl Render for DebugView {
                             .child(variables)
                             .child(watches),
                     ),
-            )
-            .into_any_element()
+            );
+        if self.input_active || self.editing.is_some() {
+            root = root.key_context(KEY_CONTEXT);
+        }
+        root.children(self.menu_overlay(cx)).into_any_element()
     }
 }
 
 impl DebugView {
-    /// A click on a variable opens or closes it; on `... more` loads the next page.
-    fn click_row(&mut self, frame: u32, path: &[usize], kind: &RowKind, cx: &mut Context<Self>) {
-        let Some(node) = node_at(&mut self.variables, path) else {
+    fn nodes_mut(&mut self, list: TreeList) -> &mut [Node] {
+        match list {
+            TreeList::Variables => &mut self.variables,
+            TreeList::Watches => &mut self.watches,
+            TreeList::Result => match self.result.as_mut() {
+                Some(node) => std::slice::from_mut(node),
+                None => &mut [],
+            },
+        }
+    }
+
+    fn nodes(&self, list: TreeList) -> &[Node] {
+        match list {
+            TreeList::Variables => &self.variables,
+            TreeList::Watches => &self.watches,
+            TreeList::Result => self.result.as_slice(),
+        }
+    }
+
+    /// A click into the evaluate bar: it takes the keyboard.
+    fn focus_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input_active = true;
+        self.editing = None;
+        self.menu = None;
+        self.take_keyboard(window, cx);
+        cx.notify();
+    }
+
+    /// Takes the keyboard for the evaluate bar or a watch that is edited.
+    fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        cx.emit(DebugViewEvent::Focused);
+    }
+
+    /// A click on a variable opens or closes it; on `... more` it loads the next page. A double
+    /// click on a watch edits it.
+    fn click_row(&mut self, click: &RowClick, window: &mut Window, cx: &mut Context<Self>) {
+        let RowClick {
+            list,
+            frame,
+            path,
+            kind,
+            count: click_count,
+        } = click;
+        let (list, frame, path, kind, click_count) =
+            (*list, *frame, path.as_slice(), kind, *click_count);
+        self.menu = None;
+        self.input_active = false;
+        self.editing = None;
+        self.selected_watch = None;
+        self.take_keyboard(window, cx);
+        if list == TreeList::Watches && path.len() == 1 && *kind == RowKind::Variable {
+            self.selected_watch = Some(path[0]);
+            if click_count >= 2 {
+                let text = self.watches.get(path[0]).map(|w| w.name.clone());
+                self.editing = text.map(|text| (path[0], TextField::with_text(&text)));
+                cx.notify();
+                return;
+            }
+        }
+        let Some(node) = node_at(self.nodes_mut(list), path) else {
             return;
         };
         match kind {
@@ -824,10 +1003,292 @@ impl DebugView {
                         page: 0,
                     });
                 }
-                cx.notify();
             }
             RowKind::Variable => {}
         }
+        cx.notify();
+    }
+
+    /// Keys while the evaluate bar or a watch has the keyboard; `true` if the key was used.
+    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if let Some((index, field)) = &mut self.editing {
+            let index = *index;
+            match key {
+                "enter" => {
+                    let expression = field.text().trim().to_owned();
+                    self.editing = None;
+                    if !expression.is_empty() {
+                        cx.emit(DebugViewEvent::EditWatch { index, expression });
+                    }
+                }
+                "escape" => self.editing = None,
+                _ => {
+                    if field.handle_key(event, cx) == FieldKey::Ignored {
+                        return false;
+                    }
+                }
+            }
+            cx.notify();
+            return true;
+        }
+        if self.input_active {
+            let text = self.input.text().trim().to_owned();
+            match key {
+                "enter" if modifiers.control && modifiers.shift => {
+                    if !text.is_empty() {
+                        cx.emit(DebugViewEvent::AddWatchExpression(text));
+                        self.input = TextField::new();
+                    }
+                }
+                "enter" if !modifiers.control && !modifiers.alt => {
+                    if !text.is_empty() {
+                        cx.emit(DebugViewEvent::Evaluate(text));
+                    }
+                }
+                "escape" => self.input_active = false,
+                _ => {
+                    if self.input.handle_key(event, cx) == FieldKey::Ignored {
+                        return false;
+                    }
+                }
+            }
+            cx.notify();
+            return true;
+        }
+        if matches!(key, "delete" | "backspace")
+            && let Some(index) = self.selected_watch.take()
+        {
+            cx.emit(DebugViewEvent::RemoveWatch(index));
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// The line above the variables that takes an expression.
+    fn evaluate_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ui = &self.theme.ui;
+        let (before, after) = self.input.split();
+        let empty = before.is_empty() && after.is_empty();
+        let mut bar = div()
+            .id("debug-evaluate-bar")
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .h(px(26.0))
+            .px(px(8.0))
+            .border_b_1()
+            .border_color(color(ui.border))
+            .font_family("JetBrains Mono")
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                    this.focus_bar(window, cx);
+                    cx.stop_propagation();
+                }),
+            );
+        if empty && !self.input_active {
+            return bar
+                .text_color(color(ui.menu_disabled_foreground))
+                .child("Evaluate expression (Enter) or add a watch (Ctrl+Shift+Enter)");
+        }
+        bar = bar.child(SharedString::from(before));
+        if self.input_active {
+            bar = bar.child(div().w(px(1.0)).h(px(16.0)).bg(color(ui.foreground)));
+        }
+        bar.child(SharedString::from(after))
+    }
+
+    /// The rows of one of the lists.
+    fn tree(&self, list: TreeList, frame: u32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let ui = &self.theme.ui;
+        let editor = &self.theme.editor;
+        let muted = color(ui.menu_disabled_foreground);
+        let normal = color(editor.foreground);
+        let selected_background = color(editor.selection_background);
+        let colors = self.colors;
+        rows(self.nodes(list))
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let top_watch =
+                    list == TreeList::Watches && row.depth == 0 && row.kind == RowKind::Variable;
+                let editing = match &self.editing {
+                    Some((at, field)) if top_watch && *at == row.path[0] => Some(field.split()),
+                    _ => None,
+                };
+                let selected = top_watch && self.selected_watch == Some(row.path[0]);
+                let marker = if !row.expandable {
+                    " "
+                } else if row.expanded {
+                    "\u{25BE}"
+                } else {
+                    "\u{25B8}"
+                };
+                let content: AnyElement = match editing {
+                    Some((before, after)) => div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .px(px(4.0))
+                        .border_1()
+                        .border_color(color(ui.tab_selected_underline))
+                        .child(SharedString::from(before))
+                        .child(div().w(px(1.0)).h(px(14.0)).bg(color(ui.foreground)))
+                        .child(SharedString::from(after))
+                        .into_any_element(),
+                    None => spans_element(&row.spans, &colors).into_any_element(),
+                };
+                let (path, kind) = (row.path.clone(), row.kind.clone());
+                let (menu_path, watch_index) = (row.path.clone(), row.path[0]);
+                let mut line = div()
+                    .id(SharedString::from(format!("debug-{}-{index}", list.name())))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .pl(px(8.0 + 14.0 * row.depth as f32))
+                    .pr(px(4.0))
+                    .min_h(px(20.0))
+                    .whitespace_nowrap()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            let click = RowClick {
+                                list,
+                                frame,
+                                path: path.clone(),
+                                kind: kind.clone(),
+                                count: event.click_count,
+                            };
+                            this.click_row(&click, window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                            this.menu = Some(Menu {
+                                list,
+                                path: menu_path.clone(),
+                                at: event.position,
+                            });
+                            cx.notify();
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .w(px(10.0))
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child(marker),
+                            )
+                            .child(content),
+                    );
+                if selected {
+                    line = line.bg(selected_background);
+                }
+                if top_watch {
+                    line = line.child(
+                        div()
+                            .id(SharedString::from(format!("debug-unwatch-{watch_index}")))
+                            .px(px(4.0))
+                            .text_color(muted)
+                            .hover(move |style| style.text_color(normal))
+                            .child("\u{00D7}")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_this, _event: &MouseDownEvent, _window, cx| {
+                                    cx.emit(DebugViewEvent::RemoveWatch(watch_index));
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                    );
+                }
+                line
+            })
+            .collect()
+    }
+
+    /// The context menu of a variable.
+    fn menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.menu.as_ref()?;
+        let node = node_ref(self.nodes(menu.list), &menu.path)?;
+        let ui = &self.theme.ui;
+        let mut items = vec![
+            (
+                "Add to Watches",
+                MenuItem::AddToWatches,
+                node.expression().is_some(),
+            ),
+            ("Copy Value", MenuItem::CopyValue, true),
+        ];
+        if menu.list == TreeList::Watches && menu.path.len() == 1 {
+            items.push(("Remove Watch", MenuItem::RemoveWatch, true));
+        }
+        let hover = color(ui.hover_background);
+        let entries = items.into_iter().map(|(label, item, enabled)| {
+            let entry = div()
+                .id(SharedString::from(label))
+                .px(px(12.0))
+                .py(px(3.0))
+                .child(label);
+            if !enabled {
+                return entry.text_color(color(ui.menu_disabled_foreground));
+            }
+            entry.hover(move |style| style.bg(hover)).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
+                    this.run_menu_item(item, cx);
+                    cx.stop_propagation();
+                }),
+            )
+        });
+        let popup = div()
+            .flex()
+            .flex_col()
+            .py(px(4.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(color(ui.popup_border))
+            .bg(color(ui.popup_background))
+            .text_color(color(ui.foreground))
+            .children(entries);
+        Some(
+            deferred(anchored().position(menu.at).snap_to_window().child(popup))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+
+    fn run_menu_item(&mut self, item: MenuItem, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.take() else {
+            return;
+        };
+        let Some(node) = node_ref(self.nodes(menu.list), &menu.path) else {
+            return;
+        };
+        match item {
+            MenuItem::AddToWatches => {
+                if let Some(expression) = node.expression() {
+                    cx.emit(DebugViewEvent::AddWatchExpression(expression.to_owned()));
+                }
+            }
+            MenuItem::CopyValue => {
+                cx.write_to_clipboard(ClipboardItem::new_string(node.copy_text()))
+            }
+            MenuItem::RemoveWatch => cx.emit(DebugViewEvent::RemoveWatch(menu.path[0])),
+        }
+        cx.notify();
     }
 }
 
@@ -846,14 +1307,68 @@ impl DebugView {
 
     /// The watches as text: `$a = {int} 1`, or the complaint.
     pub(crate) fn watch_summary(&self) -> Vec<String> {
-        self.watches
-            .iter()
-            .map(|watch| match &watch.value {
-                None => format!("{} = ...", watch.expression),
-                Some(Ok(node)) => node.label(),
-                Some(Err(message)) => format!("{} = {message}", watch.expression),
-            })
-            .collect()
+        self.watches.iter().map(Node::label).collect()
+    }
+
+    /// The result of the evaluate bar as text.
+    pub(crate) fn result_summary(&self) -> Option<String> {
+        self.result.as_ref().map(Node::label)
+    }
+
+    /// Puts text into the evaluate bar, as typing does; into a watch that is being edited it
+    /// replaces the text.
+    pub(crate) fn type_into_bar(&mut self, text: &str) {
+        match &mut self.editing {
+            Some((_, field)) => *field = TextField::with_text(text),
+            None => {
+                self.input.insert(text);
+            }
+        }
+    }
+
+    /// Whether the evaluate bar has the keyboard.
+    pub(crate) fn bar_is_active(&self) -> bool {
+        self.input_active
+    }
+
+    /// What a click into the evaluate bar does.
+    pub(crate) fn click_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_bar(window, cx);
+    }
+
+    /// What a click on a watch does: it is chosen, and the view takes the keyboard.
+    pub(crate) fn click_watch(
+        &mut self,
+        index: usize,
+        clicks: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let click = RowClick {
+            list: TreeList::Watches,
+            frame: self.selected_level(),
+            path: vec![index],
+            kind: RowKind::Variable,
+            count: clicks,
+        };
+        self.click_row(&click, window, cx);
+    }
+
+    /// Chooses an item of the context menu of the variable at `index`.
+    pub(crate) fn variable_menu(&mut self, index: usize, add: bool, cx: &mut Context<Self>) {
+        self.menu = Some(Menu {
+            list: TreeList::Variables,
+            path: vec![index],
+            at: Point::default(),
+        });
+        self.run_menu_item(
+            if add {
+                MenuItem::AddToWatches
+            } else {
+                MenuItem::CopyValue
+            },
+            cx,
+        );
     }
 }
 
@@ -950,6 +1465,76 @@ mod tests {
         assert!(!full.is_empty_array());
         assert!(!session.is_empty_array());
         assert_eq!(full.in_context(1).context, 1);
+    }
+
+    #[test]
+    fn a_value_that_was_read_keeps_its_expression_and_can_be_opened() {
+        // `property_get` gives the value an expression of its own: its children can be asked for.
+        let read = property("items", "array", None, vec![], 40);
+        let node = Node::from_result("$this->items", &read, 0);
+        assert_eq!(node.expression(), Some("$items"));
+        assert!(node.expandable() && node.has_more());
+        // `eval` gives none: only what came with the value is there to open.
+        let mut run = property("items", "array", None, vec![], 40);
+        run.full_name = String::new();
+        let node = Node::from_result("1 + 1", &run, 0);
+        assert_eq!(node.expression(), None);
+        assert!(!node.has_more());
+    }
+
+    #[test]
+    fn watches_that_wait_or_failed_say_so() {
+        assert_eq!(Node::pending("$a").label(), "$a = ...");
+        assert_eq!(
+            Node::failed("$a", "syntax error")
+                .spans()
+                .last()
+                .map(|s| s.class),
+            Some(SpanClass::Error)
+        );
+        assert_eq!(
+            Node::failed("$a", "syntax error").label(),
+            "$a = syntax error"
+        );
+        assert!(!Node::pending("$a").expandable());
+    }
+
+    #[test]
+    fn children_arrive_in_every_list_that_shows_the_variable() {
+        let child = |name: &str| Node::from_property(&property(name, "int", Some("1"), vec![], 0));
+        let variable = |children| {
+            let mut node = Node::from_property(&property("this", "object", None, vec![], 5));
+            node.children = children;
+            node
+        };
+        let mut variables = vec![variable(vec![])];
+        let mut watches = vec![variable(vec![child("a")])];
+        let first = [child("a"), child("b")];
+        fill(&mut variables, "$this", 0, &first);
+        fill(&mut watches, "$this", 0, &first);
+        assert_eq!(variables[0].children.len(), 2);
+        assert_eq!(watches[0].children.len(), 2, "the first page replaces");
+        // A later page adds.
+        fill(&mut variables, "$this", 1, &[child("c")]);
+        assert_eq!(variables[0].children.len(), 3);
+        assert!(variables[0].requested);
+        // Another variable is left alone.
+        fill(&mut variables, "$other", 0, &[]);
+        assert_eq!(variables[0].children.len(), 3);
+    }
+
+    #[test]
+    fn copy_value_gives_the_value_without_its_type() {
+        let text = |p: Property| Node::from_property(&p).copy_text();
+        assert_eq!(
+            text(property("s", "string", Some("KB-100"), vec![], 0)),
+            "KB-100"
+        );
+        assert_eq!(text(property("n", "int", Some("7"), vec![], 0)), "7");
+        assert_eq!(text(property("b", "bool", Some("1"), vec![], 0)), "true");
+        assert_eq!(text(property("c", "null", None, vec![], 0)), "null");
+        assert_eq!(text(property("a", "array", None, vec![], 3)), "{array[3]}");
+        assert_eq!(Node::failed("$a", "boom").copy_text(), "boom");
     }
 
     #[test]

@@ -98,12 +98,23 @@ Layout and texts are from a screenshot of PhpStorm 2026.3 (Darcula).
   below; an error of the expression, such as a syntax error or an exception, is shown in red and the
   session goes on. `Add to Watches` under a result watches it; `Esc` closes. **Evaluating runs
   code in the debugged program**, with its side effects.
-- Xdebug evaluates in the innermost frame only. For a chosen outer frame a plain variable path
-  (`$a`, `$this->items`, `$a['x']`) is read from that frame; any other expression still runs in the
-  innermost frame.
-- `Watches` is a third pane of the Debug window. `+` asks for an expression (the dialog in its
-  `Add Watch` form), `x` removes one. The values are asked for again at every stop and when another
-  frame is chosen. The expressions are saved per project folder in the settings.
+- Xdebug evaluates code in the innermost frame only. A plain variable path (`$a`, `$this->items`,
+  `$a['x']`, `$_SESSION['cart']`) is not run but read, from the chosen frame, with `property_get`;
+  such a value has an expression of its own, so its children can be opened and loaded in pages.
+  Any other expression runs in the innermost frame and shows only the children that came with it.
+  A variable that is not defined says so (Xdebug cannot tell that from a failure).
+- **The evaluate bar** (#248) is the line above the variables: `Evaluate expression (Enter) or add
+  a watch (Ctrl+Shift+Enter)`, the text of PhpStorm 2026.3 (checked on a screenshot). Click it to
+  type. `Enter` evaluates; the result is the first line of the list, named `result`, and can be
+  opened. `Ctrl+Shift+Enter` adds the text as a watch and empties the bar; `Esc` leaves the bar.
+- **Watches** are the third pane of the Debug window. They are trees like the variables: a watch of
+  an object or array opens, `... more` loads the next page. `+` asks for an expression (the dialog in
+  its `Add Watch` form), `x` removes one, `Delete` removes the chosen one, a double click edits it
+  in place (`Enter` saves, `Esc` cancels). The values are asked for again at every stop and when
+  another frame is chosen. The expressions are saved per project folder in the settings.
+- **Context menu of a variable** (right click, in the variables, the result and the watches): `Add
+  to Watches` (for a value that has an expression), `Copy Value` (the value without its `{type}`,
+  a string without its quotes) and, on a watch, `Remove Watch`.
 - With the script stopped, resting the mouse on a variable in the editor for 0.4 s shows its value
   in a popup (`$this->items` for the word `items` of `$this->items`); it goes when the mouse moves
   on or leaves the editor. Only variables and property chains are shown: nothing that calls a
@@ -126,18 +137,20 @@ Layout and texts are from a screenshot of PhpStorm 2026.3 (Darcula).
 - A stopped script is shown only when its file is in the project.
 - The Debug window has no `Console` tab, no `Threads` or `Watches` panes, no `Force Step Into`,
   `Smart Step Into`, `Pause Program`, `Mute Breakpoints` or `Rerun`, and no inline values in the
-  editor. The user-defined constants of Xdebug's third context are not shown, and the empty
+  editor. (The `Watches` pane is a pane of its own, not a part of the variables list.)
+  The user-defined constants of Xdebug's third context are not shown, and the empty
   superglobals cannot be shown (PhpStorm's `Hide Empty Superglobals` toggle is not offered; they are
   always hidden, which is PhpStorm's default). The variables have no type icons, and PhpStorm's
   `{string[3]}` form for a list of strings is shown as a plain array.
-- PhpStorm has an evaluate bar above the variables (`Evaluate expression (Enter) or add a watch
-  (Ctrl+Shift+Enter)`); PHPR uses the `Alt+F8` dialog and the `+` of the Watches pane instead.
 - The buttons use Lucide icons, not PhpStorm's.
 - No `Set Value` (out of scope of #189), no `Quick Evaluate Expression` (`Ctrl+Alt+F8`), no code
   fragment mode in the dialog, no completion in the expression field.
-- Watches cannot be edited (remove and add again), are not trees (one line each), cannot be
-  added from the editor's context menu and are not reordered. The result of an evaluation shows only the
-  children that came with it, one level, because Xdebug gives such a value no expression to ask
-  for more.
+- Watches cannot be added from the editor's context menu or by dragging, and are not reordered.
+  The result of an expression that is not a variable path (a call, a calculation) shows only the
+  children that came with it, one level, because Xdebug gives such a value no expression to ask for
+  more. The bar has no completion and no history.
+- The context menu has fewer items than PhpStorm's (no `Set Value`, `Jump to Source`, `Mark
+  Object`, ...); the items were not read from the installation, only the names `Add to Watches` and
+  `Copy Value` follow PhpStorm.
 - The value on hover is a plain list of lines, not a tree, and does not follow `Ctrl+hover`
   (PhpStorm's `Quick Evaluate` selection) or an editor selection.

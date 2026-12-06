@@ -1320,6 +1320,9 @@ impl MainWindow {
             Focus::ToolWindow if self.tool_windows.active() == Some("Find") => {
                 self.find_view.read(cx).focus_handle(cx)
             }
+            Focus::ToolWindow if self.tool_windows.active() == Some("Debug") => {
+                self.debug_view.read(cx).focus_handle(cx)
+            }
             // While a tab is renamed the window takes the keys.
             Focus::ToolWindow
                 if self.tool_windows.active() == Some("Terminal")

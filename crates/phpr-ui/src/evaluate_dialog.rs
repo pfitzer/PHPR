@@ -84,12 +84,13 @@ impl EvaluateDialog {
         &mut self,
         expression: &str,
         result: Result<&Property, String>,
+        context: u32,
         cx: &mut Context<Self>,
     ) {
         self.busy = false;
         self.result = Some((
             expression.to_owned(),
-            result.map(|property| Node::from_result(expression, property)),
+            result.map(|property| Node::from_result(expression, property, context)),
         ));
         cx.notify();
     }

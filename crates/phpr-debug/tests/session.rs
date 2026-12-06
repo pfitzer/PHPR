@@ -269,6 +269,16 @@ fn stepping_xdebug(addr: SocketAddr) -> std::thread::JoinHandle<Vec<String>> {
                     r#"context="1""#,
                     r#"<property name="$_SERVER" fullname="$_SERVER" type="array" children="1" numchildren="1" page="0" pagesize="32"/><property name="$_GET" fullname="$_GET" type="array" children="0" numchildren="0" page="0" pagesize="32"/>"#,
                 ),
+                "property_get"
+                    if command.contains("-n $nope")
+                        || (command.contains("-n $_SESSION") && command.contains("-c 0")) =>
+                {
+                    response(
+                        &command,
+                        r#"status="break" reason="ok""#,
+                        r#"<error code="300"><message><![CDATA[can not get property]]></message></error>"#,
+                    )
+                }
                 "property_get" if command.contains("-n $_SESSION") => response(
                     &command,
                     "",
@@ -623,4 +633,51 @@ fn a_connection_without_a_request_has_no_request_info() {
     assert_eq!(incoming.request(), &phpr_debug::RequestInfo::default());
     incoming.refuse();
     client.join().unwrap();
+}
+
+#[test]
+fn variable_paths_are_read_not_run_and_keep_their_expression() {
+    let (listener, events, sender) = listen();
+    let xdebug = stepping_xdebug(listener.local_addr());
+    let session = accept(&listener, &events, sender, vec![breakpoint()]);
+    assert!(matches!(next(&events), Event::Stopped { .. }));
+    both_variable_events(&events);
+
+    let ask = |id: u64, expression: &str| {
+        session.send(Control::Evaluate {
+            id,
+            frame: 0,
+            expression: expression.to_owned(),
+        });
+        match next(&events) {
+            Event::Evaluated {
+                context, result, ..
+            } => (context, result),
+            _ => panic!("expected an evaluation"),
+        }
+    };
+    // A variable of the innermost frame is read too: its answer has an expression of its own.
+    let (context, result) = ask(1, "$this");
+    let this = result.unwrap();
+    assert_eq!((context, this.full_name.as_str()), (0, "$this"));
+    // A superglobal is looked for in Xdebug's other context.
+    let (context, session_value) = ask(2, "$_SESSION");
+    assert_eq!(context, 1);
+    assert_eq!(session_value.unwrap().name, "$_SESSION");
+    // Xdebug cannot tell an undefined variable from a failure; the user is told in words.
+    let (_, undefined) = ask(3, "$nope");
+    assert_eq!(undefined.unwrap_err(), "The variable is not defined here");
+
+    session.stop();
+    drop(session);
+    let seen = xdebug.join().unwrap();
+    assert!(
+        seen.iter()
+            .any(|c| c.starts_with("property_get") && c.contains("-n $this -d 0 -c 0 -p 0")),
+        "{seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|c| c.starts_with("eval")),
+        "reading a variable must not run code: {seen:?}"
+    );
 }

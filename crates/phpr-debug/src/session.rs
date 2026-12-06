@@ -77,6 +77,9 @@ pub enum Event {
         session: SessionId,
         /// The id the request carried.
         id: u64,
+        /// Xdebug's context the value was read from: 1 for a superglobal, else 0. Children of
+        /// the value are asked for in this context.
+        context: u32,
         /// The value, or what Xdebug said about the expression (a syntax error, an exception).
         result: Result<Property, String>,
     },
@@ -114,9 +117,9 @@ pub enum Control {
     RunToCursor(LineBreakpoint),
     /// Evaluate an expression. This runs code in the debugged script.
     ///
-    /// Xdebug evaluates in the innermost frame only. For another frame the expression is read
-    /// with `property_get` when it is a plain variable path such as `$this->items['a']`; anything
-    /// else is evaluated in the innermost frame.
+    /// A plain variable path such as `$this->items['a']` is read from the given frame with
+    /// `property_get`; the value has an expression of its own, so its children can be asked for.
+    /// Anything else is evaluated with `eval`, which Xdebug runs in the innermost frame only.
     Evaluate {
         /// Comes back in [`Event::Evaluated`].
         id: u64,
@@ -339,32 +342,74 @@ impl Driver {
     }
 
     /// Evaluates an expression and reports the result or Xdebug's complaint.
+    ///
+    /// A plain variable path is read, not run: `property_get` gives the value a name and an
+    /// expression of its own, so the UI can ask for its children later. Anything else goes through
+    /// `eval`, which runs code in the innermost frame.
     fn evaluate(&mut self, id: u64, frame: u32, expression: &str) -> Result<(), DebugError> {
-        let response = if frame > 0 && is_variable_path(expression) {
-            let depth = frame.to_string();
-            self.connection.command(
-                "property_get",
-                &[("n", expression), ("d", &depth), ("c", "0"), ("p", "0")],
-                None,
-            )
+        let (result, context) = if is_variable_path(expression) {
+            self.read_variable(frame, expression)?
         } else {
-            self.connection.command("eval", &[], Some(expression))
-        };
-        let result = match response {
-            Ok(response) => response
-                .properties
-                .into_iter()
-                .next()
-                .ok_or_else(|| "The expression has no value".to_owned()),
-            Err(DebugError::Remote { message, .. }) => Err(message),
-            Err(error) => return Err(error),
+            let result = match self.connection.command("eval", &[], Some(expression)) {
+                Ok(response) => response
+                    .properties
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| "The expression has no value".to_owned()),
+                Err(DebugError::Remote { message, .. }) => Err(message),
+                Err(error) => return Err(error),
+            };
+            (result, 0)
         };
         let _ = self.events.send(Event::Evaluated {
             session: self.id,
             id,
+            context,
             result,
         });
         Ok(())
+    }
+
+    /// Reads a variable path from a frame, from the locals or, for a superglobal, from Xdebug's
+    /// other context; says in which one it was found.
+    fn read_variable(
+        &mut self,
+        frame: u32,
+        expression: &str,
+    ) -> Result<(Result<Property, String>, u32), DebugError> {
+        let depth = frame.to_string();
+        let contexts: &[&str] = if expression.trim_start().starts_with("$_") {
+            &["0", "1"]
+        } else {
+            &["0"]
+        };
+        let mut failure = "The variable is not defined here".to_owned();
+        for (index, context) in contexts.iter().enumerate() {
+            match self.connection.command(
+                "property_get",
+                &[
+                    ("n", expression.trim()),
+                    ("d", &depth),
+                    ("c", context),
+                    ("p", "0"),
+                ],
+                None,
+            ) {
+                Ok(response) => {
+                    if let Some(property) = response.properties.into_iter().next() {
+                        return Ok((Ok(property), u32::try_from(index).unwrap_or(0)));
+                    }
+                }
+                // Xdebug cannot tell an undefined variable from a failure.
+                Err(DebugError::Remote { code, message }) => {
+                    if code != 300 {
+                        failure = message;
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok((Err(failure), 0))
     }
 
     /// The locals and the superglobals of a frame.
