@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192)
 
 ## Reference
 
@@ -215,6 +215,22 @@ Reference: the clock button next to `Amend` in PhpStorm's Commit window.
   others and of commits made in a terminal appear too, and nothing is stored in the settings.
   The first line is shown, the whole message is inserted.
 - The icon is Lucide `rotate-ccw-clock`; the bundle has no `history` icon.
+
+## Merge and rebase (#192)
+
+Reference: the actions of a branch in PhpStorm's branch popup.
+
+- A branch's actions now include `Rebase '<current>' onto '<branch>'` and `Merge '<branch>' into
+  '<current>'` (disabled for the current branch), in this order after `New Branch from ...`.
+- A merge or rebase that stops with conflicts leaves the repository in git's own state and the
+  popup shows `Stopped with conflicts in n file(s)`. While it is not finished the popup lists
+  `Continue Merge`/`Continue Rebase` and `Abort Merge`/`Abort Rebase` below `New Branch...`.
+- `Continue` needs the conflicts resolved and staged (`git merge --continue`, `git rebase
+  --continue` without opening an editor); `Abort` restores the state from before.
+- Resolving the conflicts in the IDE is #193; until then they are edited in the files.
+
+Not there: `Checkout and Rebase onto '<branch>'`, interactive rebase, `Pull into` from the
+branch popup, and the squash and no-fast-forward options of a merge.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

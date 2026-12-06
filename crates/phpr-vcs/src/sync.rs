@@ -1,7 +1,6 @@
 //! Bringing in what others pushed: `fetch` and `pull`.
 
 use crate::git::{GitError, Repository};
-use crate::status::EntryKind;
 
 /// How `pull` combines the remote's commits with the local ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -33,25 +32,7 @@ impl Repository {
             PullMode::Merge => "--no-rebase",
             PullMode::Rebase => "--rebase",
         };
-        self.send(&["pull", "--no-edit", flag]).map_err(|err| {
-            // The conflicts are listed on git's standard output, which an error does not carry.
-            let conflicts = self
-                .status()
-                .map(|status| {
-                    status
-                        .entries
-                        .iter()
-                        .filter(|entry| entry.kind == EntryKind::Conflict)
-                        .count()
-                })
-                .unwrap_or(0);
-            match conflicts {
-                0 => err,
-                n => self.refuse(&format!(
-                    "{err}
-The pull stopped with conflicts in {n} file(s). Resolve them, or undo                      it with `git merge --abort` / `git rebase --abort`."
-                )),
-            }
-        })
+        self.send(&["pull", "--no-edit", flag])
+            .map_err(|err| self.with_conflicts(err))
     }
 }

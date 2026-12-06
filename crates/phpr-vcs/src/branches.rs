@@ -1,6 +1,7 @@
 //! Listing, switching, creating, renaming and deleting branches.
 
 use crate::git::{Environment, GitError, Repository};
+use crate::status::EntryKind;
 
 /// A branch of this repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,15 @@ pub struct LocalBranch {
     pub behind: u32,
 }
 
+/// An integration that stopped and waits for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    /// A merge with conflicts.
+    Merging,
+    /// A rebase that stopped.
+    Rebasing,
+}
+
 /// All branches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Branches {
@@ -24,6 +34,8 @@ pub struct Branches {
     pub local: Vec<LocalBranch>,
     /// The branches of remotes (`origin/main`), without a remote's `HEAD`.
     pub remote: Vec<String>,
+    /// A merge or rebase that has not ended.
+    pub operation: Option<Operation>,
 }
 
 /// Reads `git for-each-ref` with the format of [`Repository::branches`].
@@ -77,7 +89,83 @@ impl Repository {
             "refs/heads",
             "refs/remotes",
         ])?;
-        Ok(parse_branches(&output))
+        let mut branches = parse_branches(&output);
+        // `rev-parse` fails for a name that does not exist.
+        branches.operation = if self
+            .read(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+            .is_ok()
+        {
+            Some(Operation::Merging)
+        } else if self.read(&["rebase", "--show-current-patch"]).is_ok() {
+            Some(Operation::Rebasing)
+        } else {
+            None
+        };
+        Ok(branches)
+    }
+
+    /// Merges `branch` into the checked out one. Stops with conflicts, which stay in the working
+    /// tree; [`Repository::abort`] undoes the merge.
+    ///
+    /// # Errors
+    /// What git said; with conflicts also how many files are affected.
+    pub fn merge(&self, branch: &str) -> Result<(), GitError> {
+        self.change(&["merge", "--no-edit", branch])
+            .map_err(|err| self.with_conflicts(err))
+    }
+
+    /// Replays the checked out branch on top of `onto`.
+    ///
+    /// # Errors
+    /// What git said; with conflicts also how many files are affected.
+    pub fn rebase(&self, onto: &str) -> Result<(), GitError> {
+        self.change(&["rebase", onto])
+            .map_err(|err| self.with_conflicts(err))
+    }
+
+    /// Ends a merge or rebase that stopped, once the conflicts are resolved and staged.
+    ///
+    /// # Errors
+    /// If files are still in conflict, or git fails.
+    pub fn continue_operation(&self, operation: Operation) -> Result<(), GitError> {
+        let variables = [("GIT_TERMINAL_PROMPT", "0"), ("GIT_EDITOR", "true")];
+        let args: &[&str] = match operation {
+            Operation::Merging => &["merge", "--continue"],
+            Operation::Rebasing => &["rebase", "--continue"],
+        };
+        self.run_with_input(args, &variables, Environment::Shell, &[])
+            .map(|_| ())
+            .map_err(|err| self.with_conflicts(err))
+    }
+
+    /// Gives up a merge or rebase that stopped and restores the state from before.
+    ///
+    /// # Errors
+    /// If git fails.
+    pub fn abort(&self, operation: Operation) -> Result<(), GitError> {
+        match operation {
+            Operation::Merging => self.change(&["merge", "--abort"]),
+            Operation::Rebasing => self.change(&["rebase", "--abort"]),
+        }
+    }
+
+    /// Adds the number of conflicting files to a failure; conflicts are listed on git's standard
+    /// output, which an error does not carry.
+    pub(crate) fn with_conflicts(&self, err: GitError) -> GitError {
+        let conflicts = self
+            .status()
+            .map(|status| {
+                status
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.kind == EntryKind::Conflict)
+                    .count()
+            })
+            .unwrap_or(0);
+        match conflicts {
+            0 => err,
+            n => self.refuse(&format!("{err}\nStopped with conflicts in {n} file(s).")),
+        }
     }
 
     /// Checks whether git accepts `name` for a branch.

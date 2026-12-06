@@ -12,7 +12,7 @@ mod status;
 mod sync;
 mod trust;
 
-pub use branches::{Branches, LocalBranch};
+pub use branches::{Branches, LocalBranch, Operation};
 pub use console::{Console, ConsoleLine, LineKind};
 pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
 pub use history::{BlameLine, FileCommit};
