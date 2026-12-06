@@ -40,7 +40,9 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Navigation:** [Go to Line, Back and Forward, Recent Locations and
   bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
 - **PHP intelligence** through the bundled language server: code completion with `use` imports
-  (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`).
+  (`Ctrl+Space`) and Go to Declaration (`Ctrl+B`, `Ctrl+Click`); the same for JavaScript and
+  TypeScript files through the native TypeScript 7 server in trusted projects
+  ([docs/typescript.md](docs/typescript.md)).
 - **Git:** [file status colors, the branch and change markers with rollback, committing, pushing, diffs, the history of a file, `Annotate with Git Blame`, the
   [branch popup](docs/parity/git.md) (switch, create, rename, delete), `Fetch`, `Pull...` and
   `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, the history of
@@ -81,6 +83,9 @@ cargo run -- path/to/project   # opens a folder or a file
 cargo run -- --theme light     # IntelliJ Light; also PHPR_THEME=light
 PHPR_LOG=debug cargo run       # log filter
 ```
+
+For JavaScript and TypeScript intelligence run `scripts/typescript.sh install` (downloads the pinned
+TypeScript 7 server); a project can also bring its own in `node_modules`.
 
 For projects inside WSL (opened through `\\wsl.localhost\...`) also build the Linux programs (language server and file watcher)
 with `scripts/backend.sh linux` (needs Docker); it then runs inside the distribution.

@@ -41,8 +41,10 @@ the default keymap and `ActionsBundle` of the local installation.
   ends after 120 s with an error. The first answer on a big project or a network share can take
   about 45 s (measured on a WSL project). Closing the project or the window gives up a waiting
   request instead of waiting for it.
-- Only PHP files (`.php`, `.phtml`, `.inc`, `.php3`-`.php7`, `.phps`) are sent to the server, and
-  only while a project is open; the server is started when the project opens.
+- Only PHP files (`.php`, `.phtml`, `.inc`, `.php3`-`.php7`, `.phps`) are sent to the PHP server,
+  and JavaScript, TypeScript and TSX files (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`,
+  `.tsx`) to the TypeScript server (see [docs/typescript.md](../typescript.md)), and only while a
+  project is open; the servers are started when the project opens. Other files have no server.
 
 ## Known deviations
 
