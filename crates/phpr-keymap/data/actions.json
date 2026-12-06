@@ -247,6 +247,12 @@
       "description": ""
     },
     {
+      "id": "Git.Branches",
+      "group": "Git",
+      "text": "_Branches…",
+      "description": ""
+    },
+    {
       "id": "EditorDuplicate",
       "group": "Edit",
       "text": "Duplicate Line or Selection",

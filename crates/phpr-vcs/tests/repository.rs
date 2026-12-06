@@ -682,3 +682,65 @@ four
             .is_none()
     );
 }
+
+#[test]
+fn switching_creating_renaming_and_deleting_branches() {
+    let (folder, _server) = repository_with_remote("branches");
+    folder.write("a.php", "1");
+    let repository = open(&folder.0).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "first", false)
+        .unwrap();
+    repository
+        .push(&repository.push_target().unwrap(), PushOptions::default())
+        .unwrap();
+    // A branch of the remote that does not exist locally.
+    folder.git(&["branch", "topic"]);
+    folder.git(&["push", "-q", "origin", "topic"]);
+    folder.git(&["branch", "-D", "topic"]);
+    folder.git(&["fetch", "-q"]);
+
+    let before = repository.branches().unwrap();
+    assert_eq!(before.current.as_deref(), Some("main"));
+    assert_eq!(before.local.len(), 1);
+    assert_eq!(before.local[0].upstream.as_deref(), Some("origin/main"));
+    assert_eq!(before.remote, ["origin/main", "origin/topic"]);
+
+    // Invalid and taken names are refused before git changes anything.
+    for name in ["", "a b", "x..y", "-x", "end."] {
+        assert!(repository.create_branch(name, None).is_err(), "{name:?}");
+    }
+    repository.create_branch("feature", None).unwrap();
+    assert_eq!(
+        repository.branches().unwrap().current.as_deref(),
+        Some("feature")
+    );
+    assert!(repository.create_branch("feature", None).is_err());
+    // A remote branch gets a tracking local one.
+    repository.checkout("origin/topic").unwrap();
+    let after = repository.branches().unwrap();
+    assert_eq!(after.current.as_deref(), Some("topic"));
+    let topic = after.local.iter().find(|b| b.name == "topic").unwrap();
+    assert_eq!(topic.upstream.as_deref(), Some("origin/topic"));
+    repository.checkout("main").unwrap();
+    repository.rename_branch("feature", "renamed").unwrap();
+
+    // Commits that are only on this branch need force to be deleted; the current one never.
+    repository.checkout("renamed").unwrap();
+    folder.write("b.php", "2");
+    repository
+        .commit(&[file("b.php", None, true)], "only here", false)
+        .unwrap();
+    repository.checkout("main").unwrap();
+    assert!(repository.delete_branch("renamed", false).is_err());
+    assert!(repository.delete_branch("main", true).is_err());
+    repository.delete_branch("renamed", true).unwrap();
+    let names: Vec<_> = repository
+        .branches()
+        .unwrap()
+        .local
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    assert_eq!(names, ["main", "topic"]);
+}

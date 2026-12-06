@@ -1354,3 +1354,71 @@ three
     });
     assert_eq!(blame(&ui, 2), None);
 }
+
+#[gpui_kit::test]
+fn branches_are_listed_created_and_switched_from_the_popup(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "branch menu",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    let window = ui.window.clone();
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    let open = |ui: &mut Ui| {
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| this.open_branch_menu(w, cx));
+        });
+    };
+    let names = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.branch_menu.as_ref().and_then(|m| m.local_names())
+        })
+    };
+    let current = || {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["branch", "--show-current"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    open(&mut ui);
+    ui.wait(|ui| names(ui) == Some(vec!["main".to_owned()]));
+    // `New Branch...` is the first entry: type a name.
+    ui.keys("up enter");
+    ui.keys("f->f e->e a->a t->t enter");
+    ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none()));
+    assert_eq!(current(), "feat");
+    // An invalid name stays in the popup and says why.
+    open(&mut ui);
+    ui.wait(|ui| names(ui).is_some());
+    ui.keys("up enter");
+    ui.keys("x->x .->. .->. y->y enter");
+    ui.wait(|ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.branch_menu
+                .as_ref()
+                .and_then(|m| m.problem())
+                .is_some_and(|p| p.contains("'x..y' is not a valid branch name"))
+        })
+    });
+    assert_eq!(current(), "feat");
+    ui.keys("escape escape");
+    // Filter the list for `main`: it is selected, `Enter` shows its actions, `Enter` checks it out.
+    open(&mut ui);
+    ui.wait(|ui| names(ui).is_some());
+    ui.keys("m->m a->a i->i n->n enter enter");
+    ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none()));
+    assert_eq!(current(), "main");
+}

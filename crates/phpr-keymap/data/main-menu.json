@@ -421,6 +421,8 @@
         "CheckinProject",
         "Vcs.Push",
         "-",
+        "Git.Branches",
+        "-",
         "Vcs.ShowTabbedFileHistory",
         "Annotate"
       ]
