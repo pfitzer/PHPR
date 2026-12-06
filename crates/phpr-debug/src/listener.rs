@@ -10,12 +10,14 @@ use std::time::Duration;
 
 use crate::connection::Connection;
 use crate::error::DebugError;
-use crate::message::Init;
+use crate::message::{Init, RequestInfo};
 use crate::path_map::PathMap;
 use crate::session::{Event, LineBreakpoint, Session, SessionId};
 
 /// How long Xdebug has to send its `init` packet.
 const INIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long Xdebug has to answer the questions about the request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 /// How often the accept loop looks at the stop flag.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -27,6 +29,7 @@ pub struct Incoming {
     id: SessionId,
     peer: SocketAddr,
     init: Init,
+    request: RequestInfo,
     connection: Connection,
 }
 
@@ -44,6 +47,11 @@ impl Incoming {
     /// What Xdebug said: the entry script, the versions.
     pub fn init(&self) -> &Init {
         &self.init
+    }
+
+    /// What the request of the script says: server, port and URI.
+    pub fn request(&self) -> &RequestInfo {
+        &self.request
     }
 
     /// Starts the session: the breakpoints are sent, then the script runs.
@@ -165,6 +173,11 @@ fn greet(stream: std::net::TcpStream, peer: SocketAddr, events: &Sender<Event>) 
             return;
         }
     };
+    // Where the request goes lets the user tell the connections apart.
+    if let Ok(socket) = connection.shutdown_handle() {
+        let _ = socket.set_read_timeout(Some(REQUEST_TIMEOUT));
+    }
+    let request = connection.request_info();
     // The timeout was for the greeting only: a script may run for minutes.
     if let Ok(socket) = connection.shutdown_handle() {
         let _ = socket.set_read_timeout(None);
@@ -175,6 +188,7 @@ fn greet(stream: std::net::TcpStream, peer: SocketAddr, events: &Sender<Event>) 
         id,
         peer,
         init,
+        request,
         connection,
     })));
 }

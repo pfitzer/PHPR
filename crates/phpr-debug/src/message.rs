@@ -24,6 +24,18 @@ pub struct Init {
     pub ide_key: Option<String>,
 }
 
+/// What the HTTP request of a connection says, read from `$_SERVER`. Empty for a script that
+/// runs on the command line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RequestInfo {
+    /// The name of the server, such as `127.0.0.1` or `shop.test`.
+    pub server_name: Option<String>,
+    /// The port the request came in on.
+    pub server_port: Option<u16>,
+    /// The path and query of the request.
+    pub request_uri: Option<String>,
+}
+
 /// The state of the debugged script.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {

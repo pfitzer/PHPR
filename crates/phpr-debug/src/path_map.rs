@@ -11,6 +11,35 @@ pub struct Mapping {
     pub local: PathBuf,
 }
 
+impl Mapping {
+    /// The mapping that makes `local_file` the file Xdebug reports as `entry_uri`: the longest
+    /// common tail of the two paths is the same file, and what lies above it is the mapping
+    /// (`/app/public/index.php` and `/work/shop/public/index.php` give `/app` = `/work/shop`). When
+    /// the names have nothing in common, the two files are mapped to each other.
+    pub fn from_file(entry_uri: &str, local_file: &Path) -> Option<Mapping> {
+        let server = file_uri_to_path(entry_uri)?;
+        let parts: Vec<&str> = server.split('/').filter(|part| !part.is_empty()).collect();
+        let mut local = local_file.to_path_buf();
+        let mut remaining = parts.len();
+        while remaining > 0
+            && local.file_name().and_then(|name| name.to_str()) == Some(parts[remaining - 1])
+            && local.pop()
+        {
+            remaining -= 1;
+        }
+        if remaining == parts.len() {
+            return Some(Mapping {
+                server,
+                local: local_file.to_path_buf(),
+            });
+        }
+        Some(Mapping {
+            server: format!("/{}", parts[..remaining].join("/")),
+            local,
+        })
+    }
+}
+
 /// The mappings of one project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PathMap {
@@ -217,6 +246,52 @@ mod tests {
         assert_eq!(file_uri_to_path("file:///a%2"), None);
         assert_eq!(path_to_file_uri("/a b/ä.php"), "file:///a%20b/%C3%A4.php");
         assert_eq!(path_to_file_uri("C:/x.php"), "file:///C:/x.php");
+    }
+
+    #[test]
+    fn a_chosen_file_gives_the_mapping_above_the_common_tail() {
+        let mapping = Mapping::from_file(
+            "file:///app/public/index.php",
+            Path::new("/work/shop/public/index.php"),
+        )
+        .unwrap();
+        assert_eq!(
+            mapping,
+            Mapping {
+                server: "/app".into(),
+                local: PathBuf::from("/work/shop")
+            }
+        );
+        // The whole server path can be the tail: the project root is then the root of the server.
+        let mapping = Mapping::from_file(
+            "file:///public/index.php",
+            Path::new("/work/shop/public/index.php"),
+        )
+        .unwrap();
+        assert_eq!(mapping.server, "/");
+        assert_eq!(mapping.local, PathBuf::from("/work/shop"));
+        let map = PathMap::new(vec![mapping]);
+        assert_eq!(
+            map.to_local("file:///public/index.php"),
+            Some(PathBuf::from("/work/shop/public/index.php"))
+        );
+    }
+
+    #[test]
+    fn files_with_different_names_are_mapped_to_each_other() {
+        let mapping = Mapping::from_file(
+            "file:///app/public/index.php",
+            Path::new("/work/shop/web/front.php"),
+        )
+        .unwrap();
+        assert_eq!(mapping.server, "/app/public/index.php");
+        assert_eq!(mapping.local, PathBuf::from("/work/shop/web/front.php"));
+        let map = PathMap::new(vec![mapping]);
+        assert_eq!(
+            map.to_local("file:///app/public/index.php"),
+            Some(PathBuf::from("/work/shop/web/front.php"))
+        );
+        assert_eq!(Mapping::from_file("http://x", Path::new("/a")), None);
     }
 
     #[test]

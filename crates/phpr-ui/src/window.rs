@@ -57,6 +57,8 @@ use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::evaluate_dialog::EvaluateDialog;
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
 use crate::find_view::{FindView, FindViewEvent};
+use crate::incoming_dialog::IncomingDialog;
+use crate::mappings_dialog::MappingsDialog;
 use crate::metrics;
 use crate::popup_list::{PopupEvent, PopupItem, PopupList};
 use crate::project_view::{ProjectView, ProjectViewEvent};
@@ -196,6 +198,10 @@ pub struct MainWindow {
     find_dialog: Option<Entity<FindDialog>>,
     /// The `Evaluate` dialog of the debugger.
     evaluate_dialog: Option<Entity<EvaluateDialog>>,
+    /// `Incoming Connection From Xdebug`.
+    incoming_dialog: Option<Entity<IncomingDialog>>,
+    /// `Debug Path Mappings`.
+    mappings_dialog: Option<Entity<MappingsDialog>>,
     /// The options and text of the last search, offered again by the next dialog.
     last_find: SearchQuery,
     last_replacement: String,
@@ -418,6 +424,8 @@ impl MainWindow {
             git_generation: 0,
             find_dialog: None,
             evaluate_dialog: None,
+            incoming_dialog: None,
+            mappings_dialog: None,
             last_find: SearchQuery::default(),
             last_replacement: String::new(),
             search: None,
@@ -1242,12 +1250,30 @@ impl MainWindow {
             window.defer(cx, move |window, cx| window.focus(&target, cx));
             return;
         }
-        let overlay = match (&self.popup, &self.find_dialog, &self.evaluate_dialog) {
-            (Some(popup), _, _) => Some(popup.read(cx).focus_handle(cx)),
-            (None, Some(dialog), _) => Some(dialog.read(cx).focus_handle(cx)),
-            (None, None, Some(dialog)) => Some(dialog.read(cx).focus_handle(cx)),
-            (None, None, None) => None,
-        };
+        let overlay = self
+            .popup
+            .as_ref()
+            .map(|popup| popup.read(cx).focus_handle(cx))
+            .or_else(|| {
+                self.find_dialog
+                    .as_ref()
+                    .map(|d| d.read(cx).focus_handle(cx))
+            })
+            .or_else(|| {
+                self.evaluate_dialog
+                    .as_ref()
+                    .map(|d| d.read(cx).focus_handle(cx))
+            })
+            .or_else(|| {
+                self.incoming_dialog
+                    .as_ref()
+                    .map(|d| d.read(cx).focus_handle(cx))
+            })
+            .or_else(|| {
+                self.mappings_dialog
+                    .as_ref()
+                    .map(|d| d.read(cx).focus_handle(cx))
+            });
         if let Some(target) = overlay {
             self.shortcuts.set_focus(Focus::Popup);
             window.defer(cx, move |window, cx| window.focus(&target, cx));
@@ -1491,6 +1517,7 @@ impl MainWindow {
                 "ToggleLineBreakpoint" => self.toggle_breakpoint_here(cx),
                 "Resume" => self.resume_debugging(cx),
                 "Stop" => self.stop_debugging(cx),
+                "PhprDebugPathMappings" => self.open_mappings_dialog(window, cx),
                 "EvaluateExpression" => self.open_evaluate_dialog(
                     crate::evaluate_dialog::EvaluateMode::Evaluate,
                     window,
@@ -2173,6 +2200,16 @@ impl Render for MainWindow {
                 self.evaluate_dialog
                     .as_ref()
                     .map(|dialog| dialog.clone().into_any_element())
+            })
+            .or_else(|| {
+                self.incoming_dialog
+                    .as_ref()
+                    .map(|dialog| dialog.clone().into_any_element())
+            })
+            .or_else(|| {
+                self.mappings_dialog
+                    .as_ref()
+                    .map(|dialog| dialog.clone().into_any_element())
             });
         if let Some(popup) = self.paste_history_popup(cx) {
             root = root.child(popup);
@@ -2200,9 +2237,12 @@ impl Render for MainWindow {
                                 this.close_popup(window, cx);
                             } else if this.find_dialog.is_some() {
                                 this.close_find_dialog(window, cx);
-                            } else {
+                            } else if this.mappings_dialog.is_some() {
+                                this.close_mappings_dialog(window, cx);
+                            } else if this.evaluate_dialog.is_some() {
                                 this.close_evaluate_dialog(window, cx);
                             }
+                            // The question about a connection is answered with its buttons.
                         }),
                     )
                     .child(popup),

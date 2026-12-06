@@ -2356,6 +2356,12 @@
       "description": "Toggle line breakpoint at caret"
     },
     {
+      "id": "PhprDebugPathMappings",
+      "group": "Run",
+      "text": "Debug Path _Mappings…",
+      "description": "Show and remove the mappings between paths on the server and in the project"
+    },
+    {
       "id": "PhpListenDebugAction",
       "group": "Run",
       "text": "Start Listening for PHP Debug Connections",

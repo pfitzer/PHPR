@@ -12,16 +12,19 @@ use gpui_kit::gpui::{
     Styled, Window, div, px,
 };
 use phpr_debug::{
-    Control, Event, Incoming, LineBreakpoint, Listener, PathMap, Session as DebugSession,
-    StackFrame,
+    Control, Event, Incoming, LineBreakpoint, Listener, Mapping, PathMap, Session as DebugSession,
+    StackFrame, file_uri_to_path,
 };
 use phpr_editor::TextChange;
 use phpr_project::WslPath;
+use phpr_settings::PathMapping;
 
 use super::MainWindow;
 use crate::debug_view::{DebugViewEvent, FrameRow, Node, Span, ValueColors, spans_element};
 use crate::editor_view::EditorView;
 use crate::evaluate_dialog::{EvaluateDialog, EvaluateDialogEvent, EvaluateMode};
+use crate::incoming_dialog::{Candidate, Details, IncomingDialog, IncomingDialogEvent};
+use crate::mappings_dialog::{MappingsDialog, MappingsDialogEvent};
 use crate::places::{shift_breakpoints, toggle_breakpoint};
 
 /// The port Xdebug connects to unless it is configured otherwise.
@@ -81,6 +84,8 @@ pub(super) struct Debugging {
     pub(super) value_popup: Option<ValuePopup>,
     /// The expression the mouse rests on; an answer for another one is stale.
     pub(super) hovering: Option<String>,
+    /// A connection that waits for the answer of `Incoming Connection From Xdebug`.
+    pub(super) pending: Option<Box<Incoming>>,
     polling: bool,
     /// The address to listen on instead of the usual one (`PHPR_DEBUG_ADDR`).
     pub(super) address: Option<SocketAddr>,
@@ -102,6 +107,7 @@ impl Default for Debugging {
             next_eval: 1,
             value_popup: None,
             hovering: None,
+            pending: None,
             polling: false,
             address: std::env::var(ADDRESS_ENV)
                 .ok()
@@ -224,7 +230,7 @@ impl MainWindow {
 
     fn handle_debug_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            Event::Incoming(incoming) => self.accept_connection(*incoming, cx),
+            Event::Incoming(incoming) => self.accept_connection(*incoming, window, cx),
             Event::Stopped { frames, .. } => {
                 if frames.is_empty() {
                     return;
@@ -318,9 +324,15 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Starts a session for a connection from Xdebug, if the project can be matched to it.
-    fn accept_connection(&mut self, incoming: Incoming, cx: &mut Context<Self>) {
-        if self.debugging.session.is_some() {
+    /// A connection from Xdebug: a mapping that covers its file starts the session at once;
+    /// otherwise the user is asked, as PhpStorm does.
+    fn accept_connection(
+        &mut self,
+        incoming: Incoming,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.debugging.session.is_some() || self.incoming_dialog.is_some() {
             self.show_message(
                 "Another debug session is running; a connection was closed".to_owned(),
                 cx,
@@ -328,23 +340,40 @@ impl MainWindow {
             incoming.refuse();
             return;
         }
-        let file = incoming.init().file_uri.clone();
-        let mapping = self
-            .project_view
-            .read(cx)
-            .project_root()
-            .and_then(|root| PathMap::suggest(&file, &root));
-        let Some(mapping) = mapping else {
+        let Some(key) = self.watch_key(cx) else {
             self.show_message(
-                format!(
-                    "A debug connection for {file} was refused: no file of the project matches it"
-                ),
+                "A debug connection was closed: no project is open".to_owned(),
                 cx,
             );
             incoming.refuse();
             return;
         };
-        tracing::info!(%file, peer = %incoming.peer(), server = %mapping.server, "accepting a debug connection");
+        let map = self.stored_path_map(&key);
+        if map.to_local(&incoming.init().file_uri).is_some() {
+            self.start_session(incoming, map, cx);
+        } else {
+            self.debugging.pending = Some(Box::new(incoming));
+            self.pending_connection_dialog(window, cx);
+        }
+    }
+
+    /// The mappings of a project as the debugger uses them.
+    fn stored_path_map(&self, key: &str) -> PathMap {
+        PathMap::new(
+            self.session
+                .path_mappings(key)
+                .into_iter()
+                .map(|m| Mapping {
+                    server: m.server,
+                    local: PathBuf::from(m.local),
+                })
+                .collect(),
+        )
+    }
+
+    fn start_session(&mut self, incoming: Incoming, map: PathMap, cx: &mut Context<Self>) {
+        let file = incoming.init().file_uri.clone();
+        tracing::info!(%file, peer = %incoming.peer(), "accepting a debug connection");
         let breakpoints = self
             .session
             .breakpoints()
@@ -354,13 +383,179 @@ impl MainWindow {
                 line: u32::try_from(b.line + 1).unwrap_or(u32::MAX),
             })
             .collect();
-        let session = incoming.accept(
-            breakpoints,
-            PathMap::new(vec![mapping]),
-            self.debugging.events.clone(),
-        );
+        let session = incoming.accept(breakpoints, map, self.debugging.events.clone());
         self.show_message(format!("Debugging {file}"), cx);
         self.debugging.session = Some(session);
+    }
+
+    /// The files of the project that could be the file Xdebug reports: those with its name, the
+    /// ones that share most of its path first.
+    fn connection_candidates(&self, file_uri: &str) -> Vec<Candidate> {
+        let (Some(index), Some(name)) = (
+            self.file_index.as_ref(),
+            file_uri_to_path(file_uri).and_then(|p| p.rsplit('/').next().map(str::to_owned)),
+        ) else {
+            return Vec::new();
+        };
+        let mut found: Vec<(usize, PathBuf)> = index
+            .files()
+            .into_iter()
+            .filter(|file| file.name == name)
+            .map(|file| {
+                let shared = Mapping::from_file(file_uri, &file.path).map_or(0, |mapping| {
+                    // The more of the server's path is covered by the file, the better.
+                    file_uri_to_path(file_uri).map_or(0, |full| {
+                        full.matches('/')
+                            .count()
+                            .saturating_sub(mapping.server.matches('/').count())
+                    })
+                });
+                (shared, file.path)
+            })
+            .collect();
+        found.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.as_os_str().len().cmp(&b.1.as_os_str().len()))
+        });
+        found
+            .into_iter()
+            .take(100)
+            .map(|(_, path)| Candidate { path })
+            .collect()
+    }
+
+    /// Opens `Incoming Connection From Xdebug` for the connection that waits.
+    fn pending_connection_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(incoming) = self.debugging.pending.as_ref() else {
+            return;
+        };
+        let request = incoming.request().clone();
+        let file_uri = incoming.init().file_uri.clone();
+        let details = Details {
+            server_name: request.server_name.unwrap_or_default(),
+            server_port: request
+                .server_port
+                .map(|p| p.to_string())
+                .unwrap_or_default(),
+            request_uri: request.request_uri.unwrap_or_default(),
+            server_file: file_uri_to_path(&file_uri).unwrap_or_else(|| file_uri.clone()),
+        };
+        let candidates = self.connection_candidates(&file_uri);
+        let project = self
+            .project_view
+            .read(cx)
+            .project_name()
+            .unwrap_or("Project")
+            .to_owned();
+        let theme = self.theme.clone();
+        let dialog = cx.new(|cx| IncomingDialog::new(theme, project, details, candidates, cx));
+        self.pending_dialog_subscription(&dialog, window, cx);
+        self.incoming_dialog = Some(dialog);
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    fn pending_dialog_subscription(
+        &mut self,
+        dialog: &Entity<IncomingDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe_in(dialog, window, |this, _dialog, event, window, cx| {
+            let incoming = this.debugging.pending.take();
+            this.incoming_dialog = None;
+            match event {
+                IncomingDialogEvent::Accept(local) => {
+                    if let (Some(incoming), Some(key)) = (incoming, this.watch_key(cx)) {
+                        this.remember_mapping(&key, &incoming.init().file_uri, local);
+                        let map = this.stored_path_map(&key);
+                        this.start_session(*incoming, map, cx);
+                    }
+                }
+                IncomingDialogEvent::Ignore => {
+                    if let Some(incoming) = incoming {
+                        incoming.refuse();
+                    }
+                }
+                IncomingDialogEvent::DisableListening => {
+                    if let Some(incoming) = incoming {
+                        incoming.refuse();
+                    }
+                    this.debugging.listener = None;
+                    this.sync_debug_actions();
+                    this.show_message("Stopped listening for PHP debug connections".to_owned(), cx);
+                }
+            }
+            this.sync_focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+    }
+
+    /// Saves the mapping that makes `local` the file of the server; a mapping of the same server
+    /// path is replaced.
+    fn remember_mapping(&mut self, key: &str, file_uri: &str, local: &std::path::Path) {
+        let Some(mapping) = Mapping::from_file(file_uri, local) else {
+            return;
+        };
+        let mut mappings = self.session.path_mappings(key);
+        mappings.retain(|m| m.server != mapping.server);
+        mappings.push(PathMapping {
+            server: mapping.server,
+            local: mapping.local.to_string_lossy().into_owned(),
+        });
+        self.session.set_path_mappings(key.to_owned(), mappings);
+        self.session.save();
+    }
+
+    /// `Debug Path Mappings...`: the mappings of the project, to be removed.
+    pub(super) fn open_mappings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mappings_dialog.is_some() || self.popup.is_some() || self.find_dialog.is_some() {
+            return;
+        }
+        let Some(key) = self.watch_key(cx) else {
+            return;
+        };
+        let shown = self.shown_mappings(&key);
+        let theme = self.theme.clone();
+        let dialog = cx.new(|cx| MappingsDialog::new(theme, shown, cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            |this, dialog, event, window, cx| match event {
+                MappingsDialogEvent::Removed(index) => {
+                    if let Some(key) = this.watch_key(cx) {
+                        let mut mappings = this.session.path_mappings(&key);
+                        if *index < mappings.len() {
+                            mappings.remove(*index);
+                            this.session.set_path_mappings(key.clone(), mappings);
+                            this.session.save();
+                        }
+                        let shown = this.shown_mappings(&key);
+                        dialog.update(cx, |dialog, cx| dialog.set_mappings(shown, cx));
+                    }
+                }
+                MappingsDialogEvent::Closed => this.close_mappings_dialog(window, cx),
+            },
+        )
+        .detach();
+        self.mappings_dialog = Some(dialog);
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    fn shown_mappings(&self, key: &str) -> Vec<(String, String)> {
+        self.session
+            .path_mappings(key)
+            .into_iter()
+            .map(|m| (m.server, m.local))
+            .collect()
+    }
+
+    pub(super) fn close_mappings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mappings_dialog = None;
+        self.sync_focus(window, cx);
+        cx.notify();
     }
 
     /// Lets the stopped script run on: `Resume Program` (`F9`), the steps and `Run to Cursor`.
