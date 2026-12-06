@@ -1583,6 +1583,14 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
         merge(ui).is_some_and(|view| view.read_with(&ui.cx, |v, _| v.progress() == (0, 1)))
     });
     let view = merge(&ui).unwrap();
+    // The base of the conflict is found from the stages of the index.
+    assert_eq!(
+        view.read_with(&ui.cx, |v, _| v.base_of(0)).as_deref(),
+        Some(
+            "base
+"
+        )
+    );
     // Applying needs a choice for every conflict.
     ui.cx.update(|_, cx| view.update(cx, |v, cx| v.apply(cx)));
     assert_eq!(

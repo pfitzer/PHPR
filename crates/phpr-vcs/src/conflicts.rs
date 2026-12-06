@@ -1,5 +1,7 @@
 //! Conflicting files: taking one side, and reading the conflict markers git leaves in a file.
 
+use similar::{DiffOp, TextDiff};
+
 use crate::branches::Operation;
 use crate::git::{GitError, Repository};
 
@@ -121,7 +123,131 @@ pub fn resolve(segments: &[Segment], choices: &[Option<Choice>]) -> Option<Strin
     Some(text)
 }
 
+/// A conflict of a three-way comparison: what each side made of the same lines of the base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    /// The lines of the checked out side ("ours" of git).
+    pub ours: String,
+    /// The lines of the other side.
+    pub theirs: String,
+    /// The lines both sides started from.
+    pub base: String,
+}
+
+/// The changes of one side against the base: `(first line, end, new lines)` with base line numbers.
+fn changes(base: &str, side: &str) -> Vec<(usize, usize, Vec<String>)> {
+    let diff = TextDiff::from_lines(base, side);
+    let lines: Vec<&str> = side.split_inclusive('\n').collect();
+    diff.ops()
+        .iter()
+        .filter_map(|op| match *op {
+            DiffOp::Equal { .. } => None,
+            DiffOp::Delete {
+                old_index, old_len, ..
+            } => Some((old_index, old_index + old_len, Vec::new())),
+            DiffOp::Insert {
+                old_index,
+                new_index,
+                new_len,
+            } => Some((
+                old_index,
+                old_index,
+                lines[new_index..new_index + new_len]
+                    .iter()
+                    .map(|l| (*l).to_owned())
+                    .collect(),
+            )),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => Some((
+                old_index,
+                old_index + old_len,
+                lines[new_index..new_index + new_len]
+                    .iter()
+                    .map(|l| (*l).to_owned())
+                    .collect(),
+            )),
+        })
+        .collect()
+}
+
+/// Compares the two sides with their common base and lists the places where both changed the
+/// same lines differently. Git's own conflicts are the same places, which is how the base of a
+/// conflict in the file is found.
+#[must_use]
+pub fn three_way_conflicts(base: &str, ours: &str, theirs: &str) -> Vec<Conflict> {
+    let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
+    let mut hunks: Vec<(usize, usize, Vec<String>, bool)> = Vec::new();
+    hunks.extend(
+        changes(base, ours)
+            .into_iter()
+            .map(|(a, b, t)| (a, b, t, true)),
+    );
+    hunks.extend(
+        changes(base, theirs)
+            .into_iter()
+            .map(|(a, b, t)| (a, b, t, false)),
+    );
+    hunks.sort_by_key(|hunk| (hunk.0, hunk.1));
+    let mut conflicts = Vec::new();
+    let mut index = 0;
+    while index < hunks.len() {
+        // Changes that touch or overlap belong together.
+        let (start, mut end) = (hunks[index].0, hunks[index].1);
+        let mut group = vec![index];
+        index += 1;
+        while index < hunks.len() && hunks[index].0 <= end {
+            end = end.max(hunks[index].1);
+            group.push(index);
+            index += 1;
+        }
+        let apply = |ours_side: bool| {
+            let mut text = String::new();
+            let mut at = start;
+            for &i in &group {
+                let (from, to, new, is_ours) = &hunks[i];
+                if *is_ours != ours_side {
+                    continue;
+                }
+                base_lines[at..*from].iter().for_each(|l| text.push_str(l));
+                new.iter().for_each(|l| text.push_str(l));
+                at = *to;
+            }
+            base_lines[at..end].iter().for_each(|l| text.push_str(l));
+            text
+        };
+        let from_both = group.iter().any(|&i| hunks[i].3) && group.iter().any(|&i| !hunks[i].3);
+        let (mine, other) = (apply(true), apply(false));
+        if from_both && mine != other {
+            conflicts.push(Conflict {
+                ours: mine,
+                theirs: other,
+                base: base_lines[start..end].concat(),
+            });
+        }
+    }
+    conflicts
+}
+
 impl Repository {
+    /// The versions of a file in conflict: the common base, ours and theirs. `None` for one that
+    /// the index does not have (a file added on one side) or that is not UTF-8.
+    ///
+    /// # Errors
+    /// Never; a missing stage is `None`.
+    pub fn conflict_stages(&self, path: &str) -> Result<[Option<String>; 3], GitError> {
+        let stage = |number: u8| {
+            self.git()
+                .run_bytes(&["cat-file", "blob", &format!(":{number}:{path}")])
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+        };
+        Ok([stage(1), stage(2), stage(3)])
+    }
+
     /// Takes one side of a conflicting file as a whole and marks it as resolved.
     ///
     /// # Errors
@@ -188,6 +314,59 @@ mod tests {
             parse_conflicts("windows\r\n<<<<<<< HEAD\r\nx\r\n=======\r\ny\r\n>>>>>>> t\r\n").len(),
             2
         );
+    }
+
+    #[test]
+    fn finds_the_base_of_conflicting_changes() {
+        let base = "a
+b
+c
+d
+e
+";
+        // Both change `b` differently, only ours changes `d`.
+        let ours = "a
+B1
+c
+D
+e
+";
+        let theirs = "a
+B2
+c
+d
+e
+";
+        assert_eq!(
+            three_way_conflicts(base, ours, theirs),
+            [Conflict {
+                ours: "B1
+"
+                .into(),
+                theirs: "B2
+"
+                .into(),
+                base: "b
+"
+                .into()
+            }]
+        );
+        // The same change on both sides is no conflict.
+        assert!(three_way_conflicts(base, ours, ours).is_empty());
+        // Insertions at the same place conflict, with an empty base.
+        let both = three_way_conflicts(
+            "a
+z
+", "a
+x
+z
+", "a
+y
+z
+",
+        );
+        assert_eq!(both.len(), 1);
+        assert_eq!(both[0].base, "");
     }
 
     #[test]

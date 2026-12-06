@@ -5581,6 +5581,7 @@ name = "phpr-vcs"
 version = "0.1.0"
 dependencies = [
  "phpr-project",
+ "similar",
  "thiserror 2.0.21",
  "tracing",
 ]

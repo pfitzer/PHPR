@@ -6,10 +6,12 @@ use std::path::PathBuf;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, Rgba, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Render, Rgba, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use phpr_vcs::{Choice, Operation, Repository, Segment, parse_conflicts, resolve};
+use phpr_vcs::{
+    Choice, Operation, Repository, Segment, parse_conflicts, resolve, three_way_conflicts,
+};
 
 use crate::theme::Theme;
 use crate::window::color;
@@ -40,6 +42,13 @@ pub(crate) struct MergeView {
     choices: Vec<Option<Choice>>,
     /// During a rebase the first section is the other side's.
     swapped: bool,
+    /// The text the conflicts started from, where it could be found.
+    bases: Vec<Option<String>>,
+    /// The conflict the toolbar is at.
+    current: usize,
+    /// The row of the list each conflict is in.
+    conflict_rows: Vec<usize>,
+    scroll: ScrollHandle,
     /// The names of the left and the right side, from the conflict markers.
     labels: (String, String),
     problem: Option<String>,
@@ -62,6 +71,7 @@ impl MergeView {
         cx: &mut Context<Self>,
     ) -> MergeView {
         let (reader, path) = (repository.clone(), file_of(&repository, &relative));
+        let relative_path = relative.clone();
         cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_spawn(async move {
@@ -88,12 +98,22 @@ impl MergeView {
                     } else {
                         (first, second)
                     };
-                    Ok::<_, String>((text, rebasing, labels))
+                    // The base of each conflict, as far as a comparison finds the same ones.
+                    let [base, ours, theirs] = reader
+                        .conflict_stages(&relative_path)
+                        .map_err(|err| err.to_string())?;
+                    let found = match (base, ours, theirs) {
+                        (Some(base), Some(ours), Some(theirs)) => {
+                            three_way_conflicts(&base, &ours, &theirs)
+                        }
+                        _ => Vec::new(),
+                    };
+                    Ok::<_, String>((text, rebasing, labels, found))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 match loaded {
-                    Ok((text, rebasing, labels)) => {
+                    Ok((text, rebasing, labels, found)) => {
                         this.segments = parse_conflicts(&text);
                         let conflicts = this
                             .segments
@@ -101,6 +121,25 @@ impl MergeView {
                             .filter(|s| matches!(s, Segment::Conflict { .. }))
                             .count();
                         this.choices = vec![None; conflicts];
+                        // In order: each conflict of the file takes the next comparison that
+                        // has the same two sides.
+                        let mut next = 0;
+                        this.bases = this
+                            .segments
+                            .iter()
+                            .filter_map(|segment| match segment {
+                                Segment::Conflict { first, second } => Some((first, second)),
+                                Segment::Text(_) => None,
+                            })
+                            .map(|(first, second)| {
+                                let at = found
+                                    .iter()
+                                    .skip(next)
+                                    .position(|c| &c.ours == first && &c.theirs == second)?;
+                                next += at + 1;
+                                Some(found[next - 1].base.clone())
+                            })
+                            .collect();
                         this.swapped = rebasing;
                         this.labels = labels;
                         this.state = State::Ready;
@@ -121,6 +160,10 @@ impl MergeView {
             segments: Vec::new(),
             choices: Vec::new(),
             swapped: false,
+            bases: Vec::new(),
+            current: 0,
+            conflict_rows: Vec::new(),
+            scroll: ScrollHandle::new(),
             labels: (String::from("yours"), String::from("theirs")),
             problem: None,
             busy: false,
@@ -149,6 +192,21 @@ impl MergeView {
         }
     }
 
+    /// The toolbar arrows: scrolls to the next or the previous conflict.
+    fn go_to_conflict(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let count = self.conflict_rows.len();
+        if count == 0 {
+            return;
+        }
+        self.current = if forward {
+            (self.current + 1) % count
+        } else {
+            (self.current + count - 1) % count
+        };
+        self.scroll.scroll_to_item(self.conflict_rows[self.current]);
+        cx.notify();
+    }
+
     /// `Accept Left` and `Accept Right`: the same side for every conflict.
     pub(crate) fn take_all(&mut self, choice: Choice, cx: &mut Context<Self>) {
         self.choices
@@ -164,6 +222,12 @@ impl MergeView {
         } else {
             (Choice::First, Choice::Second)
         }
+    }
+
+    /// The text conflict `index` started from, for the tests.
+    #[cfg(test)]
+    pub(crate) fn base_of(&self, index: usize) -> Option<String> {
+        self.bases.get(index).cloned().flatten()
     }
 
     /// The number of conflicts and of the ones with a choice.
@@ -285,6 +349,7 @@ impl Render for MergeView {
         };
         let cell = || div().flex_1().min_w(px(0.0)).overflow_hidden().px(px(6.0));
         let mut rows: Vec<AnyElement> = Vec::new();
+        let mut conflict_rows: Vec<usize> = Vec::new();
         match &self.state {
             State::Loading => rows.push(div().p(px(8.0)).child("Loading...").into_any_element()),
             State::Failed(problem) => rows.push(
@@ -342,6 +407,7 @@ impl Render for MergeView {
                                     .hover(move |style| style.bg(color(ui.selection_background)))
                                     .child(label)
                             };
+                            let base = self.bases.get(conflict).cloned().flatten();
                             let middle = match &result {
                                 Some(text) => div()
                                     .flex()
@@ -367,7 +433,10 @@ impl Render for MergeView {
                                             ))
                                             .child("\u{00d7}"),
                                     ),
-                                None => div().text_color(muted).child("Resolve this conflict"),
+                                None => match &base {
+                                    Some(base) if !base.is_empty() => div().child(lines(base, mid)),
+                                    _ => div().text_color(muted).child("Resolve this conflict"),
+                                },
                             };
                             rows.push(
                                 div()
@@ -461,12 +530,17 @@ impl Render for MergeView {
                             );
                             left += yours.lines().count();
                             right += theirs.lines().count();
-                            mid += result.as_ref().map_or(0, |text| text.lines().count());
+                            mid += match (&result, &base) {
+                                (Some(text), _) | (None, Some(text)) => text.lines().count(),
+                                (None, None) => 0,
+                            };
+                            conflict_rows.push(rows.len() - 1);
                         }
                     }
                 }
             }
         }
+        self.conflict_rows = conflict_rows;
         let ready = matches!(self.state, State::Ready) && (total == 0 || done == total);
         let header = |label: String| cell().text_color(muted).child(SharedString::from(label));
         div()
@@ -489,18 +563,34 @@ impl Render for MergeView {
                         "Merge Revisions for {}",
                         self.relative
                     )))
+                    .children(self.problem.clone().map(|problem| {
+                        div()
+                            .text_color(color(self.theme.editor.error))
+                            .child(SharedString::from(problem))
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(10.0))
+                    .pb(px(4.0))
+                    .child(button("merge-previous".into(), "\u{2191}", false).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.go_to_conflict(false, cx)),
+                    ))
+                    .child(button("merge-next".into(), "\u{2193}", false).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.go_to_conflict(true, cx)),
+                    ))
                     .child(div().ml_auto().text_color(muted).child(SharedString::from(
                         match total - done {
                             0 => "All conflicts resolved".to_owned(),
                             1 => "1 conflict".to_owned(),
                             left => format!("{left} conflicts"),
                         },
-                    )))
-                    .children(self.problem.clone().map(|problem| {
-                        div()
-                            .text_color(color(self.theme.editor.error))
-                            .child(SharedString::from(problem))
-                    })),
+                    ))),
             )
             .child(
                 div()
@@ -515,6 +605,7 @@ impl Render for MergeView {
             .child(
                 div()
                     .id("merge-rows")
+                    .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()

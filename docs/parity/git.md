@@ -254,11 +254,17 @@ Reference: `Merge Conflicts` in PhpStorm's Commit window and its `Merge` dialog.
 - A merge is committed as a whole from the Commit window, whichever files are checked: git refuses
   to commit only some files of a merge. Finish a rebase with `Continue Rebase` (#192).
 
-Deviation: the middle column is not editable; the result is built from the choices. The base
-version is not shown (the middle says `Resolve this conflict` until a side is taken), and there are
-no connecting lines between the columns, no word differences, no toolbar (next/previous conflict,
-`Apply non-conflicting changes`) and no `Show Details`. Not there: binary files, conflicts of
-deleted or renamed files (use the `Accept` buttons), and the `Resolve` banner in the editor.
+The middle column shows the base version of a conflict (the lines both sides started from) until
+a side is taken. It is found by comparing the stages of the index (`git cat-file :1:`, `:2:`, `:3:`)
+and is only shown where that comparison finds the same conflict as git did; otherwise the middle
+says `Resolve this conflict`. The toolbar has arrows to the previous and the next conflict and the
+summary (`n conflicts`, `All conflicts resolved`) at the right.
+
+Deviation: the middle column is not editable; the result is built from the choices (ticket #202).
+There are no connecting lines between the columns, no word differences, no `Show Details`, and no
+`Apply non-conflicting changes` (git has merged those already, only conflicts are listed). Not
+there: binary files, conflicts of deleted or renamed files (use the `Accept` buttons), and the
+`Resolve` banner in the editor.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

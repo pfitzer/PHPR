@@ -296,7 +296,7 @@ impl Git {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    pub(crate) fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
         // Messages are read, nothing may wait for a password, and reading must not take locks
         // away from the user's own git.
         let variables = [

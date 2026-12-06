@@ -14,7 +14,9 @@ mod sync;
 mod trust;
 
 pub use branches::{Branches, LocalBranch, Operation};
-pub use conflicts::{Choice, Segment, Side, parse_conflicts, resolve};
+pub use conflicts::{
+    Choice, Conflict, Segment, Side, parse_conflicts, resolve, three_way_conflicts,
+};
 pub use console::{Console, ConsoleLine, LineKind};
 pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
 pub use history::{BlameLine, FileCommit};

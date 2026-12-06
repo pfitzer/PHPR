@@ -1023,3 +1023,17 @@ fn during_a_rebase_yours_is_the_commit_that_is_replayed() {
 "
     );
 }
+
+#[test]
+fn the_base_of_a_conflict_comes_from_the_stages_of_the_index() {
+    let (_folder, repository) = conflicting_merge("stages");
+    let [base, ours, theirs] = repository.conflict_stages("a.php").unwrap();
+    let (base, ours, theirs) = (base.unwrap(), ours.unwrap(), theirs.unwrap());
+    assert_eq!(
+        (base.as_str(), ours.as_str(), theirs.as_str()),
+        ("base\n", "main\n", "topic\n")
+    );
+    let conflicts = phpr_vcs::three_way_conflicts(&base, &ours, &theirs);
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].base, "base\n");
+}
