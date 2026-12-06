@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
@@ -13,6 +14,7 @@ use phpr_vcs::CommitFile;
 
 use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
+use crate::text_field::TextField;
 use crate::theme::Theme;
 use crate::window::{FileStatus, color};
 
@@ -38,6 +40,8 @@ pub(crate) enum CommitViewEvent {
     },
     /// `Amend` was checked: the message of the last commit is wanted.
     LastMessage,
+    /// The history button was pressed: the recent commit messages are wanted.
+    RecentMessages,
     /// Open a file (`F4`).
     Open(PathBuf),
     /// Show the diff of the file with this path in the repository (double click, `Ctrl+D`).
@@ -62,6 +66,26 @@ pub(crate) struct CommitView {
     before_amend: Option<String>,
     /// Why the last commit did not happen, or what is missing for one.
     problem: Option<String>,
+    /// The open list of recent messages.
+    recent: Option<Recent>,
+}
+
+/// The popup of the history button.
+struct Recent {
+    messages: Vec<String>,
+    filter: TextField,
+    selected: usize,
+}
+
+impl Recent {
+    /// The messages the typed text leaves.
+    fn shown(&self) -> Vec<&String> {
+        let typed = self.filter.text().to_lowercase();
+        self.messages
+            .iter()
+            .filter(|message| message.to_lowercase().contains(&typed))
+            .collect()
+    }
 }
 
 impl EventEmitter<CommitViewEvent> for CommitView {}
@@ -87,6 +111,7 @@ impl CommitView {
             amend: false,
             before_amend: None,
             problem: None,
+            recent: None,
         }
     }
 
@@ -250,6 +275,93 @@ impl CommitView {
         cx.notify();
     }
 
+    /// The history button: asks for the recent messages; pressed again it closes the list.
+    pub(crate) fn toggle_recent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recent.is_some() {
+            self.close_recent(window, cx);
+        } else {
+            cx.emit(CommitViewEvent::RecentMessages);
+        }
+    }
+
+    /// The recent messages have arrived.
+    pub(crate) fn set_recent_messages(
+        &mut self,
+        messages: Result<Vec<String>, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match messages {
+            Ok(messages) if messages.is_empty() => {
+                self.problem = Some("There are no commit messages yet".to_owned());
+            }
+            Ok(messages) => {
+                self.recent = Some(Recent {
+                    messages,
+                    filter: TextField::new(),
+                    selected: 0,
+                });
+                // The list takes the keys: the message field would insert them.
+                self.focus.focus(window, cx);
+            }
+            Err(problem) => self.problem = Some(problem),
+        }
+        cx.notify();
+    }
+
+    /// The messages the open list shows, for the tests.
+    #[cfg(test)]
+    pub(crate) fn recent_shown(&self) -> Vec<String> {
+        self.recent
+            .as_ref()
+            .map(|recent| recent.shown().into_iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The popup takes every key while it is open. Returns whether it did.
+    fn recent_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(recent) = &mut self.recent else {
+            return false;
+        };
+        let count = recent.shown().len();
+        match event.keystroke.key.as_str() {
+            "escape" => self.close_recent(window, cx),
+            "down" => recent.selected = (recent.selected + 1) % count.max(1),
+            "up" => recent.selected = (recent.selected + count.max(1) - 1) % count.max(1),
+            "enter" => {
+                let chosen = recent.shown().get(recent.selected).map(|m| (*m).clone());
+                if let Some(message) = chosen {
+                    self.choose_recent(message, window, cx);
+                }
+            }
+            _ => {
+                recent.filter.handle_key(event, cx);
+                recent.selected = 0;
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Closes the list and gives the focus back to the message field.
+    fn close_recent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.recent = None;
+        self.message.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// Puts a recent message into the field.
+    fn choose_recent(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_recent(window, cx);
+        self.message
+            .update(cx, |field, cx| field.set_value(message, window, cx));
+    }
+
     /// The `Commit` buttons and `Ctrl+Enter`.
     pub(crate) fn commit(&mut self, push: bool, cx: &mut Context<Self>) {
         if self.busy {
@@ -313,6 +425,76 @@ impl CommitView {
             .border_1()
             .border_color(color(self.theme.ui.popup_border))
             .child(if checked { "\u{2713}" } else { "" })
+    }
+
+    /// The list of recent messages above the message field.
+    fn recent_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let recent = self.recent.as_ref()?;
+        let ui = &self.theme.ui;
+        let (before, after) = recent.filter.split();
+        let shown = recent.shown();
+        let mut list = div()
+            .id("recent-list")
+            .max_h(px(160.0))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col();
+        for (index, message) in shown.iter().enumerate() {
+            let first = message.lines().next().unwrap_or_default().to_owned();
+            let full = (*message).clone();
+            let mut row = div()
+                .id(SharedString::from(format!("recent-{index}")))
+                .px(px(6.0))
+                .py(px(2.0))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .hover(|style| style.bg(color(ui.hover_background)))
+                .child(SharedString::from(first))
+                .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                    this.choose_recent(full.clone(), window, cx);
+                }));
+            if index == recent.selected {
+                row = row
+                    .bg(color(ui.selection_background))
+                    .text_color(color(ui.selection_foreground));
+            }
+            list = list.child(row);
+        }
+        if shown.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(6.0))
+                    .text_color(color(ui.menu_disabled_foreground))
+                    .child("No matching messages"),
+            );
+        }
+        Some(
+            div()
+                .flex_none()
+                .mx(px(8.0))
+                .mb(px(4.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(color(ui.popup_border))
+                .bg(color(ui.popup_background))
+                .child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .flex()
+                        .flex_row()
+                        .child(SharedString::from(before))
+                        .child(div().w(px(1.0)).h(px(15.0)).bg(color(ui.foreground)))
+                        .child(SharedString::from(after))
+                        .children(recent.filter.text().is_empty().then(|| {
+                            div()
+                                .text_color(color(ui.menu_disabled_foreground))
+                                .child("Search")
+                        })),
+                )
+                .child(list)
+                .into_any_element(),
+        )
     }
 
     fn button(
@@ -463,6 +645,10 @@ impl Render for CommitView {
             .bg(color(ui.tree_background))
             .text_color(color(ui.tree_foreground))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.recent_key(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 let m = event.keystroke.modifiers;
                 if this.focus.is_focused(window)
                     && this.list_key(&event.keystroke.key, m.control, cx)
@@ -514,8 +700,26 @@ impl Render for CommitView {
                         this.toggle_amend(window, cx);
                     }))
                     .child(self.checkbox(self.amend))
-                    .child("Amend"),
+                    .child("Amend")
+                    .child(
+                        div()
+                            .id("recent-messages")
+                            .ml_auto()
+                            .p(px(2.0))
+                            .rounded(px(3.0))
+                            .hover(move |style| style.bg(hover))
+                            .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_recent(window, cx);
+                            }))
+                            .child(icon(
+                                IconName::RotateCcwClock,
+                                SMALL_ICON_SIZE,
+                                color(ui.tree_foreground),
+                            )),
+                    ),
             )
+            .children(self.recent_list(cx))
             .child(
                 div()
                     .flex_none()

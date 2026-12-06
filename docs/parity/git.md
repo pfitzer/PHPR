@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195)
 
 ## Reference
 
@@ -202,6 +202,19 @@ Project...` (`Vcs.UpdateProject`, `Ctrl+T`).
 Not there: choosing another remote or branch to pull, `Update Project...` with its dialog and
 the choice of `Update Method`, `Fetch` of one remote only, and automatic fetching in the
 background.
+
+## Commit message history (#195)
+
+Reference: the clock button next to `Amend` in PhpStorm's Commit window.
+
+- The button (right of `Amend`) opens a list of recent commit messages with a search field.
+  Typing filters, Up/Down move, Enter or a click puts the message into the field, Escape or the
+  button again closes the list; the focus goes back to the message field.
+- Deviation: PhpStorm remembers the messages that were committed from the IDE. PHPR reads the
+  latest 200 commits of the repository (each message once, at most 30 shown), so messages of
+  others and of commits made in a terminal appear too, and nothing is stored in the settings.
+  The first line is shown, the whole message is inserted.
+- The icon is Lucide `rotate-ccw-clock`; the bundle has no `history` icon.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

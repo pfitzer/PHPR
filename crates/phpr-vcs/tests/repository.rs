@@ -818,3 +818,35 @@ fn pull_rebases_local_commits_and_reports_a_conflict() {
         "{err}"
     );
 }
+
+#[test]
+fn recent_messages_are_distinct_and_newest_first() {
+    let folder = Folder::new("messages");
+    folder.git(&["init", "-q", "-b", "main"]);
+    let repository = open(&folder.0).unwrap();
+    for (name, message) in [
+        ("a", "Fix the cart"),
+        (
+            "b",
+            "Add the limit
+
+With a body.",
+        ),
+        ("c", "Fix the cart"),
+    ] {
+        folder.write(&format!("{name}.php"), name);
+        repository
+            .commit(&[file(&format!("{name}.php"), None, true)], message, false)
+            .unwrap();
+    }
+    assert_eq!(
+        repository.recent_messages(10).unwrap(),
+        [
+            "Fix the cart",
+            "Add the limit
+
+With a body."
+        ]
+    );
+    assert_eq!(repository.recent_messages(1).unwrap(), ["Fix the cart"]);
+}

@@ -320,6 +320,32 @@ impl MainWindow {
         .detach();
     }
 
+    /// The recent commit messages, for the history button of the Commit window.
+    pub(super) fn load_recent_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let repository = self.repository.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let messages = cx
+                .background_spawn(async move {
+                    repository.map_or_else(
+                        || Err("There is no Git repository".to_owned()),
+                        |repository| {
+                            repository
+                                .recent_messages(30)
+                                .map_err(|err| err.to_string())
+                        },
+                    )
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.commit.update(cx, |view, cx| {
+                    view.set_recent_messages(messages, window, cx)
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn open_files(&self, cx: &Context<Self>) -> Vec<OpenFile> {
         self.tabs
             .iter()
