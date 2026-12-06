@@ -14,7 +14,8 @@ native, fast code base.
 
 PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpStorm" and "JetBrains"
 are trademarks of JetBrains s.r.o. PHPR does not ship JetBrains logos or icons; its
-[icons](docs/parity/icons.md) are from Lucide.
+[icons](docs/parity/icons.md) are from Lucide. What PHPR takes from PhpStorm and under which terms is listed in
+[docs/jetbrains-references.md](docs/jetbrains-references.md).
 
 | Darcula | IntelliJ Light |
 |---|---|
