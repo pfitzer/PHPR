@@ -226,6 +226,10 @@ pub struct IntelligenceSettings {
     pub backend: Backend,
     /// Program and arguments of a custom backend (speaking LSP over stdio).
     pub command: Vec<String>,
+    /// Program and arguments of the server for JavaScript, TypeScript and TSX files (speaking
+    /// LSP over stdio). Empty: no server for these files. It runs project code, so it is
+    /// started only in trusted projects (ADR 0006).
+    pub typescript_command: Vec<String>,
 }
 
 /// All persisted user settings. Unknown fields are ignored and missing fields fall back to their

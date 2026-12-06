@@ -413,3 +413,63 @@ fn real_backend_resolves_a_class() {
     std::fs::remove_dir_all(&root).unwrap();
     assert!(found, "the backend did not resolve `Foo`");
 }
+
+#[test]
+fn a_server_set_routes_documents_and_requests_by_language() {
+    let php_log = Arc::new(Log::default());
+    let ts_log = Arc::new(Log::default());
+    let mut set = phpr_lsp::ServerSet::new();
+    set.insert(
+        phpr_lsp::ServerKind::Php,
+        ServerHandle::spawn(server(&php_log, 2)).unwrap(),
+    );
+    set.insert(
+        phpr_lsp::ServerKind::TypeScript,
+        ServerHandle::spawn(server(&ts_log, 2)).unwrap(),
+    );
+
+    set.open(PathBuf::from("/project/a.php"), "<?php".to_owned());
+    set.open(PathBuf::from("/project/b.ts"), "let b;".to_owned());
+    set.open(PathBuf::from("/project/c.css"), "a {}".to_owned());
+
+    let php = set
+        .definition(PathBuf::from("/project/a.php"), 0, 1)
+        .unwrap();
+    let ts = set
+        .definition(PathBuf::from("/project/b.ts"), 0, 2)
+        .unwrap();
+    assert_eq!(php.recv_timeout(WAIT).unwrap().unwrap().len(), 1);
+    assert_eq!(ts.recv_timeout(WAIT).unwrap().unwrap().len(), 1);
+    // No server handles CSS.
+    assert!(
+        set.definition(PathBuf::from("/project/c.css"), 0, 0)
+            .is_none()
+    );
+
+    let opened = |log: &Log| -> Vec<String> {
+        log.find(1, "textDocument/didOpen")
+            .iter()
+            .filter_map(|params| params["textDocument"]["uri"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let requested = |log: &Log| -> Vec<String> {
+        log.find(1, "textDocument/definition")
+            .iter()
+            .map(|params| params["position"]["character"].to_string())
+            .collect()
+    };
+    let php_opened = opened(&php_log);
+    let ts_opened = opened(&ts_log);
+    assert_eq!(php_opened.len(), 1, "{php_opened:?}");
+    assert!(php_opened[0].ends_with("a.php"), "{php_opened:?}");
+    assert_eq!(ts_opened.len(), 1, "{ts_opened:?}");
+    assert!(ts_opened[0].ends_with("b.ts"), "{ts_opened:?}");
+    assert_eq!(requested(&php_log), ["1"]);
+    assert_eq!(requested(&ts_log), ["2"]);
+
+    // Closing reaches only the server of the document.
+    set.close(PathBuf::from("/project/b.ts"));
+    drop(set);
+    assert!(php_log.find(1, "textDocument/didClose").is_empty());
+    assert_eq!(ts_log.find(1, "textDocument/didClose").len(), 1);
+}

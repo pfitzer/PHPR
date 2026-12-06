@@ -84,19 +84,6 @@ pub(crate) fn chooser_texts(target: &Location, root: Option<&Path>) -> (String, 
     (format!("{name}:{}", target.line + 1), directory)
 }
 
-/// Whether a file is PHP source that the language server handles.
-pub(crate) fn is_php_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            [
-                "php", "phtml", "inc", "php3", "php4", "php5", "php7", "phps",
-            ]
-            .iter()
-            .any(|php| ext.eq_ignore_ascii_case(php))
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -167,15 +154,5 @@ mod tests {
             chooser_texts(&location, Some(Path::new("/other"))),
             ("Foo.php:12".to_owned(), "/p/src".to_owned())
         );
-    }
-
-    #[test]
-    fn recognizes_php_files() {
-        for name in ["a.php", "a.PHP", "a.phtml", "a.inc"] {
-            assert!(is_php_file(Path::new(name)), "{name}");
-        }
-        assert!(!is_php_file(Path::new("a.php8")));
-        assert!(!is_php_file(Path::new("a.txt")));
-        assert!(!is_php_file(Path::new("php")));
     }
 }

@@ -14,7 +14,7 @@ use gpui_kit::gpui::{
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
-use phpr_lsp::{Location, ServerHandle};
+use phpr_lsp::{Location, ServerSet};
 use phpr_project::{
     FileIndex, LoadedFile, Pattern, Project, SearchEvent, SearchFile, SearchHandle, SearchQuery,
     read_file, replace_in_file, start_search,
@@ -198,7 +198,7 @@ pub struct MainWindow {
     /// A language server position to go to once the file is open (line, UTF-16 column).
     pending_goto_lsp: Option<(PathBuf, u32, u32)>,
     /// The language server of the open project.
-    intelligence: Option<ServerHandle>,
+    intelligence: ServerSet,
     /// Identifies the latest Go to Declaration request.
     nav_seq: u64,
     /// The request that the language server has not answered yet.
@@ -406,7 +406,7 @@ impl MainWindow {
             search: None,
             pending_goto: None,
             pending_goto_lsp: None,
-            intelligence: None,
+            intelligence: ServerSet::new(),
             nav_seq: 0,
             waiting_nav: None,
             busy_message: None,

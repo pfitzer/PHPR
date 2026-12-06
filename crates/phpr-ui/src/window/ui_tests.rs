@@ -308,7 +308,8 @@ fn exit_does_not_wait_for_the_language_server(cx: &mut TestAppContext) {
         true,
     );
     assert!(
-        ui.window.read_with(&ui.cx, |w, _| w.intelligence.is_some()),
+        ui.window
+            .read_with(&ui.cx, |w, _| !w.intelligence.is_empty()),
         "the server was not started"
     );
     // Give the worker time to be in the middle of the start.
