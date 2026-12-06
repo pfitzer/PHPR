@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use phpr_editor::TextChange;
 use serde_json::Value;
 
+use crate::backend::TypeScriptBackend;
 use crate::client::LanguageClient;
 use crate::completion::{CompletionList, parse_completion};
 use crate::connection::{Notification, PendingRequest};
@@ -125,6 +126,33 @@ impl LanguageServer {
         let mut server = LanguageServer::with_launcher(launcher, root);
         server.paths = Paths::Wsl(project);
         Ok(server)
+    }
+
+    /// The server for JavaScript and TypeScript files from `backend` (see
+    /// [`crate::backend::resolve_typescript`]): on this system, or, for a project in a WSL
+    /// distribution, inside that distribution. Nothing is started yet.
+    #[must_use]
+    pub fn for_typescript(backend: &TypeScriptBackend, root: &Path) -> LanguageServer {
+        let CodeLocation::Wsl(project) = CodeLocation::of(root) else {
+            return LanguageServer::new(backend.command.clone(), root);
+        };
+        let mut command = ServerCommand::new("wsl.exe");
+        command.args = [
+            "-d",
+            project.distro(),
+            "--cd",
+            project.linux_path(),
+            "--exec",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        command
+            .args
+            .push(backend.command.program.to_string_lossy().into_owned());
+        command.args.extend(backend.command.args.iter().cloned());
+        let mut server = LanguageServer::new(command, root);
+        server.paths = Paths::Wsl(project);
+        server
     }
 
     /// Gives up a start that is in progress once `closing` is set.

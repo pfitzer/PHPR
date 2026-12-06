@@ -57,9 +57,14 @@ impl MainWindow {
                 self.show_message(format!("PHP intelligence is unavailable: {err}"), cx);
             }
         }
-        if let Some(command) = phpr_lsp::backend::resolve_typescript(&settings) {
+        // The JavaScript/TypeScript server may load code of the project, so it runs only in
+        // trusted projects (ADR 0006).
+        if let Some(backend) = phpr_lsp::backend::resolve_typescript(&settings, &dir, root) {
             if self.session.is_trusted(root) {
-                self.add_server(ServerKind::TypeScript, LanguageServer::new(command, root));
+                self.add_server(
+                    ServerKind::TypeScript,
+                    LanguageServer::for_typescript(&backend, root),
+                );
             } else {
                 tracing::info!(
                     "the JavaScript/TypeScript server is not started: untrusted project"

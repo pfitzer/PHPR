@@ -12,6 +12,7 @@ trap 'rm -f "$tmp"' EXIT
 {
     cargo about generate about.hbs
     cat docs/notices/backend.md
+    cat docs/notices/typescript.md
     cargo about generate --manifest-path backend/Cargo.toml --config backend/about.toml about-backend.hbs
 } | tr -d '\r' > "$tmp"
 cp "$tmp" "$out"

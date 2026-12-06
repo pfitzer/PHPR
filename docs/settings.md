@@ -53,6 +53,7 @@ they can contain paths of your projects.
 - `terminal.shell_path` (default none): the program the Terminal tool window runs. Without it Windows PowerShell on Windows, `$SHELL` elsewhere; projects in WSL always use the shell of their distribution.
 - `intelligence.backend` (`phpantom` default, or `custom`): the language server that provides PHP intelligence (ADR 0002). `phpantom` is the bundled `phpantom_lsp` next to the `phpr` executable.
 - `intelligence.command` (default empty): program and arguments of a `custom` backend that speaks LSP over stdio, e.g. `["node", "server.js", "--stdio"]`. For a project in WSL the command runs inside the distribution.
+- `intelligence.typescript_command` (default empty): program and arguments of the server for JavaScript, TypeScript and TSX files, e.g. `["node", "server.js", "--stdio"]`. Empty: the project's TypeScript 7 or the bundled one is used (see `docs/typescript.md`). Started only in trusted projects.
 - `layout.tool_windows` holds `visible` and `size` (width, or height for bottom windows) per tool window id; a window that is not listed uses its defaults.
 - `theme`: set when the theme is chosen explicitly (`--theme` / `PHPR_THEME`); otherwise the saved
   value, then Darcula.

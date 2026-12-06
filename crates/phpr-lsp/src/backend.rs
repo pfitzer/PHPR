@@ -59,13 +59,146 @@ pub fn resolve(
     }
 }
 
-/// The command of the server for JavaScript and TypeScript files, `None` if none is configured.
+/// Where the server for JavaScript and TypeScript comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeScriptSource {
+    /// The `typescript_command` of the settings.
+    Custom,
+    /// The native TypeScript 7 of the project's `node_modules`.
+    Project,
+    /// The copy shipped next to the `phpr` executable.
+    Bundled,
+}
+
+/// The server for JavaScript and TypeScript files and where it was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeScriptBackend {
+    /// Where the command comes from.
+    pub source: TypeScriptSource,
+    /// The command. For a project in WSL the program is a path of the distribution.
+    pub command: ServerCommand,
+}
+
+/// The directory (next to the executable) with the bundled native TypeScript.
+pub const TYPESCRIPT_DIR: &str = "typescript";
+
+/// The npm package with the native TypeScript for this platform, `None` if there is none.
 #[must_use]
-pub fn resolve_typescript(settings: &IntelligenceSettings) -> Option<ServerCommand> {
-    let (program, args) = settings.typescript_command.split_first()?;
+pub fn typescript_package() -> Option<&'static str> {
+    native_package(cfg!(windows), cfg!(target_os = "macos"))
+}
+
+fn native_package(windows: bool, mac: bool) -> Option<&'static str> {
+    let arch = if cfg!(target_arch = "x86_64") {
+        "x64"
+    } else if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        return None;
+    };
+    Some(match (windows, mac, arch) {
+        (true, _, "x64") => "typescript-win32-x64",
+        (true, _, _) => "typescript-win32-arm64",
+        (_, true, "x64") => "typescript-darwin-x64",
+        (_, true, _) => "typescript-darwin-arm64",
+        (_, _, "x64") => "typescript-linux-x64",
+        _ => "typescript-linux-arm64",
+    })
+}
+
+/// The file name of the native TypeScript program.
+fn tsc_name(windows: bool) -> &'static str {
+    if windows { "tsc.exe" } else { "tsc" }
+}
+
+/// The program that the project's `node_modules` holds, if it is TypeScript 7 or later (earlier
+/// versions have no native language server). `linux` selects the Linux package for projects
+/// inside a WSL distribution.
+fn project_typescript(root: &Path, linux: bool) -> Option<PathBuf> {
+    let modules = root.join("node_modules");
+    let manifest = std::fs::read_to_string(modules.join("typescript").join("package.json")).ok()?;
+    let version: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+    let major: u32 = version
+        .get("version")?
+        .as_str()?
+        .split('.')
+        .next()?
+        .parse()
+        .ok()?;
+    if major < 7 {
+        return None;
+    }
+    let package = if linux {
+        if cfg!(target_arch = "aarch64") {
+            "typescript-linux-arm64"
+        } else {
+            "typescript-linux-x64"
+        }
+    } else {
+        typescript_package()?
+    };
+    let program = modules
+        .join("@typescript")
+        .join(package)
+        .join("lib")
+        .join(tsc_name(!linux && cfg!(windows)));
+    program.is_file().then_some(program)
+}
+
+/// The arguments that make `tsc` a language server.
+const TYPESCRIPT_ARGS: [&str; 2] = ["--lsp", "--stdio"];
+
+fn typescript_command(program: impl Into<PathBuf>) -> ServerCommand {
     let mut command = ServerCommand::new(program);
-    command.args = args.to_vec();
-    Some(command)
+    command.args = TYPESCRIPT_ARGS.map(str::to_owned).to_vec();
+    command
+}
+
+/// Finds the server for JavaScript and TypeScript files of the project at `root`, in this order:
+/// the `typescript_command` of the settings, the native TypeScript 7 of the project's
+/// `node_modules`, the bundled copy in `install_dir`. `None` if there is none.
+///
+/// A project in WSL only gets its own TypeScript (the Linux package in its `node_modules`); a
+/// Linux build of the bundled copy is not shipped yet.
+#[must_use]
+pub fn resolve_typescript(
+    settings: &IntelligenceSettings,
+    install_dir: &Path,
+    root: &Path,
+) -> Option<TypeScriptBackend> {
+    if let Some((program, args)) = settings.typescript_command.split_first() {
+        let mut command = ServerCommand::new(program);
+        command.args = args.to_vec();
+        return Some(TypeScriptBackend {
+            source: TypeScriptSource::Custom,
+            command,
+        });
+    }
+    let wsl = matches!(
+        phpr_project::Location::of(root),
+        phpr_project::Location::Wsl(_)
+    );
+    if let Some(program) = project_typescript(root, wsl) {
+        // Inside a distribution the program is named by its Linux path.
+        let program = match phpr_project::Location::of(root) {
+            phpr_project::Location::Wsl(project) => PathBuf::from(project.to_linux(&program)?),
+            phpr_project::Location::Local => program,
+        };
+        return Some(TypeScriptBackend {
+            source: TypeScriptSource::Project,
+            command: typescript_command(program),
+        });
+    }
+    if wsl {
+        return None;
+    }
+    let bundled = install_dir
+        .join(TYPESCRIPT_DIR)
+        .join(tsc_name(cfg!(windows)));
+    bundled.is_file().then(|| TypeScriptBackend {
+        source: TypeScriptSource::Bundled,
+        command: typescript_command(bundled),
+    })
 }
 
 #[cfg(test)]
@@ -94,18 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn the_typescript_server_is_optional() {
-        assert!(resolve_typescript(&IntelligenceSettings::default()).is_none());
-        let settings = IntelligenceSettings {
-            typescript_command: vec!["tsc".into(), "--lsp".into(), "--stdio".into()],
-            ..IntelligenceSettings::default()
-        };
-        let command = resolve_typescript(&settings).unwrap();
-        assert_eq!(command.program, Path::new("tsc"));
-        assert_eq!(command.args, ["--lsp", "--stdio"]);
-    }
-
-    #[test]
     fn a_custom_backend_uses_its_command() {
         let settings = IntelligenceSettings {
             backend: Backend::Custom,
@@ -124,5 +245,84 @@ mod tests {
             resolve(&empty, Path::new(".")),
             Err(LspError::EmptyCommand)
         ));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("phpr-ts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A project whose `node_modules` holds TypeScript `version` and a native program.
+    fn project_with_typescript(name: &str, version: &str) -> PathBuf {
+        let root = scratch(name);
+        let typescript = root.join("node_modules").join("typescript");
+        std::fs::create_dir_all(&typescript).unwrap();
+        std::fs::write(
+            typescript.join("package.json"),
+            format!(r#"{{"name":"typescript","version":"{version}"}}"#),
+        )
+        .unwrap();
+        let lib = root
+            .join("node_modules")
+            .join("@typescript")
+            .join(typescript_package().unwrap())
+            .join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join(tsc_name(cfg!(windows))), b"").unwrap();
+        root
+    }
+
+    #[test]
+    fn there_is_no_typescript_server_without_a_source() {
+        let root = scratch("none");
+        let install = scratch("none-install");
+        assert!(resolve_typescript(&IntelligenceSettings::default(), &install, &root).is_none());
+    }
+
+    #[test]
+    fn the_settings_win_over_the_project_and_the_bundle() {
+        let root = project_with_typescript("custom", "7.0.2");
+        let settings = IntelligenceSettings {
+            typescript_command: vec!["ts-server".into(), "--stdio".into()],
+            ..IntelligenceSettings::default()
+        };
+        let found = resolve_typescript(&settings, &root, &root).unwrap();
+        assert_eq!(found.source, TypeScriptSource::Custom);
+        assert_eq!(found.command.program, Path::new("ts-server"));
+        assert_eq!(found.command.args, ["--stdio"]);
+    }
+
+    #[test]
+    fn the_project_provides_typescript_7_and_later() {
+        let install = scratch("project-install");
+        let root = project_with_typescript("seven", "7.0.2");
+        let found = resolve_typescript(&IntelligenceSettings::default(), &install, &root).unwrap();
+        assert_eq!(found.source, TypeScriptSource::Project);
+        assert!(found.command.program.starts_with(root.join("node_modules")));
+        assert_eq!(found.command.args, ["--lsp", "--stdio"]);
+        // TypeScript 5 has no native language server.
+        let old = project_with_typescript("five", "5.9.3");
+        assert!(resolve_typescript(&IntelligenceSettings::default(), &install, &old).is_none());
+    }
+
+    #[test]
+    fn the_bundled_typescript_is_the_fallback() {
+        let root = scratch("bundle-root");
+        let install = scratch("bundle-install");
+        let dir = install.join(TYPESCRIPT_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(tsc_name(cfg!(windows))), b"").unwrap();
+        let found = resolve_typescript(&IntelligenceSettings::default(), &install, &root).unwrap();
+        assert_eq!(found.source, TypeScriptSource::Bundled);
+        assert_eq!(found.command.program, dir.join(tsc_name(cfg!(windows))));
+    }
+
+    #[test]
+    fn names_the_native_package_per_platform() {
+        assert!(typescript_package().is_some_and(|name| name.starts_with("typescript-")));
+        assert_eq!(tsc_name(true), "tsc.exe");
+        assert_eq!(tsc_name(false), "tsc");
     }
 }

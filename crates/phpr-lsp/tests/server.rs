@@ -473,3 +473,46 @@ fn a_server_set_routes_documents_and_requests_by_language() {
     assert!(php_log.find(1, "textDocument/didClose").is_empty());
     assert_eq!(ts_log.find(1, "textDocument/didClose").len(), 1);
 }
+
+/// Runs against the native TypeScript server when `PHPR_TEST_TYPESCRIPT` names its `tsc`
+/// executable (see `scripts/typescript.sh`): Go to Declaration of an import and a completion
+/// in a tiny project.
+#[test]
+fn real_typescript_server_resolves_an_import_and_completes() {
+    let Some(program) = std::env::var_os("PHPR_TEST_TYPESCRIPT") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-ts-real-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true}}"#,
+    )
+    .unwrap();
+    let util = root.join("util.ts");
+    let util_text = "export function greetEveryone(name: string): string { return name; }\n";
+    std::fs::write(&util, util_text).unwrap();
+    let main = root.join("main.ts");
+    let main_text = "import { greetEveryone } from \"./util\";\ngreetEveryone(\"a\");\ngre";
+    std::fs::write(&main, main_text).unwrap();
+
+    let mut command = ServerCommand::new(program);
+    command.args = vec!["--lsp".to_owned(), "--stdio".to_owned()];
+    let mut server = LanguageServer::new(command, &root);
+    server.open_document(&util, util_text).unwrap();
+    server.open_document(&main, main_text).unwrap();
+
+    let definition = server.definition(&main, 1, 3, WAIT, || true).unwrap();
+    assert!(
+        definition.iter().any(|l| l.path.ends_with("util.ts")),
+        "{definition:?}"
+    );
+    let completion = server.completion(&main, 2, 3, WAIT, || true).unwrap();
+    assert!(
+        completion.items.iter().any(|i| i.label == "greetEveryone"),
+        "{} items",
+        completion.items.len()
+    );
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+}
