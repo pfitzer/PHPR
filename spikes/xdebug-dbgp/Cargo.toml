@@ -1,0 +1,8 @@
+# Spike for ADR 0007 (ticket #186): talks DBGp to Xdebug. Not part of the PHPR workspace.
+[package]
+name = "xdebug-dbgp-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
