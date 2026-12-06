@@ -296,7 +296,7 @@ impl Git {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    pub(crate) fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
         // Messages are read, nothing may wait for a password, and reading must not take locks
         // away from the user's own git.
         let variables = [
@@ -579,7 +579,11 @@ impl Repository {
         if amend {
             args.push("--amend");
         }
-        let input = if all.is_empty() {
+        // A merge is committed as a whole: git refuses to commit only some files of it.
+        let merging = self.is_merging();
+        let input = if merging {
+            Vec::new()
+        } else if all.is_empty() {
             // Only the message: nothing that happens to be staged goes along.
             args.push("--only");
             Vec::new()

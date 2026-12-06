@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193)
 
 ## Reference
 
@@ -231,6 +231,40 @@ Reference: the actions of a branch in PhpStorm's branch popup.
 
 Not there: `Checkout and Rebase onto '<branch>'`, interactive rebase, `Pull into` from the
 branch popup, and the squash and no-fast-forward options of a merge.
+
+## Resolving conflicts (#193)
+
+Reference: `Merge Conflicts` in PhpStorm's Commit window and its `Merge` dialog.
+
+- Files in conflict are listed in a group `Merge Conflicts` above `Changes` (red names). The
+  selected file shows `Accept Yours`, `Accept Theirs` and `Merge...`; a double click is `Merge...`.
+  Conflicts cannot be checked for a commit.
+- `Accept Yours`/`Accept Theirs` take that version of the whole file and mark it as resolved
+  (`git checkout --ours/--theirs`, `git add`). During a rebase git turns the sides around; `Yours`
+  is always the commit that is replayed (in a merge the checked out branch).
+- `Merge...` opens a dialog `Merge Revisions for <file>` over the window with three columns, as in
+  PhpStorm: `Changes from <your branch>` on the left, `Result <file>` in the middle and `Changes
+  from <their branch>` on the right (names from the conflict markers; `HEAD` is the checked out
+  branch), with line numbers and the conflicts highlighted. `»` (left) and `«` (right) take that side
+  into the result, taking both keeps both; `×` ignores that side, so the other one is the result;
+  `×` in the result takes the choice back. `Accept Left` and `Accept Right` take one side for every
+  conflict. `Apply Changes` is enabled when every conflict has a choice; it writes the file and marks
+  it as resolved (`git add`). `Cancel` and `Escape` change nothing. The top right says how many
+  conflicts are left.
+- A merge is committed as a whole from the Commit window, whichever files are checked: git refuses
+  to commit only some files of a merge. Finish a rebase with `Continue Rebase` (#192).
+
+The middle column shows the base version of a conflict (the lines both sides started from) until
+a side is taken. It is found by comparing the stages of the index (`git cat-file :1:`, `:2:`, `:3:`)
+and is only shown where that comparison finds the same conflict as git did; otherwise the middle
+says `Resolve this conflict`. The toolbar has arrows to the previous and the next conflict and the
+summary (`n conflicts`, `All conflicts resolved`) at the right.
+
+Deviation: the middle column is not editable; the result is built from the choices (ticket #202).
+There are no connecting lines between the columns, no word differences, no `Show Details`, and no
+`Apply non-conflicting changes` (git has merged those already, only conflicts are listed). Not
+there: binary files, conflicts of deleted or renamed files (use the `Accept` buttons), and the
+`Resolve` banner in the editor.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

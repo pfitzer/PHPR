@@ -4,6 +4,7 @@
 //! Every function that runs git blocks: call them off the UI thread.
 
 mod branches;
+mod conflicts;
 mod console;
 mod git;
 mod history;
@@ -13,6 +14,9 @@ mod sync;
 mod trust;
 
 pub use branches::{Branches, LocalBranch, Operation};
+pub use conflicts::{
+    Choice, Conflict, Segment, Side, parse_conflicts, resolve, three_way_conflicts,
+};
 pub use console::{Console, ConsoleLine, LineKind};
 pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
 pub use history::{BlameLine, FileCommit};

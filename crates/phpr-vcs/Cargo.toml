@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 phpr-project.workspace = true
 thiserror.workspace = true
+similar.workspace = true
 tracing.workspace = true
 
 [lints]

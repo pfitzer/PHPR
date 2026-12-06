@@ -183,7 +183,7 @@ impl Repository {
 
     /// Runs a command that changes the repository, in the user's environment and recorded in the
     /// console.
-    fn change(&self, args: &[&str]) -> Result<(), GitError> {
+    pub(crate) fn change(&self, args: &[&str]) -> Result<(), GitError> {
         let variables = [("GIT_TERMINAL_PROMPT", "0")];
         self.run_with_input(args, &variables, Environment::Shell, &[])
             .map(|_| ())

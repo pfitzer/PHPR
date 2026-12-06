@@ -46,6 +46,10 @@ pub(crate) enum CommitViewEvent {
     Open(PathBuf),
     /// Show the diff of the file with this path in the repository (double click, `Ctrl+D`).
     ShowDiff(String),
+    /// `Accept Yours` or `Accept Theirs` for a file in conflict.
+    AcceptConflict { path: String, side: phpr_vcs::Side },
+    /// `Merge...` for a file in conflict.
+    Merge(String),
 }
 
 /// The content of the tool window.
@@ -215,6 +219,25 @@ impl CommitView {
     }
 
     /// The header box of a group: checks all its files, or none if all are checked.
+    /// The number of changed files, for the tests.
+    #[cfg(test)]
+    pub(crate) fn changes_count(&self) -> usize {
+        self.changes.len()
+    }
+
+    /// Types a message, for the tests.
+    #[cfg(test)]
+    pub(crate) fn set_message(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.message
+            .update(cx, |field, cx| field.set_value(text.to_owned(), window, cx));
+    }
+
+    /// Checks all changed files, for the tests.
+    #[cfg(test)]
+    pub(crate) fn check_all(&mut self, cx: &mut Context<Self>) {
+        self.toggle_group(false, cx);
+    }
+
     fn toggle_group(&mut self, unversioned: bool, cx: &mut Context<Self>) {
         let paths: Vec<String> = self
             .group(unversioned)
@@ -235,7 +258,7 @@ impl CommitView {
     fn group(&self, unversioned: bool) -> impl Iterator<Item = &Change> {
         self.changes
             .iter()
-            .filter(move |c| c.file.untracked == unversioned)
+            .filter(move |c| c.file.untracked == unversioned && c.status != FileStatus::Conflict)
     }
 
     /// The `Amend` box: the message of the last commit takes the place of the typed one, and
@@ -513,6 +536,145 @@ impl CommitView {
             .hover(move |style| style.bg(hover))
     }
 
+    /// The files in conflict, above the changes; the selected one has the buttons to resolve it.
+    fn conflict_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let ui = &self.theme.ui;
+        let files: Vec<&Change> = self
+            .changes
+            .iter()
+            .filter(|c| c.status == FileStatus::Conflict)
+            .collect();
+        if files.is_empty() {
+            return Vec::new();
+        }
+        let hover = color(ui.hover_background);
+        let count = if files.len() == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{} files", files.len())
+        };
+        let mut rows = vec![
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(metrics::TREE_ROW_HEIGHT))
+                .px(px(8.0))
+                .child("Merge Conflicts")
+                .child(
+                    div()
+                        .text_color(color(ui.menu_disabled_foreground))
+                        .child(count),
+                )
+                .into_any_element(),
+        ];
+        for change in files {
+            let name = change
+                .path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let folder = change
+                .file
+                .path
+                .rsplit_once('/')
+                .map_or("", |(folder, _)| folder);
+            let is_selected = self.selected.as_ref() == Some(&change.file.path);
+            let clicked = change.file.path.clone();
+            let mut row = div()
+                .id(SharedString::from(format!("conflict-{}", change.file.path)))
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(metrics::TREE_ROW_HEIGHT))
+                .pl(px(24.0))
+                .whitespace_nowrap()
+                .hover(move |style| style.bg(hover))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.select(&clicked, cx);
+                    if event.click_count() >= 2 {
+                        cx.emit(CommitViewEvent::Merge(clicked.clone()));
+                    }
+                }))
+                .child(icon(
+                    FileKind::of_file(&change.path).name(),
+                    SMALL_ICON_SIZE,
+                    color(ui.tree_foreground),
+                ))
+                .child(
+                    div()
+                        .text_color(color(self.theme.file_status_color(change.status)))
+                        .child(SharedString::from(name)),
+                )
+                .child(
+                    div()
+                        .text_color(color(ui.menu_disabled_foreground))
+                        .child(SharedString::from(folder.to_owned())),
+                );
+            if is_selected {
+                row = row.bg(color(ui.selection_background));
+            }
+            rows.push(row.into_any_element());
+            if is_selected {
+                let button = |id: &'static str, label: &'static str| {
+                    div()
+                        .id(id)
+                        .px(px(8.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(color(ui.popup_border))
+                        .whitespace_nowrap()
+                        .hover(move |style| style.bg(hover))
+                        .child(label)
+                };
+                let (yours, theirs, merge) = (
+                    change.file.path.clone(),
+                    change.file.path.clone(),
+                    change.file.path.clone(),
+                );
+                rows.push(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_none()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .pl(px(24.0))
+                        .py(px(2.0))
+                        .child(button("accept-yours", "Accept Yours").on_click(cx.listener(
+                            move |_, _: &ClickEvent, _, cx| {
+                                cx.emit(CommitViewEvent::AcceptConflict {
+                                    path: yours.clone(),
+                                    side: phpr_vcs::Side::Yours,
+                                });
+                            },
+                        )))
+                        .child(
+                            button("accept-theirs", "Accept Theirs").on_click(cx.listener(
+                                move |_, _: &ClickEvent, _, cx| {
+                                    cx.emit(CommitViewEvent::AcceptConflict {
+                                        path: theirs.clone(),
+                                        side: phpr_vcs::Side::Theirs,
+                                    });
+                                },
+                            )),
+                        )
+                        .child(button("merge-conflict", "Merge...").on_click(cx.listener(
+                            move |_, _: &ClickEvent, _, cx| {
+                                cx.emit(CommitViewEvent::Merge(merge.clone()));
+                            },
+                        )))
+                        .into_any_element(),
+                );
+            }
+        }
+        rows
+    }
+
     fn group_rows(&self, unversioned: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let ui = &self.theme.ui;
         let files: Vec<&Change> = self.group(unversioned).collect();
@@ -632,7 +794,8 @@ impl CommitView {
 
 impl Render for CommitView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rows = self.group_rows(false, cx);
+        let mut rows = self.conflict_rows(cx);
+        rows.extend(self.group_rows(false, cx));
         rows.extend(self.group_rows(true, cx));
         let ui = &self.theme.ui;
         let empty = rows.is_empty();
