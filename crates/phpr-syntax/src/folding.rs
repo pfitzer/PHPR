@@ -36,7 +36,7 @@ fn region(language: Language, node: Node<'_>) -> Option<(usize, usize)> {
             "comment" => Some(end),
             _ => None,
         },
-        Language::Css => match node.kind() {
+        Language::Css | Language::Scss | Language::Less => match node.kind() {
             "block" => end.checked_sub(1),
             "comment" => Some(end),
             _ => None,
@@ -164,6 +164,28 @@ const e = <div>
     fn folds_css() {
         let css = "/* c\n   d */\n@media print {\n  a {\n    color: red;\n  }\n}\n";
         assert_eq!(folds(Language::Css, css), [(0, 1), (2, 5), (3, 4)]);
+    }
+
+    #[test]
+    fn folds_scss_and_less_blocks() {
+        let scss = "@mixin m {
+  a: b;
+}
+.a {
+  &:hover {
+    c: d;
+  }
+}
+";
+        assert_eq!(folds(Language::Scss, scss), [(0, 1), (3, 6), (4, 5)]);
+        let less = ".m() {
+  a: b;
+}
+.a {
+  .m();
+}
+";
+        assert_eq!(folds(Language::Less, less), [(0, 1), (3, 4)]);
     }
 
     #[test]

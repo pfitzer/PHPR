@@ -13,6 +13,8 @@ Color facts come from PhpStorm 2026.3 (`DefaultColorSchemesManager.xml`, `themes
 | TSX | `tsx` | tree-sitter-typescript (MIT) |
 | HTML | `html htm xhtml` | tree-sitter-html (MIT) |
 | CSS | `css` | tree-sitter-css (MIT) |
+| SCSS | `scss` | cortexkit-tree-sitter-scss 1.0.1 (MIT; the MSVC build fix of tree-sitter-scss 1.0.0, which does not build on Windows) |
+| Less | `less` | tree-sitter-less 1.0.0 (MIT) |
 | YAML | `yml yaml` | tree-sitter-yaml (MIT) |
 
 Files with other extensions are shown as plain text (before, every file used the PHP grammar).
@@ -39,6 +41,17 @@ All other groups reuse the PHP styles (`Keyword`, `String`, `Number`, `Comment`,
 `Constant`, `Variable`). Mappings: JS `this`, `super`, `true`, `false`, `null`, `undefined` are
 keywords; YAML `true`/`false`/`null` are keywords; CSS colors and units use the number color;
 CSS custom properties use the variable color.
+
+## SCSS and Less (ticket #208)
+
+Highlighted like CSS (same colors, the CSS query is the base) plus: `//` comments, `$variable`
+(SCSS) and `@variable` (Less) in the variable color, mixin and function names, and the SCSS
+directives (`@mixin`, `@include`, `@use`, `@function`, `@each`, ...) and Less `@import` as keywords.
+Folding of blocks works. **No syntax errors are reported** for these two languages: the grammars
+fail on valid code (SCSS `@extend %placeholder` and `@each $i in 1, 2`, Less `@b: 2` parameter
+defaults, `~"escape"`, `when` guards), which would mark correct files. Variable colors for SCSS
+and Less are not verified against PhpStorm (`CSS.VARIABLE`, `LESS_VARIABLE`). No completion for
+SCSS and Less (CSS completion would offer properties in nested selector positions).
 
 ## Not yet verified (plain text color)
 

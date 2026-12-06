@@ -1308,6 +1308,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortexkit-tree-sitter-scss"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e1ab239ee763e587b6213bde9320d0ffb7013808b827ef36c115bfd265799a1"
+dependencies = [
+ "cc",
+ "tree-sitter",
+]
+
+[[package]]
 name = "cosmic-text"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5549,6 +5559,7 @@ dependencies = [
 name = "phpr-syntax"
 version = "0.1.0"
 dependencies = [
+ "cortexkit-tree-sitter-scss",
  "criterion",
  "serde_json",
  "streaming-iterator",
@@ -5558,6 +5569,7 @@ dependencies = [
  "tree-sitter-css",
  "tree-sitter-html",
  "tree-sitter-javascript",
+ "tree-sitter-less",
  "tree-sitter-php",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
@@ -7810,6 +7822,16 @@ name = "tree-sitter-language"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
+
+[[package]]
+name = "tree-sitter-less"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66d4fd0af04a7338929f0e27ca078b4831de8e1ebf90ce8182e69012094a0ae0"
+dependencies = [
+ "cc",
+ "tree-sitter",
+]
 
 [[package]]
 name = "tree-sitter-php"

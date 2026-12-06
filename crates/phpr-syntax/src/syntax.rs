@@ -942,4 +942,62 @@ mod tests {
             .unwrap();
         assert_eq!(syntax.layer_languages(), [Language::Html, Language::Css]);
     }
+
+    #[test]
+    fn highlights_scss() {
+        let syntax = lang(
+            Language::Scss,
+            "// line
+$primary: #333;
+@mixin box($w: 1px) {
+  width: $w;
+}
+.a {
+  @include box(2px);
+  &:hover { color: darken($primary, 10%); }
+}
+%ph { x: y }
+",
+        );
+        let spans = all(&syntax);
+        assert!(has(&spans, "// line", HighlightGroup::Comment), "{spans:?}");
+        assert!(
+            has(&spans, "$primary", HighlightGroup::Variable),
+            "{spans:?}"
+        );
+        assert!(has(&spans, "#333", HighlightGroup::Number), "{spans:?}");
+        assert!(has(&spans, "@mixin", HighlightGroup::Keyword), "{spans:?}");
+        assert!(
+            has(&spans, "@include", HighlightGroup::Keyword),
+            "{spans:?}"
+        );
+        assert!(has(&spans, "width", HighlightGroup::Property), "{spans:?}");
+        assert!(has(&spans, "darken", HighlightGroup::Function), "{spans:?}");
+        // Plain values such as `y` are not strings.
+        assert!(!has(&spans, "y", HighlightGroup::String), "{spans:?}");
+    }
+
+    #[test]
+    fn highlights_less() {
+        let syntax = lang(
+            Language::Less,
+            "// line
+@color: #333;
+.mixin(@a) { width: @a; }
+.a {
+  .mixin(1);
+  color: darken(@color, 10%);
+}
+@import \"foo\";
+",
+        );
+        let spans = all(&syntax);
+        assert!(has(&spans, "// line", HighlightGroup::Comment), "{spans:?}");
+        assert!(has(&spans, "@color", HighlightGroup::Variable), "{spans:?}");
+        assert!(has(&spans, "#333", HighlightGroup::Number), "{spans:?}");
+        assert!(has(&spans, "width", HighlightGroup::Property), "{spans:?}");
+        assert!(has(&spans, "darken", HighlightGroup::Function), "{spans:?}");
+        assert!(has(&spans, "@import", HighlightGroup::Keyword), "{spans:?}");
+        assert!(has(&spans, "\"foo\"", HighlightGroup::String), "{spans:?}");
+    }
 }
