@@ -28,6 +28,7 @@ mod git_status;
 mod git_tabs;
 mod intelligence;
 mod menu_bar;
+mod merge_dialog;
 mod new_element;
 mod paste_history;
 mod places;
@@ -125,6 +126,8 @@ pub struct MainWindow {
     branch_menu: Option<branch_menu::BranchMenu>,
     /// The open `Pull` dialog.
     pull_dialog: Option<sync_dialog::PullDialog>,
+    /// The open merge dialog of a file in conflict.
+    merge_dialog: Option<merge_dialog::MergeDialog>,
     /// A fetch or pull is running.
     syncing: bool,
     /// The open question of `Delete`.
@@ -366,6 +369,7 @@ impl MainWindow {
             delete_dialog: None,
             branch_menu: None,
             pull_dialog: None,
+            merge_dialog: None,
             syncing: false,
             menu_hover_seq: 0,
             alt_pending: false,
@@ -1192,6 +1196,7 @@ impl MainWindow {
             || self.delete_dialog.is_some()
             || self.branch_menu.is_some()
             || self.pull_dialog.is_some()
+            || self.merge_dialog.is_some()
         {
             // The window itself takes the keys of the modal dialog.
             self.shortcuts.set_focus(Focus::Popup);
@@ -1242,8 +1247,8 @@ impl MainWindow {
                 self.commit.read(cx).focus_handle(cx)
             }
             Focus::ToolWindow if self.tool_windows.active() == Some("Git") => {
-                match self.git_tabs.active_focus(cx) {
-                    Some(handle) => handle,
+                match self.git_tabs.active_view() {
+                    Some(view) => view.read(cx).focus_handle(cx),
                     None => self.console_view.read(cx).focus_handle(cx),
                 }
             }
@@ -1376,7 +1381,8 @@ impl MainWindow {
                 || self.push_dialog.is_some()
                 || self.delete_dialog.is_some()
                 || self.branch_menu.is_some()
-                || self.pull_dialog.is_some())
+                || self.pull_dialog.is_some()
+                || self.merge_dialog.is_some())
                 && action.as_str() != "Exit"
             {
                 continue;
@@ -1957,6 +1963,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.merge_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.pull_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2138,7 +2148,8 @@ impl Render for MainWindow {
         if self.push_dialog.is_some() {
             root = root.key_context(PUSH_CONTEXT);
         }
-        root.children(self.pull_overlay(cx))
+        root.children(self.merge_overlay())
+            .children(self.pull_overlay(cx))
             .children(self.branch_menu_overlay(cx))
             .children(self.delete_overlay(cx))
             .children(self.new_element_overlay(cx))

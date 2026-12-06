@@ -3,13 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, Focusable, InteractiveElement,
-    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::{MainWindow, color};
 use crate::history_view::HistoryView;
-use crate::merge_view::{MergeView, MergeViewEvent};
 
 /// A tab other than the console.
 pub(super) struct HistoryTab {
@@ -18,20 +17,11 @@ pub(super) struct HistoryTab {
     pub(super) view: Entity<HistoryView>,
 }
 
-/// The resolving of the conflicts of one file.
-pub(super) struct MergeTab {
-    path: String,
-    title: String,
-    view: Entity<MergeView>,
-}
-
-/// The tabs and the one shown; neither `active` nor `active_merge` is the console.
+/// The tabs and the one shown; `None` is the console.
 #[derive(Default)]
 pub(super) struct GitTabs {
     pub(super) histories: Vec<HistoryTab>,
-    merges: Vec<MergeTab>,
     active: Option<usize>,
-    active_merge: Option<usize>,
 }
 
 impl GitTabs {
@@ -40,23 +30,6 @@ impl GitTabs {
         self.active
             .and_then(|index| self.histories.get(index))
             .map(|tab| &tab.view)
-    }
-
-    /// The focus handle of the tab that is shown, if the console is not.
-    pub(super) fn active_focus(
-        &self,
-        cx: &gpui_kit::gpui::App,
-    ) -> Option<gpui_kit::gpui::FocusHandle> {
-        if let Some(tab) = self.active_merge.and_then(|i| self.merges.get(i)) {
-            return Some(tab.view.read(cx).focus_handle(cx));
-        }
-        self.active_view()
-            .map(|view| view.read(cx).focus_handle(cx))
-    }
-
-    #[cfg(test)]
-    pub(super) fn merge_view(&self) -> Option<&Entity<MergeView>> {
-        self.merges.first().map(|tab| &tab.view)
     }
 
     #[cfg(test)]
@@ -100,7 +73,6 @@ impl MainWindow {
             }
         };
         self.git_tabs.active = Some(index);
-        self.git_tabs.active_merge = None;
         self.sync_git_view(cx);
         self.change_tool_windows(window, cx, |tool_windows| {
             tool_windows.show("Git");
@@ -110,19 +82,13 @@ impl MainWindow {
 
     /// The tool window shows the console or the history that is active.
     pub(super) fn sync_git_view(&mut self, cx: &Context<Self>) {
-        let merge = self
+        let view = match self
             .git_tabs
-            .active_merge
-            .and_then(|i| self.git_tabs.merges.get(i));
-        let view = match (
-            merge,
-            self.git_tabs
-                .active
-                .and_then(|i| self.git_tabs.histories.get(i)),
-        ) {
-            (Some(tab), _) => tab.view.clone().into(),
-            (None, Some(tab)) => tab.view.clone().into(),
-            (None, None) => self.console_view.clone().into(),
+            .active
+            .and_then(|i| self.git_tabs.histories.get(i))
+        {
+            Some(tab) => tab.view.clone().into(),
+            None => self.console_view.clone().into(),
         };
         self.tool_windows.set_view("Git", Some(view));
         let _ = cx;
@@ -130,105 +96,9 @@ impl MainWindow {
 
     fn select_git_tab(&mut self, tab: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.git_tabs.active = tab;
-        self.git_tabs.active_merge = None;
         self.sync_git_view(cx);
         self.sync_focus(window, cx);
         cx.notify();
-    }
-
-    fn select_merge_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.git_tabs.active = None;
-        self.git_tabs.active_merge = Some(index);
-        self.sync_git_view(cx);
-        self.sync_focus(window, cx);
-        cx.notify();
-    }
-
-    fn close_merge_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index >= self.git_tabs.merges.len() {
-            return;
-        }
-        self.git_tabs.merges.remove(index);
-        self.git_tabs.active_merge = None;
-        self.git_tabs.active = None;
-        self.sync_git_view(cx);
-        self.sync_focus(window, cx);
-        cx.notify();
-    }
-
-    /// `Merge...` of a conflicting file: opens (or shows) its tab in the Git tool window.
-    pub(super) fn show_merge(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository.clone() else {
-            self.show_message("There is no Git repository".to_owned(), cx);
-            return;
-        };
-        let index = match self.git_tabs.merges.iter().position(|tab| tab.path == path) {
-            Some(index) => index,
-            None => {
-                let theme = self.theme.clone();
-                let target = path.to_owned();
-                let view = cx.new(|cx| MergeView::new(theme, repository, target, cx));
-                cx.subscribe_in(
-                    &view,
-                    window,
-                    |this, _view, event, window, cx| match event {
-                        MergeViewEvent::Resolved(path) => {
-                            if let Some(index) = this
-                                .git_tabs
-                                .merges
-                                .iter()
-                                .position(|tab| &tab.path == path)
-                            {
-                                this.close_merge_tab(index, window, cx);
-                            }
-                            this.show_message(format!("Resolved {path}"), cx);
-                        }
-                    },
-                )
-                .detach();
-                let name = path.rsplit('/').next().unwrap_or(path);
-                self.git_tabs.merges.push(MergeTab {
-                    path: path.to_owned(),
-                    title: format!("Merge: {name}"),
-                    view,
-                });
-                self.git_tabs.merges.len() - 1
-            }
-        };
-        self.git_tabs.active = None;
-        self.git_tabs.active_merge = Some(index);
-        self.sync_git_view(cx);
-        self.change_tool_windows(window, cx, |tool_windows| {
-            tool_windows.show("Git");
-            tool_windows.activate("Git");
-        });
-    }
-
-    /// `Accept Yours` and `Accept Theirs` for a whole file.
-    pub(super) fn accept_conflict(
-        &mut self,
-        path: String,
-        side: phpr_vcs::Side,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(repository) = self.repository.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let target = path.clone();
-            let result = cx
-                .background_spawn(async move { repository.accept(&target, side) })
-                .await;
-            this.update(cx, |this, cx| {
-                let text = match result {
-                    Ok(()) => format!("Resolved {path}"),
-                    Err(err) => format!("Cannot resolve {path}: {err}"),
-                };
-                this.show_message(text, cx);
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn close_git_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -297,31 +167,6 @@ impl MainWindow {
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
                             this.close_git_tab(index, window, cx);
-                        }))
-                        .child("\u{00d7}"),
-                ),
-            );
-        }
-        for (index, merge) in self.git_tabs.merges.iter().enumerate() {
-            let active = self.git_tabs.active_merge == Some(index);
-            header = header.child(
-                tab(
-                    SharedString::from(format!("git-merge-{index}")),
-                    merge.title.clone(),
-                    active,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.select_merge_tab(index, window, cx);
-                }))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("git-merge-close-{index}")))
-                        .px(px(3.0))
-                        .rounded(px(4.0))
-                        .hover(move |style| style.bg(hover))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.close_merge_tab(index, window, cx);
                         }))
                         .child("\u{00d7}"),
                 ),

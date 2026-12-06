@@ -242,19 +242,20 @@ Reference: `Merge Conflicts` in PhpStorm's Commit window and its `Merge` dialog.
 - `Accept Yours`/`Accept Theirs` take that version of the whole file and mark it as resolved
   (`git checkout --ours/--theirs`, `git add`). During a rebase git turns the sides around; `Yours`
   is always the commit that is replayed (in a merge the checked out branch).
-- `Merge...` opens a tab `Merge: <file>` in the Git tool window: for each conflict the two
-  versions side by side with two lines of context, and `Accept Yours`, `Accept Theirs` or `Accept
-  Both`. `Apply` is enabled when each conflict has a choice; it writes the file and marks it as
-  resolved (`git add`) and closes the tab.
+- `Merge...` opens a dialog `Merge Revisions for <file>` over the window with three columns, as in
+  PhpStorm: `Yours` on the left, `Result` in the middle, `Theirs` on the right. Each conflict is
+  highlighted; `»` (left) and `«` (right) take that side into the result, both arrows keep both,
+  `×` in the result takes the choice back. `Accept Left` and `Accept Right` take one side for every
+  conflict. `Apply` is enabled when every conflict has a choice; it writes the file and marks it as
+  resolved (`git add`). `Cancel` and `Escape` change nothing.
 - A merge is committed as a whole from the Commit window, whichever files are checked: git refuses
   to commit only some files of a merge. Finish a rebase with `Continue Rebase` (#192).
 
-Deviation: PhpStorm's `Merge` view has three columns (yours, the result, theirs), where the
-result can be edited and each change is taken with an arrow. PHPR shows the conflicts only,
-without the base version, and builds the result from the choices. There is no way yet to edit
-the result by hand; do that in the file before `Apply` writes it, or leave the markers in it and
-resolve in the editor. Not there: binary files, conflicts of deleted or renamed files (use the
-`Accept` buttons), and the `Resolve` banner in the editor.
+Deviation: the middle column is not editable; the result is built from the choices. The base
+version is not shown (the middle shows `Resolve this conflict` until a side is taken), there are no
+word-level differences, and there are no connecting lines between the columns. Not there: binary
+files, conflicts of deleted or renamed files (use the `Accept` buttons), and the `Resolve` banner
+in the editor.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

@@ -1575,8 +1575,9 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
         window.update(cx, |this, cx| this.show_merge("test.php", w, cx));
     });
     let merge = |ui: &Ui| {
-        ui.window
-            .read_with(&ui.cx, |w, _| w.git_tabs.merge_view().cloned())
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.merge_dialog.as_ref().map(|dialog| dialog.view.clone())
+        })
     };
     ui.wait(|ui| {
         merge(ui).is_some_and(|view| view.read_with(&ui.cx, |v, _| v.progress() == (0, 1)))
@@ -1589,7 +1590,7 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
         Some("<<<<<<< HEAD")
     );
     ui.cx.update(|_, cx| {
-        view.update(cx, |v, cx| v.choose(0, phpr_vcs::Choice::Both, cx));
+        view.update(cx, |v, cx| v.take_all(phpr_vcs::Choice::Both, cx));
         view.update(cx, |v, cx| v.apply(cx));
     });
     ui.wait(|ui| merge(ui).is_none());

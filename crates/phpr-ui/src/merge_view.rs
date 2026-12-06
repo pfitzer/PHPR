@@ -1,5 +1,6 @@
-//! `Merge...` of a file in conflict: every conflict with the two versions side by side, a choice
-//! for each one and `Apply`.
+//! `Merge...` of a file in conflict, like PhpStorm's dialog: yours on the left, the result in the
+//! middle, theirs on the right. A conflict is taken into the result with the arrows; `Apply` writes
+//! the result.
 
 use std::path::PathBuf;
 
@@ -13,13 +14,12 @@ use phpr_vcs::{Choice, Operation, Repository, Segment, parse_conflicts, resolve}
 use crate::theme::Theme;
 use crate::window::color;
 
-/// Lines of the surrounding text that are shown above and below a conflict.
-const CONTEXT: usize = 2;
-
 /// What the view tells the window.
 pub(crate) enum MergeViewEvent {
     /// The file was written and marked as resolved.
     Resolved(String),
+    /// `Cancel`: nothing was changed.
+    Cancelled,
 }
 
 enum State {
@@ -103,11 +103,34 @@ impl MergeView {
         }
     }
 
-    /// Takes a side for one conflict. `yours` is relative to the sections as they are shown.
-    pub(crate) fn choose(&mut self, conflict: usize, choice: Choice, cx: &mut Context<Self>) {
-        if let Some(slot) = self.choices.get_mut(conflict) {
-            *slot = Some(choice);
-            cx.notify();
+    /// The arrow of a column: takes that side into the result; taking the other side too keeps
+    /// both.
+    fn take(&mut self, conflict: usize, mine: Choice, other: Choice, cx: &mut Context<Self>) {
+        let Some(slot) = self.choices.get_mut(conflict) else {
+            return;
+        };
+        *slot = Some(if *slot == Some(other) {
+            Choice::Both
+        } else {
+            mine
+        });
+        cx.notify();
+    }
+
+    /// `Accept Left` and `Accept Right`: the same side for every conflict.
+    pub(crate) fn take_all(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        self.choices
+            .iter_mut()
+            .for_each(|slot| *slot = Some(choice));
+        cx.notify();
+    }
+
+    /// The sides as the choices call them: (yours, theirs).
+    fn sides(&self) -> (Choice, Choice) {
+        if self.swapped {
+            (Choice::Second, Choice::First)
+        } else {
+            (Choice::First, Choice::Second)
         }
     }
 
@@ -163,21 +186,6 @@ impl MergeView {
         })
         .detach();
     }
-
-    /// Lines of text to show above (`false`) or below a conflict.
-    fn context(text: &str, below: bool) -> Vec<String> {
-        let lines: Vec<&str> = text.lines().collect();
-        let picked = if below {
-            lines.iter().take(CONTEXT).copied().collect::<Vec<_>>()
-        } else {
-            lines
-                .iter()
-                .skip(lines.len().saturating_sub(CONTEXT))
-                .copied()
-                .collect()
-        };
-        picked.into_iter().map(str::to_owned).collect()
-    }
 }
 
 /// The file on disk.
@@ -192,17 +200,19 @@ impl Render for MergeView {
         let ui = &self.theme.ui;
         let muted = color(ui.menu_disabled_foreground);
         let hover = color(ui.hover_background);
+        let tint = color(ui.hover_background);
         let (done, total) = (self.choices.iter().flatten().count(), self.choices.len());
-        let button = |id: SharedString, label: &'static str, chosen: bool| {
-            let border = if chosen {
+        let (yours_choice, theirs_choice) = self.sides();
+        let button = |id: SharedString, label: &'static str, primary: bool| {
+            let border = if primary {
                 ui.tab_selected_underline
             } else {
                 ui.popup_border
             };
             div()
                 .id(id)
-                .px(px(10.0))
-                .py(px(2.0))
+                .px(px(12.0))
+                .py(px(3.0))
                 .rounded(px(4.0))
                 .border_1()
                 .border_color(color(border))
@@ -210,124 +220,180 @@ impl Render for MergeView {
                 .hover(move |style| style.bg(hover))
                 .child(label)
         };
-        let mut blocks: Vec<AnyElement> = Vec::new();
+        let lines = |text: &str| {
+            let mut column = div().flex().flex_col();
+            for line in text.lines() {
+                let shown = if line.is_empty() { " " } else { line };
+                column = column.child(
+                    div()
+                        .whitespace_nowrap()
+                        .child(SharedString::from(shown.to_owned())),
+                );
+            }
+            column
+        };
+        let cell = || div().flex_1().min_w(px(0.0)).overflow_hidden().px(px(6.0));
+        let mut rows: Vec<AnyElement> = Vec::new();
         match &self.state {
-            State::Loading => blocks.push(div().p(px(8.0)).child("Loading...").into_any_element()),
-            State::Failed(problem) => blocks.push(
+            State::Loading => rows.push(div().p(px(8.0)).child("Loading...").into_any_element()),
+            State::Failed(problem) => rows.push(
                 div()
                     .p(px(8.0))
                     .text_color(color(self.theme.editor.error))
                     .child(SharedString::from(problem.clone()))
                     .into_any_element(),
             ),
-            State::Ready if total == 0 => blocks.push(
-                div()
-                    .p(px(8.0))
-                    .text_color(muted)
-                    .child("There are no conflict markers left in this file. Apply marks it as resolved.")
-                    .into_any_element(),
-            ),
             State::Ready => {
                 let mut index = 0;
-                for (position, segment) in self.segments.iter().enumerate() {
-                    let Segment::Conflict { first, second } = segment else {
-                        continue;
-                    };
-                    let conflict = index;
-                    index += 1;
-                    let (yours, theirs) = if self.swapped { (second, first) } else { (first, second) };
-                    // `First`/`Second` are the sections as written; the buttons say who owns them.
-                    let (yours_choice, theirs_choice) = if self.swapped {
-                        (Choice::Second, Choice::First)
-                    } else {
-                        (Choice::First, Choice::Second)
-                    };
-                    let chosen = self.choices.get(conflict).copied().flatten();
-                    let before = match position.checked_sub(1).and_then(|p| self.segments.get(p)) {
-                        Some(Segment::Text(text)) => Self::context(text, false),
-                        _ => Vec::new(),
-                    };
-                    let after = match self.segments.get(position + 1) {
-                        Some(Segment::Text(text)) => Self::context(text, true),
-                        _ => Vec::new(),
-                    };
-                    let lines = |text: &str, highlight: bool| {
-                        let mut column = div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .p(px(4.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(color(if highlight {
-                                ui.tab_selected_underline
+                for segment in &self.segments {
+                    match segment {
+                        Segment::Text(text) => rows.push(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .child(cell().child(lines(text)))
+                                .child(cell().child(lines(text)))
+                                .child(cell().child(lines(text)))
+                                .into_any_element(),
+                        ),
+                        Segment::Conflict { first, second } => {
+                            let conflict = index;
+                            index += 1;
+                            let (yours, theirs) = if self.swapped {
+                                (second, first)
                             } else {
-                                ui.popup_border
-                            }));
-                        for line in text.lines() {
-                            column = column.child(SharedString::from(if line.is_empty() {
-                                " ".to_owned()
-                            } else {
-                                line.to_owned()
-                            }));
+                                (first, second)
+                            };
+                            let chosen = self.choices.get(conflict).copied().flatten();
+                            let result = chosen.and_then(|choice| {
+                                resolve(
+                                    &[Segment::Conflict {
+                                        first: first.clone(),
+                                        second: second.clone(),
+                                    }],
+                                    &[Some(choice)],
+                                )
+                            });
+                            let arrow = |id: String, label: &'static str| {
+                                div()
+                                    .id(SharedString::from(id))
+                                    .flex_none()
+                                    .px(px(6.0))
+                                    .rounded(px(3.0))
+                                    .border_1()
+                                    .border_color(color(ui.popup_border))
+                                    .hover(move |style| style.bg(color(ui.selection_background)))
+                                    .child(label)
+                            };
+                            let middle = match &result {
+                                Some(text) => div()
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(6.0))
+                                    .child(div().flex_1().min_w(px(0.0)).child(lines(text)))
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("revert-{conflict}")))
+                                            .flex_none()
+                                            .px(px(4.0))
+                                            .text_color(muted)
+                                            .hover(move |style| style.bg(hover))
+                                            .on_click(cx.listener(
+                                                move |this, _: &ClickEvent, _, cx| {
+                                                    if let Some(slot) =
+                                                        this.choices.get_mut(conflict)
+                                                    {
+                                                        *slot = None;
+                                                    }
+                                                    cx.notify();
+                                                },
+                                            ))
+                                            .child("\u{00d7}"),
+                                    ),
+                                None => div().text_color(muted).child("Resolve this conflict"),
+                            };
+                            rows.push(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .bg(tint)
+                                    .child(
+                                        cell().child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .child(lines(yours)),
+                                                )
+                                                .child(
+                                                    arrow(
+                                                        format!("take-yours-{conflict}"),
+                                                        "\u{00bb}",
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, _, cx| {
+                                                            this.take(
+                                                                conflict,
+                                                                yours_choice,
+                                                                theirs_choice,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    )),
+                                                ),
+                                        ),
+                                    )
+                                    .child(cell().child(middle))
+                                    .child(
+                                        cell().child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    arrow(
+                                                        format!("take-theirs-{conflict}"),
+                                                        "\u{00ab}",
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, _, cx| {
+                                                            this.take(
+                                                                conflict,
+                                                                theirs_choice,
+                                                                yours_choice,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .child(lines(theirs)),
+                                                ),
+                                        ),
+                                    )
+                                    .into_any_element(),
+                            );
                         }
-                        column
-                    };
-                    let yours_chosen = matches!(chosen, Some(c) if c == yours_choice || c == Choice::Both);
-                    let theirs_chosen = matches!(chosen, Some(c) if c == theirs_choice || c == Choice::Both);
-                    let context = |lines: Vec<String>| {
-                        div().text_color(muted).children(
-                            lines
-                                .into_iter()
-                                .map(|line| div().child(SharedString::from(if line.is_empty() { " ".to_owned() } else { line }))),
-                        )
-                    };
-                    blocks.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .p(px(8.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .gap(px(8.0))
-                                    .items_center()
-                                    .child(SharedString::from(format!(
-                                        "Conflict {} of {total}",
-                                        conflict + 1
-                                    )))
-                                    .child(button(format!("accept-yours-{conflict}").into(), "Accept Yours", yours_chosen && !theirs_chosen)
-                                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose(conflict, yours_choice, cx))))
-                                    .child(button(format!("accept-theirs-{conflict}").into(), "Accept Theirs", theirs_chosen && !yours_chosen)
-                                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose(conflict, theirs_choice, cx))))
-                                    .child(button(format!("accept-both-{conflict}").into(), "Accept Both", yours_chosen && theirs_chosen)
-                                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose(conflict, Choice::Both, cx)))),
-                            )
-                            .child(context(before))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .gap(px(8.0))
-                                    .child(div().flex_1().flex().flex_col().gap(px(2.0)).child(div().text_color(muted).child("Yours")).child(lines(yours, yours_chosen)))
-                                    .child(div().flex_1().flex().flex_col().gap(px(2.0)).child(div().text_color(muted).child("Theirs")).child(lines(theirs, theirs_chosen))),
-                            )
-                            .child(context(after))
-                            .into_any_element(),
-                    );
+                    }
                 }
             }
         }
         let ready = matches!(self.state, State::Ready) && (total == 0 || done == total);
+        let header = |label: &'static str| cell().text_color(muted).child(label);
         div()
             .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
-            .bg(color(ui.tree_background))
+            .bg(color(ui.popup_background))
             .text_color(color(ui.tree_foreground))
-            .font_family("JetBrains Mono")
             .child(
                 div()
                     .flex()
@@ -335,9 +401,12 @@ impl Render for MergeView {
                     .flex_none()
                     .items_center()
                     .gap(px(12.0))
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .child(SharedString::from(self.relative.clone()))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .child(SharedString::from(format!(
+                        "Merge Revisions for {}",
+                        self.relative
+                    )))
                     .child(div().text_color(muted).child(SharedString::from(format!(
                         "{done} of {total} conflicts resolved"
                     ))))
@@ -345,25 +414,68 @@ impl Render for MergeView {
                         div()
                             .text_color(color(self.theme.editor.error))
                             .child(SharedString::from(problem))
-                    }))
-                    .child(
-                        div().ml_auto().child(
-                            button(
-                                "merge-apply".into(),
-                                if self.busy { "Applying..." } else { "Apply" },
-                                ready,
-                            )
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply(cx))),
-                        ),
-                    ),
+                    })),
             )
             .child(
                 div()
-                    .id("merge-blocks")
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .px(px(4.0))
+                    .child(header("Yours"))
+                    .child(header("Result"))
+                    .child(header("Theirs")),
+            )
+            .child(
+                div()
+                    .id("merge-rows")
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
-                    .children(blocks),
+                    .px(px(4.0))
+                    .font_family("JetBrains Mono")
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
+                    .p(px(10.0))
+                    .child(
+                        button("merge-left".into(), "Accept Left", false).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.take_all(yours_choice, cx),
+                        )),
+                    )
+                    .child(
+                        button("merge-right".into(), "Accept Right", false).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.take_all(theirs_choice, cx),
+                        )),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(button("merge-cancel".into(), "Cancel", false).on_click(
+                                cx.listener(|_, _: &ClickEvent, _, cx| {
+                                    cx.emit(MergeViewEvent::Cancelled)
+                                }),
+                            ))
+                            .child(
+                                button(
+                                    "merge-apply".into(),
+                                    if self.busy { "Applying..." } else { "Apply" },
+                                    ready,
+                                )
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.apply(cx)),
+                                ),
+                            ),
+                    ),
             )
     }
 }
