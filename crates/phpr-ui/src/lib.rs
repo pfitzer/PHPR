@@ -13,6 +13,7 @@ mod diff_view;
 mod editor_view;
 mod find_dialog;
 mod find_view;
+mod history_view;
 mod icons;
 pub mod metrics;
 mod navigation;

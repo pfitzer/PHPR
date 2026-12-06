@@ -417,7 +417,13 @@
     {
       "id": "VcsGroups",
       "text": "_Git",
-      "items": []
+      "items": [
+        "CheckinProject",
+        "Vcs.Push",
+        "-",
+        "Vcs.ShowTabbedFileHistory",
+        "Annotate"
+      ]
     },
     {
       "id": "WindowMenu",

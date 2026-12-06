@@ -31,6 +31,7 @@ use crate::theme::{Theme, ThemeKind};
 
 mod accessibility;
 mod analyzing;
+mod annotations;
 mod changes;
 mod completing;
 mod decorations;
@@ -238,6 +239,8 @@ pub(crate) struct EditorView {
     foldable: Vec<FoldRegion>,
     /// The differences from the last commit.
     changes: changes::Changes,
+    /// Who wrote the lines, while the column is shown.
+    annotation: Option<annotations::Annotation>,
     /// Identifies the latest analysis of the text.
     analysis_revision: u64,
     /// The bracket pairs of the syntax tree, as char offsets.
@@ -349,6 +352,7 @@ impl EditorView {
             rows_cache: wrapping::Cache::default(),
             foldable: Vec::new(),
             changes: changes::Changes::default(),
+            annotation: None,
             analysis_revision: 0,
             brackets: Vec::new(),
             errors: Vec::new(),
@@ -727,6 +731,7 @@ impl EditorView {
         self.sync_syntax();
         self.request_analysis(cx);
         self.request_changes(cx);
+        self.remap_annotation(cx);
         self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
         self.refresh_completion(cx);

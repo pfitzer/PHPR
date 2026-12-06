@@ -40,7 +40,7 @@ exec sh -c "$report" sh "$@""#;
 
 /// Where a program of the distribution runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Environment {
+pub(crate) enum Environment {
     /// As the distribution starts programs: fast, and nothing writes to the output.
     Plain,
     /// With what the user's shell and `direnv` set up, for hooks and the tools they call.
@@ -598,12 +598,33 @@ impl Repository {
         result.map(|_| ())
     }
 
+    /// Runs a read-only command with something on its standard input.
+    pub(crate) fn run_with_input(
+        &self,
+        args: &[&str],
+        variables: &[(&str, &str)],
+        environment: Environment,
+        input: &[u8],
+    ) -> Result<Vec<u8>, GitError> {
+        self.at_root()
+            .execute(args, variables, environment, Some(input))
+    }
+
     /// The text of a file as of the last commit. `None` if the commit does not have it (a new
     /// file, no commit yet), if it is outside the repository or not UTF-8.
     ///
     /// # Errors
     /// If git fails.
     pub fn committed_text(&self, path: &Path) -> Result<Option<String>, GitError> {
+        self.text_at("HEAD", path)
+    }
+
+    /// The text of a file in a commit (or any revision git understands). `None` if the commit
+    /// does not have the file or it is not UTF-8.
+    ///
+    /// # Errors
+    /// If git fails.
+    pub fn text_at(&self, revision: &str, path: &Path) -> Result<Option<String>, GitError> {
         let Ok(relative) = path.strip_prefix(&self.root) else {
             return Ok(None);
         };
@@ -611,7 +632,7 @@ impl Repository {
             .components()
             .map(|part| part.as_os_str().to_string_lossy())
             .collect();
-        let object = format!("HEAD:{}", parts.join("/"));
+        let object = format!("{revision}:{}", parts.join("/"));
         match self.git.run_bytes(&["cat-file", "blob", &object]) {
             Ok(bytes) => Ok(String::from_utf8(bytes).ok().map(|text| {
                 text.trim_start_matches(|c| u32::from(c) == 0xFEFF)

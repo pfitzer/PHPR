@@ -182,7 +182,8 @@ impl Element for EditorElement {
         } else {
             0
         };
-        let gutter_width = digits as f32 * char_width + 2.0 * GUTTER_PADDING;
+        let annotation_width = self.view.read(cx).annotation_columns() as f32 * char_width;
+        let gutter_width = digits as f32 * char_width + 2.0 * GUTTER_PADDING + annotation_width;
         let text_left = gutter_width + TEXT_LEFT_PADDING;
         self.view.update(cx, |view, _cx| {
             view.set_layout(LayoutInfo {
@@ -506,6 +507,27 @@ impl Element for EditorElement {
                 let shaped = shape(window, "...", editor.line_numbers);
                 let x = text_origin_x + px((end + 1) as f32 * char_width);
                 lines.push((point(x, top), shaped));
+            }
+            // Who wrote the line.
+            if first_row
+                && annotation_width > 0.0
+                && let Some(label) = view.annotation_label(line).filter(|l| !l.is_empty())
+            {
+                let run = TextRun {
+                    len: label.len(),
+                    font: font.clone(),
+                    color: hsla(editor.line_numbers),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped = window.text_system().shape_line(
+                    SharedString::from(label),
+                    font_size,
+                    &[run],
+                    None,
+                );
+                gutter_lines.push((point(bounds.left() + px(8.0), top), shaped));
             }
             // Line number.
             if !appearance.show_line_numbers || !first_row {

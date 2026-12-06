@@ -14,7 +14,8 @@ use super::new_element::TEMPLATE_ACTIONS;
 use crate::find_dialog::FindMode;
 
 /// The actions of the Project view's menu. Every one of them has behavior.
-const PROJECT_ACTIONS: [&str; 7] = [
+const PROJECT_ACTIONS: [&str; 8] = [
+    "Vcs.ShowTabbedFileHistory",
     "$Delete",
     "FindInPath",
     "ReplaceInPath",
@@ -81,6 +82,12 @@ fn project_menu() -> MainMenu {
                 action("FindInPath"),
                 action("ReplaceInPath"),
                 MenuItem::Separator,
+                submenu(
+                    "GitGroup",
+                    "Git",
+                    'G',
+                    vec![action("Vcs.ShowTabbedFileHistory")],
+                ),
                 action("$Delete"),
                 MenuItem::Separator,
                 submenu("Bookmarks", "Bookmarks", 'B', vec![action("ShowBookmarks")]),
@@ -178,6 +185,7 @@ impl MainWindow {
             }
             "ShowBookmarks" => self.open_bookmarks(window, cx),
             "$Delete" => self.ask_delete(path.clone(), window, cx),
+            "Vcs.ShowTabbedFileHistory" => self.show_file_history(&path, window, cx),
             "RevealIn" => cx.reveal_path(&path),
             "Terminal.OpenInTerminal" => {
                 // For a file the terminal starts in its directory.

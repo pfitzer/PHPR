@@ -123,6 +123,7 @@ impl CommitView {
                     committed,
                     name: change.file.path.clone(),
                     new: matches!(change.status, FileStatus::Added | FileStatus::Untracked),
+                    revisions: None,
                 }
             })
             .collect()

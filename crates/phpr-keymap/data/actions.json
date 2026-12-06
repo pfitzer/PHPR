@@ -235,6 +235,18 @@
       "description": ""
     },
     {
+      "id": "Vcs.ShowTabbedFileHistory",
+      "group": "Git",
+      "text": "Show History",
+      "description": ""
+    },
+    {
+      "id": "Annotate",
+      "group": "Git",
+      "text": "Annotate with Git Blame",
+      "description": ""
+    },
+    {
       "id": "EditorDuplicate",
       "group": "Edit",
       "text": "Duplicate Line or Selection",

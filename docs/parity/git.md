@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129)
 
 ## Reference
 
@@ -144,6 +144,24 @@ the installed PhpStorm: the diff colors of the `Default` and `Darcula` schemes a
 Not there: editing in the diff, highlighting of changed words, the lines connecting the sides,
 taking over single changes, ignoring white space, updating while the file changes (open it
 again), files that are not UTF-8.
+
+## File history and annotate (#129)
+
+Reference: PhpStorm's `Git | Show History` (`Vcs.ShowTabbedFileHistory`) and `Annotate with Git
+Blame` (`Annotate`), as the actions are called in the installed PhpStorm.
+
+- `Git | Show History` for the open file, or `Git | Show History` in the Project view's context
+  menu. It opens a tab `History: <file>` in the Git tool window (more than one can be open, the
+  console stays). Left the commits (message, author, date) newest first, following renames;
+  right what the selected commit changed in the file, side by side with highlighting.
+- `Git | Annotate with Git Blame` adds a column to the editor's gutter with author and date of
+  each line; again hides it. It is made for the text in the editor: lines that are not
+  committed (also typed ones) stay empty, and the other lines keep their author while you edit,
+  without running git while you type.
+
+Not there: opening the history of a folder or a selection, the commit details popup when
+clicking an annotation, colors by age, ignoring white space, and the history of a file that was
+deleted. The history lists at most 1,000 commits. Not compared with PhpStorm side by side.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 
