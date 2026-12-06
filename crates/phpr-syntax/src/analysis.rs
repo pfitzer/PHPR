@@ -98,9 +98,9 @@ pub fn analyze_as(language: Language, text: &str) -> Analysis {
         .folds
         .sort_unstable_by_key(|&(header, last)| (header, std::cmp::Reverse(last)));
     analysis.folds.dedup_by_key(|region| region.0);
-    if matches!(language, Language::Scss | Language::Less) {
+    if matches!(language, Language::Scss | Language::Less | Language::Twig) {
         // The grammars do not know every construct (`@extend %placeholder`, `@each` lists, Less
-        // guards), so their errors would mark valid code.
+        // guards, Twig's `include ... with {...} only`), so their errors would mark valid code.
         analysis.errors.clear();
     }
     analysis.brackets.sort_unstable();

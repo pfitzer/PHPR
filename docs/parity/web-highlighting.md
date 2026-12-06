@@ -15,6 +15,7 @@ Color facts come from PhpStorm 2026.3 (`DefaultColorSchemesManager.xml`, `themes
 | CSS | `css` | tree-sitter-css (MIT) |
 | SCSS | `scss` | cortexkit-tree-sitter-scss 1.0.1 (MIT; the MSVC build fix of tree-sitter-scss 1.0.0, which does not build on Windows) |
 | Less | `less` | tree-sitter-less 1.0.0 (MIT) |
+| Twig | `twig` (also `*.html.twig`) | tree-sitter-jinja-dialects 0.1.1 (MIT; Jinja2, Twig and Nunjucks) |
 | YAML | `yml yaml` | tree-sitter-yaml (MIT) |
 
 Files with other extensions are shown as plain text (before, every file used the PHP grammar).
@@ -52,6 +53,22 @@ fail on valid code (SCSS `@extend %placeholder` and `@each $i in 1, 2`, Less `@b
 defaults, `~"escape"`, `when` guards), which would mark correct files. Variable colors for SCSS
 and Less are not verified against PhpStorm (`CSS.VARIABLE`, `LESS_VARIABLE`). No completion for
 SCSS and Less (CSS completion would offer properties in nested selector positions).
+
+## Twig (ticket #210)
+
+The Twig grammar covers `{{ }}`, `{% %}`, `{# #}` including the whitespace control markers. The
+text between the Twig tags (everything that is not Twig, also inside `{% block %}` and
+`{% if %}` bodies) is parsed as HTML over the same text, so tags, attributes and `<script>` and
+`<style>` blocks are colored. Colors: delimiters (`{{`, `{%`, `}}`, `%}`) use the `PhpTag` group
+(plain until verified, like `<?php`); keywords (`for`, `if`, `extends`, `block`, `and`, `true`,
+...) the keyword color; strings, numbers, comments as everywhere; filters and functions the
+`Function` group; member names the `Property` group. Delimiters of a `{# #}` comment are part of
+the comment.
+
+No syntax errors and no folding for Twig: the grammar fails on valid input (observed:
+`{% include 'a.twig' with {a: 1} only %}`), and Twig's block structure folds are not implemented.
+Not verified against PhpStorm: the delimiter colors (`TWIG_*` entries of its color scheme) and
+which names it treats as built-in. No completion.
 
 ## Not yet verified (plain text color)
 
