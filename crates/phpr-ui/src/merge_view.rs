@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Render, Rgba, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_vcs::{Choice, Operation, Repository, Segment, parse_conflicts, resolve};
@@ -40,6 +40,8 @@ pub(crate) struct MergeView {
     choices: Vec<Option<Choice>>,
     /// During a rebase the first section is the other side's.
     swapped: bool,
+    /// The names of the left and the right side, from the conflict markers.
+    labels: (String, String),
     problem: Option<String>,
     busy: bool,
 }
@@ -64,14 +66,34 @@ impl MergeView {
             let loaded = cx
                 .background_spawn(async move {
                     let text = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
-                    let rebasing = reader.branches().map_err(|err| err.to_string())?.operation
-                        == Some(Operation::Rebasing);
-                    Ok::<_, String>((text, rebasing))
+                    let branches = reader.branches().map_err(|err| err.to_string())?;
+                    let rebasing = branches.operation == Some(Operation::Rebasing);
+                    // `HEAD` is the checked out branch; the other label is what git was given.
+                    let label = |prefix: &str| {
+                        let found = text
+                            .lines()
+                            .find_map(|line| line.strip_prefix(prefix))
+                            .map(str::trim);
+                        match found {
+                            Some("HEAD") | None => branches
+                                .current
+                                .clone()
+                                .unwrap_or_else(|| "HEAD".to_owned()),
+                            Some(name) => name.to_owned(),
+                        }
+                    };
+                    let (first, second) = (label("<<<<<<< "), label(">>>>>>> "));
+                    let labels = if rebasing {
+                        (second, first)
+                    } else {
+                        (first, second)
+                    };
+                    Ok::<_, String>((text, rebasing, labels))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 match loaded {
-                    Ok((text, rebasing)) => {
+                    Ok((text, rebasing, labels)) => {
                         this.segments = parse_conflicts(&text);
                         let conflicts = this
                             .segments
@@ -80,6 +102,7 @@ impl MergeView {
                             .count();
                         this.choices = vec![None; conflicts];
                         this.swapped = rebasing;
+                        this.labels = labels;
                         this.state = State::Ready;
                     }
                     Err(problem) => this.state = State::Failed(problem),
@@ -98,6 +121,7 @@ impl MergeView {
             segments: Vec::new(),
             choices: Vec::new(),
             swapped: false,
+            labels: (String::from("yours"), String::from("theirs")),
             problem: None,
             busy: false,
         }
@@ -115,6 +139,14 @@ impl MergeView {
             mine
         });
         cx.notify();
+    }
+
+    /// The cross of a column: ignores that side, so the other one is the result.
+    fn set(&mut self, conflict: usize, choice: Choice, cx: &mut Context<Self>) {
+        if let Some(slot) = self.choices.get_mut(conflict) {
+            *slot = Some(choice);
+            cx.notify();
+        }
     }
 
     /// `Accept Left` and `Accept Right`: the same side for every conflict.
@@ -200,7 +232,10 @@ impl Render for MergeView {
         let ui = &self.theme.ui;
         let muted = color(ui.menu_disabled_foreground);
         let hover = color(ui.hover_background);
-        let tint = color(ui.hover_background);
+        let tint = Rgba {
+            a: 0.18,
+            ..color(self.theme.editor.error)
+        };
         let (done, total) = (self.choices.iter().flatten().count(), self.choices.len());
         let (yours_choice, theirs_choice) = self.sides();
         let button = |id: SharedString, label: &'static str, primary: bool| {
@@ -209,7 +244,7 @@ impl Render for MergeView {
             } else {
                 ui.popup_border
             };
-            div()
+            let mut button = div()
                 .id(id)
                 .px(px(12.0))
                 .py(px(3.0))
@@ -218,15 +253,31 @@ impl Render for MergeView {
                 .border_color(color(border))
                 .whitespace_nowrap()
                 .hover(move |style| style.bg(hover))
-                .child(label)
+                .child(label);
+            if primary {
+                button = button
+                    .bg(color(ui.tab_selected_underline))
+                    .text_color(gpui_kit::gpui::white());
+            }
+            button
         };
-        let lines = |text: &str| {
+        let lines = |text: &str, start: usize| {
             let mut column = div().flex().flex_col();
-            for line in text.lines() {
+            for (offset, line) in text.lines().enumerate() {
                 let shown = if line.is_empty() { " " } else { line };
                 column = column.child(
                     div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(10.0))
                         .whitespace_nowrap()
+                        .child(
+                            div()
+                                .w(px(28.0))
+                                .flex_none()
+                                .text_color(muted)
+                                .child(SharedString::from((start + offset).to_string())),
+                        )
                         .child(SharedString::from(shown.to_owned())),
                 );
             }
@@ -245,17 +296,23 @@ impl Render for MergeView {
             ),
             State::Ready => {
                 let mut index = 0;
+                // The next line number of each column.
+                let (mut left, mut mid, mut right) = (1usize, 1usize, 1usize);
                 for segment in &self.segments {
                     match segment {
-                        Segment::Text(text) => rows.push(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .child(cell().child(lines(text)))
-                                .child(cell().child(lines(text)))
-                                .child(cell().child(lines(text)))
-                                .into_any_element(),
-                        ),
+                        Segment::Text(text) => {
+                            rows.push(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .child(cell().child(lines(text, left)))
+                                    .child(cell().child(lines(text, mid)))
+                                    .child(cell().child(lines(text, right)))
+                                    .into_any_element(),
+                            );
+                            let count = text.lines().count();
+                            (left, mid, right) = (left + count, mid + count, right + count);
+                        }
                         Segment::Conflict { first, second } => {
                             let conflict = index;
                             index += 1;
@@ -290,7 +347,7 @@ impl Render for MergeView {
                                     .flex()
                                     .flex_row()
                                     .gap(px(6.0))
-                                    .child(div().flex_1().min_w(px(0.0)).child(lines(text)))
+                                    .child(div().flex_1().min_w(px(0.0)).child(lines(text, mid)))
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("revert-{conflict}")))
@@ -327,7 +384,18 @@ impl Render for MergeView {
                                                     div()
                                                         .flex_1()
                                                         .min_w(px(0.0))
-                                                        .child(lines(yours)),
+                                                        .child(lines(yours, left)),
+                                                )
+                                                .child(
+                                                    arrow(
+                                                        format!("ignore-yours-{conflict}"),
+                                                        "\u{00d7}",
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, _, cx| {
+                                                            this.set(conflict, theirs_choice, cx);
+                                                        },
+                                                    )),
                                                 )
                                                 .child(
                                                     arrow(
@@ -371,22 +439,36 @@ impl Render for MergeView {
                                                     )),
                                                 )
                                                 .child(
+                                                    arrow(
+                                                        format!("ignore-theirs-{conflict}"),
+                                                        "\u{00d7}",
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, _, cx| {
+                                                            this.set(conflict, yours_choice, cx);
+                                                        },
+                                                    )),
+                                                )
+                                                .child(
                                                     div()
                                                         .flex_1()
                                                         .min_w(px(0.0))
-                                                        .child(lines(theirs)),
+                                                        .child(lines(theirs, right)),
                                                 ),
                                         ),
                                     )
                                     .into_any_element(),
                             );
+                            left += yours.lines().count();
+                            right += theirs.lines().count();
+                            mid += result.as_ref().map_or(0, |text| text.lines().count());
                         }
                     }
                 }
             }
         }
         let ready = matches!(self.state, State::Ready) && (total == 0 || done == total);
-        let header = |label: &'static str| cell().text_color(muted).child(label);
+        let header = |label: String| cell().text_color(muted).child(SharedString::from(label));
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -407,9 +489,13 @@ impl Render for MergeView {
                         "Merge Revisions for {}",
                         self.relative
                     )))
-                    .child(div().text_color(muted).child(SharedString::from(format!(
-                        "{done} of {total} conflicts resolved"
-                    ))))
+                    .child(div().ml_auto().text_color(muted).child(SharedString::from(
+                        match total - done {
+                            0 => "All conflicts resolved".to_owned(),
+                            1 => "1 conflict".to_owned(),
+                            left => format!("{left} conflicts"),
+                        },
+                    )))
                     .children(self.problem.clone().map(|problem| {
                         div()
                             .text_color(color(self.theme.editor.error))
@@ -422,9 +508,9 @@ impl Render for MergeView {
                     .flex_row()
                     .flex_none()
                     .px(px(4.0))
-                    .child(header("Yours"))
-                    .child(header("Result"))
-                    .child(header("Theirs")),
+                    .child(header(format!("Changes from {}", self.labels.0)))
+                    .child(header(format!("Result  {}", self.relative)))
+                    .child(header(format!("Changes from {}", self.labels.1))),
             )
             .child(
                 div()
@@ -468,7 +554,11 @@ impl Render for MergeView {
                             .child(
                                 button(
                                     "merge-apply".into(),
-                                    if self.busy { "Applying..." } else { "Apply" },
+                                    if self.busy {
+                                        "Applying..."
+                                    } else {
+                                        "Apply Changes"
+                                    },
                                     ready,
                                 )
                                 .on_click(

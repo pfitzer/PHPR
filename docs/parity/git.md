@@ -243,19 +243,22 @@ Reference: `Merge Conflicts` in PhpStorm's Commit window and its `Merge` dialog.
   (`git checkout --ours/--theirs`, `git add`). During a rebase git turns the sides around; `Yours`
   is always the commit that is replayed (in a merge the checked out branch).
 - `Merge...` opens a dialog `Merge Revisions for <file>` over the window with three columns, as in
-  PhpStorm: `Yours` on the left, `Result` in the middle, `Theirs` on the right. Each conflict is
-  highlighted; `»` (left) and `«` (right) take that side into the result, both arrows keep both,
+  PhpStorm: `Changes from <your branch>` on the left, `Result <file>` in the middle and `Changes
+  from <their branch>` on the right (names from the conflict markers; `HEAD` is the checked out
+  branch), with line numbers and the conflicts highlighted. `»` (left) and `«` (right) take that side
+  into the result, taking both keeps both; `×` ignores that side, so the other one is the result;
   `×` in the result takes the choice back. `Accept Left` and `Accept Right` take one side for every
-  conflict. `Apply` is enabled when every conflict has a choice; it writes the file and marks it as
-  resolved (`git add`). `Cancel` and `Escape` change nothing.
+  conflict. `Apply Changes` is enabled when every conflict has a choice; it writes the file and marks
+  it as resolved (`git add`). `Cancel` and `Escape` change nothing. The top right says how many
+  conflicts are left.
 - A merge is committed as a whole from the Commit window, whichever files are checked: git refuses
   to commit only some files of a merge. Finish a rebase with `Continue Rebase` (#192).
 
 Deviation: the middle column is not editable; the result is built from the choices. The base
-version is not shown (the middle shows `Resolve this conflict` until a side is taken), there are no
-word-level differences, and there are no connecting lines between the columns. Not there: binary
-files, conflicts of deleted or renamed files (use the `Accept` buttons), and the `Resolve` banner
-in the editor.
+version is not shown (the middle says `Resolve this conflict` until a side is taken), and there are
+no connecting lines between the columns, no word differences, no toolbar (next/previous conflict,
+`Apply non-conflicting changes`) and no `Show Details`. Not there: binary files, conflicts of
+deleted or renamed files (use the `Accept` buttons), and the `Resolve` banner in the editor.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 
