@@ -179,6 +179,8 @@ enum Highlighting {
     Active(Box<SyntaxState>),
     /// The file is larger than the limit: no syntax tree, plain text.
     TooLarge,
+    /// The file's language has no grammar: plain text.
+    PlainText,
     /// The worker could not be started.
     Unavailable,
 }
@@ -522,6 +524,14 @@ impl EditorView {
         }
     }
 
+    /// The grammar for the file; a text without a file is taken for PHP.
+    fn highlight_language(&self) -> Option<phpr_syntax::Language> {
+        match &self.path {
+            Some(path) => phpr_syntax::Language::from_extension(path.extension()?.to_str()?),
+            None => Some(phpr_syntax::Language::Php),
+        }
+    }
+
     /// Starts the syntax worker for the current text, or notes why there is none. The text is
     /// shown as plain text until the first answer arrives.
     fn start_highlighting(&mut self) {
@@ -529,7 +539,11 @@ impl EditorView {
             self.highlighting = Highlighting::TooLarge;
             return;
         }
-        self.highlighting = match SyntaxWorker::spawn() {
+        let Some(language) = self.highlight_language() else {
+            self.highlighting = Highlighting::PlainText;
+            return;
+        };
+        self.highlighting = match SyntaxWorker::spawn(language) {
             Ok(worker) => match worker.set_text(self.document.buffer().text()) {
                 Ok(()) => Highlighting::Active(Box::new(SyntaxState {
                     worker,
@@ -722,7 +736,7 @@ impl EditorView {
             return Some("Some bytes could not be decoded".to_owned());
         }
         match self.highlighting {
-            Highlighting::Active(_) => None,
+            Highlighting::Active(_) | Highlighting::PlainText => None,
             Highlighting::TooLarge => Some("Syntax highlighting off: file too large".to_owned()),
             Highlighting::Unavailable => Some("Syntax highlighting unavailable".to_owned()),
         }

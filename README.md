@@ -24,7 +24,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
   start.
 - **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher), undo/redo, autosave, encodings and
-  line endings, PHP syntax highlighting.
+  line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS and YAML ([parity notes](docs/parity/web-highlighting.md)).
 - **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
   (`Alt+Shift+Click`, `Alt+J`), [line-wise paste and paste history](docs/parity/clipboard.md)
   (`Ctrl+Shift+V`).
@@ -98,7 +98,7 @@ PHPR is a Cargo workspace:
 | `phpr-app` | Binary `phpr`: startup, command line, logging |
 | `phpr-ui` | Windowing, theming, widgets (GPUI), PhpStorm look and feel |
 | `phpr-editor` | Text buffer (rope), selections, undo/redo, typing and line actions |
-| `phpr-syntax` | PHP parsing and highlighting (tree-sitter) |
+| `phpr-syntax` | Parsing and highlighting for PHP, JS/TS, HTML, CSS, YAML (tree-sitter) |
 | `phpr-keymap` | Action system and the PhpStorm default keymap |
 | `phpr-settings` | Settings storage, window state, recent projects |
 | `phpr-project` | Project model, file watching, file index, search |

@@ -80,6 +80,10 @@ const DARCULA: &[(HighlightGroup, StyleSpec)] = &[
     (HighlightGroup::DocComment, spec(0x629755, false, true)),
     (HighlightGroup::Variable, spec(0x9876AA, false, false)),
     (HighlightGroup::Constant, spec(0x9876AA, false, true)),
+    (HighlightGroup::Tag, spec(0xE8BF6A, false, false)),
+    (HighlightGroup::Attribute, spec(0xBABABA, false, false)),
+    (HighlightGroup::AttributeValue, spec(0xA5C261, false, false)),
+    (HighlightGroup::Key, spec(0xCC7832, false, false)),
 ];
 
 const LIGHT: &[(HighlightGroup, StyleSpec)] = &[
@@ -90,6 +94,10 @@ const LIGHT: &[(HighlightGroup, StyleSpec)] = &[
     (HighlightGroup::DocComment, spec(0x8C8C8C, false, true)),
     (HighlightGroup::Variable, spec(0x660000, false, false)),
     (HighlightGroup::Constant, spec(0x871094, false, true)),
+    (HighlightGroup::Tag, spec(0x0033B3, false, false)),
+    (HighlightGroup::Attribute, spec(0x174AD4, false, false)),
+    (HighlightGroup::AttributeValue, spec(0x067D17, false, false)),
+    (HighlightGroup::Key, spec(0x0033B3, false, false)),
 ];
 
 impl SyntaxTheme {
@@ -237,6 +245,10 @@ mod tests {
                 Function,
                 Property,
                 PhpTag,
+                Tag,
+                Attribute,
+                AttributeValue,
+                Key,
             ] {
                 let _ = theme.style(group);
             }

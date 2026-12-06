@@ -32,6 +32,14 @@ pub enum HighlightGroup {
     Property,
     /// PHP open/close tags (`<?php`, `?>`).
     PhpTag,
+    /// HTML and CSS tag names, JSX elements.
+    Tag,
+    /// HTML and CSS attribute names.
+    Attribute,
+    /// HTML attribute values.
+    AttributeValue,
+    /// YAML mapping keys.
+    Key,
 }
 
 impl HighlightGroup {

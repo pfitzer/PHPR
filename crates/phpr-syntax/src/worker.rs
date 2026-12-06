@@ -4,12 +4,12 @@ use std::ops::Range;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
-use crate::{HighlightSpan, PhpSyntax, SyntaxError, TextEdit};
+use crate::{HighlightSpan, Language, Syntax, SyntaxError, TextEdit};
 
 /// Result of a highlight request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HighlightResponse {
-    /// Text revision the spans were computed for (see [`PhpSyntax::revision`]). Responses for an
+    /// Text revision the spans were computed for (see [`Syntax::revision`]). Responses for an
     /// older revision than the one the UI shows should be discarded.
     pub revision: u64,
     /// The requested byte range.
@@ -27,7 +27,7 @@ enum Command {
     },
 }
 
-/// A [`PhpSyntax`] running on its own thread.
+/// A [`Syntax`] running on its own thread.
 ///
 /// Commands are processed strictly in order, so a highlight request always reflects every
 /// text change sent before it. Dropping the worker stops the thread after the queued commands
@@ -39,12 +39,12 @@ pub struct SyntaxWorker {
 }
 
 impl SyntaxWorker {
-    /// Starts the worker thread.
+    /// Starts the worker thread for texts in `language`.
     ///
     /// # Errors
     /// Returns an error if the grammar or query cannot be loaded, or the thread cannot be spawned.
-    pub fn spawn() -> Result<Self, SyntaxError> {
-        let mut syntax = PhpSyntax::new()?;
+    pub fn spawn(language: Language) -> Result<Self, SyntaxError> {
+        let mut syntax = Syntax::new(language)?;
         let (sender, receiver) = mpsc::channel::<Command>();
         let handle = std::thread::Builder::new()
             .name("phpr-syntax".to_owned())
@@ -107,7 +107,7 @@ impl Drop for SyntaxWorker {
     }
 }
 
-fn run(syntax: &mut PhpSyntax, receiver: &Receiver<Command>) {
+fn run(syntax: &mut Syntax, receiver: &Receiver<Command>) {
     for command in receiver {
         match command {
             Command::SetText(text) => {
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn highlights_after_set_text() {
-        let worker = SyntaxWorker::spawn().unwrap();
+        let worker = SyntaxWorker::spawn(Language::Php).unwrap();
         worker.set_text("<?php\nreturn 7;\n").unwrap();
         let response = wait(&worker.request_highlights(0..15).unwrap());
         assert_eq!(response.revision, 1);
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn request_sees_all_previous_edits() {
-        let worker = SyntaxWorker::spawn().unwrap();
+        let worker = SyntaxWorker::spawn(Language::Php).unwrap();
         worker.set_text("<?php\n$a = 1;\n").unwrap();
         worker
             .edit(TextEdit {
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn invalid_edit_is_rejected_and_revision_stays() {
-        let worker = SyntaxWorker::spawn().unwrap();
+        let worker = SyntaxWorker::spawn(Language::Php).unwrap();
         worker.set_text("<?php\n").unwrap();
         worker
             .edit(TextEdit {
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn invalid_range_is_reported() {
-        let worker = SyntaxWorker::spawn().unwrap();
+        let worker = SyntaxWorker::spawn(Language::Php).unwrap();
         worker.set_text("<?php\n").unwrap();
         let receiver = worker.request_highlights(0..99).unwrap();
         let result = receiver.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn drop_stops_the_thread() {
-        let worker = SyntaxWorker::spawn().unwrap();
+        let worker = SyntaxWorker::spawn(Language::Php).unwrap();
         worker.set_text("<?php\n").unwrap();
         drop(worker); // joins the thread; hangs the test if the loop never ends
     }

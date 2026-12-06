@@ -3,12 +3,15 @@
 /// Errors returned by parsing and highlighting.
 #[derive(Debug, thiserror::Error)]
 pub enum SyntaxError {
-    /// The PHP grammar is incompatible with the tree-sitter runtime.
-    #[error("failed to load the PHP grammar: {0}")]
+    /// A grammar is incompatible with the tree-sitter runtime.
+    #[error("failed to load a grammar: {0}")]
     Language(#[from] tree_sitter::LanguageError),
     /// The highlight query could not be compiled.
     #[error("failed to compile the highlight query: {0}")]
     Query(#[from] tree_sitter::QueryError),
+    /// The ranges of an embedded language are invalid.
+    #[error("invalid ranges for an embedded language: {0}")]
+    Ranges(#[from] tree_sitter::IncludedRangesError),
     /// The parser did not produce a tree.
     #[error("the parser did not produce a syntax tree")]
     Parse,
