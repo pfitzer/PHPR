@@ -1,0 +1,14 @@
+{
+ "label": "yaml-language-server",
+ "command": [
+  "<scratch>/js/node_modules/.bin/yaml-language-server.cmd",
+  "--stdio"
+ ],
+ "language": "yaml",
+ "initialize_s": 0.543,
+ "completion_items": 0,
+ "completion_first_ms": 11.4,
+ "wanted_found": null,
+ "sample_labels": [],
+ "working_set_mb": 90.5
+}

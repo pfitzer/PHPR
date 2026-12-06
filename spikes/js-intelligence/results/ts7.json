@@ -1,0 +1,36 @@
+{
+ "label": "typescript 7.0.2 (tsc --lsp)",
+ "command": [
+  "<scratch>/js/node_modules/.bin/tsc.cmd",
+  "--lsp",
+  "--stdio"
+ ],
+ "root": "<scratch>/zod/packages/zod",
+ "questions": 149,
+ "initialize_s": 0.082,
+ "first_definition_s": 0.183,
+ "definition_hits": 147,
+ "definition_empty": 0,
+ "definition_misses_sample": [
+  {
+   "word": "defaultErrorMap",
+   "want": "src/v3/errors.ts",
+   "got": [
+    "src/v3/locales/en.ts"
+   ]
+  },
+  {
+   "word": "util",
+   "want": "src/v4/core/index.ts",
+   "got": [
+    "src/v4/core/util.ts"
+   ]
+  }
+ ],
+ "definition_p50_ms": 0.2,
+ "definition_p95_ms": 1.4,
+ "completion_in_top20": "39/60",
+ "completion_p50_ms": 31.8,
+ "completion_p95_ms": 44.1,
+ "working_set_mb": 40.8
+}

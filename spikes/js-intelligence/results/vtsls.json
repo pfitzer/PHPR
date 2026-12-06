@@ -1,0 +1,42 @@
+{
+ "label": "vtsls",
+ "command": [
+  "<scratch>/js/node_modules/.bin/vtsls.cmd",
+  "--stdio"
+ ],
+ "root": "<scratch>/zod/packages/zod",
+ "questions": 149,
+ "initialize_s": 0.192,
+ "first_definition_s": 0.876,
+ "definition_hits": 98,
+ "definition_empty": 1,
+ "definition_misses_sample": [
+  {
+   "word": "mergeDefs",
+   "want": "src/v4/core/util.ts",
+   "got": [
+    "src/v4/mini/in-out.ts"
+   ]
+  },
+  {
+   "word": "isAsync",
+   "want": "src/v3/helpers/parseutil.ts",
+   "got": [
+    "src/v3/types.ts"
+   ]
+  },
+  {
+   "word": "ZodType",
+   "want": "src/v3/index.ts",
+   "got": [
+    "src/v3/zoderror.ts"
+   ]
+  }
+ ],
+ "definition_p50_ms": 1.0,
+ "definition_p95_ms": 17.4,
+ "completion_in_top20": "40/60",
+ "completion_p50_ms": 84.7,
+ "completion_p95_ms": 109.1,
+ "working_set_mb": 128.3
+}

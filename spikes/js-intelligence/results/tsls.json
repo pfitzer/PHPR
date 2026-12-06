@@ -1,0 +1,42 @@
+{
+ "label": "typescript-language-server",
+ "command": [
+  "<scratch>/js/node_modules/.bin/typescript-language-server.cmd",
+  "--stdio"
+ ],
+ "root": "<scratch>/zod/packages/zod",
+ "questions": 149,
+ "initialize_s": 0.13,
+ "first_definition_s": 0.798,
+ "definition_hits": 97,
+ "definition_empty": 1,
+ "definition_misses_sample": [
+  {
+   "word": "extractDefs",
+   "want": "src/v4/core/to-json-schema.ts",
+   "got": [
+    "src/v4/core/json-schema-processors.ts"
+   ]
+  },
+  {
+   "word": "ParseContextInternal",
+   "want": "src/v4/core/schemas.ts",
+   "got": [
+    "src/v4/core/compile.ts"
+   ]
+  },
+  {
+   "word": "mergeDefs",
+   "want": "src/v4/core/util.ts",
+   "got": [
+    "src/v4/classic/in-out.ts"
+   ]
+  }
+ ],
+ "definition_p50_ms": 0.9,
+ "definition_p95_ms": 17.0,
+ "completion_in_top20": "44/60",
+ "completion_p50_ms": 73.3,
+ "completion_p95_ms": 103.6,
+ "working_set_mb": 102.4
+}
