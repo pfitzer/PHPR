@@ -7,7 +7,7 @@ use std::process::Command;
 
 use phpr_vcs::{
     Change, CommitFile, EntryKind, Git, GitError, GitPaths, LineKind, Operation, PullMode,
-    PushOptions, System,
+    PushOptions, Side, System,
 };
 
 struct Folder(PathBuf);
@@ -911,5 +911,115 @@ fn merge_and_rebase_stop_on_conflicts_and_can_be_aborted_or_continued() {
     assert_eq!(
         std::fs::read_to_string(folder.0.join("a.php")).unwrap(),
         "resolved\n"
+    );
+}
+
+/// `main` and `topic` both changed `a.php` and `b.php`; `main` is checked out and `topic` merged.
+fn conflicting_merge(name: &str) -> (Folder, phpr_vcs::Repository) {
+    let folder = Folder::new(name);
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write(
+        "a.php", "base
+",
+    );
+    folder.write(
+        "b.php", "base
+",
+    );
+    let repository = open(&folder.0).unwrap();
+    let both = [file("a.php", None, true), file("b.php", None, true)];
+    repository.commit(&both, "base", false).unwrap();
+    repository.create_branch("topic", None).unwrap();
+    folder.write(
+        "a.php", "topic
+",
+    );
+    folder.write(
+        "b.php", "topic
+",
+    );
+    repository.commit(&both, "topic", false).unwrap();
+    repository.checkout("main").unwrap();
+    folder.write(
+        "a.php", "main
+",
+    );
+    folder.write(
+        "b.php", "main
+",
+    );
+    repository.commit(&both, "main", false).unwrap();
+    assert!(repository.merge("topic").is_err());
+    (folder, repository)
+}
+
+#[test]
+fn taking_a_side_resolves_a_file_and_the_merge_is_committed_as_a_whole() {
+    let (folder, repository) = conflicting_merge("accept");
+    let conflicts = |r: &phpr_vcs::Repository| {
+        r.status()
+            .unwrap()
+            .entries
+            .iter()
+            .filter(|e| e.kind == EntryKind::Conflict)
+            .count()
+    };
+    assert_eq!(conflicts(&repository), 2);
+    repository.accept("a.php", Side::Yours).unwrap();
+    repository.accept("b.php", Side::Theirs).unwrap();
+    assert_eq!(conflicts(&repository), 0);
+    assert_eq!(
+        std::fs::read_to_string(folder.0.join("a.php")).unwrap(),
+        "main
+"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.0.join("b.php")).unwrap(),
+        "topic
+"
+    );
+    // Committing only one of the files still commits the merge.
+    repository
+        .commit(&[file("a.php", None, false)], "Merge topic", false)
+        .unwrap();
+    assert_eq!(repository.branches().unwrap().operation, None);
+    assert_eq!(log(&folder, &["-1", "--format=%P"]).split(' ').count(), 2);
+}
+
+#[test]
+fn during_a_rebase_yours_is_the_commit_that_is_replayed() {
+    let folder = Folder::new("accept rebase");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write(
+        "a.php", "base
+",
+    );
+    let repository = open(&folder.0).unwrap();
+    repository
+        .commit(&[file("a.php", None, true)], "base", false)
+        .unwrap();
+    repository.create_branch("topic", None).unwrap();
+    folder.write(
+        "a.php", "topic
+",
+    );
+    repository
+        .commit(&[file("a.php", None, false)], "topic", false)
+        .unwrap();
+    repository.checkout("main").unwrap();
+    folder.write(
+        "a.php", "main
+",
+    );
+    repository
+        .commit(&[file("a.php", None, false)], "main", false)
+        .unwrap();
+    repository.checkout("topic").unwrap();
+    assert!(repository.rebase("main").is_err());
+    repository.accept("a.php", Side::Yours).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(folder.0.join("a.php")).unwrap(),
+        "topic
+"
     );
 }

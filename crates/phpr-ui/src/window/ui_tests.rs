@@ -1542,3 +1542,81 @@ fn a_merge_with_conflicts_stops_and_is_aborted_from_the_popup(cx: &mut TestAppCo
     ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none()));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "main\n");
 }
+
+#[gpui_kit::test]
+fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "merge tab", "base\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["switch", "-qc", "topic"]);
+    std::fs::write(&file, "topic\n").unwrap();
+    git(&dir, &["commit", "-qam", "topic"]);
+    git(&dir, &["switch", "-q", "main"]);
+    std::fs::write(&file, "main\n").unwrap();
+    git(&dir, &["commit", "-qam", "main"]);
+    // Leaves the merge stopped with a conflict.
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["merge", "topic"])
+        .output();
+    let window = ui.window.clone();
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.show_merge("test.php", w, cx));
+    });
+    let merge = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.git_tabs.merge_view().cloned())
+    };
+    ui.wait(|ui| {
+        merge(ui).is_some_and(|view| view.read_with(&ui.cx, |v, _| v.progress() == (0, 1)))
+    });
+    let view = merge(&ui).unwrap();
+    // Applying needs a choice for every conflict.
+    ui.cx.update(|_, cx| view.update(cx, |v, cx| v.apply(cx)));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap().lines().next(),
+        Some("<<<<<<< HEAD")
+    );
+    ui.cx.update(|_, cx| {
+        view.update(cx, |v, cx| v.choose(0, phpr_vcs::Choice::Both, cx));
+        view.update(cx, |v, cx| v.apply(cx));
+    });
+    ui.wait(|ui| merge(ui).is_none());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "main\ntopic\n");
+    // The merge is committed from the Commit window with a file list that holds only conflicts.
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait(|ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(3));
+        commit.read_with(&ui.cx, |v, _| v.changes_count() == 1)
+    });
+    ui.cx.update(|w, cx| {
+        commit.update(cx, |v, cx| {
+            v.set_message("Merge topic", w, cx);
+            v.check_all(cx);
+            v.commit(false, cx);
+        });
+    });
+    let merged = || {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["log", "-1", "--format=%P"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .count()
+    };
+    ui.wait(|_| merged() == 2);
+}

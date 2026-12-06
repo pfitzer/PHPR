@@ -319,6 +319,10 @@ impl MainWindow {
                 CommitViewEvent::RecentMessages => this.load_recent_messages(window, cx),
                 CommitViewEvent::Open(path) => this.open_file(path, window, cx),
                 CommitViewEvent::ShowDiff(path) => this.show_diff(path, window, cx),
+                CommitViewEvent::AcceptConflict { path, side } => {
+                    this.accept_conflict(path.clone(), *side, cx);
+                }
+                CommitViewEvent::Merge(path) => this.show_merge(path, window, cx),
             },
         )
         .detach();
@@ -1238,8 +1242,8 @@ impl MainWindow {
                 self.commit.read(cx).focus_handle(cx)
             }
             Focus::ToolWindow if self.tool_windows.active() == Some("Git") => {
-                match self.git_tabs.active_view() {
-                    Some(view) => view.read(cx).focus_handle(cx),
+                match self.git_tabs.active_focus(cx) {
+                    Some(handle) => handle,
                     None => self.console_view.read(cx).focus_handle(cx),
                 }
             }

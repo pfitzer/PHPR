@@ -579,7 +579,11 @@ impl Repository {
         if amend {
             args.push("--amend");
         }
-        let input = if all.is_empty() {
+        // A merge is committed as a whole: git refuses to commit only some files of it.
+        let merging = self.is_merging();
+        let input = if merging {
+            Vec::new()
+        } else if all.is_empty() {
             // Only the message: nothing that happens to be staged goes along.
             args.push("--only");
             Vec::new()

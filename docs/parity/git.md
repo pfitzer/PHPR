@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192)
+# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193)
 
 ## Reference
 
@@ -231,6 +231,30 @@ Reference: the actions of a branch in PhpStorm's branch popup.
 
 Not there: `Checkout and Rebase onto '<branch>'`, interactive rebase, `Pull into` from the
 branch popup, and the squash and no-fast-forward options of a merge.
+
+## Resolving conflicts (#193)
+
+Reference: `Merge Conflicts` in PhpStorm's Commit window and its `Merge` dialog.
+
+- Files in conflict are listed in a group `Merge Conflicts` above `Changes` (red names). The
+  selected file shows `Accept Yours`, `Accept Theirs` and `Merge...`; a double click is `Merge...`.
+  Conflicts cannot be checked for a commit.
+- `Accept Yours`/`Accept Theirs` take that version of the whole file and mark it as resolved
+  (`git checkout --ours/--theirs`, `git add`). During a rebase git turns the sides around; `Yours`
+  is always the commit that is replayed (in a merge the checked out branch).
+- `Merge...` opens a tab `Merge: <file>` in the Git tool window: for each conflict the two
+  versions side by side with two lines of context, and `Accept Yours`, `Accept Theirs` or `Accept
+  Both`. `Apply` is enabled when each conflict has a choice; it writes the file and marks it as
+  resolved (`git add`) and closes the tab.
+- A merge is committed as a whole from the Commit window, whichever files are checked: git refuses
+  to commit only some files of a merge. Finish a rebase with `Continue Rebase` (#192).
+
+Deviation: PhpStorm's `Merge` view has three columns (yours, the result, theirs), where the
+result can be edited and each change is taken with an arrow. PHPR shows the conflicts only,
+without the base version, and builds the result from the choices. There is no way yet to edit
+the result by hand; do that in the file before `Apply` writes it, or leave the markers in it and
+resolve in the editor. Not there: binary files, conflicts of deleted or renamed files (use the
+`Accept` buttons), and the `Resolve` banner in the editor.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 
