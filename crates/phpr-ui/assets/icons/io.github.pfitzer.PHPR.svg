@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- PHPR application icon. Original work of the PHPR project, licensed Apache-2.0. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5B6EE1"/>
+      <stop offset="1" stop-color="#2BA39A"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#background)"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M54 40 L30 64 L54 88"/>
+    <path d="M70 47 C70 37 77 32 86 32 C95 32 102 38 102 47 C102 56 95 59 90 62 C87 64 86 67 86 72"/>
+  </g>
+  <circle cx="86" cy="89" r="6.5" fill="#FFFFFF"/>
+</svg>

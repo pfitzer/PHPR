@@ -2761,6 +2761,12 @@
       "description": ""
     },
     {
+      "id": "CreateDesktopEntry",
+      "group": "Tools",
+      "text": "Create Desktop Entry…",
+      "description": "Create a desktop entry for integration with a system application menu"
+    },
+    {
       "id": "ShowLog",
       "group": "Help",
       "text": "Show _Log in File Manager",

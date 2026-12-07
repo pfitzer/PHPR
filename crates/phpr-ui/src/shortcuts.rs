@@ -12,7 +12,8 @@ use phpr_keymap::{
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 72] = [
+const WINDOW_ACTIONS: [&str; 73] = [
+    crate::desktop_entry::ACTION,
     "PhprDebugPathMappings",
     "EvaluateExpression",
     "StepOver",
@@ -159,6 +160,8 @@ impl Shortcuts {
             .into_iter()
             .chain(crate::tool_window::ACTIVATE_ACTIONS)
             .chain(crate::editor_view::EDITOR_ACTIONS)
+            // Elsewhere the action stays without a handler, so it is never offered.
+            .filter(|id| *id != crate::desktop_entry::ACTION || crate::desktop_entry::SUPPORTED)
         {
             let id = ActionId::new(id);
             let queue = Arc::clone(&performed);
@@ -430,6 +433,20 @@ mod tests {
         shortcuts.perform(&ActionId::new("GotoClass")); // no handler: ignored
         assert_eq!(shortcuts.take_performed(), vec![ActionId::new("Exit")]);
         assert!(shortcuts.take_performed().is_empty());
+    }
+
+    #[test]
+    fn create_desktop_entry_is_offered_only_where_desktop_entries_exist() {
+        use phpr_keymap::MenuHost;
+        let shortcuts = Shortcuts::new().expect("embedded data");
+        let action = ActionId::new(crate::desktop_entry::ACTION);
+        assert_eq!(
+            shortcuts.menu_host().is_available(&action),
+            crate::desktop_entry::SUPPORTED
+        );
+        shortcuts.perform(&action);
+        let performed = !shortcuts.take_performed().is_empty();
+        assert_eq!(performed, crate::desktop_entry::SUPPORTED);
     }
 
     #[test]

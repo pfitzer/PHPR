@@ -10,6 +10,7 @@ mod commit_view;
 mod completion;
 mod console_view;
 mod debug_view;
+mod desktop_entry;
 mod diff_view;
 mod editor_view;
 mod evaluate_dialog;

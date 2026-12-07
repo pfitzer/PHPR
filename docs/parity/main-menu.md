@@ -28,7 +28,7 @@ Reference for the menu bar (ticket #23). Builds on the action system, see [keyma
   `Activate*ToolWindow` actions of the keymap.
 - Items that PHPR cannot perform yet are shown greyed out (PhpStorm would enable them); a submenu is
   greyed out when none of its entries is available. Implemented: Exit, Settings (logs a placeholder
-  message), Project tool window (toggles the panel), Hide All Windows, Status Bar (check item).
+  message), Create Desktop Entry, Project tool window (toggles the panel), Hide All Windows, Status Bar (check item).
 - Metrics are placeholders: row height 28 px, minimum popup width 240 px, popup gutter 18 px
   (`Menu.maxGutterIconWidth`); measure them in PhpStorm.
 - Mouse: submenus open immediately on hover (PhpStorm uses a short delay). Mouse wheel and touch are not handled.
@@ -350,6 +350,8 @@ Generated from the sources above (`**bold**` = submenu, shortcut = first binding
 
 ### Tools (`ToolsMenu`)
 
+- `CreateDesktopEntry` Create Desktop Entry… (Linux and other Unix except macOS; see
+  [desktop-entry.md](desktop-entry.md))
 
 ### Git (`VcsGroups`)
 
