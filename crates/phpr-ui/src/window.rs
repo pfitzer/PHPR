@@ -267,10 +267,13 @@ impl MainWindow {
             tracing::error!(%err, "failed to load the action catalog or keymap; shortcuts are disabled");
             Shortcuts::empty()
         });
-        let main_menu = MainMenu::builtin().unwrap_or_else(|err| {
+        let mut main_menu = MainMenu::builtin().unwrap_or_else(|err| {
             tracing::error!(%err, "failed to load the main menu; the menu bar is empty");
             MainMenu { menus: Vec::new() }
         });
+        if !crate::desktop_entry::SUPPORTED {
+            main_menu.remove_action(&ActionId::new(crate::desktop_entry::ACTION));
+        }
         let layout = session.layout();
         if let Err(err) = shortcuts
             .registry_mut()
@@ -1438,6 +1441,31 @@ impl MainWindow {
     }
 
     /// Applies the actions whose handlers ran since the last call.
+    /// `Tools | Create Desktop Entry`: writes the entry and the icon off the UI thread and reports
+    /// the outcome.
+    fn create_desktop_entry(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let installed = cx
+                .background_spawn(async move { crate::desktop_entry::install_for_current_user() })
+                .await;
+            this.update(cx, |this, cx| {
+                let text = match installed {
+                    Ok(installed) => {
+                        tracing::info!(entry = %installed.entry.display(), "desktop entry created");
+                        crate::desktop_entry::SUCCESS_MESSAGE.to_owned()
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "desktop entry creation failed");
+                        format!("Desktop entry creation failed: {err}")
+                    }
+                };
+                this.show_message(text, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn apply_performed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let performed = self.shortcuts.take_performed();
         if performed.is_empty() {
@@ -1472,6 +1500,7 @@ impl MainWindow {
                     None => self.show_message("No log files are written".to_owned(), cx),
                 },
                 "ShowSettings" => tracing::info!("Settings are not implemented yet"),
+                crate::desktop_entry::ACTION => self.create_desktop_entry(cx),
                 "HideAllWindows" => self.tool_windows.toggle_hide_all(),
                 "HideActiveWindow" => self.tool_windows.hide_active(),
                 "EditorToggleUseSoftWraps"

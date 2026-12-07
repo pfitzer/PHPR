@@ -135,6 +135,8 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
                 appears_transparent: cfg!(target_os = "windows"),
                 ..TitlebarOptions::default()
             }),
+            // The desktop finds the name and icon of the window by it (Linux).
+            app_id: Some(crate::desktop_entry::APP_ID.to_owned()),
             ..WindowOptions::default()
         };
         let kind = options.theme;

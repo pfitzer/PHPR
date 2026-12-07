@@ -42,6 +42,9 @@ Git console toolbar: `text-wrap`, `arrow-down-to-line`, `trash`.
 Stripe icons are 20 px, tree and tab icons 16 px. In the tree, a focused selection tints the icon
 like its text and ignored files are greyed out.
 
+The application icon (dock, application switcher, desktop entry) is PHPR's own artwork, not a
+Lucide icon; see [desktop-entry.md](desktop-entry.md#icon).
+
 ## Known deviations
 
 - Shapes and colors are not those of PhpStorm.

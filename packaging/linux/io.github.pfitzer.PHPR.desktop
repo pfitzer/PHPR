@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=PHPR
+GenericName=PHP IDE
+Comment=Develop PHP applications
+Icon=io.github.pfitzer.PHPR
+Exec=phpr %f
+Categories=Development;IDE;
+Terminal=false
+StartupWMClass=io.github.pfitzer.PHPR
+StartupNotify=true

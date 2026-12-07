@@ -425,7 +425,9 @@
     {
       "id": "ToolsMenu",
       "text": "_Tools",
-      "items": []
+      "items": [
+        "CreateDesktopEntry"
+      ]
     },
     {
       "id": "VcsGroups",

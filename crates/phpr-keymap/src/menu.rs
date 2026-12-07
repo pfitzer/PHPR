@@ -77,6 +77,31 @@ impl RawMenu {
 }
 
 impl Menu {
+    /// Removes `id` from this menu and its submenus, then the separators left at the start, at the
+    /// end or twice in a row.
+    fn remove_action(&mut self, id: &ActionId) {
+        self.items.retain_mut(|item| match item {
+            MenuItem::Action(action) => action != id,
+            MenuItem::Submenu(menu) => {
+                menu.remove_action(id);
+                true
+            }
+            MenuItem::Separator => true,
+        });
+        let mut tidy: Vec<MenuItem> = Vec::with_capacity(self.items.len());
+        for item in self.items.drain(..) {
+            let redundant = item == MenuItem::Separator
+                && matches!(tidy.last(), None | Some(MenuItem::Separator));
+            if !redundant {
+                tidy.push(item);
+            }
+        }
+        if tidy.last() == Some(&MenuItem::Separator) {
+            tidy.pop();
+        }
+        self.items = tidy;
+    }
+
     /// All action ids in this menu, including submenus.
     pub fn actions(&self) -> Vec<&ActionId> {
         let mut out = Vec::new();
@@ -116,6 +141,13 @@ impl MainMenu {
         Ok(MainMenu {
             menus: file.menus.into_iter().map(RawMenu::into_menu).collect(),
         })
+    }
+
+    /// Removes every entry of the action `id`, e.g. one that this platform does not offer.
+    pub fn remove_action(&mut self, id: &ActionId) {
+        for menu in &mut self.menus {
+            menu.remove_action(id);
+        }
     }
 
     /// The index of the top-level menu with this mnemonic (case-insensitive).
@@ -178,6 +210,20 @@ mod tests {
         assert_eq!(top.items[1], MenuItem::Separator);
         assert!(matches!(&top.items[2], MenuItem::Submenu(sub) if sub.mnemonic == Some('u')));
         assert_eq!(top.actions().len(), 2);
+    }
+
+    #[test]
+    fn removing_an_action_leaves_no_stray_separators() {
+        let mut menu = MainMenu::from_json(
+            r#"{"menus":[{"id":"M","text":"_Menu","items":["X","-","A","-","X","-","B","-","X"]},
+                         {"id":"N","text":"_Next","items":[{"id":"S","text":"Sub","items":["X"]},"C"]}]}"#,
+        )
+        .expect("menu");
+        menu.remove_action(&ActionId::new("X"));
+        let a = MenuItem::Action(ActionId::new("A"));
+        let b = MenuItem::Action(ActionId::new("B"));
+        assert_eq!(menu.menus[0].items, [a, MenuItem::Separator, b]);
+        assert!(matches!(&menu.menus[1].items[0], MenuItem::Submenu(sub) if sub.items.is_empty()));
     }
 
     #[test]
