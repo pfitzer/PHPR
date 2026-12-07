@@ -75,7 +75,7 @@ pub(crate) fn entry_text(exec: &str) -> String {
          Type=Application\n\
          Name={NAME}\n\
          GenericName=PHP IDE\n\
-         Comment=PHP IDE\n\
+         Comment=Develop PHP applications\n\
          Icon={APP_ID}\n\
          Exec={exec} %f\n\
          Categories=Development;IDE;\n\
