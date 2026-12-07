@@ -36,6 +36,8 @@ impl ProjectWatcher {
         let (sender, changes) = channel();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             match event {
+                // Opening a file or directory is reported on Linux; a read changes nothing.
+                Ok(event) if event.kind.is_access() => {}
                 Ok(event) => {
                     for path in event.paths {
                         // The receiver is gone when the project closed.
@@ -180,6 +182,29 @@ mod tests {
         assert!(seen, "no event for the new file");
         watcher.set_directories(&[]);
         assert_eq!(watcher.watched().count(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reading_a_watched_directory_reports_no_change() {
+        let dir = std::env::temp_dir().join(format!("phpr-watch-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("a.php"), "x").expect("write");
+        let mut watcher = ProjectWatcher::new().expect("watcher");
+        watcher.set_directories(std::slice::from_ref(&dir));
+        // Listing the directory and reading a file only opens them.
+        let listed = std::fs::read_dir(&dir).expect("list").count();
+        assert_eq!(listed, 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.php")).expect("read"),
+            "x"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            watcher.take_changed_directories().is_empty(),
+            "a read was reported as a change"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

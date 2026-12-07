@@ -217,3 +217,29 @@ pub fn serve(input: impl Read + Send + 'static, output: impl Write) -> std::io::
     };
     run(state, messages, output)
 }
+
+#[cfg(test)]
+mod tests {
+    use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, RemoveKind, RenameMode};
+
+    use super::*;
+
+    #[test]
+    fn only_entries_coming_and_going_change_a_listing() {
+        assert!(changes_listing(EventKind::Create(CreateKind::File)));
+        assert!(changes_listing(EventKind::Remove(RemoveKind::Folder)));
+        assert!(changes_listing(EventKind::Modify(ModifyKind::Name(
+            RenameMode::Both
+        ))));
+        // Opening a file or directory, as Linux reports it, is not a change.
+        assert!(!changes_listing(EventKind::Access(AccessKind::Open(
+            AccessMode::Any
+        ))));
+        assert!(!changes_listing(EventKind::Access(AccessKind::Close(
+            AccessMode::Read
+        ))));
+        assert!(!changes_listing(EventKind::Modify(ModifyKind::Data(
+            DataChange::Content
+        ))));
+    }
+}
