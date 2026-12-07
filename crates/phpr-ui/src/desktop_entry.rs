@@ -184,18 +184,27 @@ mod tests {
 
     #[test]
     fn data_home_follows_the_xdg_base_directory_specification() {
+        // Absolute on every platform (`/data` is not absolute on Windows).
+        let data = std::env::temp_dir().join("data");
+        let home = std::env::temp_dir().join("home");
+        let env_with = |xdg: OsString| {
+            let home = home.clone();
+            move |name: &str| match name {
+                "XDG_DATA_HOME" => Some(xdg.clone()),
+                "HOME" => Some(home.clone().into_os_string()),
+                _ => None,
+            }
+        };
         assert_eq!(
-            data_home(env_of(&[("XDG_DATA_HOME", "/data"), ("HOME", "/home/u")])),
-            Some(PathBuf::from("/data"))
+            data_home(env_with(data.clone().into_os_string())),
+            Some(data)
         );
         // A relative or empty XDG_DATA_HOME is ignored.
         for xdg in ["relative/dir", ""] {
-            let env = move |name: &str| match name {
-                "XDG_DATA_HOME" => Some(OsString::from(xdg)),
-                "HOME" => Some(OsString::from("/home/u")),
-                _ => None,
-            };
-            assert_eq!(data_home(env), Some(PathBuf::from("/home/u/.local/share")));
+            assert_eq!(
+                data_home(env_with(OsString::from(xdg))),
+                Some(home.join(".local").join("share"))
+            );
         }
         assert_eq!(data_home(env_of(&[])), None);
     }
