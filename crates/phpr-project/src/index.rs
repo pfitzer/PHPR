@@ -212,7 +212,11 @@ enum Source {
 fn watch_local(root: &Path) -> Option<(notify::RecommendedWatcher, Receiver<PathBuf>)> {
     let (sender, receiver) = channel::<PathBuf>();
     let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if let Ok(event) = event {
+        // Opening a file or directory is reported on Linux; reading changes nothing, and
+        // following it would read again, forever.
+        if let Ok(event) = event
+            && !event.kind.is_access()
+        {
             for path in event.paths {
                 // The index is gone when nobody receives.
                 let _ = sender.send(path);
@@ -517,6 +521,48 @@ mod tests {
         wait_until("the new source file", || !names(&index, "b.php").is_empty());
         assert!(names(&index, "more.php").is_empty());
         assert!(names(&index, "out.php").is_empty());
+    }
+
+    #[test]
+    fn an_idle_index_does_not_read_directories() {
+        use std::sync::atomic::AtomicUsize;
+
+        /// Counts the directory listings of the operating system's file system.
+        struct Counting(AtomicUsize);
+
+        impl Vfs for Counting {
+            fn read_dir(&self, path: &Path) -> Result<Vec<crate::DirEntry>, crate::ProjectError> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                OsFs.read_dir(path)
+            }
+
+            fn is_dir(&self, path: &Path) -> bool {
+                OsFs.is_dir(path)
+            }
+
+            fn read_to_string(&self, path: &Path) -> Option<String> {
+                OsFs.read_to_string(path)
+            }
+        }
+
+        let dir = TempDir::new("idle");
+        dir.file("a/one.php");
+        dir.file("b/two.php");
+        dir.file("c/three.php");
+        let vfs = Arc::new(Counting(AtomicUsize::new(0)));
+        let index = FileIndex::spawn_with(dir.0.clone(), vfs.clone(), true);
+        wait_until("the scan", || index.is_ready());
+        std::thread::sleep(Duration::from_millis(500));
+        let settled = vfs.0.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(
+            vfs.0.load(Ordering::SeqCst),
+            settled,
+            "the idle index listed directories again"
+        );
+        // Changes by other programs are still followed.
+        dir.file("a/four.php");
+        wait_until("the new file", || !names(&index, "four.php").is_empty());
     }
 
     #[test]
