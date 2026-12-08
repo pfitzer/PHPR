@@ -1214,3 +1214,25 @@ fn the_log_lists_all_branches_in_pages_and_finds_text_and_ids() {
         all[1].id
     );
 }
+
+#[test]
+fn a_merge_commit_lists_its_changes_against_the_first_parent() {
+    let folder = Folder::new("merge changes");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write("a.php", "1");
+    folder.git(&["add", "."]);
+    folder.git(&["commit", "-q", "-m", "first"]);
+    folder.git(&["switch", "-q", "-c", "topic"]);
+    folder.write("b.php", "2");
+    folder.git(&["add", "."]);
+    folder.git(&["commit", "-q", "-m", "topic"]);
+    folder.git(&["switch", "-q", "main"]);
+    folder.write("a.php", "3");
+    folder.git(&["commit", "-q", "-am", "main"]);
+    folder.git(&["merge", "-q", "--no-edit", "topic"]);
+
+    let repository = open(&folder.0).unwrap();
+    let changes = repository.commit_changes("HEAD").unwrap();
+    let changes: Vec<_> = changes.iter().map(|c| (c.path.as_str(), c.kind)).collect();
+    assert_eq!(changes, [("b.php", 'A')]);
+}
