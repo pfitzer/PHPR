@@ -91,22 +91,24 @@ impl Ui {
             cx: VisualTestContext::from_window(handle, cx),
             dir,
         };
-        ui.wait(|ui| {
+        ui.wait("the start file to open", |ui| {
             ui.window
                 .read_with(&ui.cx, |w, _| project || w.active_editor().is_some())
         });
         ui
     }
 
-    /// Lets everything run until `done`, for work on threads GPUI does not drive.
-    fn wait(&mut self, done: impl Fn(&Ui) -> bool) {
+    /// Lets everything run until `done`, for work on threads GPUI does not drive. A timeout
+    /// names `what` was awaited and where, so that a CI log shows the step.
+    #[track_caller]
+    fn wait(&mut self, what: &str, done: impl Fn(&Ui) -> bool) {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             self.cx.run_until_parked();
             if done(self) {
                 return;
             }
-            assert!(Instant::now() < end, "timed out waiting for the window");
+            assert!(Instant::now() < end, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -269,7 +271,7 @@ fn go_to_line_and_back(cx: &mut TestAppContext) {
 fn folding_keys_hide_and_show_lines(cx: &mut TestAppContext) {
     let mut ui = Ui::open(cx, "folding", "<?php\nfunction f()\n{\n    g();\n}\n");
     // Wait for the analysis of the background thread.
-    ui.wait(|ui| {
+    ui.wait("the regions of the file", |ui| {
         ui.window.read_with(&ui.cx, |w, cx| {
             w.active_editor().unwrap().read(cx).region_at(2).is_some()
         })
@@ -308,7 +310,7 @@ b {
             (editor.region_at(0).is_some(), editor.syntax_errors().len())
         })
     };
-    ui.wait(|ui| regions(ui).0);
+    ui.wait("the regions of the file", |ui| regions(ui).0);
     assert!(regions(&ui).1 > 0, "the stray brace is an error");
 }
 
@@ -328,7 +330,7 @@ fn css_files_are_completed_from_static_data(cx: &mut TestAppContext) {
                 .unwrap_or_default()
         })
     };
-    ui.wait(|ui| !labels(ui).is_empty());
+    ui.wait("the completion labels", |ui| !labels(ui).is_empty());
     let shown = labels(&ui);
     assert!(
         shown.iter().all(|label| label.starts_with("back")),
@@ -454,16 +456,18 @@ fn search_everywhere_opens_files_of_the_project(cx: &mut TestAppContext) {
         Settings::default(),
         true,
     );
-    ui.wait(|ui| {
+    ui.wait("the file index", |ui| {
         ui.window.read_with(&ui.cx, |w, _| {
             w.file_index.as_ref().is_some_and(|index| index.is_ready())
         })
     });
     double_shift(&mut ui);
     ui.type_text("test.php:1");
-    ui.wait(|ui| popup_titles(ui).is_some_and(|t| t.iter().any(|t| t == "test.php")));
+    ui.wait("Go to File to list test.php", |ui| {
+        popup_titles(ui).is_some_and(|t| t.iter().any(|t| t == "test.php"))
+    });
     ui.keys("enter");
-    ui.wait(|ui| {
+    ui.wait("the chosen file to open", |ui| {
         ui.window
             .read_with(&ui.cx, |w, _| w.active_editor().is_some())
     });
@@ -579,7 +583,9 @@ fn terminal_text(ui: &Ui) -> String {
 fn the_terminal_starts_in_the_project_and_gets_the_keys(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "terminal dir", "<?php\n", Settings::default(), true);
     ui.keys("alt-f12");
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     let directory = terminal_directory(&ui);
     let root = ui
         .window
@@ -590,7 +596,7 @@ fn the_terminal_starts_in_the_project_and_gets_the_keys(cx: &mut TestAppContext)
     ui.type_text("echo made > marker.txt");
     ui.keys("enter");
     let marker = ui.dir.join("marker.txt");
-    ui.wait(|_| marker.is_file());
+    ui.wait("the shell to create the marker file", |_| marker.is_file());
 
     // Ctrl+W and the like are the shell's, Alt+F12 stays the IDE's.
     ui.keys("ctrl-w alt-f12");
@@ -606,10 +612,12 @@ fn the_terminal_starts_in_the_project_and_gets_the_keys(cx: &mut TestAppContext)
 fn the_terminal_closes_when_the_shell_exits(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "terminal exit", "<?php\n", Settings::default(), true);
     ui.keys("alt-f12");
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     ui.type_text("exit");
     ui.keys("enter");
-    ui.wait(|ui| {
+    ui.wait("the Terminal tool window to close", |ui| {
         ui.cx.executor().advance_clock(Duration::from_millis(20));
         ui.window
             .read_with(&ui.cx, |w, _| !w.tool_windows.is_visible("Terminal"))
@@ -674,11 +682,15 @@ fn terminal_tabs_open_switch_and_close(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "terminal tabs", "<?php\n", Settings::default(), true);
     let names = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
     ui.keys("alt-f12");
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     let project = terminal_directory(&ui);
 
     ui.keys("ctrl-shift-t");
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the prompt of the second tab", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     assert_eq!(terminal_tabs(&ui), (names(&["Local", "Local (2)"]), 1));
     // Every new tab starts in the project directory.
     assert_eq!(terminal_directory(&ui), project);
@@ -695,10 +707,12 @@ fn terminal_tabs_open_switch_and_close(cx: &mut TestAppContext) {
     assert_eq!(terminal_tabs(&ui), (names(&["Local (2)", "Local"]), 1));
 
     // A shell that exits closes its own tab only.
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     ui.type_text("exit");
     ui.keys("enter");
-    ui.wait(|ui| {
+    ui.wait("the exited tab to close", |ui| {
         ui.cx.executor().advance_clock(Duration::from_millis(20));
         terminal_tabs(ui).0.len() == 1
     });
@@ -723,7 +737,9 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
     });
     // `Open In | Terminal` by keyboard: New, Find, Replace, Git, Delete, Bookmarks, Open In.
     ui.keys("down down down down down down down right down enter");
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the shell prompt in the folder", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
 }
@@ -739,7 +755,9 @@ fn a_terminal_tab_can_be_renamed(cx: &mut TestAppContext) {
         true,
     );
     ui.keys("alt-f12");
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     let window = ui.window.clone();
     let rename = |ui: &mut Ui| {
         ui.cx.update(|w, cx| {
@@ -758,14 +776,18 @@ fn a_terminal_tab_can_be_renamed(cx: &mut TestAppContext) {
     assert_eq!(terminal_tabs(&ui).0, ["api"]);
     // Afterwards the shell has the keys again.
     ui.type_text("echo back");
-    ui.wait(|ui| terminal_text(ui).contains("echo back"));
+    ui.wait("the echoed text", |ui| {
+        terminal_text(ui).contains("echo back")
+    });
 }
 
 #[gpui_kit::test]
 fn a_shell_chosen_in_the_menu_starts_in_the_project(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "shell menu", "<?php\n", Settings::default(), true);
     ui.keys("alt-f12");
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     let project = terminal_directory(&ui);
     let window = ui.window.clone();
     ui.cx.update(|_, cx| {
@@ -774,7 +796,7 @@ fn a_shell_chosen_in_the_menu_starts_in_the_project(cx: &mut TestAppContext) {
         });
     });
     // The installed shells are looked up on another thread.
-    ui.wait(|ui| {
+    ui.wait("the new-session menu", |ui| {
         ui.window
             .read_with(&ui.cx, |w, _| w.terminals.menu.is_some())
     });
@@ -789,7 +811,9 @@ fn a_shell_chosen_in_the_menu_starts_in_the_project(cx: &mut TestAppContext) {
             this.open_chosen_shell(choice.clone(), w, cx);
         });
     });
-    ui.wait(|ui| terminal_text(ui).contains(['>', '$']));
+    ui.wait("the prompt of the chosen shell", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
     assert_eq!(
         terminal_tabs(&ui),
         (vec!["Local".to_owned(), choice.tab], 1)
@@ -885,7 +909,7 @@ fn the_git_status_and_branch_follow_the_repository(cx: &mut TestAppContext) {
     };
     let wait_for = |ui: &mut Ui, branch: &str, status: Option<FileStatus>| {
         let expected = (Some(branch.to_owned()), status);
-        ui.wait(|ui| {
+        ui.wait("the Git status and branch", |ui| {
             ui.cx.executor().advance_clock(Duration::from_secs(11));
             state(ui) == expected
         });
@@ -933,12 +957,12 @@ fn changed_lines_are_marked_and_can_be_rolled_back(cx: &mut TestAppContext) {
     ui.cx.update(|w, cx| {
         window.update(cx, |this, cx| this.open_file(&dir.join("test.php"), w, cx));
     });
-    ui.wait(|ui| {
+    ui.wait("the editor of the file", |ui| {
         ui.window
             .read_with(&ui.cx, |w, _| w.active_editor().is_some())
     });
     let wait_for = |ui: &mut Ui, expected: &[(usize, usize)]| {
-        ui.wait(|ui| {
+        ui.wait("the change markers", |ui| {
             ui.cx.executor().advance_clock(Duration::from_secs(11));
             let read = ui.window.read_with(&ui.cx, |w, cx| {
                 w.active_editor()
@@ -961,7 +985,9 @@ fn changed_lines_are_marked_and_can_be_rolled_back(cx: &mut TestAppContext) {
     // After a commit nothing is marked.
     ui.keys("ctrl-s");
     wait_for(&mut ui, &[(1, 2)]);
-    ui.wait(|_| std::fs::read_to_string(dir.join("test.php")).is_ok_and(|t| t.contains("new")));
+    ui.wait("the saved file", |_| {
+        std::fs::read_to_string(dir.join("test.php")).is_ok_and(|t| t.contains("new"))
+    });
     git(&dir, &["commit", "-qam", "second"]);
     wait_for(&mut ui, &[]);
 }
@@ -982,7 +1008,7 @@ fn checked_files_are_committed_with_the_message(cx: &mut TestAppContext) {
     let listed =
         |ui: &Ui, expected: &[&str]| commit.read_with(&ui.cx, |view, _| view.listed() == expected);
     let wait_for = |ui: &mut Ui, expected: &'static [&'static str]| {
-        ui.wait(|ui| {
+        ui.wait("the files listed in the Commit window", |ui| {
             ui.cx.executor().advance_clock(Duration::from_secs(11));
             listed(ui, expected)
         });
@@ -1029,7 +1055,9 @@ fn checked_files_are_committed_with_the_message(cx: &mut TestAppContext) {
         .unwrap();
     let log = String::from_utf8_lossy(&log.stdout).replace('\r', "");
     assert_eq!(log, "Add the test file\n\ntest.php\n");
-    ui.wait(|ui| commit.read_with(&ui.cx, |v, cx| v.message(cx).is_empty()));
+    ui.wait("the message to be cleared after the commit", |ui| {
+        commit.read_with(&ui.cx, |v, cx| v.message(cx).is_empty())
+    });
     drop(window);
 }
 
@@ -1063,7 +1091,7 @@ fn amend_commit_and_push_only_after_confirming(cx: &mut TestAppContext) {
     ui.keys("ctrl-k");
     let window = ui.window.clone();
     let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
-    ui.wait(|ui| {
+    ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
     });
@@ -1071,7 +1099,9 @@ fn amend_commit_and_push_only_after_confirming(cx: &mut TestAppContext) {
     ui.cx.update(|w, cx| {
         commit.update(cx, |view, cx| view.toggle_amend(w, cx));
     });
-    ui.wait(|ui| commit.read_with(&ui.cx, |v, cx| v.message(cx) == "first"));
+    ui.wait("the last commit message for Amend", |ui| {
+        commit.read_with(&ui.cx, |v, cx| v.message(cx) == "first")
+    });
     ui.cx.update(|_, cx| {
         commit.update(cx, |view, cx| view.commit(true, cx));
     });
@@ -1083,7 +1113,9 @@ fn amend_commit_and_push_only_after_confirming(cx: &mut TestAppContext) {
             Some(subjects.iter().map(|&s| s.to_owned()).collect::<Vec<_>>())
         })
     };
-    ui.wait(|ui| subjects(ui).is_some());
+    ui.wait("the commits of the Push dialog", |ui| {
+        subjects(ui).is_some()
+    });
     assert_eq!(subjects(&ui), Some(vec!["first".to_owned()]));
     assert_eq!(pushed(), "");
     // Escape closes without pushing, Ctrl+Shift+K opens again, Enter pushes.
@@ -1091,9 +1123,13 @@ fn amend_commit_and_push_only_after_confirming(cx: &mut TestAppContext) {
     assert_eq!(subjects(&ui), None);
     assert_eq!(pushed(), "");
     ui.keys("ctrl-shift-k");
-    ui.wait(|ui| subjects(ui).is_some());
+    ui.wait("the commits of the reopened Push dialog", |ui| {
+        subjects(ui).is_some()
+    });
     ui.keys("enter");
-    ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.push_dialog.is_none()));
+    ui.wait("the Push dialog to close", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.push_dialog.is_none())
+    });
     assert_eq!(pushed(), "first");
     drop(window);
     std::fs::remove_dir_all(server).ok();
@@ -1117,7 +1153,7 @@ fn changed_files_can_be_compared_with_the_last_commit(cx: &mut TestAppContext) {
     ui.keys("ctrl-k");
     let window = ui.window.clone();
     let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
-    ui.wait(|ui| {
+    ui.wait("the files listed in the Commit window", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         commit.read_with(&ui.cx, |view, _| view.listed() == ["new.txt", "test.php"])
     });
@@ -1137,14 +1173,16 @@ fn changed_files_can_be_compared_with_the_last_commit(cx: &mut TestAppContext) {
         })
     };
     let is = |name: &str, count, at| Some((name.to_owned(), count, at));
-    ui.wait(|ui| state(ui) == is("test.php", 2, 0));
+    ui.wait("the diff of test.php", |ui| {
+        state(ui) == is("test.php", 2, 0)
+    });
     ui.keys("f7");
     assert_eq!(state(&ui), is("test.php", 2, 1));
     ui.keys("shift-f7");
     assert_eq!(state(&ui), is("test.php", 2, 0));
     // The new file is the next one.
     ui.keys("alt-shift-right");
-    ui.wait(|ui| state(ui) == is("new.txt", 1, 0));
+    ui.wait("the diff of new.txt", |ui| state(ui) == is("new.txt", 1, 0));
     ui.keys("escape");
     assert_eq!(state(&ui), None);
     // Selecting a row does not check it.
@@ -1237,12 +1275,12 @@ fn new_creates_a_class_and_a_folder_and_refuses_existing_names(cx: &mut TestAppC
     ui.keys("alt-insert c->c l->l a->a s->s s->s enter");
     ui.keys("U->U s->s e->e r->r enter");
     let class = ui.dir.join("User.php");
-    ui.wait(|_| class.is_file());
+    ui.wait("the new class file", |_| class.is_file());
     assert_eq!(
         std::fs::read_to_string(&class).unwrap(),
         "<?php\n\nnamespace App;\n\nclass User\n{\n\n}\n"
     );
-    ui.wait(|ui| {
+    ui.wait("the editor of the new class", |ui| {
         ui.window.read_with(&ui.cx, |w, cx| {
             w.active_editor()
                 .is_some_and(|e| e.read(cx).path().is_some_and(|p| p.ends_with("User.php")))
@@ -1281,7 +1319,7 @@ fn delete_asks_first_and_does_not_bring_files_back(cx: &mut TestAppContext) {
     ui.cx.update(|w, cx| {
         window.update(cx, |this, cx| this.open_file(&file, w, cx));
     });
-    ui.wait(|ui| {
+    ui.wait("the editor of the file", |ui| {
         ui.window
             .read_with(&ui.cx, |w, _| w.active_editor().is_some())
     });
@@ -1314,7 +1352,7 @@ fn delete_asks_first_and_does_not_bring_files_back(cx: &mut TestAppContext) {
     });
     assert_eq!(focused, Some(cfg!(windows)));
     ui.keys("enter");
-    ui.wait(|ui| !open(ui));
+    ui.wait("the tab of the deleted file to close", |ui| !open(ui));
     assert!(!file.exists());
     let tabs = ui.window.read_with(&ui.cx, |w, cx| {
         w.tabs
@@ -1361,7 +1399,7 @@ three
     ui.cx.update(|w, cx| {
         window.update(cx, |this, cx| this.open_file(&file, w, cx));
     });
-    ui.wait(|ui| {
+    ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
     });
@@ -1377,7 +1415,9 @@ three
             Some((view.subjects()?, view.has_diff()))
         })
     };
-    ui.wait(|ui| history(ui).is_some_and(|(_, diff)| diff));
+    ui.wait("the file history with its diff", |ui| {
+        history(ui).is_some_and(|(_, diff)| diff)
+    });
     assert_eq!(
         history(&ui).unwrap().0,
         ["Change two".to_owned(), "First version".to_owned()]
@@ -1406,14 +1446,16 @@ three
                 .map(|b| b.author)
         })
     };
-    ui.wait(|ui| blame(ui, 1).is_some());
+    ui.wait("the annotation of line 2", |ui| blame(ui, 1).is_some());
     assert_eq!(blame(&ui, 1).as_deref(), Some("Bob"));
     // A line typed at the top is not blamed, the old ones move down.
     ui.type_text(
         "new line
 ",
     );
-    ui.wait(|ui| blame(ui, 0).is_none() && blame(ui, 2).as_deref() == Some("Bob"));
+    ui.wait("the annotations to follow the typed line", |ui| {
+        blame(ui, 0).is_none() && blame(ui, 2).as_deref() == Some("Bob")
+    });
     // Annotating again hides the column.
     ui.cx.update(|_, cx| {
         window.update(cx, |this, cx| this.toggle_annotation(cx));
@@ -1436,7 +1478,7 @@ fn branches_are_listed_created_and_switched_from_the_popup(cx: &mut TestAppConte
     git(&dir, &["add", "test.php"]);
     git(&dir, &["commit", "-qm", "first"]);
     let window = ui.window.clone();
-    ui.wait(|ui| {
+    ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
     });
@@ -1460,18 +1502,22 @@ fn branches_are_listed_created_and_switched_from_the_popup(cx: &mut TestAppConte
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     };
     open(&mut ui);
-    ui.wait(|ui| names(ui) == Some(vec!["main".to_owned()]));
+    ui.wait("the local branches", |ui| {
+        names(ui) == Some(vec!["main".to_owned()])
+    });
     // `New Branch...` is the first entry: type a name.
     ui.keys("up enter");
     ui.keys("f->f e->e a->a t->t enter");
-    ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none()));
+    ui.wait("the branch popup to close after New Branch", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none())
+    });
     assert_eq!(current(), "feat");
     // An invalid name stays in the popup and says why.
     open(&mut ui);
-    ui.wait(|ui| names(ui).is_some());
+    ui.wait("the local branches", |ui| names(ui).is_some());
     ui.keys("up enter");
     ui.keys("x->x .->. .->. y->y enter");
-    ui.wait(|ui| {
+    ui.wait("the problem of the invalid branch name", |ui| {
         ui.window.read_with(&ui.cx, |w, _| {
             w.branch_menu
                 .as_ref()
@@ -1483,9 +1529,11 @@ fn branches_are_listed_created_and_switched_from_the_popup(cx: &mut TestAppConte
     ui.keys("escape escape");
     // Filter the list for `main`: it is selected, `Enter` shows its actions, `Enter` checks it out.
     open(&mut ui);
-    ui.wait(|ui| names(ui).is_some());
+    ui.wait("the local branches", |ui| names(ui).is_some());
     ui.keys("m->m a->a i->i n->n enter enter");
-    ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none()));
+    ui.wait("the branch popup to close after the checkout", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none())
+    });
     assert_eq!(current(), "main");
 }
 
@@ -1497,7 +1545,7 @@ fn pull_asks_for_the_mode_and_reports_what_git_says(cx: &mut TestAppContext) {
     git(&dir, &["add", "test.php"]);
     git(&dir, &["commit", "-qm", "first"]);
     let window = ui.window.clone();
-    ui.wait(|ui| {
+    ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
     });
@@ -1513,7 +1561,7 @@ fn pull_asks_for_the_mode_and_reports_what_git_says(cx: &mut TestAppContext) {
     assert_eq!(mode(&ui), Some(phpr_vcs::PullMode::Rebase));
     // The repository has no remote: git's message stays in the dialog.
     ui.keys("enter");
-    ui.wait(|ui| {
+    ui.wait("git's message in the Pull dialog", |ui| {
         ui.window.read_with(&ui.cx, |w, _| {
             w.pull_dialog
                 .as_ref()
@@ -1538,13 +1586,15 @@ fn the_history_button_lists_recent_messages_and_inserts_one(cx: &mut TestAppCont
     );
     ui.keys("ctrl-k");
     let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
-    ui.wait(|ui| {
+    ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
     });
     ui.cx
         .update(|w, cx| commit.update(cx, |view, cx| view.toggle_recent(w, cx)));
-    ui.wait(|ui| commit.read_with(&ui.cx, |v, _| v.recent_shown().len() == 2));
+    ui.wait("the recent commit messages", |ui| {
+        commit.read_with(&ui.cx, |v, _| v.recent_shown().len() == 2)
+    });
     assert_eq!(
         commit.read_with(&ui.cx, |v, _| v.recent_shown()),
         ["Fix the total", "Add the cart"]
@@ -1556,7 +1606,9 @@ fn the_history_button_lists_recent_messages_and_inserts_one(cx: &mut TestAppCont
         ["Add the cart"]
     );
     ui.keys("enter");
-    ui.wait(|ui| commit.read_with(&ui.cx, |v, cx| v.message(cx) == "Add the cart"));
+    ui.wait("the inserted commit message", |ui| {
+        commit.read_with(&ui.cx, |v, cx| v.message(cx) == "Add the cart")
+    });
     assert!(commit.read_with(&ui.cx, |v, _| v.recent_shown().is_empty()));
 }
 
@@ -1578,14 +1630,14 @@ fn a_merge_with_conflicts_stops_and_is_aborted_from_the_popup(cx: &mut TestAppCo
     std::fs::write(&file, "main\n").unwrap();
     git(&dir, &["commit", "-qam", "main"]);
     let window = ui.window.clone();
-    ui.wait(|ui| {
+    ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
     });
     ui.cx.update(|w, cx| {
         window.update(cx, |this, cx| this.open_branch_menu(w, cx));
     });
-    ui.wait(|ui| {
+    ui.wait("the local branches", |ui| {
         ui.window.read_with(&ui.cx, |w, _| {
             w.branch_menu
                 .as_ref()
@@ -1595,7 +1647,7 @@ fn a_merge_with_conflicts_stops_and_is_aborted_from_the_popup(cx: &mut TestAppCo
     });
     // Filter for `topic`, open its actions and choose `Merge 'topic' into 'main'`.
     ui.keys("t->t o->o p->p i->i c->c enter down down down enter");
-    ui.wait(|ui| {
+    ui.wait("the conflict reported by the merge", |ui| {
         ui.window.read_with(&ui.cx, |w, _| {
             w.branch_menu
                 .as_ref()
@@ -1605,7 +1657,9 @@ fn a_merge_with_conflicts_stops_and_is_aborted_from_the_popup(cx: &mut TestAppCo
     });
     // The popup now offers to continue or abort; abort restores the file.
     ui.keys("escape down enter");
-    ui.wait(|ui| ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none()));
+    ui.wait("the branch popup to close after the abort", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none())
+    });
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "main\n");
 }
 
@@ -1627,13 +1681,18 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
     std::fs::write(&file, "main\n").unwrap();
     git(&dir, &["commit", "-qam", "main"]);
     // Leaves the merge stopped with a conflict.
-    let _ = std::process::Command::new("git")
+    let merge_output = std::process::Command::new("git")
         .arg("-C")
         .arg(&dir)
         .args(["merge", "topic"])
-        .output();
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&merge_output.stdout).contains("CONFLICT"),
+        "git merge: {merge_output:?}"
+    );
     let window = ui.window.clone();
-    ui.wait(|ui| {
+    ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
     });
@@ -1645,7 +1704,7 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
             w.merge_dialog.as_ref().map(|dialog| dialog.view.clone())
         })
     };
-    ui.wait(|ui| {
+    ui.wait("the merge tab with one open conflict", |ui| {
         merge(ui).is_some_and(|view| view.read_with(&ui.cx, |v, _| v.progress() == (0, 1)))
     });
     let view = merge(&ui).unwrap();
@@ -1667,13 +1726,21 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
         view.update(cx, |v, cx| v.take_all(phpr_vcs::Choice::Both, cx));
         view.update(cx, |v, cx| v.apply(cx));
     });
-    ui.wait(|ui| merge(ui).is_none());
+    ui.wait("the merge tab to close after applying", |ui| {
+        merge(ui).is_none()
+    });
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "main\ntopic\n");
     // The merge is committed from the Commit window with a file list that holds only conflicts.
+    // The list still shows the conflict until the status is read again: a conflict cannot be
+    // checked, so the resolved file must be listed before `check_all`.
     let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
-    ui.wait(|ui| {
-        ui.cx.executor().advance_clock(Duration::from_secs(3));
-        commit.read_with(&ui.cx, |v, _| v.changes_count() == 1)
+    let counts =
+        |ui: &Ui| commit.read_with(&ui.cx, |v, _| (v.changes_count(), v.committable_count()));
+    // Before that read (a slow one is followed by a longer pause), only the conflict is listed.
+    assert_eq!(counts(&ui), (1, 0));
+    ui.wait("the resolved file in the Commit window", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        commit.read_with(&ui.cx, |v, _| v.committable_count() == 1)
     });
     ui.cx.update(|w, cx| {
         commit.update(cx, |v, cx| {
@@ -1682,6 +1749,10 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
             v.commit(false, cx);
         });
     });
+    assert_eq!(
+        commit.read_with(&ui.cx, |v, _| v.problem().map(str::to_owned)),
+        None
+    );
     let merged = || {
         let out = std::process::Command::new("git")
             .arg("-C")
@@ -1693,7 +1764,7 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
             .split_whitespace()
             .count()
     };
-    ui.wait(|_| merged() == 2);
+    ui.wait("the merge commit", |_| merged() == 2);
 }
 
 #[gpui_kit::test]
@@ -1711,14 +1782,14 @@ fn rollback_asks_first_restores_the_file_and_reloads_the_editor(cx: &mut TestApp
         ui.window
             .update(cx, |this, cx| this.open_file(&opened, w, cx))
     });
-    ui.wait(|ui| {
+    ui.wait("the editor of the file", |ui| {
         ui.window
             .read_with(&ui.cx, |w, _| w.active_editor().is_some())
     });
     ui.keys("ctrl-k");
     let window = ui.window.clone();
     let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
-    ui.wait(|ui| {
+    ui.wait("the changed file in the Commit window", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         commit.read_with(&ui.cx, |v, _| v.changes_count() == 1)
     });
@@ -1749,9 +1820,9 @@ fn rollback_asks_first_restores_the_file_and_reloads_the_editor(cx: &mut TestApp
     ui.cx
         .update(|w, cx| window.update(cx, |this, cx| this.open_rollback_dialog(w, cx)));
     ui.keys("right enter");
-    ui.wait(|ui| count(ui).is_none());
+    ui.wait("the Rollback dialog to close", |ui| count(ui).is_none());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "<?php\n");
-    ui.wait(|ui| {
+    ui.wait("the editor to show the rolled back text", |ui| {
         ui.window.read_with(&ui.cx, |w, cx| {
             w.active_editor()
                 .is_some_and(|e| e.read(cx).document().buffer().text() == "<?php\n")
@@ -1784,7 +1855,7 @@ fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut Tes
     let window = ui.window.clone();
     ui.cx
         .update(|w, cx| window.update(cx, |this, cx| this.open_file(&file, w, cx)));
-    ui.wait(|ui| {
+    ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
     });
@@ -1795,7 +1866,9 @@ fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut Tes
         .window
         .read_with(&ui.cx, |w, _| w.git_tabs.log_view().cloned().unwrap());
     // Newest first; the newest is selected and its file is listed.
-    ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.subjects().len() == 3 && l.has_diff()));
+    ui.wait("the log with its diff", |ui| {
+        log.read_with(&ui.cx, |l, _| l.subjects().len() == 3 && l.has_diff())
+    });
     assert_eq!(
         log.read_with(&ui.cx, |l, _| l.subjects()),
         ["Add another file", "Change two", "First version"]
@@ -1807,10 +1880,14 @@ fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut Tes
     // The search narrows the list.
     ui.cx
         .update(|_, cx| log.update(cx, |l, cx| l.set_search("two", cx)));
-    ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.subjects() == ["Change two"]));
+    ui.wait("the log filtered by the search", |ui| {
+        log.read_with(&ui.cx, |l, _| l.subjects() == ["Change two"])
+    });
     ui.cx
         .update(|_, cx| log.update(cx, |l, cx| l.set_search("", cx)));
-    ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.subjects().len() == 3));
+    ui.wait("the log without the search", |ui| {
+        log.read_with(&ui.cx, |l, _| l.subjects().len() == 3)
+    });
 
     // Annotate and click the annotation of line two: the log selects the commit of Bob.
     ui.cx.update(|w, cx| {
@@ -1821,7 +1898,7 @@ fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut Tes
     ui.keys("ctrl-home");
     ui.cx
         .update(|_, cx| window.update(cx, |this, cx| this.toggle_annotation(cx)));
-    ui.wait(|ui| {
+    ui.wait("the annotation of line 2", |ui| {
         ui.window.read_with(&ui.cx, |w, cx| {
             w.active_editor()
                 .is_some_and(|e| e.read(cx).blame_of(1).is_some())
@@ -1840,12 +1917,14 @@ fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut Tes
             .unwrap()
     }));
     ui.cx.simulate_click(at, Modifiers::default());
-    ui.wait(|ui| {
+    ui.wait("the log to select the commit of the annotation", |ui| {
         log.read_with(&ui.cx, |l, _| {
             l.selected_id().as_deref() == Some(expected.as_str())
         })
     });
-    ui.wait(|ui| log.read_with(&ui.cx, |l, _| l.changed_paths() == ["test.php"]));
+    ui.wait("the changed files of the selected commit", |ui| {
+        log.read_with(&ui.cx, |l, _| l.changed_paths() == ["test.php"])
+    });
 }
 
 #[gpui_kit::test]
@@ -2346,7 +2425,7 @@ $b;
     );
     let file = ui.dir.join("test.php");
     let key = ui.dir.to_string_lossy().into_owned();
-    ui.wait(|ui| {
+    ui.wait("the file index", |ui| {
         ui.window.read_with(&ui.cx, |w, _| {
             w.file_index.as_ref().is_some_and(|i| i.is_ready())
         })

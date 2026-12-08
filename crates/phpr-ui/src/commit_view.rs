@@ -248,6 +248,12 @@ impl CommitView {
         self.changes.len()
     }
 
+    /// The number of changed files that can be checked (not in conflict), for the tests.
+    #[cfg(test)]
+    pub(crate) fn committable_count(&self) -> usize {
+        self.group(false).chain(self.group(true)).count()
+    }
+
     /// Types a message, for the tests.
     #[cfg(test)]
     pub(crate) fn set_message(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
