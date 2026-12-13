@@ -271,6 +271,12 @@ impl TerminalView {
         self.directory.as_deref()
     }
 
+    /// Whether the shell has been started.
+    #[cfg(test)]
+    pub(crate) fn has_session(&self) -> bool {
+        self.session.is_some()
+    }
+
     /// The area of the last drawing, with the scrollbar's track at its right edge.
     #[cfg(test)]
     pub(crate) fn track(&self) -> Option<Bounds<Pixels>> {
