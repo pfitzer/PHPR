@@ -51,6 +51,7 @@ they can contain paths of your projects.
 - `git.path` (default none) and `git.wsl_paths` (distribution to path): the git executable per system; without them `git` from the `PATH` of that system (ADR 0004).
 - `trusted_projects` (default empty): folders in which git may run, subfolders included.
 - `terminal.shell_path` (default none): the program the Terminal tool window runs. Without it Windows PowerShell on Windows, `$SHELL` elsewhere; projects in WSL always use the shell of their distribution.
+- `project_view.preview_tab` (default `true`), `project_view.open_files_with_single_click` (default `false`), `project_view.open_directories_with_single_click` (default `false`) and `project_view.always_select_opened_file` (default `false`): the `Behavior` options of the Project view (see `docs/parity/project-view.md`). There is no menu for them yet (#158).
 - `intelligence.backend` (`phpantom` default, or `custom`): the language server that provides PHP intelligence (ADR 0002). `phpantom` is the bundled `phpantom_lsp` next to the `phpr` executable.
 - `intelligence.command` (default empty): program and arguments of a `custom` backend that speaks LSP over stdio, e.g. `["node", "server.js", "--stdio"]`. For a project in WSL the command runs inside the distribution.
 - `intelligence.typescript_command` (default empty): program and arguments of the server for JavaScript, TypeScript and TSX files, e.g. `["node", "server.js", "--stdio"]`. Empty: the project's TypeScript 7 or the bundled one is used (see `docs/typescript.md`). Started only in trusted projects.

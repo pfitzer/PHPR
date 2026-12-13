@@ -68,6 +68,11 @@ impl MainWindow {
         if changes.is_empty() {
             return;
         }
+        // An edited preview tab is kept.
+        let index = self.tabs.iter().position(|open| open == editor);
+        if let Some(index) = index {
+            self.tabs.set_preview(index, false);
+        }
         let Some(place) = place_of(editor.read(cx)) else {
             return;
         };

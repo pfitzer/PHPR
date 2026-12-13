@@ -52,7 +52,7 @@ const TERMINAL_ACTIONS: [&str; 10] = [
 
 /// The actions of the menu of an editor tab. Entries of PhpStorm's menu that PHPR cannot do yet are
 /// left out (see `docs/parity/editor-tabs.md`).
-const TAB_ACTIONS: [&str; 13] = [
+const TAB_ACTIONS: [&str; 14] = [
     "CloseContent",
     "CloseAllEditorsButActive",
     "CloseAllEditors",
@@ -62,6 +62,7 @@ const TAB_ACTIONS: [&str; 13] = [
     "CopyContentRootPath",
     "PHPR.CopyWslPath",
     "PinActiveEditorTab",
+    "KeepTabOpen",
     "ShowBookmarks",
     "RevealIn",
     "Terminal.OpenInTerminal",
@@ -239,6 +240,7 @@ fn tab_menu() -> MainMenu {
                 copy_reference_menu(),
                 MenuItem::Separator,
                 action("PinActiveEditorTab"),
+                action("KeepTabOpen"),
                 MenuItem::Separator,
                 submenu("Bookmarks", "Bookmarks", 'B', vec![action("ShowBookmarks")]),
                 MenuItem::Separator,
@@ -370,6 +372,7 @@ impl MainWindow {
             path.as_deref()
                 .is_none_or(|path| WslPath::parse(path).is_none()),
         );
+        off("KeepTabOpen", !self.tabs.is_preview(index));
         off("RenameFile", path.is_none());
         off("RevealIn", path.is_none());
         off("Terminal.OpenInTerminal", path.is_none());
@@ -422,6 +425,7 @@ impl MainWindow {
                 self.tabs.toggle_pin(index);
                 self.scroll_to_active_tab();
             }
+            "KeepTabOpen" => self.tabs.set_preview(index, false),
             "ShowBookmarks" => self.open_bookmarks(window, cx),
             "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" | "PHPR.CopyWslPath" => {
                 let root = self.project_view.read(cx).project_root();

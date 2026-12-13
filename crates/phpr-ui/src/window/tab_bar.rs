@@ -255,6 +255,7 @@ impl MainWindow {
         let ui = &self.theme.ui;
         let selected = self.tabs.active_index() == Some(index);
         let pinned = self.tabs.is_pinned(index);
+        let preview = self.tabs.is_preview(index);
         let hover = color(ui.tab_hover_background);
         let hover_close = color(ui.hover_background);
         let group = SharedString::from(format!("tab-group-{index}"));
@@ -302,7 +303,11 @@ impl MainWindow {
             .text_color(color(ui.tab_foreground))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // A double click keeps a preview tab.
+                    if event.click_count >= 2 {
+                        this.tabs.set_preview(index, false);
+                    }
                     this.activate_tab(index, window, cx);
                 }),
             )
@@ -333,11 +338,17 @@ impl MainWindow {
                 }
             }))
             .child(kind.icon(self.theme.dark))
-            .child(match status {
-                Some(status) => div()
-                    .text_color(color(self.theme.file_status_color(status)))
-                    .child(title),
-                None => div().child(title),
+            .child({
+                // The title of a preview tab is in italics.
+                let name = match status {
+                    Some(status) => div().text_color(color(self.theme.file_status_color(status))),
+                    None => div(),
+                };
+                if preview {
+                    name.italic().child(title)
+                } else {
+                    name.child(title)
+                }
             })
             .child(close);
         if selected {

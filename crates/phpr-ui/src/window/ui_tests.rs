@@ -3134,17 +3134,26 @@ fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut Test
             "CloseAllEditors",
             "CloseAllUnmodifiedEditors",
             "PinActiveEditorTab",
+            "KeepTabOpen",
             "RenameFile",
         ]
     );
-    assert_eq!(off, ["CloseAllEditorsButActive", "PHPR.CopyWslPath"]);
+    // Nothing to close besides itself, no Linux path, and no preview to keep.
+    assert_eq!(
+        off,
+        [
+            "CloseAllEditorsButActive",
+            "PHPR.CopyWslPath",
+            "KeepTabOpen"
+        ]
+    );
     ui.keys("escape");
 
     open_tabs(&mut ui, &["a.php", "b.php"]);
     open_tab_menu_of(&mut ui, 1);
     let (_, off) = context_menu_entries(&ui).unwrap();
-    // Only the Linux path is not there: the files are not in a WSL distribution.
-    assert_eq!(off, ["PHPR.CopyWslPath"]);
+    // The files are not in a WSL distribution and none of the tabs is a preview.
+    assert_eq!(off, ["PHPR.CopyWslPath", "KeepTabOpen"]);
     let texts = ui.window.read_with(&ui.cx, |w, _| {
         let menu = w.context_menu.as_ref().unwrap();
         (
@@ -3506,8 +3515,11 @@ fn the_project_view_and_the_menus_open_rename_and_move(cx: &mut TestAppContext) 
     open_tabs(&mut ui, &["test.php", "a.php"]);
     let file = ui.dir.join("a.php");
     let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let dir = ui.dir.clone();
     ui.cx.update(|window, cx| {
         view.update(cx, |view, cx| {
+            // The file is new: the tree has to read the folder before it can show it.
+            view.reload(&dir, cx);
             view.reveal(&file, cx);
             let focus = view.focus_handle(cx);
             window.focus(&focus, cx);
@@ -3791,4 +3803,251 @@ fn the_tree_menu_has_the_clipboard_entries_and_copies_the_path_forms(cx: &mut Te
     open_tab_menu_of(&mut ui, 0);
     let (_, off) = context_menu_entries(&ui).expect("the tab menu");
     assert!(off.contains(&"PHPR.CopyWslPath".to_owned()), "{off:?}");
+}
+
+fn click_settings(files: bool, preview: bool) -> Settings {
+    let mut settings = Settings::default();
+    settings.project_view.open_files_with_single_click = files;
+    settings.project_view.preview_tab = preview;
+    settings
+}
+
+/// A click on a row of the tree.
+fn tree_click(ui: &mut Ui, path: &std::path::Path, clicks: usize) {
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let dir = ui.dir.clone();
+    let path = path.to_owned();
+    ui.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            // The files of the test are new: the tree has to read the folder first.
+            view.reload(&dir, cx);
+            view.clicked(&path, clicks, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+}
+
+fn preview_tabs(ui: &Ui) -> Vec<(String, bool)> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        (0..w.tabs.len())
+            .filter_map(|index| {
+                let name = w.tabs.get(index)?.read(cx).file_name();
+                Some((name, w.tabs.is_preview(index)))
+            })
+            .collect()
+    })
+}
+
+fn named(entries: &[(&str, bool)]) -> Vec<(String, bool)> {
+    entries
+        .iter()
+        .map(|(name, preview)| ((*name).to_owned(), *preview))
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_single_click_opens_a_preview_that_the_next_one_replaces_in_place(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "preview replace",
+        "<?php\n",
+        click_settings(true, true),
+        true,
+    );
+    for name in ["x.php", "a.php", "b.php"] {
+        std::fs::write(ui.dir.join(name), format!("<?php // {name}\n")).unwrap();
+    }
+    let (x, a, b) = (
+        ui.dir.join("x.php"),
+        ui.dir.join("a.php"),
+        ui.dir.join("b.php"),
+    );
+    // A file opened for good, then two previews: the second takes the place of the first.
+    tree_click(&mut ui, &x, 2);
+    ui.wait("x", |ui| tab_names(ui).len() == 1);
+    tree_click(&mut ui, &a, 1);
+    ui.wait("the preview", |ui| tab_names(ui).len() == 2);
+    assert_eq!(
+        preview_tabs(&ui),
+        named(&[("x.php", false), ("a.php", true)])
+    );
+    tree_click(&mut ui, &b, 1);
+    ui.wait("the next preview", |ui| {
+        tab_names(ui) == ["x.php", "b.php"].map(str::to_owned)
+    });
+    assert_eq!(
+        preview_tabs(&ui),
+        named(&[("x.php", false), ("b.php", true)])
+    );
+    // The preview is the active tab.
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.tabs.active_index()),
+        Some(1)
+    );
+}
+
+#[gpui_kit::test]
+fn a_preview_is_kept_when_it_is_edited_opened_for_good_or_kept(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "preview keep",
+        "<?php\n",
+        click_settings(true, true),
+        true,
+    );
+    for name in ["a.php", "b.php", "c.php", "d.php"] {
+        std::fs::write(ui.dir.join(name), format!("<?php // {name}\n")).unwrap();
+    }
+    let file = |ui: &Ui, name: &str| ui.dir.join(name);
+    // Edited: the next preview does not replace it.
+    let a = file(&ui, "a.php");
+    tree_click(&mut ui, &a, 1);
+    ui.wait("a", |ui| tab_names(ui).len() == 1);
+    ui.type_text("x");
+    let b = file(&ui, "b.php");
+    tree_click(&mut ui, &b, 1);
+    ui.wait("b", |ui| tab_names(ui).len() == 2);
+    assert_eq!(
+        preview_tabs(&ui),
+        named(&[("a.php", false), ("b.php", true)])
+    );
+    // Opened for good (a double click): it stays when another preview comes.
+    tree_click(&mut ui, &b, 2);
+    assert_eq!(
+        preview_tabs(&ui),
+        named(&[("a.php", false), ("b.php", false)])
+    );
+    // `Keep Tab Open` from the menu of the tab.
+    let c = file(&ui, "c.php");
+    tree_click(&mut ui, &c, 1);
+    ui.wait("c", |ui| tab_names(ui).len() == 3);
+    open_tab_menu_of(&mut ui, 0);
+    let (_, off) = context_menu_entries(&ui).expect("the menu");
+    assert!(
+        off.contains(&"KeepTabOpen".to_owned()),
+        "a regular tab has nothing to keep"
+    );
+    ui.keys("escape");
+    open_tab_menu_of(&mut ui, 2);
+    let (_, off) = context_menu_entries(&ui).unwrap();
+    assert!(!off.contains(&"KeepTabOpen".to_owned()));
+    choose_in_context_menu(&mut ui, "KeepTabOpen");
+    assert!(preview_tabs(&ui).iter().all(|(_, preview)| !preview));
+    // So the next preview is a new tab.
+    let d = file(&ui, "d.php");
+    tree_click(&mut ui, &d, 1);
+    ui.wait("d", |ui| tab_names(ui).len() == 4);
+    assert_eq!(preview_tabs(&ui).last(), Some(&("d.php".to_owned(), true)));
+    // Pinning keeps a preview, too.
+    open_tab_menu_of(&mut ui, 3);
+    choose_in_context_menu(&mut ui, "PinActiveEditorTab");
+    assert!(preview_tabs(&ui).iter().all(|(_, preview)| !preview));
+}
+
+#[gpui_kit::test]
+fn without_the_single_click_options_a_double_click_opens_and_a_folder_needs_two(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::start(cx, "click defaults", "<?php\n", Settings::default(), true);
+    std::fs::create_dir_all(ui.dir.join("sub")).unwrap();
+    std::fs::write(ui.dir.join("sub/a.php"), "a").unwrap();
+    let (folder, file) = (ui.dir.join("sub"), ui.dir.join("sub/a.php"));
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let expanded = |ui: &Ui| view.read_with(&ui.cx, |v, _| v.is_expanded(&folder));
+    tree_click(&mut ui, &folder, 1);
+    assert!(!expanded(&ui), "one click only selects a folder");
+    tree_click(&mut ui, &folder, 2);
+    assert!(expanded(&ui));
+    tree_click(&mut ui, &file, 1);
+    ui.cx.run_until_parked();
+    assert!(tab_names(&ui).is_empty(), "one click only selects a file");
+    tree_click(&mut ui, &file, 2);
+    ui.wait("the file", |ui| tab_names(ui) == ["a.php".to_owned()]);
+    assert_eq!(preview_tabs(&ui), named(&[("a.php", false)]));
+}
+
+#[gpui_kit::test]
+fn a_folder_opens_with_one_click_when_asked_and_a_double_click_does_not_close_it(
+    cx: &mut TestAppContext,
+) {
+    let mut settings = Settings::default();
+    settings.project_view.open_directories_with_single_click = true;
+    let mut ui = Ui::start(cx, "click folders", "<?php\n", settings, true);
+    std::fs::create_dir_all(ui.dir.join("sub")).unwrap();
+    let folder = ui.dir.join("sub");
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    tree_click(&mut ui, &folder, 1);
+    assert!(view.read_with(&ui.cx, |v, _| v.is_expanded(&folder)));
+    // The second click of a double click must not toggle it back.
+    tree_click(&mut ui, &folder, 2);
+    assert!(view.read_with(&ui.cx, |v, _| v.is_expanded(&folder)));
+}
+
+#[gpui_kit::test]
+fn without_the_preview_tab_a_single_click_opens_a_regular_tab(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "no preview",
+        "<?php\n",
+        click_settings(true, false),
+        true,
+    );
+    for name in ["a.php", "b.php"] {
+        std::fs::write(ui.dir.join(name), "x").unwrap();
+    }
+    let (a, b) = (ui.dir.join("a.php"), ui.dir.join("b.php"));
+    tree_click(&mut ui, &a, 1);
+    ui.wait("a", |ui| tab_names(ui).len() == 1);
+    tree_click(&mut ui, &b, 1);
+    ui.wait("b", |ui| tab_names(ui).len() == 2);
+    assert_eq!(
+        preview_tabs(&ui),
+        named(&[("a.php", false), ("b.php", false)])
+    );
+}
+
+/// Opens two tabs, one in a folder, and checks whether the tree selects their files.
+fn check_the_tree_follows_the_tabs(cx: &mut TestAppContext, follow: bool) {
+    let mut settings = Settings::default();
+    settings.project_view.always_select_opened_file = follow;
+    let mut ui = Ui::start(
+        cx,
+        "select opened",
+        "<?php
+",
+        settings,
+        true,
+    );
+    std::fs::create_dir_all(ui.dir.join("sub")).unwrap();
+    std::fs::write(ui.dir.join("sub/a.php"), "a").unwrap();
+    std::fs::write(ui.dir.join("b.php"), "b").unwrap();
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let dir = ui.dir.clone();
+    ui.cx
+        .update(|_, cx| view.update(cx, |view, cx| view.reload(&dir, cx)));
+    open_tabs(&mut ui, &["sub/a.php", "b.php"]);
+    let selected = |ui: &Ui| view.read_with(&ui.cx, |v, _| v.selected_path());
+    // The tab opened last is shown; the tree selects its file only if asked to.
+    assert_eq!(selected(&ui) == Some(ui.dir.join("b.php")), follow);
+    // Switching to the other tab expands the folder and selects the file.
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.select_neighbor_tab(false, w, cx));
+    });
+    ui.cx.run_until_parked();
+    assert_eq!(selected(&ui) == Some(ui.dir.join("sub/a.php")), follow);
+    assert_eq!(
+        view.read_with(&ui.cx, |v, _| v.is_expanded(&ui.dir.join("sub"))),
+        follow
+    );
+}
+
+#[gpui_kit::test]
+fn the_tree_does_not_follow_the_tabs_by_default(cx: &mut TestAppContext) {
+    check_the_tree_follows_the_tabs(cx, false);
+}
+
+#[gpui_kit::test]
+fn the_tree_follows_the_tabs_with_always_select_opened_file(cx: &mut TestAppContext) {
+    check_the_tree_follows_the_tabs(cx, true);
 }

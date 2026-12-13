@@ -38,7 +38,8 @@ Reference: PhpStorm 2026.3 Project tool window (`Alt+1`), `File | Open...`. Impl
 - No Open Recent menu, no Welcome screen (the menu entry `File | Open Recent` is generated at
   runtime in PhpStorm and still empty here).
 - Expanded folders and the selection are not remembered between starts.
-- No "Select Opened File" action (the file is revealed on open), no search by typing in the tree.
+- No "Select Opened File" action (only the option `Always Select Opened File`), no search by typing
+  in the tree.
 - Excluded folders, `.idea` project files and other ignore sources (global git ignore, `.ignore`)
   are not read.
 - Folders are listed on the UI thread; a very large folder blocks briefly.
@@ -163,3 +164,27 @@ Deviations and limits: one item at a time (no multiple selection); no `Paste` of
 file, no `Paste` into the editor of a copied file, no greying of cut files in the tree, no
 `Source Root`/`Path with Line Number` entries, no `Copy...` as a refactoring with a target folder
 field. Pasting between a WSL distribution and Windows is the file system's copy and can be slow.
+
+## Behavior options and the preview tab (#159)
+
+Reference: `⋮ | Behavior` of the Project view with `Enable Preview Tab`
+(`ProjectView.OpenInPreviewTab`), `Open Files with Single Click`, `Open Directories with Single
+Click` (`ProjectView.OpenDirectoriesWithSingleClick`) and `Always Select Opened File`
+(`ProjectView.AutoscrollFromSource`); texts from `ActionsBundle` of the installed PhpStorm 2026.3.
+
+- The options are in the settings file (`project_view.*`, see `docs/settings.md`); **there is no
+  menu for them yet** (#158 adds the `⋮` menu).
+- **Defaults**: the maintainer's screenshot showed three options checked, but those are not the
+  defaults. PhpStorm stores an option only when it differs from the default, and its options file
+  (`projectView.xml`) holds `autoscrollToSource` (`Open Files with Single Click`) and
+  `autoscrollFromSource` (`Always Select Opened File`) as `true` and nothing about the other two. So
+  the defaults are: `Enable Preview Tab` **on**, `Open Files with Single Click` **off**, `Open
+  Directories with Single Click` **off**, `Always Select Opened File` **off**.
+- **Open Files with Single Click**: one click on a file opens it. With `Enable Preview Tab` it
+  opens as the preview tab, else as a regular tab. A double click (or `Enter`) opens for good.
+  Without the option one click only selects and a double click opens, as before.
+- **Open Directories with Single Click**: one click expands or collapses a folder; the second click
+  of a double click does not toggle it back. Without it a double click (or `Enter`) does.
+- **Always Select Opened File**: when a tab becomes the active one (opened, or switched to), the
+  tree expands to its file and selects it. Without the option the tree is left alone; before
+  #159 PHPR always revealed a file when it opened it.
