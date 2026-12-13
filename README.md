@@ -132,6 +132,8 @@ PHPR is a Cargo workspace:
 
 Design decisions are recorded as [ADRs](docs/adr/), PhpStorm reference behavior in
 [docs/parity](docs/parity/), and performance numbers in [docs/benchmarks](docs/benchmarks/).
+Releases (a Windows installer and a ZIP from every version tag) are described in
+[docs/releasing.md](docs/releasing.md); the changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 

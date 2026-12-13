@@ -152,3 +152,14 @@ jobs:
           export PHPR_TEST_TYPESCRIPT="$PWD/target/release/typescript/tsc"
           test -x "$PHPR_TEST_TYPESCRIPT"
           cargo test -p phpr-lsp --test server real_typescript
+
+  installer:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 5.0.2
+      - name: Test the release scripts (the MSI and the ZIP are built from stand-ins)
+        shell: bash
+        run: scripts/test-package-windows.sh
