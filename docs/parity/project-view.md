@@ -38,8 +38,7 @@ Reference: PhpStorm 2026.3 Project tool window (`Alt+1`), `File | Open...`. Impl
 - No Open Recent menu, no Welcome screen (the menu entry `File | Open Recent` is generated at
   runtime in PhpStorm and still empty here).
 - Expanded folders and the selection are not remembered between starts.
-- No context menu, no create/rename/delete, no drag and drop, no "Select Opened File" action
-  (the file is revealed on open), no search by typing in the tree.
+- No "Select Opened File" action (the file is revealed on open), no search by typing in the tree.
 - Excluded folders, `.idea` project files and other ignore sources (global git ignore, `.ignore`)
   are not read.
 - Folders are listed on the UI thread; a very large folder blocks briefly.
@@ -54,8 +53,9 @@ Reference: the maintainer's PhpStorm (entries listed in ticket #152).
 - Entries, in PhpStorm's order: `Find in Files...` and `Replace in Files...` (the file mask is set
   to the folder or file), `Bookmarks | Show Bookmarks...`, `Open In | Explorer`, `Terminal`,
   `Reload from Disk`.
-- Only what PHPR can do is listed. New, delete, rename, clipboard and copy path come with #153 to
-  #156; refactoring, run, debug, Git, Local History and the rest with their features.
+- Only what PHPR can do is listed. `New`, `Rename...` and `Delete` are there; clipboard and copy
+  path come with #156; refactoring, run, debug, Git, Local History and the rest with their
+  features.
 
 Deviations: no icons; `Bookmarks` cannot bookmark a file (PHPR bookmarks lines only); the search
 is limited by a file mask, not by PhpStorm's `Directory` scope.
@@ -97,3 +97,37 @@ not added to Git by themselves.
 Deviations and limits: one item at a time (the tree has no multiple selection), no `Safe delete`
 with a usage search, no undo. A mapped network drive is not recognised as a share and Windows
 decides there whether it can use a recycle bin. The dialog has not been compared with PhpStorm's.
+
+## Rename and move (#155)
+
+Reference: `Refactor | Rename...` (`Shift+F6`, action `RenameElement`), `Refactor | Move...` (`F6`,
+`Move`) and `Rename File...` (`RenameFile`) of the editor tab menu; texts from `RefactoringBundle`
+and `ActionsBundle` of the installed PhpStorm 2026.3. The dialogs themselves have not been compared
+on screen.
+
+- `Shift+F6` on the selected row, or `Rename...` in the context menu (before `Delete...`) or
+  `Rename File...` in the menu of an editor tab: a dialog `Rename` asks `Rename file 'a.php' to:`
+  (`directory` for a folder). **The name without its extension is selected**, so typing replaces
+  just that; a folder is selected whole. `Enter` or `Refactor` does it, `Escape` or `Cancel` leaves.
+- `F6` or dropping a row on a folder (or on a file, which means its folder) opens `Move File` /
+  `Move Directory`: `Move file 'a.php' to directory:` with the folder filled in (the dropped-on one,
+  else the current one, selected whole). Type an absolute path or one relative to the project.
+  Dropping on the folder it is in, or into itself, does nothing. The drop asks first, it does not
+  move at once.
+- An existing target is **never overwritten**: the dialog stays open and says `A file named 'x'
+  already exists`. A name with `/` or `\`, an empty name, `.`/`..` (and on Windows the characters
+  `< > : " | ? *` or a trailing dot or space) are refused before anything happens. A change of
+  letter case alone (`a.php` to `A.php`) is allowed. A folder cannot go into itself or outside the
+  project, and the project folder cannot be renamed or moved here.
+- Open tabs follow: their path, the grammar for the new extension, the language server (closed
+  and opened under the new path), bookmarks and breakpoints. Unsaved changes are written first, so
+  the new file has what the editor showed. Tabs of a renamed or moved folder follow too. The tree
+  reloads both folders and selects the new path.
+
+Deviations and limits: no search for references, no update of namespaces, `use` statements or other
+files (out of scope of the ticket), no `Preview`, no `Search in comments and strings` option, no
+undo. One item at a time (the tree has no multiple selection), no `Copy...`. Folded regions, the
+back/forward history and the file status of the old path are not carried over to the new path.
+`Move...` has no folder chooser and does not offer to create a missing folder (it says `'x' is not
+a folder`). The move is done by the file system's rename, so across drives or between a WSL
+distribution and Windows it can fail; the error is shown.

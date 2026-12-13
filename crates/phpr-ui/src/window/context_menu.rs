@@ -15,8 +15,9 @@ use crate::find_dialog::FindMode;
 use crate::tabs::CloseSet;
 
 /// The actions of the Project view's menu. Every one of them has behavior.
-const PROJECT_ACTIONS: [&str; 8] = [
+const PROJECT_ACTIONS: [&str; 9] = [
     "Vcs.ShowTabbedFileHistory",
+    "RenameElement",
     "$Delete",
     "FindInPath",
     "ReplaceInPath",
@@ -43,7 +44,7 @@ const TERMINAL_ACTIONS: [&str; 10] = [
 
 /// The actions of the menu of an editor tab. Entries of PhpStorm's menu that PHPR cannot do yet are
 /// left out (see `docs/parity/editor-tabs.md`).
-const TAB_ACTIONS: [&str; 11] = [
+const TAB_ACTIONS: [&str; 12] = [
     "CloseContent",
     "CloseAllEditorsButActive",
     "CloseAllEditors",
@@ -55,6 +56,7 @@ const TAB_ACTIONS: [&str; 11] = [
     "ShowBookmarks",
     "RevealIn",
     "Terminal.OpenInTerminal",
+    "RenameFile",
 ];
 
 /// What a context menu was opened for.
@@ -146,6 +148,7 @@ fn project_menu() -> MainMenu {
                     'G',
                     vec![action("Vcs.ShowTabbedFileHistory")],
                 ),
+                action("RenameElement"),
                 action("$Delete"),
                 MenuItem::Separator,
                 submenu("Bookmarks", "Bookmarks", 'B', vec![action("ShowBookmarks")]),
@@ -224,6 +227,8 @@ fn tab_menu() -> MainMenu {
                     'O',
                     vec![action("RevealIn"), action("Terminal.OpenInTerminal")],
                 ),
+                MenuItem::Separator,
+                action("RenameFile"),
             ],
         }],
     }
@@ -330,6 +335,7 @@ impl MainWindow {
                 .zip(root.as_deref())
                 .is_some_and(|(path, root)| path.starts_with(root)),
         );
+        off("RenameFile", path.is_none());
         off("RevealIn", path.is_none());
         off("Terminal.OpenInTerminal", path.is_none());
         let pinned = self.tabs.is_pinned(index);
@@ -388,6 +394,11 @@ impl MainWindow {
                     path.and_then(|path| copied_text(action, &path, root.as_deref()))
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            "RenameFile" => {
+                if let Some(path) = path {
+                    self.ask_rename(path, window, cx);
                 }
             }
             "RevealIn" => {
@@ -475,6 +486,7 @@ impl MainWindow {
             }
             "ShowBookmarks" => self.open_bookmarks(window, cx),
             "$Delete" => self.ask_delete(path.clone(), window, cx),
+            "RenameElement" => self.ask_rename(path.clone(), window, cx),
             "Vcs.ShowTabbedFileHistory" => self.show_file_history(&path, window, cx),
             "RevealIn" => cx.reveal_path(&path),
             "Terminal.OpenInTerminal" => {

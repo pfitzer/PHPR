@@ -21,6 +21,8 @@ pub(crate) struct TextField {
     chars: Vec<char>,
     /// The caret as a char index.
     cursor: usize,
+    /// The other end of the selection, if text is selected: the caret is the first one.
+    anchor: Option<usize>,
 }
 
 impl TextField {
@@ -35,7 +37,46 @@ impl TextField {
         TextField {
             cursor: chars.len(),
             chars,
+            anchor: None,
         }
+    }
+
+    /// Selects the chars from `start` to `end` (char indexes), with the caret at the end. Typing
+    /// replaces the selection.
+    pub(crate) fn select(&mut self, start: usize, end: usize) {
+        let length = self.chars.len();
+        let (start, end) = (start.min(length), end.min(length));
+        self.anchor = (start != end).then_some(start);
+        self.cursor = end;
+    }
+
+    /// The selected chars as `start..end`, if any.
+    pub(crate) fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor.filter(|&anchor| anchor != self.cursor)?;
+        Some((anchor.min(self.cursor), anchor.max(self.cursor)))
+    }
+
+    /// The text before the selection, the selection and the text after it. Without a selection
+    /// the text is split at the caret and the middle is empty.
+    pub(crate) fn split3(&self) -> (String, String, String) {
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        (
+            self.chars[..start].iter().collect(),
+            self.chars[start..end].iter().collect(),
+            self.chars[end..].iter().collect(),
+        )
+    }
+
+    /// Removes the selection, if any, and puts the caret where it was. Returns whether it did.
+    fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.selection() else {
+            self.anchor = None;
+            return false;
+        };
+        self.chars.drain(start..end);
+        self.cursor = start;
+        self.anchor = None;
+        true
     }
 
     /// The text.
@@ -59,12 +100,17 @@ impl TextField {
             return false;
         }
         let count = text.len();
+        self.delete_selection();
         self.chars.splice(self.cursor..self.cursor, text);
         self.cursor += count;
         true
     }
 
     fn delete(&mut self, from: usize, to: usize) -> FieldKey {
+        // With a selection `Backspace` and `Delete` remove just that.
+        if self.delete_selection() {
+            return FieldKey::Changed;
+        }
         if from >= to {
             return FieldKey::Moved;
         }
@@ -89,7 +135,21 @@ impl TextField {
     pub(crate) fn handle_key(&mut self, event: &KeyDownEvent, cx: &App) -> FieldKey {
         let m = &event.keystroke.modifiers;
         let plain = !m.control && !m.alt && !m.platform;
+        // Moving the caret ends the selection: `Left` and `Right` go to its edges.
+        let selection = self.selection();
         match event.keystroke.key.as_str() {
+            "left" | "right" | "home" | "end" => self.anchor = None,
+            _ => {}
+        }
+        match event.keystroke.key.as_str() {
+            "left" if selection.is_some() => {
+                self.cursor = selection.map_or(self.cursor, |(start, _)| start);
+                FieldKey::Moved
+            }
+            "right" if selection.is_some() => {
+                self.cursor = selection.map_or(self.cursor, |(_, end)| end);
+                FieldKey::Moved
+            }
             "left" if m.control => {
                 self.cursor = self.word_start();
                 FieldKey::Moved
@@ -124,10 +184,16 @@ impl TextField {
                     }
                 }),
             "c" if m.control => {
-                cx.write_to_clipboard(ClipboardItem::new_string(self.text()));
+                let copied = match selection {
+                    Some((start, end)) => self.chars[start..end].iter().collect(),
+                    None => self.text(),
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(copied));
                 FieldKey::Moved
             }
             "a" if m.control => {
+                // Clears the field, whatever was selected.
+                self.anchor = None;
                 let length = self.chars.len();
                 self.delete(0, length)
             }
@@ -167,6 +233,36 @@ mod tests {
         field.cursor = 3;
         assert_eq!(field.split(), ("hel".to_owned(), "lo ".to_owned()));
         assert_eq!(field.word_start(), 0);
+    }
+
+    #[test]
+    fn typing_replaces_the_selection_and_deleting_removes_it() {
+        let mut field = TextField::with_text("index.php");
+        field.select(0, 5);
+        assert_eq!(field.selection(), Some((0, 5)));
+        assert_eq!(
+            field.split3(),
+            (String::new(), "index".to_owned(), ".php".to_owned())
+        );
+        assert!(field.insert("main"));
+        assert_eq!(field.text(), "main.php");
+        assert_eq!(field.selection(), None);
+        assert_eq!(field.split(), ("main".to_owned(), ".php".to_owned()));
+
+        field.select(0, 4);
+        assert_eq!(
+            field.delete(0, 0),
+            FieldKey::Changed,
+            "even from a caret at 0"
+        );
+        assert_eq!(field.text(), ".php");
+        // An empty selection is none.
+        field.select(2, 2);
+        assert_eq!(field.selection(), None);
+        // Selecting backwards works too.
+        field.select(3, 1);
+        assert_eq!(field.selection(), Some((1, 3)));
+        assert_eq!(field.split3().1, "ph");
     }
 
     #[test]

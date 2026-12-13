@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
-    Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollStrategy,
-    SharedString, Styled, UniformListScrollHandle, Window, canvas, div, point, px, uniform_list,
+    AppContext as _, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
+    Rgba, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, canvas, div, point, px, uniform_list,
 };
 use phpr_project::{EntryKind, Project, ProjectWatcher, Row};
 
@@ -34,8 +35,46 @@ pub(crate) enum ProjectViewEvent {
     OpenFile(PathBuf),
     /// `Delete` on the selected file or folder.
     Delete(PathBuf),
+    /// `Shift+F6` on the selected file or folder.
+    Rename(PathBuf),
+    /// `F6` on the selected file or folder.
+    Move(PathBuf),
+    /// A file or folder was dropped on a folder.
+    MoveInto {
+        /// What was dragged.
+        path: PathBuf,
+        /// Where it was dropped.
+        folder: PathBuf,
+    },
     /// The context menu of a file or folder was asked for, at this place.
     ContextMenu(PathBuf, Point<Pixels>),
+}
+
+/// The file or folder being dragged in the tree.
+#[derive(Clone)]
+struct DraggedPath(PathBuf);
+
+/// What follows the mouse while something is dragged.
+struct DragGhost {
+    name: SharedString,
+    background: Rgba,
+    foreground: Rgba,
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.0))
+            .py(px(2.0))
+            .bg(self.background)
+            .text_color(self.foreground)
+            .child(self.name.clone())
+    }
+}
+
+/// Whether dropping `dragged` on `folder` moves it somewhere else.
+fn drop_moves(dragged: &Path, folder: &Path) -> bool {
+    dragged.parent() != Some(folder) && !folder.starts_with(dragged)
 }
 
 /// The file tree.
@@ -254,6 +293,17 @@ impl ProjectView {
             }
             return true;
         }
+        // `Rename...` and `Move...`, the keys of the refactorings.
+        if event.keystroke.key == "f6" && !m.control && !m.alt && !m.platform {
+            if let Some(path) = self.selected.clone() {
+                cx.emit(if m.shift {
+                    ProjectViewEvent::Rename(path)
+                } else {
+                    ProjectViewEvent::Move(path)
+                });
+            }
+            return true;
+        }
         if event.keystroke.key == "delete" && !m.modified() {
             if let Some(path) = self.selected.clone() {
                 cx.emit(ProjectViewEvent::Delete(path));
@@ -397,6 +447,42 @@ impl ProjectView {
             )
             .child(icon(kind.name(), SMALL_ICON_SIZE, kind_color).mr(px(4.0)))
             .child(label);
+        // Dragging a row onto a folder (or onto a file, which means its folder) moves it there.
+        let dragged = DraggedPath(row.path.clone());
+        let ghost = (
+            SharedString::from(row.name.clone()),
+            color(ui.selection_background),
+            color(ui.selection_foreground),
+        );
+        let drop_folder = if is_dir {
+            Some(row.path.clone())
+        } else {
+            row.path.parent().map(Path::to_owned)
+        };
+        let target = drop_folder.clone();
+        let hover = color(ui.hover_background);
+        element = element
+            .on_drag(dragged, move |_, _offset, _window, cx| {
+                let (name, background, foreground) = ghost.clone();
+                cx.new(|_| DragGhost {
+                    name,
+                    background,
+                    foreground,
+                })
+            })
+            .on_drop(
+                cx.listener(move |_this, dragged: &DraggedPath, _window, cx| {
+                    if let Some(folder) = &target
+                        && drop_moves(&dragged.0, folder)
+                    {
+                        cx.emit(ProjectViewEvent::MoveInto {
+                            path: dragged.0.clone(),
+                            folder: folder.clone(),
+                        });
+                    }
+                }),
+            )
+            .drag_over::<DraggedPath>(move |style, _, _, _| style.bg(hover));
         let status = self.statuses.get(&row.path);
         let foreground = match status {
             Some(&status) if !is_dir => self.theme.file_status_color(status),

@@ -50,12 +50,13 @@ activate the tab.
 | Pin Tab / Unpin Tab | `PinActiveEditorTab` | |
 | Bookmarks > Show Bookmarks... | `ShowBookmarks` | |
 | Open In > Explorer, Terminal | `RevealIn`, `Terminal.OpenInTerminal` | the terminal opens in the file's folder |
+| Rename File... | `RenameFile` | the dialog of the Project view (see `project-view.md`, #155) |
 
 ## Known deviations
 
 - The tab menu lacks `Split Right/Down` (no splits), `Keep Tab Open` (no preview tabs), `Open Tab in
   New Window`, `Configure Editor Tabs...`, `Override File Type`, `Run`/`Debug`, `Local History`,
-  `Git`, `Rename File...` (no rename yet, #155) and plugin entries.
+  `Git` and plugin entries.
 - `Copy Path/Reference...` is a submenu here; PhpStorm opens a chooser with more entries (`Path
   with Line Number`, `Path from Source Root`, URLs). `Bookmarks` has only `Show Bookmarks...`.
 - The menu has not been compared on screen with a running PhpStorm.

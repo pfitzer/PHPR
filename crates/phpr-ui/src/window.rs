@@ -34,6 +34,7 @@ mod new_element;
 mod paste_history;
 mod places;
 mod push_dialog;
+mod rename_dialog;
 mod rollback_dialog;
 mod search;
 mod search_everywhere;
@@ -140,6 +141,8 @@ pub struct MainWindow {
     syncing: bool,
     /// The open question of `Delete`.
     delete_dialog: Option<delete_dialog::DeleteDialog>,
+    /// The open `Rename...` or `Move...` dialog, if any.
+    file_op_dialog: Option<rename_dialog::FileOpDialog>,
     /// The tabs of the Git tool window.
     git_tabs: git_tabs::GitTabs,
     /// The open `New` popup.
@@ -257,6 +260,11 @@ impl MainWindow {
             |this, _view, event, window, cx| match event {
                 ProjectViewEvent::OpenFile(path) => this.open_file(path, window, cx),
                 ProjectViewEvent::Delete(path) => this.ask_delete(path.clone(), window, cx),
+                ProjectViewEvent::Rename(path) => this.ask_rename(path.clone(), window, cx),
+                ProjectViewEvent::Move(path) => this.ask_move(path.clone(), None, window, cx),
+                ProjectViewEvent::MoveInto { path, folder } => {
+                    this.ask_move(path.clone(), Some(folder.clone()), window, cx);
+                }
                 ProjectViewEvent::ContextMenu(path, position) => {
                     this.open_project_menu(path.clone(), *position, cx);
                 }
@@ -399,6 +407,7 @@ impl MainWindow {
             new_element: None,
             git_tabs: git_tabs::GitTabs::default(),
             delete_dialog: None,
+            file_op_dialog: None,
             branch_menu: None,
             pull_dialog: None,
             rollback_dialog: None,
@@ -1251,6 +1260,7 @@ impl MainWindow {
             || self.push_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
+            || self.file_op_dialog.is_some()
             || self.branch_menu.is_some()
             || self.pull_dialog.is_some()
             || self.rollback_dialog.is_some()
@@ -1485,6 +1495,7 @@ impl MainWindow {
             if (self.trust_dialog.is_some()
                 || self.push_dialog.is_some()
                 || self.delete_dialog.is_some()
+                || self.file_op_dialog.is_some()
                 || self.branch_menu.is_some()
                 || self.pull_dialog.is_some()
                 || self.rollback_dialog.is_some()
@@ -2107,6 +2118,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.file_op_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.new_element_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2302,6 +2317,7 @@ impl Render for MainWindow {
             .children(self.pull_overlay(cx))
             .children(self.branch_menu_overlay(cx))
             .children(self.delete_overlay(cx))
+            .children(self.file_op_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))
             .children(self.push_overlay(cx))
