@@ -2677,6 +2677,72 @@
       "description": "Copy the Linux path of a file in a WSL distribution (not an action of PhpStorm)"
     },
     {
+      "id": "ProjectView.OpenInPreviewTab",
+      "group": "View",
+      "text": "Enable Preview Tab",
+      "description": "Open files of the Project view as a preview tab"
+    },
+    {
+      "id": "ProjectView.AutoscrollToSource",
+      "group": "View",
+      "text": "Open Files with Single Click",
+      "description": "Open a file of the Project view with a single click"
+    },
+    {
+      "id": "ProjectView.OpenDirectoriesWithSingleClick",
+      "group": "View",
+      "text": "Open Directories with Single Click",
+      "description": "Expand and collapse folders of the Project view with a single click"
+    },
+    {
+      "id": "ProjectView.AutoscrollFromSource",
+      "group": "View",
+      "text": "Always Select Opened File",
+      "description": "When an editor tab is selected, select the corresponding file in the Project view"
+    },
+    {
+      "id": "ViewInplaceComments",
+      "group": "View",
+      "text": "File Details",
+      "description": "Show the size and the date of the files in the Project view"
+    },
+    {
+      "id": "ProjectView.SortByName",
+      "group": "View",
+      "text": "Name",
+      "description": "Sort the Project view by name"
+    },
+    {
+      "id": "ProjectView.SortByType",
+      "group": "View",
+      "text": "Type",
+      "description": "Sort the Project view by file type"
+    },
+    {
+      "id": "ProjectView.SortByTimeDescending",
+      "group": "View",
+      "text": "Modification Time (Newest First)",
+      "description": "Sort the Project view by modification time, the newest first"
+    },
+    {
+      "id": "ProjectView.SortByTimeAscending",
+      "group": "View",
+      "text": "Modification Time (Oldest First)",
+      "description": "Sort the Project view by modification time, the oldest first"
+    },
+    {
+      "id": "ProjectView.FoldersAlwaysOnTop",
+      "group": "View",
+      "text": "Folders Always on Top",
+      "description": "Show folders before files, whatever the order is"
+    },
+    {
+      "id": "SpeedSearch",
+      "group": "View",
+      "text": "Speed Search",
+      "description": "Search in the tree by typing"
+    },
+    {
       "id": "CopyFileName",
       "group": "Edit",
       "text": "File Name",

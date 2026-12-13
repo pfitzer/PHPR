@@ -219,7 +219,7 @@ pub struct TerminalSettings {
 /// the IntelliJ IDEs (PyCharm's menu shows them unchecked; PhpStorm 2026.3 stores only
 /// `autoscrollToSource` and `autoscrollFromSource`, as `true`, because it stores what differs from
 /// the default).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectViewSettings {
     /// `Enable Preview Tab`: a file opened by a single click replaces the preview tab, until it is
@@ -231,6 +231,41 @@ pub struct ProjectViewSettings {
     pub open_directories_with_single_click: bool,
     /// `Always Select Opened File`: the Project view selects the file of the active tab.
     pub always_select_opened_file: bool,
+    /// `Sort By`: the order of the entries of a folder.
+    pub sort_by: ProjectSort,
+    /// `Sort By | Folders Always on Top`.
+    pub folders_always_on_top: bool,
+    /// `Appearance | File Details`: size and date after the name of an entry.
+    pub show_file_details: bool,
+}
+
+impl Default for ProjectViewSettings {
+    fn default() -> ProjectViewSettings {
+        ProjectViewSettings {
+            preview_tab: false,
+            open_files_with_single_click: false,
+            open_directories_with_single_click: false,
+            always_select_opened_file: false,
+            sort_by: ProjectSort::Name,
+            folders_always_on_top: true,
+            show_file_details: false,
+        }
+    }
+}
+
+/// `Sort By` of the Project view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectSort {
+    /// By name.
+    #[default]
+    Name,
+    /// By file type, then by name.
+    Type,
+    /// The most recently changed first.
+    ModifiedNewestFirst,
+    /// The longest unchanged first.
+    ModifiedOldestFirst,
 }
 
 /// Git (`Settings | Version Control | Git`).
@@ -486,6 +521,10 @@ mod tests {
         assert!(!options.open_files_with_single_click);
         assert!(!options.open_directories_with_single_click);
         assert!(!options.always_select_opened_file);
+        // Sorted by name with the folders on top, and no file details.
+        assert_eq!(options.sort_by, ProjectSort::Name);
+        assert!(options.folders_always_on_top);
+        assert!(!options.show_file_details);
         // One option set in the file keeps the others at their defaults.
         let settings: Settings =
             serde_json::from_str(r#"{"project_view":{"open_files_with_single_click":true}}"#)
@@ -495,6 +534,19 @@ mod tests {
         let json = serde_json::to_string(&settings).expect("serialize");
         let back: Settings = serde_json::from_str(&json).expect("parse");
         assert_eq!(back.project_view, settings.project_view);
+    }
+
+    #[test]
+    fn the_sort_order_is_written_in_words() {
+        let mut settings = Settings::default();
+        settings.project_view.sort_by = ProjectSort::ModifiedNewestFirst;
+        let json = serde_json::to_string(&settings).expect("serialize");
+        assert!(
+            json.contains(r#""sort_by":"modified_newest_first""#),
+            "{json}"
+        );
+        let back: Settings = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back.project_view.sort_by, ProjectSort::ModifiedNewestFirst);
     }
 
     #[test]

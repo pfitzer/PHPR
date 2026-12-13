@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::ProjectError;
 use crate::ignore_rules::IgnoreRules;
@@ -30,12 +31,50 @@ pub struct Row {
     pub ignored: bool,
     /// Why the directory could not be read, if it could not.
     pub error: Option<String>,
+    /// The size in bytes; 0 for a directory.
+    pub size: u64,
+    /// When it was last changed, if known.
+    pub modified: Option<SystemTime>,
+}
+
+/// What the entries of a folder are ordered by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortBy {
+    /// By name, ignoring case.
+    #[default]
+    Name,
+    /// By file type (the extension), then by name.
+    Type,
+    /// The most recently changed first.
+    ModifiedNewestFirst,
+    /// The longest unchanged first.
+    ModifiedOldestFirst,
+}
+
+/// How the tree orders the entries of a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sorting {
+    /// The order within folders and within files.
+    pub by: SortBy,
+    /// Folders before files, whatever the order is.
+    pub folders_first: bool,
+}
+
+impl Default for Sorting {
+    fn default() -> Sorting {
+        Sorting {
+            by: SortBy::Name,
+            folders_first: true,
+        }
+    }
 }
 
 #[derive(Debug)]
 struct Node {
     name: String,
     kind: EntryKind,
+    size: u64,
+    modified: Option<SystemTime>,
     ignored: bool,
     expanded: bool,
     /// `None` until the directory was listed.
@@ -50,18 +89,62 @@ pub struct Project {
     root: PathBuf,
     vfs: Arc<dyn Vfs>,
     nodes: HashMap<PathBuf, Node>,
+    sorting: Sorting,
 }
 
-/// Folders first, then names case-insensitively (as the PhpStorm project view does).
-fn compare(a: &DirEntry, b: &DirEntry) -> Ordering {
+/// What the order of the entries looks at.
+struct Item<'a> {
+    name: &'a str,
+    kind: EntryKind,
+    modified: Option<SystemTime>,
+}
+
+impl<'a> Item<'a> {
+    fn of(entry: &'a DirEntry) -> Item<'a> {
+        Item {
+            name: &entry.name,
+            kind: entry.kind,
+            modified: entry.modified,
+        }
+    }
+}
+
+/// The extension in lower case, empty if there is none (`.env` has none).
+fn extension(name: &str) -> String {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name[dot + 1..].to_lowercase(),
+        _ => String::new(),
+    }
+}
+
+/// Folders first if asked, then by the chosen order, then names case-insensitively (as the
+/// PhpStorm project view does).
+fn compare(a: &Item<'_>, b: &Item<'_>, sorting: &Sorting) -> Ordering {
     let rank = |kind: EntryKind| match kind {
         EntryKind::Directory => 0,
         EntryKind::File => 1,
     };
-    rank(a.kind)
-        .cmp(&rank(b.kind))
+    let folders = if sorting.folders_first {
+        rank(a.kind).cmp(&rank(b.kind))
+    } else {
+        Ordering::Equal
+    };
+    let primary = match sorting.by {
+        SortBy::Name => Ordering::Equal,
+        SortBy::Type => extension(a.name).cmp(&extension(b.name)),
+        // An entry without a time comes last.
+        SortBy::ModifiedNewestFirst => b.modified.cmp(&a.modified),
+        SortBy::ModifiedOldestFirst => match (a.modified, b.modified) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        },
+    };
+    folders
+        .then(primary)
         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        .then_with(|| a.name.cmp(&b.name))
+        .then_with(|| a.name.cmp(b.name))
 }
 
 impl Project {
@@ -99,6 +182,8 @@ impl Project {
             Node {
                 name,
                 kind: EntryKind::Directory,
+                size: 0,
+                modified: None,
                 ignored: false,
                 expanded: false,
                 children: None,
@@ -106,7 +191,12 @@ impl Project {
                 rules: IgnoreRules::none(),
             },
         );
-        let mut project = Project { root, vfs, nodes };
+        let mut project = Project {
+            root,
+            vfs,
+            nodes,
+            sorting: Sorting::default(),
+        };
         let root = project.root.clone();
         project.expand(&root);
         Ok(project)
@@ -153,7 +243,8 @@ impl Project {
             Err(err) => (Vec::new(), Some(err.to_string())),
         };
         entries.retain(|entry| !HIDDEN_NAMES.contains(&entry.name.as_str()));
-        entries.sort_by(compare);
+        let sorting = self.sorting;
+        entries.sort_by(|a, b| compare(&Item::of(a), &Item::of(b), &sorting));
 
         let mut children = Vec::with_capacity(entries.len());
         let mut keep = std::collections::HashSet::new();
@@ -167,6 +258,8 @@ impl Project {
                     existing.ignored = ignored;
                     existing.kind = entry.kind;
                     existing.name = entry.name;
+                    existing.size = entry.size;
+                    existing.modified = entry.modified;
                 }
                 None => {
                     self.nodes.insert(
@@ -174,6 +267,8 @@ impl Project {
                         Node {
                             name: entry.name,
                             kind: entry.kind,
+                            size: entry.size,
+                            modified: entry.modified,
                             ignored,
                             expanded: false,
                             children: None,
@@ -217,6 +312,79 @@ impl Project {
         if let Some(node) = self.nodes.remove(path) {
             for child in node.children.into_iter().flatten() {
                 self.forget(&child);
+            }
+        }
+    }
+
+    /// Orders the entries of all folders that are listed anew. The order of the next listings
+    /// follows it, too.
+    pub fn set_sorting(&mut self, sorting: Sorting) {
+        self.sorting = sorting;
+        let dirs: Vec<PathBuf> = self
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.children.is_some())
+            .map(|(path, _)| path.clone())
+            .collect();
+        for dir in dirs {
+            let Some(mut children) = self.nodes.get(&dir).and_then(|node| node.children.clone())
+            else {
+                continue;
+            };
+            children.sort_by(|a, b| {
+                let item = |path: &PathBuf| {
+                    self.nodes.get(path).map(|node| Item {
+                        name: node.name.as_str(),
+                        kind: node.kind,
+                        modified: node.modified,
+                    })
+                };
+                match (item(a), item(b)) {
+                    (Some(a), Some(b)) => compare(&a, &b, &sorting),
+                    _ => Ordering::Equal,
+                }
+            });
+            if let Some(node) = self.nodes.get_mut(&dir) {
+                node.children = Some(children);
+            }
+        }
+    }
+
+    /// The order of the entries.
+    pub fn sorting(&self) -> Sorting {
+        self.sorting
+    }
+
+    /// Expands `dir` and everything below it, folders that a `.gitignore` rule ignores excepted
+    /// (they can hold thousands of folders). At most `limit` folders are listed. Returns whether
+    /// it stopped at the limit.
+    pub fn expand_all(&mut self, dir: &Path, limit: usize) -> bool {
+        let mut pending = vec![dir.to_owned()];
+        let mut listed = 0;
+        while let Some(next) = pending.pop() {
+            let skip = next != dir && self.nodes.get(&next).is_none_or(|node| node.ignored);
+            if skip || !self.is_directory(&next) {
+                continue;
+            }
+            if listed >= limit {
+                return true;
+            }
+            listed += 1;
+            self.expand(&next);
+            if let Some(children) = self.nodes.get(&next).and_then(|node| node.children.clone()) {
+                // The first folder is popped first, so that the order of the rows stays natural.
+                pending.extend(children.into_iter().rev());
+            }
+        }
+        false
+    }
+
+    /// Collapses every folder except the root, which stays open.
+    pub fn collapse_all(&mut self) {
+        let root = self.root.clone();
+        for (path, node) in &mut self.nodes {
+            if *path != root {
+                node.expanded = false;
             }
         }
     }
@@ -338,6 +506,8 @@ impl Project {
             expanded: node.expanded,
             ignored: node.ignored,
             error: node.error.clone(),
+            size: node.size,
+            modified: node.modified,
         });
         if node.expanded {
             for child in node.children.iter().flatten() {
@@ -395,6 +565,111 @@ mod tests {
         dir.file("Zeta/y.php", "");
         let project = Project::open(&dir.0).expect("open");
         assert_eq!(names(&project), ["src", "Zeta", "A.php", "b.php"]);
+    }
+
+    fn sorted_by(project: &mut Project, by: SortBy, folders_first: bool) -> Vec<String> {
+        project.set_sorting(Sorting { by, folders_first });
+        names(project)
+    }
+
+    #[test]
+    fn the_order_can_be_by_type_and_folders_need_not_come_first() {
+        let dir = TempDir::new("sort-type");
+        for name in ["b.php", "a.txt", "c.php", "Makefile", "d.MD", ".env"] {
+            dir.file(name, "");
+        }
+        dir.file("src/x.php", "");
+        let mut project = Project::open(&dir.0).expect("open");
+        // Without an extension first, then the extensions, each by name; the folder before them.
+        assert_eq!(
+            sorted_by(&mut project, SortBy::Type, true),
+            ["src", ".env", "Makefile", "d.MD", "b.php", "c.php", "a.txt"]
+        );
+        assert_eq!(
+            sorted_by(&mut project, SortBy::Name, false),
+            [".env", "a.txt", "b.php", "c.php", "d.MD", "Makefile", "src"]
+        );
+        assert_eq!(project.sorting().by, SortBy::Name);
+    }
+
+    #[test]
+    fn the_order_can_be_by_modification_time_and_reaches_listed_subfolders() {
+        let dir = TempDir::new("sort-time");
+        let times = [("old.php", 1_000), ("mid.php", 2_000), ("new.php", 3_000)];
+        for (name, seconds) in times {
+            dir.file(name, "");
+            dir.file(&format!("src/{name}"), "");
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            for path in [dir.0.join(name), dir.0.join("src").join(name)] {
+                fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .expect("open")
+                    .set_modified(at)
+                    .expect("set the time");
+            }
+        }
+        let mut project = Project::open(&dir.0).expect("open");
+        project.expand(&dir.0.join("src"));
+        let newest = [
+            "src",
+            "  new.php",
+            "  mid.php",
+            "  old.php",
+            "new.php",
+            "mid.php",
+            "old.php",
+        ];
+        assert_eq!(
+            sorted_by(&mut project, SortBy::ModifiedNewestFirst, true),
+            newest
+        );
+        let oldest = [
+            "src",
+            "  old.php",
+            "  mid.php",
+            "  new.php",
+            "old.php",
+            "mid.php",
+            "new.php",
+        ];
+        assert_eq!(
+            sorted_by(&mut project, SortBy::ModifiedOldestFirst, true),
+            oldest
+        );
+        // A folder listed after the change follows the order, too.
+        project.set_sorting(Sorting::default());
+        project.collapse(&dir.0.join("src"));
+        project.refresh(&dir.0.join("src"));
+        project.expand(&dir.0.join("src"));
+        assert_eq!(
+            names(&project)[..4],
+            ["src", "  mid.php", "  new.php", "  old.php"]
+        );
+    }
+
+    #[test]
+    fn expand_all_opens_everything_but_ignored_folders_and_collapse_all_keeps_the_root() {
+        let dir = TempDir::new("expand-all");
+        dir.file(
+            ".gitignore",
+            "vendor/
+",
+        );
+        dir.file("src/a/b/c.php", "");
+        dir.file("vendor/lib/x.php", "");
+        let mut project = Project::open(&dir.0).expect("open");
+        let root = dir.0.clone();
+        assert!(!project.expand_all(&root, 100));
+        assert_eq!(
+            names(&project),
+            ["src", "  a", "    b", "      c.php", "vendor", ".gitignore"]
+        );
+        project.collapse_all();
+        assert_eq!(names(&project), ["src", "vendor", ".gitignore"]);
+        // A folder below the root can be expanded alone, and a limit stops the work.
+        assert!(project.expand_all(&root, 2));
+        assert_eq!(names(&project), ["src", "  a", "vendor", ".gitignore"]);
     }
 
     #[test]

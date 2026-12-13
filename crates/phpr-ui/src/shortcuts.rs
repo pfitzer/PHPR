@@ -245,6 +245,10 @@ impl Shortcuts {
     /// The first shortcut of an action as shown in menus (`Ctrl+Shift+N`).
     pub fn shortcut_text(&self, action: &ActionId) -> Option<String> {
         let shown = |id: &ActionId| self.keymap.shortcuts_of(id).next().map(ToString::to_string);
+        // The tree's speed search starts by typing; PhpStorm says so in its menu.
+        if action.as_str() == "SpeedSearch" {
+            return Some("Ctrl+F or any symbol".to_owned());
+        }
         // The terminal's actions use the keys of the global ones; they are not bound twice.
         let donor = match action.as_str() {
             "Terminal.CopySelectedText" => Some("$Copy"),

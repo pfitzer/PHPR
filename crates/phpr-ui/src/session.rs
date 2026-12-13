@@ -63,6 +63,11 @@ impl Session {
         self.settings.project_view
     }
 
+    /// Remembers the options of the Project view.
+    pub(crate) fn set_project_view(&mut self, options: ProjectViewSettings) {
+        self.settings.project_view = options;
+    }
+
     /// The configured shell of the Terminal tool window.
     pub(crate) fn terminal_shell(&self) -> Option<String> {
         self.settings.terminal.shell_path.clone()
