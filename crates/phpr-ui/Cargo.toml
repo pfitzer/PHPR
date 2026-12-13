@@ -25,6 +25,10 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+# Files on the Windows clipboard (CF_HDROP and the drop effect), which the UI library cannot write.
+[target.'cfg(windows)'.dependencies]
+clipboard-win.workspace = true
+
 [dev-dependencies]
 # Headless windows and simulated input for the UI tests.
 gpui-kit = { workspace = true, features = ["test-support"] }

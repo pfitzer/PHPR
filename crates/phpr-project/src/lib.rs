@@ -34,7 +34,9 @@ pub use ignore_rules::IgnoreRules;
 pub use index::{FileIndex, Hit, IndexedFile};
 pub use location::{Location, WslPath};
 pub use matcher::{Match, Pattern};
-pub use move_file::{MoveError, check_name, move_into, moved_path, rename};
+pub use move_file::{
+    MoveError, Transfer, check_name, free_name, move_into, moved_path, rename, transfer,
+};
 pub use new_file::{CreateError, Template, create, namespace_of};
 pub use search::{
     CompiledQuery, FileMatches, LineMatch, MAX_MATCHES, SearchError, SearchEvent, SearchFile,

@@ -14,6 +14,7 @@ mod desktop_entry;
 mod diff_view;
 mod editor_view;
 mod evaluate_dialog;
+mod file_clipboard;
 mod find_dialog;
 mod find_view;
 mod history_view;

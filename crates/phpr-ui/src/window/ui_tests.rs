@@ -780,8 +780,9 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
             this.open_project_menu(folder.clone(), Point::default(), cx);
         });
     });
-    // `Open In | Terminal` by keyboard: New, Find, Replace, Git, Rename, Delete, Bookmarks, Open In.
-    ui.keys("down down down down down down down down right down enter");
+    // `Open In | Terminal` by keyboard: New, Cut, Copy, Copy Path/Reference, (Paste is greyed out),
+    // Find, Replace, Git, Rename, Delete, Bookmarks, Open In.
+    ui.keys("down down down down down down down down down down down right down enter");
     wait_for_shell(&mut ui);
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
@@ -1278,14 +1279,15 @@ fn the_project_menu_opens_by_keyboard_and_searches_the_folder(cx: &mut TestAppCo
     // Escape closes it again.
     ui.keys("escape");
     assert_eq!(state(&ui), (false, false));
-    // `Find in Files` follows `New`.
+    // `Find in Files` follows `New`, `Cut`, `Copy` and `Copy Path/Reference...` (`Paste` is greyed
+    // out without files on the clipboard, and the arrow keys skip it).
     let folder = ui.dir.join("src");
     ui.cx.update(|_, cx| {
         window.update(cx, |this, cx| {
             this.open_project_menu(folder.clone(), Point::default(), cx);
         });
     });
-    ui.keys("down down enter");
+    ui.keys("down down down down down enter");
     assert_eq!(state(&ui), (false, true));
     let mask = ui.window.read_with(&ui.cx, |w, cx| {
         w.find_dialog.as_ref().map(|d| d.read(cx).file_mask())
@@ -3135,13 +3137,14 @@ fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut Test
             "RenameFile",
         ]
     );
-    assert_eq!(off, ["CloseAllEditorsButActive"]);
+    assert_eq!(off, ["CloseAllEditorsButActive", "PHPR.CopyWslPath"]);
     ui.keys("escape");
 
     open_tabs(&mut ui, &["a.php", "b.php"]);
     open_tab_menu_of(&mut ui, 1);
     let (_, off) = context_menu_entries(&ui).unwrap();
-    assert!(off.is_empty(), "{off:?}");
+    // Only the Linux path is not there: the files are not in a WSL distribution.
+    assert_eq!(off, ["PHPR.CopyWslPath"]);
     let texts = ui.window.read_with(&ui.cx, |w, _| {
         let menu = w.context_menu.as_ref().unwrap();
         (
@@ -3561,4 +3564,231 @@ fn the_project_view_and_the_menus_open_rename_and_move(cx: &mut TestAppContext) 
         Some(super::rename_dialog::Operation::Rename)
     );
     assert_eq!(file_op_state(&ui).unwrap().0, "a.php");
+}
+
+use gpui_kit::gpui::ClipboardItem;
+
+/// What the tree is asked to do with the clipboard, as its keys do.
+fn project_event(ui: &mut Ui, event: crate::project_view::ProjectViewEvent) {
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    ui.cx
+        .update(|_, cx| view.update(cx, |_, cx| cx.emit(event)));
+    ui.cx.run_until_parked();
+}
+
+fn read_file(path: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+#[gpui_kit::test]
+fn a_copied_file_is_pasted_into_a_folder_and_the_original_stays(cx: &mut TestAppContext) {
+    use crate::project_view::ProjectViewEvent::{Copy, Paste};
+    let mut ui = Ui::start(cx, "paste copy", "<?php\n", Settings::default(), true);
+    let folder = ui.dir.join("dest");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(ui.dir.join("a.php"), "<?php // a\n").unwrap();
+    let a = ui.dir.join("a.php");
+    project_event(&mut ui, Copy(a));
+    project_event(&mut ui, Paste(folder.clone()));
+    ui.wait("the pasted file", |_| folder.join("a.php").is_file());
+    assert_eq!(
+        read_file(&folder.join("a.php")).as_deref(),
+        Some("<?php // a\n")
+    );
+    assert!(ui.dir.join("a.php").is_file());
+    // The copy can be pasted again, and a folder with its content is copied whole.
+    std::fs::create_dir_all(ui.dir.join("lib/inner")).unwrap();
+    std::fs::write(ui.dir.join("lib/inner/x.php"), "x").unwrap();
+    let lib = ui.dir.join("lib");
+    project_event(&mut ui, Copy(lib));
+    project_event(&mut ui, Paste(folder.clone()));
+    ui.wait("the pasted folder", |_| {
+        folder.join("lib/inner/x.php").is_file()
+    });
+}
+
+#[gpui_kit::test]
+fn a_name_that_is_taken_asks_for_a_new_one(cx: &mut TestAppContext) {
+    use crate::project_view::ProjectViewEvent::{Copy, Paste};
+    let mut ui = Ui::start(cx, "paste conflict", "<?php\n", Settings::default(), true);
+    let file = ui.dir.join("a.php");
+    std::fs::write(&file, "<?php // a\n").unwrap();
+    project_event(&mut ui, Copy(file.clone()));
+    // Pasting onto the file means its folder, which has `a.php` already.
+    project_event(&mut ui, Paste(file.clone()));
+    let (text, selection, problem) = file_op_state(&ui).expect("the dialog asks");
+    assert_eq!(
+        (text.as_str(), selection, problem),
+        ("a copy.php", Some((0, 6)), None)
+    );
+    assert!(matches!(
+        ui.window.read_with(&ui.cx, |w, _| w
+            .file_op_dialog
+            .as_ref()
+            .map(|d| d.operation())),
+        Some(super::rename_dialog::Operation::Paste { cut: false, .. })
+    ));
+    // The name of another file is refused, the dialog stays.
+    std::fs::write(ui.dir.join("b.php"), "b").unwrap();
+    ui.keys("ctrl-a");
+    ui.type_text("b.php");
+    ui.keys("enter");
+    ui.wait("the problem", |ui| {
+        file_op_state(ui).is_some_and(|(_, _, problem)| problem.is_some())
+    });
+    assert_eq!(read_file(&ui.dir.join("b.php")).as_deref(), Some("b"));
+    // A free one is taken.
+    ui.keys("ctrl-a");
+    ui.type_text("c.php");
+    ui.keys("enter");
+    ui.wait("the copy", |ui| {
+        ui.dir.join("c.php").is_file() && file_op_state(ui).is_none()
+    });
+    assert_eq!(
+        read_file(&ui.dir.join("c.php")).as_deref(),
+        Some("<?php // a\n")
+    );
+    assert!(file.is_file());
+}
+
+#[gpui_kit::test]
+fn leaving_the_question_of_a_paste_pastes_nothing(cx: &mut TestAppContext) {
+    use crate::project_view::ProjectViewEvent::{Copy, Paste};
+    let mut ui = Ui::start(cx, "paste cancel", "<?php\n", Settings::default(), true);
+    let file = ui.dir.join("a.php");
+    std::fs::write(&file, "a").unwrap();
+    project_event(&mut ui, Copy(file.clone()));
+    project_event(&mut ui, Paste(file));
+    assert!(file_op_state(&ui).is_some());
+    ui.keys("escape");
+    assert!(file_op_state(&ui).is_none());
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.paste_job_is_none()));
+    assert!(!ui.dir.join("a copy.php").exists());
+}
+
+#[gpui_kit::test]
+fn a_cut_file_moves_and_its_tab_follows(cx: &mut TestAppContext) {
+    use crate::project_view::ProjectViewEvent::{Cut, Paste};
+    let mut ui = Ui::start(cx, "paste cut", "<?php\n", Settings::default(), true);
+    let folder = ui.dir.join("dest");
+    std::fs::create_dir_all(&folder).unwrap();
+    open_tabs(&mut ui, &["a.php"]);
+    let (old, new) = (ui.dir.join("a.php"), folder.join("a.php"));
+    project_event(&mut ui, Cut(old.clone()));
+    project_event(&mut ui, Paste(folder.clone()));
+    ui.wait("the moved file", |_| new.is_file() && !old.exists());
+    ui.wait("the tab to follow", |ui| editor_paths(ui) == [new.clone()]);
+    // A cut is used up: pasting again does nothing.
+    let root = ui.dir.clone();
+    project_event(&mut ui, Paste(root));
+    ui.cx.run_until_parked();
+    assert!(!ui.dir.join("a.php").exists());
+}
+
+#[gpui_kit::test]
+fn a_cut_file_pasted_into_its_own_folder_stays_where_it_is(cx: &mut TestAppContext) {
+    use crate::project_view::ProjectViewEvent::{Cut, Paste};
+    let mut ui = Ui::start(cx, "paste cut same", "<?php\n", Settings::default(), true);
+    let file = ui.dir.join("a.php");
+    std::fs::write(&file, "a").unwrap();
+    project_event(&mut ui, Cut(file.clone()));
+    project_event(&mut ui, Paste(file.clone()));
+    assert!(file_op_state(&ui).is_none(), "no question");
+    assert_eq!(read_file(&file).as_deref(), Some("a"));
+}
+
+#[gpui_kit::test]
+fn nothing_is_pasted_when_the_clipboard_holds_no_files(cx: &mut TestAppContext) {
+    use crate::project_view::ProjectViewEvent::{Copy, Paste};
+    let mut ui = Ui::start(cx, "paste other", "<?php\n", Settings::default(), true);
+    let file = ui.dir.join("a.php");
+    std::fs::write(&file, "a").unwrap();
+    project_event(&mut ui, Copy(file.clone()));
+    // Something else is on the clipboard now.
+    ui.cx
+        .update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hello".to_owned())));
+    project_event(&mut ui, Paste(file));
+    assert!(file_op_state(&ui).is_none());
+    assert!(!ui.dir.join("a copy.php").exists());
+}
+
+#[gpui_kit::test]
+fn the_tree_keys_cut_copy_paste_and_copy_the_path(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "paste keys", "<?php\n", Settings::default(), true);
+    let file = ui.dir.join("a.php");
+    std::fs::write(&file, "a").unwrap();
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let dir = ui.dir.clone();
+    let focus_tree = |ui: &mut Ui| {
+        ui.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                // The file is new: the tree has to read the folder before it can show it.
+                view.reload(&dir, cx);
+                view.reveal(&file, cx);
+                let focus = view.focus_handle(cx);
+                window.focus(&focus, cx);
+            });
+        });
+    };
+    focus_tree(&mut ui);
+    // `Ctrl+Shift+C` is the absolute path as text.
+    ui.keys("ctrl-shift-c");
+    let copied = ui.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(file.display().to_string()));
+    // `Ctrl+C`, `Ctrl+V` on the file: the name is taken, so the dialog asks.
+    ui.keys("ctrl-c");
+    ui.keys("ctrl-v");
+    assert_eq!(
+        file_op_state(&ui).map(|(text, _, _)| text).as_deref(),
+        Some("a copy.php")
+    );
+    ui.keys("enter");
+    ui.wait("the copy", |ui| {
+        ui.dir.join("a copy.php").is_file() && file_op_state(ui).is_none()
+    });
+}
+
+#[gpui_kit::test]
+fn the_tree_menu_has_the_clipboard_entries_and_copies_the_path_forms(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "paste menu", "<?php\n", Settings::default(), true);
+    std::fs::create_dir_all(ui.dir.join("src")).unwrap();
+    let file = ui.dir.join("src/a.php");
+    std::fs::write(&file, "a").unwrap();
+    let window = ui.window.clone();
+    let open = |ui: &mut Ui| {
+        let (window, path) = (window.clone(), file.clone());
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, cx| {
+                this.open_project_menu(path, Point::default(), cx);
+            });
+        });
+    };
+    open(&mut ui);
+    let (entries, off) = context_menu_entries(&ui).expect("the menu");
+    let position = |id: &str| entries.iter().position(|entry| entry == id);
+    // PhpStorm's order: Cut, Copy, Copy Path/Reference..., Paste.
+    assert!(position("$Cut") < position("$Copy"), "{entries:?}");
+    assert!(position("$Copy") < position("$Paste"), "{entries:?}");
+    // Nothing to paste yet; no Linux path outside of WSL.
+    assert!(off.contains(&"$Paste".to_owned()), "{off:?}");
+    assert!(off.contains(&"PHPR.CopyWslPath".to_owned()), "{off:?}");
+    choose_in_context_menu(&mut ui, "$Copy");
+    open(&mut ui);
+    let (_, off) = context_menu_entries(&ui).unwrap();
+    assert!(!off.contains(&"$Paste".to_owned()), "{off:?}");
+    // The forms of `Copy Path/Reference...`.
+    let clipboard = |ui: &Ui| ui.cx.read_from_clipboard().and_then(|item| item.text());
+    choose_in_context_menu(&mut ui, "CopyAbsolutePath");
+    assert_eq!(clipboard(&ui), Some(file.display().to_string()));
+    open(&mut ui);
+    choose_in_context_menu(&mut ui, "CopyFileName");
+    assert_eq!(clipboard(&ui).as_deref(), Some("a.php"));
+    open(&mut ui);
+    choose_in_context_menu(&mut ui, "CopyContentRootPath");
+    assert_eq!(clipboard(&ui).as_deref(), Some("src/a.php"));
+    // The tab menu has the same submenu and the same Linux path entry.
+    open_tabs(&mut ui, &["a.php"]);
+    open_tab_menu_of(&mut ui, 0);
+    let (_, off) = context_menu_entries(&ui).expect("the tab menu");
+    assert!(off.contains(&"PHPR.CopyWslPath".to_owned()), "{off:?}");
 }

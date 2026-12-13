@@ -50,12 +50,12 @@ Reference: the maintainer's PhpStorm (entries listed in ticket #152).
 
 - Right click on a file or folder, the context menu key or `Shift+F10` on the selected row.
   Arrow keys, `Enter`, `Escape` and mnemonics work as in the menu bar.
-- Entries, in PhpStorm's order: `Find in Files...` and `Replace in Files...` (the file mask is set
-  to the folder or file), `Bookmarks | Show Bookmarks...`, `Open In | Explorer`, `Terminal`,
-  `Reload from Disk`.
-- Only what PHPR can do is listed. `New`, `Rename...` and `Delete` are there; clipboard and copy
-  path come with #156; refactoring, run, debug, Git, Local History and the rest with their
-  features.
+- Entries, in PhpStorm's order: `New`, `Cut`, `Copy`, `Copy Path/Reference...`, `Paste`,
+  `Find in Files...` and `Replace in Files...` (the file mask is set to the folder or file),
+  `Git`, `Rename...`, `Delete...`, `Bookmarks | Show Bookmarks...`, `Open In | Explorer`,
+  `Terminal`, `Reload from Disk`.
+- Only what PHPR can do is listed; refactoring, run, debug, Local History and the rest come with
+  their features.
 
 Deviations: no icons; `Bookmarks` cannot bookmark a file (PHPR bookmarks lines only); the search
 is limited by a file mask, not by PhpStorm's `Directory` scope.
@@ -131,3 +131,35 @@ back/forward history and the file status of the old path are not carried over to
 `Move...` has no folder chooser and does not offer to create a missing folder (it says `'x' is not
 a folder`). The move is done by the file system's rename, so across drives or between a WSL
 distribution and Windows it can fail; the error is shown.
+
+## Cut, copy, paste and copy path (#156)
+
+Reference: `$Cut` (`Ctrl+X`), `$Copy` (`Ctrl+C`), `$Paste` (`Ctrl+V`), `CopyPaths`
+(`Ctrl+Shift+C`) and the group `CopyReferencePopupGroup` (`Copy Path/Reference...`), with the texts
+of `ActionsBundle` of the installed PhpStorm 2026.3. Not compared on screen.
+
+- `Ctrl+X`, `Ctrl+C` and `Ctrl+V` on the selected row, or `Cut`, `Copy` and `Paste` in the context
+  menu. `Paste` goes into the selected folder, or the folder of the selected file, and is greyed
+  out in the menu when the clipboard holds no files. A cut is used up by the paste.
+- **Explorer**: on Windows the clipboard gets the files as a file list with the drop effect, so
+  Explorer pastes them as a copy or a move; PHPR's own text of the paths is on it as well. Files
+  copied in Explorer are pasted into the project **as copies** (a cut in Explorer is not told
+  apart: the drop effect is not read). On other systems the clipboard holds the paths as text and
+  files of the file manager are pasted only if the UI library reads them.
+- **A name conflict asks for a new name**: a dialog `Copy File` / `Copy Directory` (`Move File`
+  for a cut) says `A file named 'a.php' is in the folder already. New name:` with a free name
+  filled in (`a copy.php`, `a copy 2.php`; a suggestion of PHPR, not checked against PhpStorm) and
+  the name without its extension selected. A taken name keeps the dialog open, `Escape` ends the
+  paste. Nothing is ever overwritten.
+- Folders are copied with everything in them, off the UI thread; a failure removes what was
+  copied so far. A link to a folder is not copied. A cut moves the file and open tabs, bookmarks
+  and breakpoints follow, as with `Rename...`. A cut pasted into its own folder does nothing.
+- `Ctrl+Shift+C` puts the absolute path on the clipboard. `Copy Path/Reference...` (here a submenu,
+  not PhpStorm's chooser) offers `Absolute Path`, `File Name`, `Path from Content Root` (with `/`,
+  the project folder is the content root) and, for a file in a WSL distribution, `Path in WSL`
+  (the Linux path; an entry of PHPR, `PHPR.CopyWslPath`). The editor tab menu has the same submenu.
+
+Deviations and limits: one item at a time (no multiple selection); no `Paste` of text as a new
+file, no `Paste` into the editor of a copied file, no greying of cut files in the tree, no
+`Source Root`/`Path with Line Number` entries, no `Copy...` as a refactoring with a target folder
+field. Pasting between a WSL distribution and Windows is the file system's copy and can be slow.

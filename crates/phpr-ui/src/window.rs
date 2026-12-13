@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
+    AnyElement, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
@@ -25,6 +25,7 @@ mod branch_menu;
 mod context_menu;
 mod debugging;
 mod delete_dialog;
+mod file_paste;
 mod git_status;
 mod git_tabs;
 mod intelligence;
@@ -143,6 +144,10 @@ pub struct MainWindow {
     delete_dialog: Option<delete_dialog::DeleteDialog>,
     /// The open `Rename...` or `Move...` dialog, if any.
     file_op_dialog: Option<rename_dialog::FileOpDialog>,
+    /// What was cut or copied in the Project view.
+    file_clipboard: Option<crate::file_clipboard::Copied>,
+    /// A paste of files that is not finished (it waits for a new name, or for the work).
+    paste_job: Option<file_paste::PasteJob>,
     /// The tabs of the Git tool window.
     git_tabs: git_tabs::GitTabs,
     /// The open `New` popup.
@@ -261,6 +266,12 @@ impl MainWindow {
                 ProjectViewEvent::OpenFile(path) => this.open_file(path, window, cx),
                 ProjectViewEvent::Delete(path) => this.ask_delete(path.clone(), window, cx),
                 ProjectViewEvent::Rename(path) => this.ask_rename(path.clone(), window, cx),
+                ProjectViewEvent::Cut(path) => this.copy_files(path.clone(), true, cx),
+                ProjectViewEvent::Copy(path) => this.copy_files(path.clone(), false, cx),
+                ProjectViewEvent::Paste(path) => this.paste_files(path, window, cx),
+                ProjectViewEvent::CopyPath(path) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
+                }
                 ProjectViewEvent::Move(path) => this.ask_move(path.clone(), None, window, cx),
                 ProjectViewEvent::MoveInto { path, folder } => {
                     this.ask_move(path.clone(), Some(folder.clone()), window, cx);
@@ -408,6 +419,8 @@ impl MainWindow {
             git_tabs: git_tabs::GitTabs::default(),
             delete_dialog: None,
             file_op_dialog: None,
+            file_clipboard: None,
+            paste_job: None,
             branch_menu: None,
             pull_dialog: None,
             rollback_dialog: None,
