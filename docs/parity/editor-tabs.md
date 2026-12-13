@@ -31,9 +31,34 @@ compared side by side with a running PhpStorm.
 - Switcher: lists the open files, most recently used first, starting on the previous one; `Up`,
   `Down`, `Enter`, `Esc`, click, `Backspace`/`Delete`.
 
+## Tab context menu (#157)
+
+Right click on a tab. Group `EditorTabPopupMenu` and the texts of `ActionsBundle` read from the
+installed PhpStorm 2026.3; the entries seen in the maintainer's PhpStorm are the ones below. The
+actions work on the tab under the mouse, not on the active one, and a right click does not
+activate the tab.
+
+| Entry | Action ID | Notes |
+|---|---|---|
+| Close | `CloseContent` | `Ctrl+F4`; closes the tab under the mouse |
+| Close Other Tabs | `CloseAllEditorsButActive` | greyed out with one tab; pinned tabs stay |
+| Close All Tabs | `CloseAllEditors` | also pinned ones |
+| Close Unmodified Tabs | `CloseAllUnmodifiedEditors` | greyed out if all tabs are modified; pinned tabs stay |
+| Copy Path/Reference... > Absolute Path | `CopyAbsolutePath` | |
+| Copy Path/Reference... > File Name | `CopyFileName` | |
+| Copy Path/Reference... > Path from Content Root | `CopyContentRootPath` | `/` separators; project root as content root |
+| Pin Tab / Unpin Tab | `PinActiveEditorTab` | |
+| Bookmarks > Show Bookmarks... | `ShowBookmarks` | |
+| Open In > Explorer, Terminal | `RevealIn`, `Terminal.OpenInTerminal` | the terminal opens in the file's folder |
+
 ## Known deviations
 
-- No tab context menu; pinning is in `Window | Editor Tabs`.
+- The tab menu lacks `Split Right/Down` (no splits), `Keep Tab Open` (no preview tabs), `Open Tab in
+  New Window`, `Configure Editor Tabs...`, `Override File Type`, `Run`/`Debug`, `Local History`,
+  `Git`, `Rename File...` (no rename yet, #155) and plugin entries.
+- `Copy Path/Reference...` is a submenu here; PhpStorm opens a chooser with more entries (`Path
+  with Line Number`, `Path from Source Root`, URLs). `Bookmarks` has only `Show Bookmarks...`.
+- The menu has not been compared on screen with a running PhpStorm.
 - No preview tab for a single click in the Project view, no tab limit.
 - No overflow drop-down, only scrolling.
 - The switcher lists only open files, no tool windows and no recently closed files.
@@ -42,7 +67,10 @@ compared side by side with a running PhpStorm.
 
 ## Tests
 
-- `crates/phpr-ui/src/tabs.rs`: closing, pinning, moving, neighbors, recent order, close actions and
-  random operations keeping the invariants.
+- `crates/phpr-ui/src/tabs.rs`: closing, pinning, moving, neighbors, recent order, close actions
+  (also around another tab than the active one) and random operations keeping the invariants.
+- `crates/phpr-ui/src/window/ui_tests.rs`: the entries and their enabled state, `Close`/`Close
+  Other Tabs`/`Close All Tabs` on the tab under the mouse, pin and unpin, `Close Unmodified Tabs`,
+  and the three copy actions.
 - Manual (Windows, Light theme): `Ctrl+Tab`, `Alt+Left`, the switcher with `Ctrl` held, dragging a
   tab. Not checked by hand: pinning, overflow scrolling, closing from the switcher.

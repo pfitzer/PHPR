@@ -183,7 +183,12 @@ impl MainWindow {
                 let available = self.popup_host(|host| host.is_available(id));
                 let toggled = action.toggled == Some(true);
                 let shortcut = self.shortcuts.shortcut_text(id);
-                let text = action.text.clone();
+                // A context menu may word an entry differently (`Close` for `Close Tab`).
+                let text = self
+                    .context_menu
+                    .as_ref()
+                    .and_then(|context| context.text_of(id))
+                    .unwrap_or_else(|| action.text.clone());
                 let mnemonic = action.mnemonic;
                 Row::Item(self.row_shell(level, index, available, cx, |this, fg| {
                     vec![
