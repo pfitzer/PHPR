@@ -2,9 +2,24 @@
 //! thread, and the application waits for them only after its window is gone, so that no process
 //! stays behind and the UI never stalls.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+/// Set once the main window starts closing.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// Notes that the main window is closing. The UI library destroys the window after that and logs
+/// errors about its handle while doing so (see [`is_closing`]).
+pub(crate) fn begin_closing() {
+    CLOSING.store(true, Ordering::Release);
+}
+
+/// Whether the main window has started to close.
+pub fn is_closing() -> bool {
+    CLOSING.load(Ordering::Acquire)
+}
 
 /// The stops that may still be running.
 static PENDING: Mutex<Vec<Receiver<()>>> = Mutex::new(Vec::new());
@@ -46,7 +61,6 @@ pub(crate) fn wait(timeout: Duration) {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
 
