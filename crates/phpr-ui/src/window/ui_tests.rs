@@ -1730,16 +1730,9 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
         merge(ui).is_none()
     });
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "main\ntopic\n");
-    // The merge is committed from the Commit window with a file list that holds only conflicts.
-    // The list still shows the conflict until the status is read again: a conflict cannot be
-    // checked, so the resolved file must be listed before `check_all`.
+    // The status is read right after the resolution, without the polling timer advancing.
     let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
-    let counts =
-        |ui: &Ui| commit.read_with(&ui.cx, |v, _| (v.changes_count(), v.committable_count()));
-    // Before that read (a slow one is followed by a longer pause), only the conflict is listed.
-    assert_eq!(counts(&ui), (1, 0));
     ui.wait("the resolved file in the Commit window", |ui| {
-        ui.cx.executor().advance_clock(Duration::from_secs(11));
         commit.read_with(&ui.cx, |v, _| v.committable_count() == 1)
     });
     ui.cx.update(|w, cx| {
@@ -2666,4 +2659,58 @@ fn the_evaluate_bar_evaluates_adds_watches_and_edits_them(cx: &mut TestAppContex
             .read_with(&ui.cx, |w, _| w.debugging.session.is_none())
     });
     xdebug.join().unwrap();
+}
+
+#[gpui_kit::test]
+fn accepting_a_side_lists_the_file_as_committable_at_once(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "accept side", "base\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["switch", "-qc", "topic"]);
+    std::fs::write(&file, "topic\n").unwrap();
+    git(&dir, &["commit", "-qam", "topic"]);
+    git(&dir, &["switch", "-q", "main"]);
+    std::fs::write(&file, "main\n").unwrap();
+    git(&dir, &["commit", "-qam", "main"]);
+    let merge_output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["merge", "topic"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&merge_output.stdout).contains("CONFLICT"),
+        "git merge: {merge_output:?}"
+    );
+    let window = ui.window.clone();
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait("the conflict in the Commit window", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        commit.read_with(&ui.cx, |v, _| v.changes_count() == 1)
+    });
+    assert_eq!(
+        commit.read_with(&ui.cx, |v, _| v.committable_count()),
+        0,
+        "a conflict cannot be checked"
+    );
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.accept_conflict("test.php".to_owned(), phpr_vcs::Side::Theirs, cx);
+        });
+    });
+    // No clock advance: the status is read right after the resolution.
+    ui.wait("the resolved file in the Commit window", |ui| {
+        commit.read_with(&ui.cx, |v, _| v.committable_count() == 1)
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "topic\n");
 }

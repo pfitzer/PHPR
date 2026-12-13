@@ -242,6 +242,8 @@ Reference: `Merge Conflicts` in PhpStorm's Commit window and its `Merge` dialog.
 - `Accept Yours`/`Accept Theirs` take that version of the whole file and mark it as resolved
   (`git checkout --ours/--theirs`, `git add`). During a rebase git turns the sides around; `Yours`
   is always the commit that is replayed (in a merge the checked out branch).
+  The status is read again right after a file is resolved (`Accept Yours`/`Accept Theirs` or
+  `Apply` in the merge dialog), so the file can be checked and committed at once.
 - `Merge...` opens a dialog `Merge Revisions for <file>` over the window with three columns, as in
   PhpStorm: `Changes from <your branch>` on the left, `Result <file>` in the middle and `Changes
   from <their branch>` on the right (names from the conflict markers; `HEAD` is the checked out
