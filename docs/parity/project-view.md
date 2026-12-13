@@ -174,12 +174,12 @@ Click` (`ProjectView.OpenDirectoriesWithSingleClick`) and `Always Select Opened 
 
 - The options are in the settings file (`project_view.*`, see `docs/settings.md`); **there is no
   menu for them yet** (#158 adds the `⋮` menu).
-- **Defaults**: the maintainer's screenshot showed three options checked, but those are not the
-  defaults. PhpStorm stores an option only when it differs from the default, and its options file
-  (`projectView.xml`) holds `autoscrollToSource` (`Open Files with Single Click`) and
-  `autoscrollFromSource` (`Always Select Opened File`) as `true` and nothing about the other two. So
-  the defaults are: `Enable Preview Tab` **on**, `Open Files with Single Click` **off**, `Open
-  Directories with Single Click` **off**, `Always Select Opened File` **off**.
+- **Defaults**: all four options are **off**, as in the IntelliJ IDEs (confirmed by the maintainer
+  from PyCharm's menu, where none of them is checked). The maintainer's own PhpStorm has the
+  checked ones set by hand: its options file (`projectView.xml`) holds `autoscrollToSource` (`Open
+  Files with Single Click`) and `autoscrollFromSource` (`Always Select Opened File`) as `true`, and
+  an IDE stores only what differs from the default. The preview tab only matters together with
+  `Open Files with Single Click`, so with the defaults nothing opens as a preview.
 - **Open Files with Single Click**: one click on a file opens it. With `Enable Preview Tab` it
   opens as the preview tab, else as a regular tab. A double click (or `Enter`) opens for good.
   Without the option one click only selects and a double click opens, as before.

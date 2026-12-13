@@ -215,11 +215,11 @@ pub struct TerminalSettings {
     pub shell_path: Option<String>,
 }
 
-/// The `Behavior` options of the Project view (`⋮ | Behavior`). The defaults are those of a fresh
-/// PhpStorm 2026.3: its options file stores a value only when it differs from the default, and
-/// only `autoscrollToSource` (`Open Files with Single Click`) and `autoscrollFromSource`
-/// (`Always Select Opened File`) were stored, as `true`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The `Behavior` options of the Project view (`⋮ | Behavior`). All four are off by default, as in
+/// the IntelliJ IDEs (PyCharm's menu shows them unchecked; PhpStorm 2026.3 stores only
+/// `autoscrollToSource` and `autoscrollFromSource`, as `true`, because it stores what differs from
+/// the default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectViewSettings {
     /// `Enable Preview Tab`: a file opened by a single click replaces the preview tab, until it is
@@ -231,17 +231,6 @@ pub struct ProjectViewSettings {
     pub open_directories_with_single_click: bool,
     /// `Always Select Opened File`: the Project view selects the file of the active tab.
     pub always_select_opened_file: bool,
-}
-
-impl Default for ProjectViewSettings {
-    fn default() -> ProjectViewSettings {
-        ProjectViewSettings {
-            preview_tab: true,
-            open_files_with_single_click: false,
-            open_directories_with_single_click: false,
-            always_select_opened_file: false,
-        }
-    }
 }
 
 /// Git (`Settings | Version Control | Git`).
@@ -493,7 +482,7 @@ mod tests {
     #[test]
     fn the_project_view_options_have_the_defaults_of_phpstorm() {
         let options = Settings::default().project_view;
-        assert!(options.preview_tab, "Enable Preview Tab");
+        assert!(!options.preview_tab);
         assert!(!options.open_files_with_single_click);
         assert!(!options.open_directories_with_single_click);
         assert!(!options.always_select_opened_file);
@@ -502,7 +491,7 @@ mod tests {
             serde_json::from_str(r#"{"project_view":{"open_files_with_single_click":true}}"#)
                 .expect("parse");
         assert!(settings.project_view.open_files_with_single_click);
-        assert!(settings.project_view.preview_tab);
+        assert!(!settings.project_view.preview_tab);
         let json = serde_json::to_string(&settings).expect("serialize");
         let back: Settings = serde_json::from_str(&json).expect("parse");
         assert_eq!(back.project_view, settings.project_view);
