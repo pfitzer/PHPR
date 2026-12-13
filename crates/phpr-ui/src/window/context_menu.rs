@@ -8,6 +8,7 @@ use gpui_kit::gpui::{
     anchored, deferred,
 };
 use phpr_keymap::{ActionId, MainMenu, Menu, MenuHost, MenuItem, MenuNavigator};
+use phpr_project::WslPath;
 
 use super::MainWindow;
 use super::new_element::TEMPLATE_ACTIONS;
@@ -15,8 +16,15 @@ use crate::find_dialog::FindMode;
 use crate::tabs::CloseSet;
 
 /// The actions of the Project view's menu. Every one of them has behavior.
-const PROJECT_ACTIONS: [&str; 9] = [
+const PROJECT_ACTIONS: [&str; 16] = [
     "Vcs.ShowTabbedFileHistory",
+    "$Cut",
+    "$Copy",
+    "$Paste",
+    "CopyAbsolutePath",
+    "CopyFileName",
+    "CopyContentRootPath",
+    "PHPR.CopyWslPath",
     "RenameElement",
     "$Delete",
     "FindInPath",
@@ -44,7 +52,7 @@ const TERMINAL_ACTIONS: [&str; 10] = [
 
 /// The actions of the menu of an editor tab. Entries of PhpStorm's menu that PHPR cannot do yet are
 /// left out (see `docs/parity/editor-tabs.md`).
-const TAB_ACTIONS: [&str; 12] = [
+const TAB_ACTIONS: [&str; 13] = [
     "CloseContent",
     "CloseAllEditorsButActive",
     "CloseAllEditors",
@@ -52,6 +60,7 @@ const TAB_ACTIONS: [&str; 12] = [
     "CopyAbsolutePath",
     "CopyFileName",
     "CopyContentRootPath",
+    "PHPR.CopyWslPath",
     "PinActiveEditorTab",
     "ShowBookmarks",
     "RevealIn",
@@ -124,6 +133,23 @@ fn submenu(id: &str, text: &str, mnemonic: char, items: Vec<MenuItem>) -> MenuIt
     })
 }
 
+/// `Copy Path/Reference...`: the absolute path, the file name, the path from the project root and,
+/// in a WSL distribution, the Linux path.
+fn copy_reference_menu() -> MenuItem {
+    MenuItem::Submenu(Menu {
+        id: "CopyReferencePopupGroup".to_owned(),
+        text: "Copy Path/Reference\u{2026}".to_owned(),
+        mnemonic: None,
+        items: vec![
+            action("CopyAbsolutePath"),
+            action("CopyFileName"),
+            MenuItem::Separator,
+            action("CopyContentRootPath"),
+            action("PHPR.CopyWslPath"),
+        ],
+    })
+}
+
 /// PhpStorm's menu of the Project view, with the entries PHPR can perform, in its order.
 fn project_menu() -> MainMenu {
     MainMenu {
@@ -138,6 +164,11 @@ fn project_menu() -> MainMenu {
                     'N',
                     TEMPLATE_ACTIONS.iter().map(|(id, _)| action(id)).collect(),
                 ),
+                MenuItem::Separator,
+                action("$Cut"),
+                action("$Copy"),
+                copy_reference_menu(),
+                action("$Paste"),
                 MenuItem::Separator,
                 action("FindInPath"),
                 action("ReplaceInPath"),
@@ -205,17 +236,7 @@ fn tab_menu() -> MainMenu {
                 action("CloseAllEditors"),
                 action("CloseAllUnmodifiedEditors"),
                 MenuItem::Separator,
-                MenuItem::Submenu(Menu {
-                    id: "CopyReferencePopupGroup".to_owned(),
-                    text: "Copy Path/Reference\u{2026}".to_owned(),
-                    mnemonic: None,
-                    items: vec![
-                        action("CopyAbsolutePath"),
-                        action("CopyFileName"),
-                        MenuItem::Separator,
-                        action("CopyContentRootPath"),
-                    ],
-                }),
+                copy_reference_menu(),
                 MenuItem::Separator,
                 action("PinActiveEditorTab"),
                 MenuItem::Separator,
@@ -252,6 +273,7 @@ fn copied_text(action: &str, path: &Path, root: Option<&Path>) -> Option<String>
         "CopyFileName" => path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned()),
+        "PHPR.CopyWslPath" => WslPath::parse(path).map(|wsl| wsl.linux_path().to_owned()),
         "CopyContentRootPath" => {
             let relative = path.strip_prefix(root?).ok()?;
             let parts: Vec<_> = relative
@@ -292,12 +314,20 @@ impl MainWindow {
         let menu = project_menu();
         let mut navigator = MenuNavigator::new();
         navigator.click_menu(0, &menu);
+        let mut unavailable = Vec::new();
+        // Nothing to paste, and no Linux path outside of a WSL distribution.
+        if !self.can_paste(cx) {
+            unavailable.push(ActionId::new("$Paste"));
+        }
+        if WslPath::parse(&path).is_none() {
+            unavailable.push(ActionId::new("PHPR.CopyWslPath"));
+        }
         self.context_menu = Some(ContextMenu {
             menu,
             navigator,
             position,
             target: ContextTarget::Path(path),
-            unavailable: Vec::new(),
+            unavailable,
             texts: Vec::new(),
         });
         cx.notify();
@@ -334,6 +364,11 @@ impl MainWindow {
                 .as_deref()
                 .zip(root.as_deref())
                 .is_some_and(|(path, root)| path.starts_with(root)),
+        );
+        off(
+            "PHPR.CopyWslPath",
+            path.as_deref()
+                .is_none_or(|path| WslPath::parse(path).is_none()),
         );
         off("RenameFile", path.is_none());
         off("RevealIn", path.is_none());
@@ -388,7 +423,7 @@ impl MainWindow {
                 self.scroll_to_active_tab();
             }
             "ShowBookmarks" => self.open_bookmarks(window, cx),
-            "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" => {
+            "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" | "PHPR.CopyWslPath" => {
                 let root = self.project_view.read(cx).project_root();
                 if let Some(text) =
                     path.and_then(|path| copied_text(action, &path, root.as_deref()))
@@ -487,6 +522,14 @@ impl MainWindow {
             "ShowBookmarks" => self.open_bookmarks(window, cx),
             "$Delete" => self.ask_delete(path.clone(), window, cx),
             "RenameElement" => self.ask_rename(path.clone(), window, cx),
+            "$Cut" => self.copy_files(path.clone(), true, cx),
+            "$Copy" => self.copy_files(path.clone(), false, cx),
+            "$Paste" => self.paste_files(&path, window, cx),
+            "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" | "PHPR.CopyWslPath" => {
+                if let Some(text) = copied_text(action.as_str(), &path, root.as_deref()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
             "Vcs.ShowTabbedFileHistory" => self.show_file_history(&path, window, cx),
             "RevealIn" => cx.reveal_path(&path),
             "Terminal.OpenInTerminal" => {

@@ -47,6 +47,7 @@ activate the tab.
 | Copy Path/Reference... > Absolute Path | `CopyAbsolutePath` | |
 | Copy Path/Reference... > File Name | `CopyFileName` | |
 | Copy Path/Reference... > Path from Content Root | `CopyContentRootPath` | `/` separators; project root as content root |
+| Copy Path/Reference... > Path in WSL | `PHPR.CopyWslPath` | only for a file in a WSL distribution (#156) |
 | Pin Tab / Unpin Tab | `PinActiveEditorTab` | |
 | Bookmarks > Show Bookmarks... | `ShowBookmarks` | |
 | Open In > Explorer, Terminal | `RevealIn`, `Terminal.OpenInTerminal` | the terminal opens in the file's folder |

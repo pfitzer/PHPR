@@ -2671,6 +2671,12 @@
       "description": ""
     },
     {
+      "id": "PHPR.CopyWslPath",
+      "group": "Edit",
+      "text": "Path in WSL",
+      "description": "Copy the Linux path of a file in a WSL distribution (not an action of PhpStorm)"
+    },
+    {
       "id": "CopyFileName",
       "group": "Edit",
       "text": "File Name",

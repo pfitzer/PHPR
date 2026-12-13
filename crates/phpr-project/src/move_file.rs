@@ -1,5 +1,5 @@
-//! Renaming and moving files and folders of a project. Nothing that exists is overwritten, and
-//! nothing leaves the project.
+//! Renaming, moving and copying files and folders of a project. Nothing that exists is
+//! overwritten, and nothing is written outside the project.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -140,6 +140,119 @@ pub fn move_into(root: &Path, path: &Path, folder: &Path) -> Result<PathBuf, Mov
     Ok(target)
 }
 
+/// How a file or folder goes into another folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    /// The original stays.
+    Copy,
+    /// The original is gone afterwards.
+    Move,
+}
+
+/// Copies `from` to `to`, folders with everything in them. A link to a file is copied as the file;
+/// a link to a folder is refused, so that nothing outside is copied by accident.
+fn copy_tree(from: &Path, to: &Path) -> Result<(), MoveError> {
+    let failed = |path: &Path, message: String| MoveError::Failed {
+        path: path.to_owned(),
+        message,
+    };
+    let meta = std::fs::symlink_metadata(from).map_err(|err| failed(from, err.to_string()))?;
+    let is_folder = if meta.file_type().is_symlink() {
+        std::fs::metadata(from).is_ok_and(|target| target.is_dir())
+    } else {
+        meta.is_dir()
+    };
+    if is_folder && meta.file_type().is_symlink() {
+        return Err(failed(from, "a link to a folder is not copied".to_owned()));
+    }
+    if !is_folder {
+        return std::fs::copy(from, to)
+            .map(|_| ())
+            .map_err(|err| failed(from, err.to_string()));
+    }
+    std::fs::create_dir(to).map_err(|err| failed(to, err.to_string()))?;
+    let entries = std::fs::read_dir(from).map_err(|err| failed(from, err.to_string()))?;
+    for entry in entries {
+        let entry = entry.map_err(|err| failed(from, err.to_string()))?;
+        copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+/// Copies or moves `source` into `folder` of the project at `root` under `name`, and returns the new
+/// path. A copy may come from outside the project (from the file manager); a move may not. If
+/// something fails halfway, what was copied so far is removed again.
+///
+/// # Errors
+/// If `folder` is not inside the project or not a folder, `source` is missing, a move is of
+/// something outside the project, the folder is `source` or below it, the name is invalid or taken,
+/// or the file system refuses.
+pub fn transfer(
+    root: &Path,
+    source: &Path,
+    folder: &Path,
+    name: &str,
+    mode: Transfer,
+) -> Result<PathBuf, MoveError> {
+    check_name(name)?;
+    if folder != root && !inside(root, folder) {
+        return Err(MoveError::Outside(folder.to_owned()));
+    }
+    if !folder.is_dir() {
+        return Err(MoveError::NotAFolder(folder.to_owned()));
+    }
+    if mode == Transfer::Move && !inside(root, source) {
+        return Err(MoveError::Outside(source.to_owned()));
+    }
+    if std::fs::symlink_metadata(source).is_err() {
+        return Err(MoveError::Failed {
+            path: source.to_owned(),
+            message: "it does not exist any more".to_owned(),
+        });
+    }
+    if folder.starts_with(source) {
+        return Err(MoveError::IntoItself);
+    }
+    let target = folder.join(name);
+    if taken(&target) {
+        return Err(MoveError::Exists(name.to_owned()));
+    }
+    match mode {
+        Transfer::Move => do_move(source, &target)?,
+        Transfer::Copy => {
+            if let Err(err) = copy_tree(source, &target) {
+                // Only what this call made: the target did not exist.
+                let _ = std::fs::remove_dir_all(&target).or_else(|_| std::fs::remove_file(&target));
+                return Err(err);
+            }
+        }
+    }
+    Ok(target)
+}
+
+/// A free name for a copy of `name` in `folder`: `name` itself if it is free, else `a copy.php`,
+/// `a copy 2.php` and so on.
+#[must_use]
+pub fn free_name(folder: &Path, name: &str) -> String {
+    if !taken(&folder.join(name)) {
+        return name.to_owned();
+    }
+    let (stem, extension) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                format!("{stem} copy{extension}")
+            } else {
+                format!("{stem} copy {n}{extension}")
+            }
+        })
+        .find(|candidate| !taken(&folder.join(candidate)))
+        .unwrap_or_else(|| name.to_owned())
+}
+
 /// The path `old` has after `from` was moved to `to`, if it was `from` or below it.
 #[must_use]
 pub fn moved_path(old: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
@@ -267,6 +380,110 @@ mod tests {
             move_into(&root, &outside.join("x"), &root),
             Err(MoveError::Outside(_))
         ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_or_a_folder_is_copied_and_the_original_stays() {
+        let root = project("copy");
+        std::fs::write(root.join("src/sub/deep.php"), "deep").unwrap();
+        let file = transfer(
+            &root,
+            &root.join("a.php"),
+            &root.join("src"),
+            "a.php",
+            Transfer::Copy,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "a");
+        assert!(root.join("a.php").is_file());
+        let folder = transfer(&root, &root.join("src"), &root, "lib", Transfer::Copy).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("sub/deep.php")).unwrap(),
+            "deep"
+        );
+        assert!(root.join("src/sub/deep.php").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_copy_never_replaces_and_cannot_go_into_itself_or_out_of_the_project() {
+        let root = project("copy-rules");
+        let busy = transfer(&root, &root.join("a.php"), &root, "b.php", Transfer::Copy);
+        assert!(matches!(busy, Err(MoveError::Exists(_))));
+        assert_eq!(std::fs::read_to_string(root.join("b.php")).unwrap(), "b");
+        let inside_itself = transfer(
+            &root,
+            &root.join("src"),
+            &root.join("src/sub"),
+            "x",
+            Transfer::Copy,
+        );
+        assert!(matches!(inside_itself, Err(MoveError::IntoItself)));
+        let outside = root.parent().unwrap().to_owned();
+        let out = transfer(
+            &root,
+            &root.join("a.php"),
+            &outside,
+            "a.php",
+            Transfer::Copy,
+        );
+        assert!(matches!(out, Err(MoveError::Outside(_))));
+        let bad_name = transfer(&root, &root.join("a.php"), &root, "x/y", Transfer::Copy);
+        assert!(matches!(bad_name, Err(MoveError::InvalidName(_))));
+        let missing = transfer(&root, &root.join("nope"), &root, "n", Transfer::Copy);
+        assert!(matches!(missing, Err(MoveError::Failed { .. })));
+        assert!(!root.join("n").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn something_from_outside_can_be_copied_in_but_not_moved() {
+        let root = project("outside-copy");
+        let other = project("outside-source");
+        let copied = transfer(
+            &root,
+            &other.join("a.php"),
+            &root,
+            "from-outside.php",
+            Transfer::Copy,
+        )
+        .unwrap();
+        assert!(copied.is_file() && other.join("a.php").is_file());
+        let moved = transfer(&root, &other.join("a.php"), &root, "x.php", Transfer::Move);
+        assert!(matches!(moved, Err(MoveError::Outside(_))));
+        assert!(other.join("a.php").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(other).unwrap();
+    }
+
+    #[test]
+    fn a_move_under_another_name_works() {
+        let root = project("move-as");
+        let new = transfer(
+            &root,
+            &root.join("a.php"),
+            &root.join("src"),
+            "moved.php",
+            Transfer::Move,
+        )
+        .unwrap();
+        assert_eq!(new, root.join("src/moved.php"));
+        assert!(!root.join("a.php").exists() && new.is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_free_name_is_the_name_or_a_numbered_copy() {
+        let root = project("free-name");
+        assert_eq!(free_name(&root, "new.php"), "new.php");
+        assert_eq!(free_name(&root, "a.php"), "a copy.php");
+        std::fs::write(root.join("a copy.php"), "").unwrap();
+        assert_eq!(free_name(&root, "a.php"), "a copy 2.php");
+        std::fs::create_dir(root.join("lib")).unwrap();
+        assert_eq!(free_name(&root, "lib"), "lib copy");
+        std::fs::write(root.join(".env"), "").unwrap();
+        assert_eq!(free_name(&root, ".env"), ".env copy");
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -37,6 +37,14 @@ pub(crate) enum ProjectViewEvent {
     Delete(PathBuf),
     /// `Shift+F6` on the selected file or folder.
     Rename(PathBuf),
+    /// `Ctrl+X` on the selected file or folder.
+    Cut(PathBuf),
+    /// `Ctrl+C` on the selected file or folder.
+    Copy(PathBuf),
+    /// `Ctrl+V`: paste into the selected folder, or the folder of the selected file.
+    Paste(PathBuf),
+    /// `Ctrl+Shift+C`: the absolute path of the selected file or folder as text.
+    CopyPath(PathBuf),
     /// `F6` on the selected file or folder.
     Move(PathBuf),
     /// A file or folder was dropped on a folder.
@@ -292,6 +300,20 @@ impl ProjectView {
                 cx.emit(ProjectViewEvent::ContextMenu(path, at));
             }
             return true;
+        }
+        // The clipboard keys.
+        if m.control && !m.alt && !m.platform {
+            let event = match (event.keystroke.key.as_str(), m.shift) {
+                ("x", false) => self.selected.clone().map(ProjectViewEvent::Cut),
+                ("c", false) => self.selected.clone().map(ProjectViewEvent::Copy),
+                ("c", true) => self.selected.clone().map(ProjectViewEvent::CopyPath),
+                ("v", false) => self.selected.clone().map(ProjectViewEvent::Paste),
+                _ => None,
+            };
+            if let Some(event) = event {
+                cx.emit(event);
+                return true;
+            }
         }
         // `Rename...` and `Move...`, the keys of the refactorings.
         if event.keystroke.key == "f6" && !m.control && !m.alt && !m.platform {

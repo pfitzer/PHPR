@@ -9,7 +9,7 @@ use gpui_kit::gpui::{
     KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
     Window, div, px,
 };
-use phpr_project::{MoveError, move_into, moved_path, rename};
+use phpr_project::{MoveError, Transfer, move_into, moved_path, rename, transfer};
 use phpr_settings::{Bookmark, Breakpoint};
 
 use super::{MainWindow, color};
@@ -18,12 +18,19 @@ use crate::metrics;
 use crate::text_field::{FieldKey, TextField};
 
 /// What the dialog does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Operation {
     /// Gives the file another name.
     Rename,
     /// Moves it into another folder.
     Move,
+    /// A paste found the name taken: asks for another one for the copy (or the move, if cut).
+    Paste {
+        /// Where it goes.
+        folder: PathBuf,
+        /// `Cut`, not `Copy`.
+        cut: bool,
+    },
 }
 
 /// The open dialog.
@@ -50,7 +57,7 @@ impl FileOpDialog {
 
     #[cfg(test)]
     pub(super) fn operation(&self) -> Operation {
-        self.operation
+        self.operation.clone()
     }
 
     #[cfg(test)]
@@ -116,6 +123,7 @@ impl MainWindow {
                 "moved"
             };
             self.show_message(format!("The project folder cannot be {what} here"), cx);
+            self.cancel_paste();
             return;
         }
         let directory = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
@@ -164,9 +172,47 @@ impl MainWindow {
         self.open_file_op(Operation::Move, path, text, (0, length), window, cx);
     }
 
+    /// A paste found the name `source` has taken in `folder`: asks for another one, `suggestion`
+    /// first, with the name without its extension selected.
+    pub(super) fn ask_paste_name(
+        &mut self,
+        source: PathBuf,
+        folder: PathBuf,
+        cut: bool,
+        suggestion: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let directory = std::fs::symlink_metadata(&source).is_ok_and(|m| m.is_dir());
+        let selected = base_len(&suggestion, directory);
+        self.open_file_op(
+            Operation::Paste { folder, cut },
+            source,
+            suggestion,
+            (0, selected),
+            window,
+            cx,
+        );
+        // Nothing opened (another dialog is in the way): the paste cannot go on.
+        if !matches!(
+            self.file_op_dialog.as_ref().map(|d| &d.operation),
+            Some(Operation::Paste { .. })
+        ) {
+            self.cancel_paste();
+        }
+    }
+
     fn close_file_op(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What is running cannot be called back.
         if self.file_op_dialog.as_ref().is_some_and(|d| !d.working) {
+            // Leaving the question of a paste leaves the rest of the paste undone.
+            if self
+                .file_op_dialog
+                .as_ref()
+                .is_some_and(|d| matches!(d.operation, Operation::Paste { .. }))
+            {
+                self.cancel_paste();
+            }
             self.file_op_dialog = None;
             self.sync_focus(window, cx);
             cx.notify();
@@ -182,9 +228,13 @@ impl MainWindow {
         if dialog.working {
             return;
         }
-        let (operation, path, typed) = (dialog.operation, dialog.path.clone(), dialog.field.text());
+        let (operation, path, typed) = (
+            dialog.operation.clone(),
+            dialog.path.clone(),
+            dialog.field.text(),
+        );
         // Validate the name first, so that a typo does not touch the files.
-        if operation == Operation::Rename
+        if matches!(operation, Operation::Rename | Operation::Paste { .. })
             && let Err(err) = phpr_project::check_name(&typed)
         {
             dialog.problem = Some(err.to_string());
@@ -193,12 +243,16 @@ impl MainWindow {
         }
         dialog.working = true;
         dialog.problem = None;
-        // What is written to the new place should be what the editors show.
+        // What is written to the new place should be what the editors show (a copy is of the file).
         for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
             if editor.read(cx).path().is_some_and(|p| p.starts_with(&path)) {
                 editor.update(cx, |editor, _cx| editor.save_now());
             }
         }
+        let paste = match &operation {
+            Operation::Paste { cut, .. } => Some(*cut),
+            _ => None,
+        };
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let from = path.clone();
@@ -207,13 +261,20 @@ impl MainWindow {
                     match operation {
                         Operation::Rename => rename(&root, &from, typed.trim()),
                         Operation::Move => move_into(&root, &from, &target_folder(&root, &typed)),
+                        Operation::Paste { folder, cut } => {
+                            let mode = if cut { Transfer::Move } else { Transfer::Copy };
+                            transfer(&root, &from, &folder, typed.trim(), mode)
+                        }
                     }
                 })
                 .await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(new_path) => {
                     this.file_op_dialog = None;
-                    this.after_move(&path, &new_path, window, cx);
+                    match paste {
+                        Some(cut) => this.paste_item_done(&path, &new_path, cut, window, cx),
+                        None => this.after_move(&path, &new_path, window, cx),
+                    }
                 }
                 Err(err) => {
                     if let Some(dialog) = &mut this.file_op_dialog {
@@ -230,7 +291,13 @@ impl MainWindow {
 
     /// Lets everything that knows `from` follow it to `to`: open tabs and the language server,
     /// bookmarks, breakpoints and the Project view.
-    fn after_move(&mut self, from: &Path, to: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn after_move(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let moved: Vec<(Entity<EditorView>, PathBuf, PathBuf)> = self
             .tabs
             .iter()
@@ -327,7 +394,7 @@ impl MainWindow {
         let dialog = self.file_op_dialog.as_ref()?;
         let ui = &self.theme.ui;
         let name = dialog.name();
-        let (title, label) = match dialog.operation {
+        let (title, label) = match &dialog.operation {
             Operation::Rename => (
                 "Rename".to_owned(),
                 format!("Rename {} '{name}' to:", dialog.kind()),
@@ -342,6 +409,21 @@ impl MainWindow {
                     }
                 ),
                 format!("Move {} '{name}' to directory:", dialog.kind()),
+            ),
+            Operation::Paste { cut, .. } => (
+                format!(
+                    "{} {}",
+                    if *cut { "Move" } else { "Copy" },
+                    if dialog.directory {
+                        "Directory"
+                    } else {
+                        "File"
+                    }
+                ),
+                format!(
+                    "A {} named '{name}' is in the folder already. New name:",
+                    dialog.kind()
+                ),
             ),
         };
         let (before, selected, after) = dialog.field.split3();
