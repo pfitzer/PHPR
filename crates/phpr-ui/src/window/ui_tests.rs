@@ -579,13 +579,66 @@ fn terminal_text(ui: &Ui) -> String {
     })
 }
 
+/// Settings for the terminal tests: `sh` without the user's startup files where there is one,
+/// whatever `SHELL` is. (PowerShell on Windows reads its profile.)
+fn terminal_settings() -> Settings {
+    let mut settings = Settings::default();
+    settings.terminal.shell_path = cfg!(unix).then(|| "/bin/sh".to_owned());
+    settings
+}
+
+/// Waits until the shell of the shown terminal answers a command. That does not depend on how
+/// its prompt looks (zsh shows `%`, a prompt can be anything).
+fn wait_for_shell(ui: &mut Ui) {
+    ui.wait("the shell to start", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.terminals
+                .active()
+                .is_some_and(|tab| tab.view.read(cx).has_session())
+        })
+    });
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        // The shell builds the word, so that the typed command does not contain it. Input typed
+        // before a line editor has started can be lost: ask again until it answers.
+        ui.type_text(if cfg!(windows) {
+            "echo ('re'+'ady')"
+        } else {
+            "echo re\"\"ady"
+        });
+        ui.keys("enter");
+        let ask_again = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < ask_again {
+            ui.cx.run_until_parked();
+            if terminal_text(ui).contains("ready") {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(Instant::now() < end, "the shell did not answer");
+    }
+}
+
+/// Waits until the terminal shows no new output for a moment.
+fn settle_terminal(ui: &mut Ui) {
+    let mut last = terminal_text(ui);
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(300));
+        ui.cx.run_until_parked();
+        let now = terminal_text(ui);
+        if now == last {
+            return;
+        }
+        last = now;
+    }
+    panic!("the terminal does not stop writing");
+}
+
 #[gpui_kit::test]
 fn the_terminal_starts_in_the_project_and_gets_the_keys(cx: &mut TestAppContext) {
-    let mut ui = Ui::start(cx, "terminal dir", "<?php\n", Settings::default(), true);
+    let mut ui = Ui::start(cx, "terminal dir", "<?php\n", terminal_settings(), true);
     ui.keys("alt-f12");
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     let directory = terminal_directory(&ui);
     let root = ui
         .window
@@ -610,11 +663,9 @@ fn the_terminal_starts_in_the_project_and_gets_the_keys(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn the_terminal_closes_when_the_shell_exits(cx: &mut TestAppContext) {
-    let mut ui = Ui::start(cx, "terminal exit", "<?php\n", Settings::default(), true);
+    let mut ui = Ui::start(cx, "terminal exit", "<?php\n", terminal_settings(), true);
     ui.keys("alt-f12");
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     ui.type_text("exit");
     ui.keys("enter");
     ui.wait("the Terminal tool window to close", |ui| {
@@ -679,18 +730,14 @@ fn terminal_directory(ui: &Ui) -> Option<std::path::PathBuf> {
 
 #[gpui_kit::test]
 fn terminal_tabs_open_switch_and_close(cx: &mut TestAppContext) {
-    let mut ui = Ui::start(cx, "terminal tabs", "<?php\n", Settings::default(), true);
+    let mut ui = Ui::start(cx, "terminal tabs", "<?php\n", terminal_settings(), true);
     let names = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
     ui.keys("alt-f12");
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     let project = terminal_directory(&ui);
 
     ui.keys("ctrl-shift-t");
-    ui.wait("the prompt of the second tab", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     assert_eq!(terminal_tabs(&ui), (names(&["Local", "Local (2)"]), 1));
     // Every new tab starts in the project directory.
     assert_eq!(terminal_directory(&ui), project);
@@ -707,9 +754,7 @@ fn terminal_tabs_open_switch_and_close(cx: &mut TestAppContext) {
     assert_eq!(terminal_tabs(&ui), (names(&["Local (2)", "Local"]), 1));
 
     // A shell that exits closes its own tab only.
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     ui.type_text("exit");
     ui.keys("enter");
     ui.wait("the exited tab to close", |ui| {
@@ -726,7 +771,7 @@ fn terminal_tabs_open_switch_and_close(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
-    let mut ui = Ui::start(cx, "terminal folder", "<?php\n", Settings::default(), true);
+    let mut ui = Ui::start(cx, "terminal folder", "<?php\n", terminal_settings(), true);
     let folder = ui.dir.join("sub folder");
     std::fs::create_dir_all(&folder).unwrap();
     let window = ui.window.clone();
@@ -737,9 +782,7 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
     });
     // `Open In | Terminal` by keyboard: New, Find, Replace, Git, Delete, Bookmarks, Open In.
     ui.keys("down down down down down down down right down enter");
-    ui.wait("the shell prompt in the folder", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
 }
@@ -751,13 +794,11 @@ fn a_terminal_tab_can_be_renamed(cx: &mut TestAppContext) {
         "terminal rename",
         "<?php
 ",
-        Settings::default(),
+        terminal_settings(),
         true,
     );
     ui.keys("alt-f12");
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     let window = ui.window.clone();
     let rename = |ui: &mut Ui| {
         ui.cx.update(|w, cx| {
@@ -783,11 +824,9 @@ fn a_terminal_tab_can_be_renamed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_shell_chosen_in_the_menu_starts_in_the_project(cx: &mut TestAppContext) {
-    let mut ui = Ui::start(cx, "shell menu", "<?php\n", Settings::default(), true);
+    let mut ui = Ui::start(cx, "shell menu", "<?php\n", terminal_settings(), true);
     ui.keys("alt-f12");
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     let project = terminal_directory(&ui);
     let window = ui.window.clone();
     ui.cx.update(|_, cx| {
@@ -811,9 +850,7 @@ fn a_shell_chosen_in_the_menu_starts_in_the_project(cx: &mut TestAppContext) {
             this.open_chosen_shell(choice.clone(), w, cx);
         });
     });
-    ui.wait("the prompt of the chosen shell", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     assert_eq!(
         terminal_tabs(&ui),
         (vec!["Local".to_owned(), choice.tab], 1)
@@ -2781,13 +2818,11 @@ fn a_right_click_in_the_terminal_opens_its_menu_and_copy_needs_a_selection(
         "terminal menu",
         "<?php
 ",
-        Settings::default(),
+        terminal_settings(),
         true,
     );
     ui.keys("alt-f12");
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(&mut ui);
     ui.type_text("echo copyme");
     ui.keys("enter");
     ui.wait("the output", |ui| {
@@ -2836,25 +2871,10 @@ fn the_terminal_menu_clears_scrolls_and_opens_and_closes_tabs(cx: &mut TestAppCo
         "terminal menu 2",
         "<?php
 ",
-        Settings::default(),
+        terminal_settings(),
         true,
     );
-    ui.keys("alt-f12");
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
-    // The marker is built by the shell: the typed command does not contain it as a whole.
-    ui.type_text(if cfg!(windows) {
-        "1..300; echo ('en'+'ded')"
-    } else {
-        "seq 1 300; echo en\"\"ded"
-    });
-    ui.keys("enter");
-    // Wait for the end of the output and the next prompt: later lines would move the view.
-    ui.wait("the long output and the prompt", |ui| {
-        let text = terminal_text(ui);
-        text.contains("ended") && text.ends_with(['>', '$'])
-    });
+    let _view = terminal_with_history(&mut ui);
     assert_eq!(terminal_scrolled(&ui), 0);
 
     // Lines and pages, from the menu and by their shortcuts.
@@ -2903,19 +2923,18 @@ fn the_terminal_menu_clears_scrolls_and_opens_and_closes_tabs(cx: &mut TestAppCo
 /// The shown terminal after a long output, with its prompt back.
 fn terminal_with_history(ui: &mut Ui) -> Entity<crate::terminal_view::TerminalView> {
     ui.keys("alt-f12");
-    ui.wait("the shell prompt", |ui| {
-        terminal_text(ui).contains(['>', '$'])
-    });
+    wait_for_shell(ui);
     ui.type_text(if cfg!(windows) {
         "1..300; echo ('en'+'ded')"
     } else {
         "seq 1 300; echo en\"\"ded"
     });
     ui.keys("enter");
-    ui.wait("the long output and the prompt", |ui| {
-        let text = terminal_text(ui);
-        text.contains("ended") && text.ends_with(['>', '$'])
+    ui.wait("the end of the long output", |ui| {
+        terminal_text(ui).contains("ended")
     });
+    // The prompt follows; later lines would move the view.
+    settle_terminal(ui);
     ui.window
         .read_with(&ui.cx, |w, _| {
             w.terminals.active().map(|tab| tab.view.clone())
