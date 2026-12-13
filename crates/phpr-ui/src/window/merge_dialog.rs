@@ -7,7 +7,8 @@ use gpui_kit::gpui::{
 };
 
 use super::{MainWindow, color};
-use crate::merge_view::{MergeView, MergeViewEvent};
+use crate::editor_view::EditorView;
+use crate::merge_view::{MergeView, MergeViewEvent, ResultStyle};
 
 /// The open dialog.
 pub(super) struct MergeDialog {
@@ -26,7 +27,15 @@ impl MainWindow {
         }
         self.popup = None;
         let (theme, target) = (self.theme.clone(), path.to_owned());
-        let view = cx.new(|cx| MergeView::new(theme, repository, target, cx));
+        let (tab_width, indent) = self.session.code_style();
+        let style = ResultStyle {
+            kind: self.kind,
+            highlight_limit: self.session.highlight_limit(),
+            tab_width,
+            indent,
+            appearance: self.session.editor_settings(),
+        };
+        let view = cx.new(|cx| MergeView::new(theme, style, repository, target, cx));
         cx.subscribe_in(&view, window, |this, _view, event, window, cx| {
             match event {
                 MergeViewEvent::Resolved(path) => {
@@ -34,6 +43,11 @@ impl MainWindow {
                     this.reread_git_status(cx);
                 }
                 MergeViewEvent::Cancelled => {}
+                MergeViewEvent::Loaded => {
+                    // The editor of the result takes the keyboard.
+                    this.sync_focus(window, cx);
+                    return;
+                }
             }
             this.close_merge_dialog(window, cx);
         })
@@ -60,10 +74,19 @@ impl MainWindow {
         if self.merge_dialog.is_none() {
             return false;
         }
-        if event.keystroke.key == "escape" {
+        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
             self.close_merge_dialog(window, cx);
+            return true;
         }
-        true
+        // Everything else goes to the editor of the result; before it exists the dialog takes all.
+        self.merge_editor(cx).is_none()
+    }
+
+    /// The editor of the result in the open dialog.
+    pub(super) fn merge_editor(&self, cx: &gpui_kit::gpui::App) -> Option<Entity<EditorView>> {
+        self.merge_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.view.read(cx).editor().cloned())
     }
 
     pub(super) fn merge_overlay(&self) -> Option<AnyElement> {

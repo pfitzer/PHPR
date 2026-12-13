@@ -62,7 +62,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   [branch popup](docs/parity/git.md) (switch, create, rename, delete), `Fetch`, `Pull...` and
   `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, the history of
   commit messages, merge and rebase with `Continue`/`Abort`, resolving conflicts
-  (`Accept Yours`, `Accept Theirs`, a three-column `Merge...` dialog), `Rollback...` (`Ctrl+Alt+Z`), the `Log` tab (commits of all branches with labels, search by text or hash, the files and the diff of a commit; a click on an annotation jumps to its commit) and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
+  (`Accept Yours`, `Accept Theirs`, a three-column `Merge...` dialog with an editable result), `Rollback...` (`Ctrl+Alt+Z`), the `Log` tab (commits of all branches with labels, search by text or hash, the files and the diff of a commit; a click on an annotation jumps to its commit) and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
   distribution). No commit graph, stash or worktrees yet.
 - **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a

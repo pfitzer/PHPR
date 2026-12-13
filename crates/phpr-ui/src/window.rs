@@ -1309,6 +1309,13 @@ impl MainWindow {
     /// keyboard focus between the editor and the window root (which stands in for tool windows).
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_terminal(window, cx);
+        if let Some(editor) = self.merge_editor(cx) {
+            // The editor of the merge dialog's result: it takes typing, the window the shortcuts.
+            self.shortcuts.set_focus(Focus::Editor);
+            let target = editor.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+            return;
+        }
         if self.trust_dialog.is_some()
             || self.push_dialog.is_some()
             || self.new_element.is_some()
@@ -1544,6 +1551,15 @@ impl MainWindow {
             return;
         }
         for action in performed {
+            // The merge dialog's result is an editor; the rest of the window waits.
+            if self.merge_dialog.is_some() && action.as_str() != "Exit" {
+                if EDITOR_ACTIONS.contains(&action.as_str())
+                    && let Some(editor) = self.merge_editor(cx)
+                {
+                    editor.update(cx, |editor, cx| editor.perform(action.as_str(), cx));
+                }
+                continue;
+            }
             // The menu bar stays usable for closing the window only.
             if (self.trust_dialog.is_some()
                 || self.push_dialog.is_some()
