@@ -115,6 +115,7 @@ impl MainWindow {
             TerminalEvent::Exited => {
                 this.close_terminal_view(view.entity_id(), window, cx);
             }
+            TerminalEvent::ContextMenu(position) => this.open_terminal_menu(*position, cx),
         })
         .detach();
         let base = choice.as_ref().map_or(DEFAULT_NAME, |c| c.tab.as_str());
@@ -303,6 +304,37 @@ impl MainWindow {
         if let Some(index) = index {
             self.close_terminal_tab(index, window, cx);
         }
+    }
+
+    /// An entry of the terminal's context menu was chosen; it acts on the shown tab.
+    pub(super) fn perform_terminal(
+        &mut self,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.terminals.active().map(|tab| tab.view.clone()) else {
+            return;
+        };
+        match action {
+            "Terminal.NewTab" => return self.new_terminal_tab(window, cx),
+            "Terminal.CloseTab" => {
+                let active = self.terminals.active;
+                return self.close_terminal_tab(active, window, cx);
+            }
+            "Terminal.CopySelectedText" => view.update(cx, |view, cx| view.copy_selection(cx)),
+            "Terminal.Paste" => view.update(cx, |view, cx| view.paste_clipboard(cx)),
+            "Terminal.SelectAll" => view.update(cx, |view, cx| view.select_all(cx)),
+            "Terminal.ClearBuffer" => view.update(cx, |view, cx| view.clear_buffer(cx)),
+            "Terminal.PageUp" => view.update(cx, |view, cx| view.scroll_page(true, cx)),
+            "Terminal.PageDown" => view.update(cx, |view, cx| view.scroll_page(false, cx)),
+            "Terminal.LineUp" => view.update(cx, |view, cx| view.scroll_line(true, cx)),
+            "Terminal.LineDown" => view.update(cx, |view, cx| view.scroll_line(false, cx)),
+            other => tracing::debug!(action = other, "terminal menu entry without behavior"),
+        }
+        // The menu took the focus; typing goes on in the terminal.
+        let focus = view.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
     }
 
     /// Ends all shells (another project, or the application closes).

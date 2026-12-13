@@ -147,3 +147,32 @@ fn every_installed_shell_of_the_menu_starts_in_the_directory() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn everything_is_selected_and_the_buffer_cleared() {
+    let dir = directory("clear");
+    let session = Session::start(&shell(dir.clone()), 80, 5).unwrap();
+    wait(&session, "a prompt", |text| text.contains(['>', '$']));
+    session.send(b"echo clearme1\r");
+    session.send(b"echo clearme2\r");
+    wait(&session, "the output", |text| text.contains("clearme2"));
+    // More lines than the screen has: the first ones are in the scrollback.
+    for n in 3..12 {
+        session.send(format!("echo clearme{n}\r").as_bytes());
+    }
+    wait(&session, "the last output", |text| {
+        text.contains("clearme11")
+    });
+    session.select_all();
+    let all = session.selected_text().unwrap();
+    assert!(
+        all.contains("clearme1") && all.contains("clearme11"),
+        "{all}"
+    );
+    session.clear_buffer();
+    session.select_all();
+    let left = session.selected_text().unwrap_or_default();
+    assert!(!left.contains("clearme"), "still there: {left}");
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}

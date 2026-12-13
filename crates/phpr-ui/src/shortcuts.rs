@@ -244,10 +244,15 @@ impl Shortcuts {
 
     /// The first shortcut of an action as shown in menus (`Ctrl+Shift+N`).
     pub fn shortcut_text(&self, action: &ActionId) -> Option<String> {
-        self.keymap
-            .shortcuts_of(action)
-            .next()
-            .map(ToString::to_string)
+        let shown = |id: &ActionId| self.keymap.shortcuts_of(id).next().map(ToString::to_string);
+        // The terminal's actions use the keys of the global ones; they are not bound twice.
+        let donor = match action.as_str() {
+            "Terminal.CopySelectedText" => Some("$Copy"),
+            "Terminal.Paste" => Some("$Paste"),
+            "Terminal.CloseTab" => Some("CloseContent"),
+            _ => None,
+        };
+        shown(action).or_else(|| donor.and_then(|id| shown(&ActionId::new(id))))
     }
 
     /// Performs an action chosen in a menu: the handler runs if the action is enabled.

@@ -125,8 +125,8 @@ impl MainWindow {
     /// Whether entries can be chosen in the shown popup.
     fn popup_host<T>(&self, use_host: impl FnOnce(&dyn MenuHost) -> T) -> T {
         let registry = self.shortcuts.menu_host();
-        if self.context_menu.is_some() {
-            use_host(&ContextHost(&registry))
+        if let Some(context) = &self.context_menu {
+            use_host(&ContextHost(&registry, &context.unavailable))
         } else {
             use_host(&registry)
         }
@@ -303,11 +303,12 @@ impl MainWindow {
     fn apply_menu_hover(&mut self, level: usize, index: usize, cx: &mut Context<Self>) {
         let registry = self.shortcuts.menu_host();
         match &mut self.context_menu {
-            Some(context) => {
-                context
-                    .navigator
-                    .hover_item(level, index, &context.menu, &ContextHost(&registry))
-            }
+            Some(context) => context.navigator.hover_item(
+                level,
+                index,
+                &context.menu,
+                &ContextHost(&registry, &context.unavailable),
+            ),
             None => self
                 .navigator
                 .hover_item(level, index, &self.main_menu, &registry),
@@ -325,7 +326,7 @@ impl MainWindow {
         let registry = self.shortcuts.menu_host();
         match &mut self.context_menu {
             Some(context) => {
-                let host = ContextHost(&registry);
+                let host = ContextHost(&registry, &context.unavailable);
                 let action = context
                     .navigator
                     .click_item(level, index, &context.menu, &host);
@@ -354,7 +355,7 @@ impl MainWindow {
         if let Some(context) = &mut self.context_menu {
             self.menu_hover_seq += 1;
             let registry = self.shortcuts.menu_host();
-            let host = ContextHost(&registry);
+            let host = ContextHost(&registry, &context.unavailable);
             let action = navigate(
                 &mut context.navigator,
                 &context.menu,

@@ -706,6 +706,36 @@
       ]
     },
     {
+      "action": "Terminal.NewTab",
+      "shortcuts": [
+        "control shift T"
+      ]
+    },
+    {
+      "action": "Terminal.PageUp",
+      "shortcuts": [
+        "shift PAGE_UP"
+      ]
+    },
+    {
+      "action": "Terminal.PageDown",
+      "shortcuts": [
+        "shift PAGE_DOWN"
+      ]
+    },
+    {
+      "action": "Terminal.LineUp",
+      "shortcuts": [
+        "control UP"
+      ]
+    },
+    {
+      "action": "Terminal.LineDown",
+      "shortcuts": [
+        "control DOWN"
+      ]
+    },
+    {
       "action": "ActivateTerminalToolWindow",
       "shortcuts": [
         "alt F12"

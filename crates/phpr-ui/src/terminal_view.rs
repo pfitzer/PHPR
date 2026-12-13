@@ -34,6 +34,8 @@ const WHEEL_LINES: f32 = 3.0;
 pub(crate) enum TerminalEvent {
     /// The shell has ended on its own (`exit`).
     Exited,
+    /// A right click: the window shows the context menu at this position.
+    ContextMenu(Point<Pixels>),
 }
 
 /// Where the cells were drawn last, to find the cell under the mouse.
@@ -206,6 +208,14 @@ impl TerminalView {
         self.directory.as_deref()
     }
 
+    /// How many lines the view is scrolled up into the history.
+    #[cfg(test)]
+    pub(crate) fn scrolled(&self) -> usize {
+        self.session
+            .as_ref()
+            .map_or(0, |session| session.screen().scrolled)
+    }
+
     /// The visible lines.
     #[cfg(test)]
     pub(crate) fn text(&self) -> Vec<String> {
@@ -228,11 +238,12 @@ impl TerminalView {
         match key.key.as_str() {
             // Ctrl+C copies a selection, without one it interrupts the program.
             "c" if m.control && !m.alt && (selected.is_some() || m.shift) => {
-                if let Some(text) = selected {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    session.clear_selection();
-                    cx.notify();
-                }
+                self.copy_selection(cx);
+                return true;
+            }
+            // `Terminal.CopySelectedText` has `Ctrl+Insert` as its second shortcut.
+            "insert" if m.control && !m.shift && !m.alt => {
+                self.copy_selection(cx);
                 return true;
             }
             "v" if m.control && !m.alt => {
@@ -244,9 +255,12 @@ impl TerminalView {
                 return true;
             }
             "pageup" | "pagedown" if m.shift => {
-                let page = self.grid.map_or(24, |g| g.lines) as i32;
-                session.scroll(if key.key == "pageup" { page } else { -page });
-                cx.notify();
+                self.scroll_page(key.key == "pageup", cx);
+                return true;
+            }
+            // `Terminal.LineUp` and `Terminal.LineDown`.
+            "up" | "down" if m.control && !m.shift && !m.alt => {
+                self.scroll_line(key.key == "up", cx);
                 return true;
             }
             _ => {}
@@ -282,7 +296,60 @@ impl TerminalView {
         }
     }
 
-    fn paste_clipboard(&self, cx: &mut Context<Self>) {
+    /// Whether text is selected, which `Copy` needs.
+    pub(crate) fn has_selection(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.selected_text().is_some())
+    }
+
+    /// `Terminal.CopySelectedText`: puts the selection on the clipboard and drops it.
+    pub(crate) fn copy_selection(&self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session
+            && let Some(text) = session.selected_text()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            session.clear_selection();
+            cx.notify();
+        }
+    }
+
+    /// `Terminal.SelectAll`: the scrollback and the screen.
+    pub(crate) fn select_all(&self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.select_all();
+            cx.notify();
+        }
+    }
+
+    /// `Terminal.ClearBuffer`: empties the scrollback and the screen, the prompt is drawn again.
+    pub(crate) fn clear_buffer(&self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.clear_buffer();
+            cx.notify();
+        }
+    }
+
+    /// `Terminal.PageUp` and `Terminal.PageDown`.
+    pub(crate) fn scroll_page(&self, up: bool, cx: &mut Context<Self>) {
+        let page = self.grid.map_or(24, |g| g.lines) as i32;
+        self.scroll_by(if up { page } else { -page }, cx);
+    }
+
+    /// `Terminal.LineUp` and `Terminal.LineDown`.
+    pub(crate) fn scroll_line(&self, up: bool, cx: &mut Context<Self>) {
+        self.scroll_by(if up { 1 } else { -1 }, cx);
+    }
+
+    fn scroll_by(&self, lines: i32, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.scroll(lines);
+            cx.notify();
+        }
+    }
+
+    /// `Terminal.Paste`.
+    pub(crate) fn paste_clipboard(&self, cx: &mut Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         if let (Some(session), Some(text)) = (&self.session, text) {
             session.paste(&text);
@@ -611,6 +678,14 @@ impl Render for TerminalView {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.mouse_down(event.position, cx);
+                }),
+            )
+            // The selection stays, so that `Copy` in the menu copies it.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    cx.emit(TerminalEvent::ContextMenu(event.position));
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
