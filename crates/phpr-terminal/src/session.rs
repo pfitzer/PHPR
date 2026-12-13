@@ -10,7 +10,7 @@ use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
-use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
+use alacritty_terminal::vte::ansi::{ClearMode, Color, Handler, NamedColor, Processor};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::shell::Shell;
@@ -338,6 +338,31 @@ impl Session {
         }
         drop(term);
         self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    /// Selects everything: the scrollback and the screen.
+    pub fn select_all(&self) {
+        let mut term = lock(&self.term);
+        let start = Point::new(term.topmost_line(), Column(0));
+        let end = Point::new(term.bottommost_line(), term.last_column());
+        let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
+        selection.update(end, Side::Right);
+        term.selection = Some(selection);
+        drop(term);
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    /// Empties the scrollback and the screen, then asks the program to draw its prompt again
+    /// (`Ctrl+L`, which shells understand).
+    pub fn clear_buffer(&self) {
+        {
+            let mut term = lock(&self.term);
+            term.clear_screen(ClearMode::All);
+            term.clear_screen(ClearMode::Saved);
+            term.goto(0, 0);
+        }
+        // Form feed, which is Ctrl+L.
+        self.send(&[0x0c]);
     }
 
     /// Removes the selection.

@@ -151,6 +151,96 @@
       "description": ""
     },
     {
+      "id": "Terminal.NewTab",
+      "group": "Terminal",
+      "text": "New Tab",
+      "description": "Open another shell in the project directory",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.CloseTab",
+      "group": "Terminal",
+      "text": "Close Tab",
+      "description": "End the shell of the shown tab",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.CopySelectedText",
+      "group": "Terminal",
+      "text": "Copy",
+      "description": "Copy the selected text of the terminal",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.Paste",
+      "group": "Terminal",
+      "text": "Paste",
+      "description": "Paste the clipboard into the terminal",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.SelectAll",
+      "group": "Terminal",
+      "text": "Select All",
+      "description": "Select the scrollback and the screen",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.ClearBuffer",
+      "group": "Terminal",
+      "text": "Clear Terminal",
+      "description": "Empty the scrollback and the screen",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.PageUp",
+      "group": "Terminal",
+      "text": "Page Up",
+      "description": "Scroll the terminal one page up",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.PageDown",
+      "group": "Terminal",
+      "text": "Page Down",
+      "description": "Scroll the terminal one page down",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.LineUp",
+      "group": "Terminal",
+      "text": "Line Up",
+      "description": "Scroll the terminal one line up",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
+      "id": "Terminal.LineDown",
+      "group": "Terminal",
+      "text": "Line Down",
+      "description": "Scroll the terminal one line down",
+      "requires": [
+        "tool_window_focused"
+      ]
+    },
+    {
       "id": "Terminal.OpenInTerminal",
       "group": "View",
       "text": "Terminal",

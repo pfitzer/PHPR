@@ -1,4 +1,4 @@
-# Terminal (#135, #90, #136, #137)
+# Terminal (#135, #90, #136, #137, #256)
 
 ## Reference
 
@@ -59,9 +59,38 @@ Tab names and the filter of `/etc/shells` have not been compared with PhpStorm.
   10,000 lines.
 - Dragging with the mouse selects text.
 
+## Context menu (#256)
+
+Right click in the terminal opens `Terminal.ReworkedTerminalContextMenu`, read from the terminal
+plugin of the installed PhpStorm 2026.3 (`plugin.xml`, `TerminalBundle.properties`). The menu opens
+at the mouse; `Escape` or a click outside closes it. A right click keeps the selection.
+
+| Entry | Action ID | Shortcut |
+|---|---|---|
+| New Tab | `Terminal.NewTab` | `Ctrl+Shift+T` |
+| Close Tab | `Terminal.CloseTab` | `Ctrl+F4` |
+| Copy (greyed out without a selection) | `Terminal.CopySelectedText` | `Ctrl+C`, `Ctrl+Insert` |
+| Paste | `Terminal.Paste` | `Ctrl+V`, `Shift+Insert` |
+| Select All | `Terminal.SelectAll` | none |
+| Clear Terminal | `Terminal.ClearBuffer` | none |
+| Page Up / Page Down | `Terminal.PageUp` / `Terminal.PageDown` | `Shift+PageUp` / `Shift+PageDown` |
+| Line Up / Line Down | `Terminal.LineUp` / `Terminal.LineDown` | `Ctrl+Up` / `Ctrl+Down` |
+
+- `Select All` selects the scrollback and the screen. `Clear Terminal` empties both and sends
+  `Ctrl+L` so that the shell draws its prompt again (shells without that binding, such as
+  `cmd.exe`, show no prompt until the next `Enter`).
+- `Ctrl+Insert`, `Ctrl+Up` and `Ctrl+Down` are new; they are the terminal's, as in PhpStorm.
+- The shortcut texts of `Copy`, `Paste` and `Close Tab` are those of `$Copy`, `$Paste` and
+  `CloseContent`, which they share in PhpStorm; the actions are not bound a second time.
+
+Deviations: `Find` (no terminal search yet), `Paste from History...` (the terminal does not use
+the clipboard history) and the hyperlink entries (no clickable links) are not in the menu. The
+menu has not been compared on screen with a running PhpStorm.
+
 ## Not there yet
 
 - Reordering tabs, a tab context menu, and other entries in the Project view's context menu.
+- `Find` and `Paste from History...` in the terminal menu.
 - Programs cannot use the mouse; no double click selection, search or clickable links.
 - The wheel does not scroll inside full screen programs.
 - No display of text being composed with an input method (#11).
@@ -71,4 +100,4 @@ Tab names and the filter of `/etc/shells` have not been compared with PhpStorm.
 ## Not compared with PhpStorm
 
 Which shortcuts stay active, where `Escape` goes (here: to the shell), fonts and spacing, the
-context menu.
+look of the context menu.

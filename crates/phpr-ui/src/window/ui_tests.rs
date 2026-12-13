@@ -2714,3 +2714,180 @@ fn accepting_a_side_lists_the_file_as_committable_at_once(cx: &mut TestAppContex
     });
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "topic\n");
 }
+
+/// A right click in the shown terminal.
+fn right_click_terminal(ui: &mut Ui) {
+    let view = ui
+        .window
+        .read_with(&ui.cx, |w, _| {
+            w.terminals.active().map(|tab| tab.view.clone())
+        })
+        .unwrap();
+    ui.cx.update(|_, cx| {
+        view.update(cx, |_, cx| {
+            cx.emit(crate::terminal_view::TerminalEvent::ContextMenu(
+                Point::default(),
+            ));
+        });
+    });
+}
+
+/// Chooses an entry of the open context menu.
+fn choose_in_context_menu(ui: &mut Ui, action: &str) {
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_context(&phpr_keymap::ActionId::new(action), w, cx);
+        });
+    });
+}
+
+/// The ids of the entries of the open context menu and the ones that cannot be chosen.
+fn context_menu_entries(ui: &Ui) -> Option<(Vec<String>, Vec<String>)> {
+    ui.window.read_with(&ui.cx, |w, _| {
+        let context = w.context_menu.as_ref()?;
+        let menu = context.menu.menus.first()?;
+        let ids = menu
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                phpr_keymap::MenuItem::Action(id) => Some(id.as_str().to_owned()),
+                _ => None,
+            })
+            .collect();
+        let off = context
+            .unavailable
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        Some((ids, off))
+    })
+}
+
+fn terminal_scrolled(ui: &Ui) -> usize {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.terminals
+            .active()
+            .map_or(0, |tab| tab.view.read(cx).scrolled())
+    })
+}
+
+#[gpui_kit::test]
+fn a_right_click_in_the_terminal_opens_its_menu_and_copy_needs_a_selection(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::start(
+        cx,
+        "terminal menu",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    ui.keys("alt-f12");
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
+    ui.type_text("echo copyme");
+    ui.keys("enter");
+    ui.wait("the output", |ui| {
+        terminal_text(ui).matches("copyme").count() >= 2
+    });
+
+    right_click_terminal(&mut ui);
+    let (entries, off) = context_menu_entries(&ui).expect("the terminal menu");
+    assert_eq!(
+        entries,
+        [
+            "Terminal.NewTab",
+            "Terminal.CloseTab",
+            "Terminal.CopySelectedText",
+            "Terminal.Paste",
+            "Terminal.SelectAll",
+            "Terminal.ClearBuffer",
+            "Terminal.PageUp",
+            "Terminal.PageDown",
+            "Terminal.LineUp",
+            "Terminal.LineDown",
+        ]
+    );
+    // Without a selection there is nothing to copy.
+    assert_eq!(off, ["Terminal.CopySelectedText"]);
+    // `Escape` closes the menu and keeps the terminal.
+    ui.keys("escape");
+    assert!(context_menu_entries(&ui).is_none());
+
+    // `Select All` selects, then a second right click keeps the selection and allows `Copy`.
+    right_click_terminal(&mut ui);
+    choose_in_context_menu(&mut ui, "Terminal.SelectAll");
+    assert!(context_menu_entries(&ui).is_none());
+    right_click_terminal(&mut ui);
+    let (_, off) = context_menu_entries(&ui).unwrap();
+    assert!(off.is_empty());
+    choose_in_context_menu(&mut ui, "Terminal.CopySelectedText");
+    let copied = ui.cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(copied.is_some_and(|text| text.contains("copyme")));
+}
+
+#[gpui_kit::test]
+fn the_terminal_menu_clears_scrolls_and_opens_and_closes_tabs(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "terminal menu 2",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    ui.keys("alt-f12");
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
+    ui.type_text(if cfg!(windows) { "1..300" } else { "seq 1 300" });
+    ui.keys("enter");
+    // The typed command holds 300, only the output holds 299.
+    ui.wait("the long output", |ui| terminal_text(ui).contains("299"));
+    assert_eq!(terminal_scrolled(&ui), 0);
+
+    // Lines and pages, from the menu and by their shortcuts.
+    right_click_terminal(&mut ui);
+    choose_in_context_menu(&mut ui, "Terminal.LineUp");
+    assert_eq!(terminal_scrolled(&ui), 1);
+    ui.keys("ctrl-up");
+    assert_eq!(terminal_scrolled(&ui), 2);
+    ui.keys("ctrl-down");
+    assert_eq!(terminal_scrolled(&ui), 1);
+    right_click_terminal(&mut ui);
+    choose_in_context_menu(&mut ui, "Terminal.PageUp");
+    assert!(terminal_scrolled(&ui) > 10);
+    right_click_terminal(&mut ui);
+    choose_in_context_menu(&mut ui, "Terminal.PageDown");
+    assert_eq!(terminal_scrolled(&ui), 1);
+
+    // `Ctrl+Insert` copies the selection like the menu does.
+    right_click_terminal(&mut ui);
+    choose_in_context_menu(&mut ui, "Terminal.SelectAll");
+    ui.keys("ctrl-insert");
+    let copied = ui.cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(copied.is_some_and(|text| text.contains("300")));
+
+    // `Clear Terminal` empties the scrollback and the screen.
+    right_click_terminal(&mut ui);
+    choose_in_context_menu(&mut ui, "Terminal.ClearBuffer");
+    ui.wait("the cleared terminal", |ui| {
+        let text = terminal_text(ui);
+        !text.contains("300") && !text.contains("299")
+    });
+    assert_eq!(terminal_scrolled(&ui), 0);
+
+    // `New Tab` and `Close Tab` do what `+` and `x` do.
+    right_click_terminal(&mut ui);
+    choose_in_context_menu(&mut ui, "Terminal.NewTab");
+    assert_eq!(
+        terminal_tabs(&ui),
+        (vec!["Local".to_owned(), "Local (2)".to_owned()], 1)
+    );
+    right_click_terminal(&mut ui);
+    choose_in_context_menu(&mut ui, "Terminal.CloseTab");
+    assert_eq!(terminal_tabs(&ui), (vec!["Local".to_owned()], 0));
+}

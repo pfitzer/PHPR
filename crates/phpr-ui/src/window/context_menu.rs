@@ -25,25 +25,51 @@ const PROJECT_ACTIONS: [&str; 8] = [
     "SynchronizeCurrentFile",
 ];
 
+/// The actions of the Terminal's menu (`Terminal.ReworkedTerminalContextMenu`). `Find` and
+/// `Paste from History...` are left out: the terminal has no search and no clipboard history yet.
+const TERMINAL_ACTIONS: [&str; 10] = [
+    "Terminal.NewTab",
+    "Terminal.CloseTab",
+    "Terminal.CopySelectedText",
+    "Terminal.Paste",
+    "Terminal.SelectAll",
+    "Terminal.ClearBuffer",
+    "Terminal.PageUp",
+    "Terminal.PageDown",
+    "Terminal.LineUp",
+    "Terminal.LineDown",
+];
+
+/// What a context menu was opened for.
+enum ContextTarget {
+    /// A file or folder of the Project view.
+    Path(PathBuf),
+    /// The shown Terminal tab.
+    Terminal,
+}
+
 /// The open context menu.
 pub(super) struct ContextMenu {
     /// The menu as the only one of a menu bar, which the navigator understands.
     pub(super) menu: MainMenu,
     pub(super) navigator: MenuNavigator,
     position: Point<Pixels>,
-    /// The file or folder it was opened for.
-    path: PathBuf,
+    target: ContextTarget,
+    /// Entries shown greyed out, for example `Copy` without a selection.
+    pub(super) unavailable: Vec<ActionId>,
 }
 
 /// Everything listed in a context menu can be chosen.
-pub(super) struct ContextHost<'a>(pub(super) &'a dyn MenuHost);
+pub(super) struct ContextHost<'a>(pub(super) &'a dyn MenuHost, pub(super) &'a [ActionId]);
 
 impl MenuHost for ContextHost<'_> {
     fn is_available(&self, action: &ActionId) -> bool {
-        PROJECT_ACTIONS.contains(&action.as_str())
+        let listed = PROJECT_ACTIONS.contains(&action.as_str())
+            || TERMINAL_ACTIONS.contains(&action.as_str())
             || TEMPLATE_ACTIONS
                 .iter()
-                .any(|(id, _)| *id == action.as_str())
+                .any(|(id, _)| *id == action.as_str());
+        listed && !self.1.contains(action)
     }
 
     fn mnemonic(&self, action: &ActionId) -> Option<char> {
@@ -105,6 +131,32 @@ fn project_menu() -> MainMenu {
     }
 }
 
+/// PhpStorm's context menu of the Terminal, with the entries PHPR can perform, in its order.
+fn terminal_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "Terminal.ReworkedTerminalContextMenu".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![
+                action("Terminal.NewTab"),
+                action("Terminal.CloseTab"),
+                MenuItem::Separator,
+                action("Terminal.CopySelectedText"),
+                action("Terminal.Paste"),
+                action("Terminal.SelectAll"),
+                MenuItem::Separator,
+                action("Terminal.ClearBuffer"),
+                action("Terminal.PageUp"),
+                action("Terminal.PageDown"),
+                MenuItem::Separator,
+                action("Terminal.LineUp"),
+                action("Terminal.LineDown"),
+            ],
+        }],
+    }
+}
+
 /// A glob that matches exactly this name.
 fn escape_glob(name: &str) -> String {
     name.chars()
@@ -147,7 +199,33 @@ impl MainWindow {
             menu,
             navigator,
             position,
-            path,
+            target: ContextTarget::Path(path),
+            unavailable: Vec::new(),
+        });
+        cx.notify();
+    }
+
+    /// Opens the menu of the Terminal at the mouse.
+    pub(super) fn open_terminal_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.navigator.close_all();
+        let menu = terminal_menu();
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        let selected = self
+            .terminals
+            .active()
+            .is_some_and(|tab| tab.view.read(cx).has_selection());
+        let unavailable = if selected {
+            Vec::new()
+        } else {
+            vec![ActionId::new("Terminal.CopySelectedText")]
+        };
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            target: ContextTarget::Terminal,
+            unavailable,
         });
         cx.notify();
     }
@@ -168,7 +246,14 @@ impl MainWindow {
         let Some(context) = self.context_menu.take() else {
             return;
         };
-        let path = context.path;
+        let path = match context.target {
+            ContextTarget::Path(path) => path,
+            ContextTarget::Terminal => {
+                self.perform_terminal(action.as_str(), window, cx);
+                cx.notify();
+                return;
+            }
+        };
         let root = self.project_view.read(cx).project_root();
         let directory = path.is_dir();
         match action.as_str() {
