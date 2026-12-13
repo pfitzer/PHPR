@@ -2843,10 +2843,18 @@ fn the_terminal_menu_clears_scrolls_and_opens_and_closes_tabs(cx: &mut TestAppCo
     ui.wait("the shell prompt", |ui| {
         terminal_text(ui).contains(['>', '$'])
     });
-    ui.type_text(if cfg!(windows) { "1..300" } else { "seq 1 300" });
+    // The marker is built by the shell: the typed command does not contain it as a whole.
+    ui.type_text(if cfg!(windows) {
+        "1..300; echo ('en'+'ded')"
+    } else {
+        "seq 1 300; echo en\"\"ded"
+    });
     ui.keys("enter");
-    // The typed command holds 300, only the output holds 299.
-    ui.wait("the long output", |ui| terminal_text(ui).contains("299"));
+    // Wait for the end of the output and the next prompt: later lines would move the view.
+    ui.wait("the long output and the prompt", |ui| {
+        let text = terminal_text(ui);
+        text.contains("ended") && text.ends_with(['>', '$'])
+    });
     assert_eq!(terminal_scrolled(&ui), 0);
 
     // Lines and pages, from the menu and by their shortcuts.
