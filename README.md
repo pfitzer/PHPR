@@ -66,7 +66,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   distribution). No commit graph, stash or worktrees yet.
 - **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
-  project in WSL the shell of its distribution. Several tabs, a menu to choose the shell, `Open in Terminal` in the Project view, and a context menu with copy, paste, select all, clear and scrolling.
+  project in WSL the shell of its distribution. Several tabs, a menu to choose the shell, `Open in Terminal` in the Project view, a context menu with copy, paste, select all, clear and scrolling, a scrollbar, and the mouse wheel in full screen programs.
 - **Debugging (first step):** [`Ctrl+F8`](docs/parity/debugging.md) or a click at the left edge of the gutter sets a
   line breakpoint; `Run | Start Listening for PHP Debug Connections` waits for Xdebug on port 9003 and asks about a new connection (`Incoming Connection From Xdebug`, which saves the path mapping); a script
   that reaches a breakpoint is shown on its line and the Debug window (`Alt+5`) lists the call stack and

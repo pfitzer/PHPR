@@ -1,4 +1,4 @@
-# Terminal (#135, #90, #136, #137, #256)
+# Terminal (#135, #90, #136, #137, #256, #257)
 
 ## Reference
 
@@ -59,6 +59,25 @@ Tab names and the filter of `/etc/shells` have not been compared with PhpStorm.
   10,000 lines.
 - Dragging with the mouse selects text.
 
+## Scrolling (#257)
+
+- A vertical scrollbar at the right edge shows the position in the scrollback (up to 10,000
+  lines). Drag the thumb, or click the track to scroll a page towards the click. The text leaves
+  its 10 px free. There is no bar on the alternate screen, which has no scrollback.
+- The mouse wheel scrolls the scrollback in the shell. One notch is the system's number of lines
+  (3 by default); a touchpad's small movements add up, none is lost.
+- A full screen program (`less`, `vim`, `htop`: the alternate screen) gets the wheel as `Up` and
+  `Down` keys, as in xterm's alternate scroll mode (application cursor keys if the program asked
+  for them, nothing if it switched the mode off).
+- New output while scrolled up keeps the view on the same lines; typing brings it back to the end.
+- Dragging a selection above or below the terminal scrolls on every 50 ms, faster the further the
+  mouse is away, and the selection grows with it. Releasing the button stops it.
+
+Deviations: the scrollbar is always shown (no fade on hover) and uses the editor's thumb color, as
+there are no IDE scrollbar colors in the theme yet. Programs that enabled mouse reporting get arrow
+keys as well, not wheel reports (needs the mouse reporting ticket). Compared with PhpStorm only by
+the reference above, not on screen.
+
 ## Context menu (#256)
 
 Right click in the terminal opens `Terminal.ReworkedTerminalContextMenu`, read from the terminal
@@ -92,7 +111,6 @@ menu has not been compared on screen with a running PhpStorm.
 - Reordering tabs, a tab context menu, and other entries in the Project view's context menu.
 - `Find` and `Paste from History...` in the terminal menu.
 - Programs cannot use the mouse; no double click selection, search or clickable links.
-- The wheel does not scroll inside full screen programs.
 - No display of text being composed with an input method (#11).
 - A shell that ends at once (for example a missing distribution) closes the tool window without
   showing its message.
@@ -100,4 +118,4 @@ menu has not been compared on screen with a running PhpStorm.
 ## Not compared with PhpStorm
 
 Which shortcuts stay active, where `Escape` goes (here: to the shell), fonts and spacing, the
-look of the context menu.
+look of the context menu and of the scrollbar.

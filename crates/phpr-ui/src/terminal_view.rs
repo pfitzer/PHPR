@@ -5,15 +5,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::gpui::{
-    self, App, AppContext as _, Bounds, ClipboardItem, Context, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent, SharedString, Styled,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, outline, point,
-    px, size,
+    self, App, AppContext as _, Bounds, ClipboardItem, Context, DispatchPhase, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollEvent, SharedString,
+    Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, outline,
+    point, px, size,
 };
 use phpr_terminal::{
-    Cell, CellColor, Key, Launch, Screen, Session, Shell, default_shell, encode_key, shell_for,
+    Cell, CellColor, Key, Launch, Screen, ScrollPosition, Session, Shell, default_shell,
+    encode_key, shell_for,
 };
 
 use crate::theme::{Color, Theme};
@@ -27,8 +28,52 @@ const FRAME: Duration = Duration::from_millis(16);
 const FONT_SIZE: f32 = 13.0;
 const LINE_HEIGHT: f32 = 17.0;
 const PADDING: f32 = 6.0;
-/// Lines scrolled per notch of the mouse wheel.
-const WHEEL_LINES: f32 = 3.0;
+/// Width of the scrollbar at the right edge, which the text leaves free.
+const SCROLLBAR_WIDTH: f32 = 10.0;
+/// The thumb never gets smaller than this, so that it can be grabbed.
+const MIN_THUMB: f32 = 20.0;
+/// How often a selection dragged beyond the edge scrolls on.
+const AUTOSCROLL: Duration = Duration::from_millis(50);
+/// Lines per step of that, at most.
+const AUTOSCROLL_MAX_LINES: i32 = 5;
+
+/// Adds a wheel or touchpad movement (pixels, positive: up) to what was left over before and
+/// returns the whole lines to scroll now. Small movements add up instead of getting lost.
+fn take_lines(remainder: &mut f32, delta: f32) -> i32 {
+    if *remainder != 0.0 && remainder.is_sign_negative() != delta.is_sign_negative() {
+        *remainder = 0.0;
+    }
+    *remainder += delta;
+    let lines = (*remainder / LINE_HEIGHT).trunc();
+    *remainder -= lines * LINE_HEIGHT;
+    lines as i32
+}
+
+/// Top and height of the scrollbar thumb in a track of this height, if there is a scrollback.
+fn thumb(track: f32, position: ScrollPosition) -> Option<(f32, f32)> {
+    if position.history == 0 || track <= 0.0 {
+        return None;
+    }
+    let total = (position.history + position.lines) as f32;
+    let height = (track * position.lines as f32 / total).clamp(MIN_THUMB.min(track), track);
+    let offset = position.offset.min(position.history);
+    // The end of the output (offset 0) is at the bottom.
+    let top = (track - height) * (position.history - offset) as f32 / position.history as f32;
+    Some((top, height))
+}
+
+/// How far up the view is scrolled when the thumb has its top at `top`.
+fn offset_for(track: f32, position: ScrollPosition, top: f32) -> usize {
+    let Some((_, height)) = thumb(track, position) else {
+        return 0;
+    };
+    let free = track - height;
+    if free <= 0.0 {
+        return 0;
+    }
+    let fraction = (top / free).clamp(0.0, 1.0);
+    position.history - (fraction * position.history as f32).round() as usize
+}
 
 /// What the terminal tells the window.
 pub(crate) enum TerminalEvent {
@@ -88,6 +133,18 @@ pub(crate) struct TerminalView {
     directory: Option<PathBuf>,
     grid: Option<Grid>,
     selecting: bool,
+    /// The area of the last drawing, which the scrollbar's track is the height of.
+    track: Option<Bounds<Pixels>>,
+    /// Pixels of wheel movement not yet turned into a line.
+    wheel_pixels: f32,
+    /// The grab point inside the thumb while it is dragged.
+    thumb_grab: Option<f32>,
+    /// Where the mouse was last seen while selecting.
+    pointer: Option<Point<Pixels>>,
+    /// Lines per step while a selection is dragged beyond the top (positive) or bottom edge.
+    autoscroll: i32,
+    /// A task scrolls on while `autoscroll` is not 0.
+    autoscrolling: bool,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -110,6 +167,12 @@ impl TerminalView {
             directory: None,
             grid: None,
             selecting: false,
+            track: None,
+            wheel_pixels: 0.0,
+            thumb_grab: None,
+            pointer: None,
+            autoscroll: 0,
+            autoscrolling: false,
         }
     }
 
@@ -206,6 +269,26 @@ impl TerminalView {
     #[cfg(test)]
     pub(crate) fn directory(&self) -> Option<&std::path::Path> {
         self.directory.as_deref()
+    }
+
+    /// The area of the last drawing, with the scrollbar's track at its right edge.
+    #[cfg(test)]
+    pub(crate) fn track(&self) -> Option<Bounds<Pixels>> {
+        self.track
+    }
+
+    /// The first cell of the drawn grid.
+    #[cfg(test)]
+    pub(crate) fn grid_origin(&self) -> Option<Point<Pixels>> {
+        self.grid.map(|grid| grid.origin)
+    }
+
+    /// The text of the selection.
+    #[cfg(test)]
+    pub(crate) fn selected(&self) -> Option<String> {
+        self.session
+            .as_ref()
+            .and_then(|session| session.selected_text())
     }
 
     /// How many lines the view is scrolled up into the history.
@@ -357,41 +440,153 @@ impl TerminalView {
         }
     }
 
-    fn mouse_down(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(crate) fn mouse_down(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if let (Some(session), Some(grid)) = (&self.session, self.grid) {
             let (line, column) = grid.cell_at(position);
             session.start_selection(line, column);
             self.selecting = true;
+            self.autoscroll = 0;
             cx.notify();
         }
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    /// The mouse moved anywhere in the window: drags the thumb or the selection, which go on
+    /// outside of the terminal.
+    fn pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
-            self.selecting = false;
+            self.pointer_released();
+            return;
         }
-        if self.selecting
-            && let (Some(session), Some(grid)) = (&self.session, self.grid)
-        {
-            let (line, column) = grid.cell_at(event.position);
+        if self.thumb_grab.is_some() {
+            self.drag_thumb(event.position, cx);
+        } else if self.selecting {
+            self.drag_selection(event.position, cx);
+        }
+    }
+
+    pub(crate) fn pointer_released(&mut self) {
+        self.selecting = false;
+        self.thumb_grab = None;
+        self.autoscroll = 0;
+    }
+
+    pub(crate) fn drag_selection(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let (Some(session), Some(grid)) = (&self.session, self.grid) else {
+            return;
+        };
+        self.pointer = Some(position);
+        let height = grid.lines as f32 * LINE_HEIGHT;
+        let y = f32::from(position.y - grid.origin.y);
+        // Beyond an edge the selection grows by scrolling, faster the further away.
+        let beyond = if y < 0.0 {
+            -y
+        } else if y > height {
+            height - y
+        } else {
+            0.0
+        };
+        let steps = ((beyond.abs() / LINE_HEIGHT) as i32 + 1).min(AUTOSCROLL_MAX_LINES);
+        self.autoscroll = if beyond == 0.0 {
+            0
+        } else {
+            steps * beyond.signum() as i32
+        };
+        if self.autoscroll == 0 {
+            let (line, column) = grid.cell_at(position);
             session.extend_selection(line, column);
             cx.notify();
+        } else {
+            self.start_autoscroll(cx);
         }
     }
 
-    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        if let Some(session) = &self.session {
-            let delta = f32::from(event.delta.pixel_delta(px(LINE_HEIGHT)).y);
-            let notches = delta / LINE_HEIGHT;
-            let lines = (notches * WHEEL_LINES / 3.0).round() as i32;
-            session.scroll(lines);
+    fn start_autoscroll(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.autoscrolling, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AUTOSCROLL).await;
+                let go_on = this
+                    .update(cx, |this, cx| {
+                        if !this.selecting || this.autoscroll == 0 {
+                            this.autoscrolling = false;
+                            return false;
+                        }
+                        this.autoscroll_step(cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// One step of the selection dragged beyond the edge: scrolls and extends it to that edge.
+    fn autoscroll_step(&mut self, cx: &mut Context<Self>) {
+        let (Some(session), Some(grid)) = (&self.session, self.grid) else {
+            return;
+        };
+        session.scroll(self.autoscroll);
+        let line = if self.autoscroll > 0 {
+            0
+        } else {
+            grid.lines.saturating_sub(1)
+        };
+        let column = self.pointer.map_or(0, |pointer| grid.cell_at(pointer).1);
+        session.extend_selection(line, column);
+        cx.notify();
+    }
+
+    /// Top and height of the scrollbar thumb, if there is a scrollback.
+    pub(crate) fn thumb_geometry(&self) -> Option<(f32, f32)> {
+        let track = f32::from(self.track?.size.height);
+        thumb(track, self.session.as_ref()?.scroll_position())
+    }
+
+    /// A click on the scrollbar: grabs the thumb, or scrolls a page towards the click.
+    pub(crate) fn scrollbar_down(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let (Some(track), Some((top, height))) = (self.track, self.thumb_geometry()) else {
+            return;
+        };
+        let y = f32::from(position.y - track.top());
+        if (top..=top + height).contains(&y) {
+            self.thumb_grab = Some(y - top);
+        } else {
+            self.scroll_page(y < top, cx);
+        }
+    }
+
+    pub(crate) fn drag_thumb(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let (Some(track), Some(grab), Some(session)) = (self.track, self.thumb_grab, &self.session)
+        else {
+            return;
+        };
+        let top = f32::from(position.y - track.top()) - grab;
+        let offset = offset_for(f32::from(track.size.height), session.scroll_position(), top);
+        session.scroll_to(offset);
+        cx.notify();
+    }
+
+    pub(crate) fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        // A notch is the system's number of lines (3 by default); a touchpad sends pixels.
+        let delta = f32::from(event.delta.pixel_delta(px(LINE_HEIGHT)).y);
+        let lines = take_lines(&mut self.wheel_pixels, delta);
+        if let Some(session) = &self.session
+            && lines != 0
+        {
+            session.scroll_wheel(lines);
             cx.notify();
         }
     }
 
     /// Takes over the size of the drawing area and returns what to draw.
     fn layout(&mut self, bounds: Bounds<Pixels>, cell_width: f32) -> Option<Screen> {
-        let width = (f32::from(bounds.size.width) - 2.0 * PADDING).max(0.0);
+        self.track = Some(bounds);
+        let width = (f32::from(bounds.size.width) - 2.0 * PADDING - SCROLLBAR_WIDTH).max(0.0);
         let height = (f32::from(bounds.size.height) - PADDING).max(0.0);
         let grid = Grid {
             origin: point(bounds.left() + px(PADDING), bounds.top() + px(PADDING)),
@@ -664,6 +859,7 @@ impl Render for TerminalView {
         let mut root = div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .overflow_hidden()
             .bg(hsla(editor.background))
@@ -688,9 +884,6 @@ impl Render for TerminalView {
                     cx.emit(TerminalEvent::ContextMenu(event.position));
                 }),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                this.mouse_move(event, cx);
-            }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
                 this.wheel(event, cx);
             }));
@@ -714,6 +907,19 @@ impl Render for TerminalView {
                 },
                 move |bounds, (screen, font), window, cx| {
                     window.handle_input(&focus, ElementInputHandler::new(bounds, view.clone()), cx);
+                    // Dragging goes on outside of the terminal.
+                    let moved = view.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+                        if phase == DispatchPhase::Bubble {
+                            moved.update(cx, |this, cx| this.pointer_moved(event, cx));
+                        }
+                    });
+                    let released = view.clone();
+                    window.on_mouse_event(move |_event: &MouseUpEvent, phase, _window, cx| {
+                        if phase == DispatchPhase::Bubble {
+                            released.update(cx, |this, _cx| this.pointer_released());
+                        }
+                    });
                     let grid = view.read(cx).grid;
                     if let (Some(screen), Some(grid)) = (screen, grid) {
                         let focused = focus.is_focused(window);
@@ -723,7 +929,37 @@ impl Render for TerminalView {
             )
             .size_full(),
         );
-        root
+        let thumb_color = Hsla {
+            a: 0.35,
+            ..hsla(editor.foreground)
+        };
+        root.children(self.thumb_geometry().map(|(top, height)| {
+            div()
+                .id("terminal-scrollbar")
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .w(px(SCROLLBAR_WIDTH))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.scrollbar_down(event.position, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(top))
+                        .left(px(2.0))
+                        .w(px(SCROLLBAR_WIDTH - 4.0))
+                        .h(px(height))
+                        .rounded(px(3.0))
+                        .bg(thumb_color),
+                )
+        }))
     }
 }
 
@@ -744,6 +980,55 @@ mod tests {
                 selected: false,
             })
             .collect()
+    }
+
+    fn position(history: usize, offset: usize) -> ScrollPosition {
+        ScrollPosition {
+            history,
+            offset,
+            lines: 25,
+        }
+    }
+
+    #[test]
+    fn small_wheel_movements_add_up_to_lines() {
+        let mut rest = 0.0;
+        // A touchpad: 5 pixels at a time, a line is 17 pixels.
+        let lines: Vec<i32> = (0..7).map(|_| take_lines(&mut rest, 5.0)).collect();
+        assert_eq!(lines, [0, 0, 0, 1, 0, 0, 1]);
+        // A notch of the system's three lines.
+        assert_eq!(take_lines(&mut 0.0, 3.0 * LINE_HEIGHT), 3);
+        // The other way round, the remainder of the first direction is dropped.
+        let mut rest = 10.0;
+        assert_eq!(take_lines(&mut rest, -20.0), -1);
+    }
+
+    #[test]
+    fn the_thumb_follows_the_position_in_the_scrollback() {
+        assert_eq!(thumb(500.0, position(0, 0)), None);
+        // At the end of the output the thumb is at the bottom, at the oldest line at the top.
+        let (top, height) = thumb(500.0, position(10_000, 0)).unwrap();
+        assert_eq!(height, MIN_THUMB);
+        assert_eq!(top, 500.0 - MIN_THUMB);
+        assert_eq!(thumb(500.0, position(10_000, 10_000)).unwrap().0, 0.0);
+        // A short scrollback: the thumb is as large as the share of the screen.
+        let (_, height) = thumb(500.0, position(75, 0)).unwrap();
+        assert_eq!(height, 125.0);
+    }
+
+    #[test]
+    fn dragging_the_thumb_gives_back_the_offset() {
+        for offset in [0, 1, 40, 5_000, 10_000] {
+            let at = position(10_000, offset);
+            let top = thumb(500.0, at).unwrap().0;
+            let found = offset_for(500.0, at, top);
+            // One pixel of the track is about 20 lines.
+            assert!(found.abs_diff(offset) <= 25, "{offset}: {found}");
+        }
+        let at = position(10_000, 0);
+        assert_eq!(offset_for(500.0, at, -50.0), 10_000);
+        assert_eq!(offset_for(500.0, at, 9_999.0), 0);
+        assert_eq!(offset_for(500.0, position(0, 0), 10.0), 0);
     }
 
     #[test]
