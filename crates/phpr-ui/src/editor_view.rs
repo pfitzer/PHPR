@@ -456,6 +456,11 @@ impl EditorView {
             )
     }
 
+    /// Whether there are unsaved changes.
+    pub(crate) fn is_modified(&self) -> bool {
+        self.document.is_modified()
+    }
+
     /// The text of the tab: the file name; unsaved changes are marked with a dot.
     pub(crate) fn title(&self) -> String {
         let name = self.file_name();

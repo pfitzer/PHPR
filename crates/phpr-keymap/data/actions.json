@@ -2653,6 +2653,30 @@
       "description": "Show dropdown with the list of tabs that don't fit on the screen in a single-row tab layout"
     },
     {
+      "id": "CloseAllUnmodifiedEditors",
+      "group": "Window",
+      "text": "Close _Unmodified Tabs",
+      "description": "Close all non-modified editors"
+    },
+    {
+      "id": "CopyAbsolutePath",
+      "group": "Edit",
+      "text": "Absolute Path",
+      "description": ""
+    },
+    {
+      "id": "CopyFileName",
+      "group": "Edit",
+      "text": "File Name",
+      "description": ""
+    },
+    {
+      "id": "CopyContentRootPath",
+      "group": "Edit",
+      "text": "Path from Content Root",
+      "description": ""
+    },
+    {
       "id": "CloseAllEditorsButActive",
       "group": "Window",
       "text": "Close _Other Tabs",

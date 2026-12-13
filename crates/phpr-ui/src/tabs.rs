@@ -160,7 +160,12 @@ impl<T> Tabs<T> {
 
     /// The tabs a close action means, highest index first so they can be removed one by one.
     pub(crate) fn close_set(&self, set: CloseSet) -> Vec<usize> {
-        let active = self.active.unwrap_or(0);
+        self.close_set_around(set, self.active.unwrap_or(0))
+    }
+
+    /// The same for the tab at `reference`, which the context menu of a tab means.
+    pub(crate) fn close_set_around(&self, set: CloseSet, reference: usize) -> Vec<usize> {
+        let active = reference;
         (0..self.entries.len())
             .rev()
             .filter(|&index| match set {
@@ -240,6 +245,21 @@ mod tests {
         assert_eq!(t.close_set(CloseSet::ToTheRight), [3]);
         assert_eq!(t.close_set(CloseSet::Unpinned), [3, 2, 1]);
         assert_eq!(t.close_set(CloseSet::All), [3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn close_sets_can_be_taken_around_another_tab_than_the_active_one() {
+        let mut t = tabs("abcd");
+        t.toggle_pin(0);
+        t.activate(3);
+        // The menu of the tab at 2: the active tab (3) is closed like any other.
+        assert_eq!(t.close_set_around(CloseSet::Others, 2), [3, 1]);
+        assert_eq!(t.close_set_around(CloseSet::ToTheLeft, 2), [1]);
+        assert_eq!(t.close_set_around(CloseSet::ToTheRight, 2), [3]);
+        assert_eq!(
+            t.close_set_around(CloseSet::Others, 3),
+            t.close_set(CloseSet::Others)
+        );
     }
 
     /// Random operations never break the invariants: pinned tabs form a prefix, the active tab

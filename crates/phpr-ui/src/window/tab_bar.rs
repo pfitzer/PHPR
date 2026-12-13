@@ -51,6 +51,33 @@ impl MainWindow {
         }
     }
 
+    /// Closes the tabs an action of the context menu of the tab at `reference` means.
+    pub(super) fn close_tabs_around(
+        &mut self,
+        set: CloseSet,
+        reference: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for index in self.tabs.close_set_around(set, reference) {
+            self.close_tab(index, window, cx);
+        }
+    }
+
+    /// The tabs without unsaved changes, highest index first. Pinned tabs stay.
+    pub(super) fn unmodified_tabs(&self, cx: &Context<Self>) -> Vec<usize> {
+        (0..self.tabs.len())
+            .rev()
+            .filter(|&index| {
+                !self.tabs.is_pinned(index)
+                    && self
+                        .tabs
+                        .get(index)
+                        .is_some_and(|editor| !editor.read(cx).is_modified())
+            })
+            .collect()
+    }
+
     /// `Select Next/Previous Tab`.
     pub(super) fn select_neighbor_tab(
         &mut self,
@@ -283,6 +310,13 @@ impl MainWindow {
                 MouseButton::Middle,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     this.close_tab(index, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    this.open_tab_menu(index, event.position, cx);
+                    cx.stop_propagation();
                 }),
             )
             .on_drag(index, move |_, _offset, _window, cx| {

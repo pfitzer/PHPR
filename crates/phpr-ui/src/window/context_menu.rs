@@ -4,14 +4,15 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Pixels, Point, Styled, Window, anchored,
-    deferred,
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Pixels, Point, Styled, Window,
+    anchored, deferred,
 };
 use phpr_keymap::{ActionId, MainMenu, Menu, MenuHost, MenuItem, MenuNavigator};
 
 use super::MainWindow;
 use super::new_element::TEMPLATE_ACTIONS;
 use crate::find_dialog::FindMode;
+use crate::tabs::CloseSet;
 
 /// The actions of the Project view's menu. Every one of them has behavior.
 const PROJECT_ACTIONS: [&str; 8] = [
@@ -40,12 +41,30 @@ const TERMINAL_ACTIONS: [&str; 10] = [
     "Terminal.LineDown",
 ];
 
+/// The actions of the menu of an editor tab. Entries of PhpStorm's menu that PHPR cannot do yet are
+/// left out (see `docs/parity/editor-tabs.md`).
+const TAB_ACTIONS: [&str; 11] = [
+    "CloseContent",
+    "CloseAllEditorsButActive",
+    "CloseAllEditors",
+    "CloseAllUnmodifiedEditors",
+    "CopyAbsolutePath",
+    "CopyFileName",
+    "CopyContentRootPath",
+    "PinActiveEditorTab",
+    "ShowBookmarks",
+    "RevealIn",
+    "Terminal.OpenInTerminal",
+];
+
 /// What a context menu was opened for.
 enum ContextTarget {
     /// A file or folder of the Project view.
     Path(PathBuf),
     /// The shown Terminal tab.
     Terminal,
+    /// The editor tab at this index.
+    Tab(usize),
 }
 
 /// The open context menu.
@@ -57,6 +76,18 @@ pub(super) struct ContextMenu {
     target: ContextTarget,
     /// Entries shown greyed out, for example `Copy` without a selection.
     pub(super) unavailable: Vec<ActionId>,
+    /// Entries this menu words differently than the action's own text.
+    texts: Vec<(ActionId, &'static str)>,
+}
+
+impl ContextMenu {
+    /// The text this menu gives the entry, if it differs from the action's.
+    pub(super) fn text_of(&self, action: &ActionId) -> Option<String> {
+        self.texts
+            .iter()
+            .find(|(id, _)| id == action)
+            .map(|(_, text)| (*text).to_owned())
+    }
 }
 
 /// Everything listed in a context menu can be chosen.
@@ -66,6 +97,7 @@ impl MenuHost for ContextHost<'_> {
     fn is_available(&self, action: &ActionId) -> bool {
         let listed = PROJECT_ACTIONS.contains(&action.as_str())
             || TERMINAL_ACTIONS.contains(&action.as_str())
+            || TAB_ACTIONS.contains(&action.as_str())
             || TEMPLATE_ACTIONS
                 .iter()
                 .any(|(id, _)| *id == action.as_str());
@@ -157,6 +189,46 @@ fn terminal_menu() -> MainMenu {
     }
 }
 
+/// PhpStorm's menu of an editor tab, with the entries PHPR can perform, in its order.
+fn tab_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "EditorTabPopupMenu".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![
+                action("CloseContent"),
+                action("CloseAllEditorsButActive"),
+                action("CloseAllEditors"),
+                action("CloseAllUnmodifiedEditors"),
+                MenuItem::Separator,
+                MenuItem::Submenu(Menu {
+                    id: "CopyReferencePopupGroup".to_owned(),
+                    text: "Copy Path/Reference\u{2026}".to_owned(),
+                    mnemonic: None,
+                    items: vec![
+                        action("CopyAbsolutePath"),
+                        action("CopyFileName"),
+                        MenuItem::Separator,
+                        action("CopyContentRootPath"),
+                    ],
+                }),
+                MenuItem::Separator,
+                action("PinActiveEditorTab"),
+                MenuItem::Separator,
+                submenu("Bookmarks", "Bookmarks", 'B', vec![action("ShowBookmarks")]),
+                MenuItem::Separator,
+                submenu(
+                    "RevealGroup",
+                    "Open In",
+                    'O',
+                    vec![action("RevealIn"), action("Terminal.OpenInTerminal")],
+                ),
+            ],
+        }],
+    }
+}
+
 /// A glob that matches exactly this name.
 fn escape_glob(name: &str) -> String {
     name.chars()
@@ -165,6 +237,26 @@ fn escape_glob(name: &str) -> String {
             other => other.to_string(),
         })
         .collect()
+}
+
+/// What `Copy Path/Reference...` puts on the clipboard for `path`: the absolute path, the file
+/// name, or the path from the project root with `/` (None outside of it).
+fn copied_text(action: &str, path: &Path, root: Option<&Path>) -> Option<String> {
+    match action {
+        "CopyAbsolutePath" => Some(path.display().to_string()),
+        "CopyFileName" => path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+        "CopyContentRootPath" => {
+            let relative = path.strip_prefix(root?).ok()?;
+            let parts: Vec<_> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            Some(parts.join("/"))
+        }
+        _ => None,
+    }
 }
 
 /// The file mask that limits a search to `path`: nothing for the project root itself.
@@ -201,8 +293,115 @@ impl MainWindow {
             position,
             target: ContextTarget::Path(path),
             unavailable: Vec::new(),
+            texts: Vec::new(),
         });
         cx.notify();
+    }
+
+    /// Opens the menu of the editor tab at `index`.
+    pub(super) fn open_tab_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.tabs.get(index) else {
+            return;
+        };
+        let path = editor.read(cx).path().map(Path::to_owned);
+        let root = self.project_view.read(cx).project_root();
+        let mut unavailable = Vec::new();
+        let mut off = |id: &str, condition: bool| {
+            if condition {
+                unavailable.push(ActionId::new(id));
+            }
+        };
+        off("CloseAllEditorsButActive", self.tabs.len() < 2);
+        off(
+            "CloseAllUnmodifiedEditors",
+            self.unmodified_tabs(cx).is_empty(),
+        );
+        off("CopyAbsolutePath", path.is_none());
+        off("CopyFileName", path.is_none());
+        off(
+            "CopyContentRootPath",
+            !path
+                .as_deref()
+                .zip(root.as_deref())
+                .is_some_and(|(path, root)| path.starts_with(root)),
+        );
+        off("RevealIn", path.is_none());
+        off("Terminal.OpenInTerminal", path.is_none());
+        let pinned = self.tabs.is_pinned(index);
+        self.navigator.close_all();
+        let menu = tab_menu();
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            target: ContextTarget::Tab(index),
+            unavailable,
+            texts: vec![
+                (ActionId::new("CloseContent"), "Close"),
+                (
+                    ActionId::new("PinActiveEditorTab"),
+                    if pinned { "Unpin Tab" } else { "Pin Tab" },
+                ),
+            ],
+        });
+        cx.notify();
+    }
+
+    /// An entry of the menu of the editor tab at `index` was chosen.
+    fn perform_tab(
+        &mut self,
+        index: usize,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self
+            .tabs
+            .get(index)
+            .and_then(|editor| editor.read(cx).path().map(Path::to_owned));
+        match action {
+            "CloseContent" => self.close_tab(index, window, cx),
+            "CloseAllEditorsButActive" => {
+                self.close_tabs_around(CloseSet::Others, index, window, cx);
+            }
+            "CloseAllEditors" => self.close_tabs_around(CloseSet::All, index, window, cx),
+            "CloseAllUnmodifiedEditors" => {
+                for unmodified in self.unmodified_tabs(cx) {
+                    self.close_tab(unmodified, window, cx);
+                }
+            }
+            "PinActiveEditorTab" => {
+                self.tabs.toggle_pin(index);
+                self.scroll_to_active_tab();
+            }
+            "ShowBookmarks" => self.open_bookmarks(window, cx),
+            "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" => {
+                let root = self.project_view.read(cx).project_root();
+                if let Some(text) =
+                    path.and_then(|path| copied_text(action, &path, root.as_deref()))
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            "RevealIn" => {
+                if let Some(path) = path {
+                    cx.reveal_path(&path);
+                }
+            }
+            "Terminal.OpenInTerminal" => {
+                if let Some(folder) = path.as_deref().and_then(Path::parent) {
+                    self.open_terminal_in(folder.to_owned(), window, cx);
+                }
+            }
+            other => tracing::debug!(action = other, "tab menu entry without behavior"),
+        }
     }
 
     /// Opens the menu of the Terminal at the mouse.
@@ -226,6 +425,7 @@ impl MainWindow {
             position,
             target: ContextTarget::Terminal,
             unavailable,
+            texts: Vec::new(),
         });
         cx.notify();
     }
@@ -250,6 +450,11 @@ impl MainWindow {
             ContextTarget::Path(path) => path,
             ContextTarget::Terminal => {
                 self.perform_terminal(action.as_str(), window, cx);
+                cx.notify();
+                return;
+            }
+            ContextTarget::Tab(index) => {
+                self.perform_tab(index, action.as_str(), window, cx);
                 cx.notify();
                 return;
             }
@@ -323,6 +528,29 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_copied_paths_are_absolute_a_name_or_relative_to_the_project() {
+        let root = Path::new("/p");
+        let file = Path::new("/p/src/App.php");
+        assert_eq!(
+            copied_text("CopyAbsolutePath", file, Some(root)).as_deref(),
+            Some(file.display().to_string().as_str())
+        );
+        assert_eq!(
+            copied_text("CopyFileName", file, None).as_deref(),
+            Some("App.php")
+        );
+        assert_eq!(
+            copied_text("CopyContentRootPath", file, Some(root)).as_deref(),
+            Some("src/App.php")
+        );
+        assert_eq!(copied_text("CopyContentRootPath", file, None), None);
+        assert_eq!(
+            copied_text("CopyContentRootPath", Path::new("/x/a.php"), Some(root)),
+            None
+        );
+    }
 
     #[test]
     fn a_search_is_limited_to_the_folder_or_file() {

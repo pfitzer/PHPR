@@ -36,7 +36,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Window:** main menu, tool window stripes, status bar, Darcula and IntelliJ Light.
 - **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
   start.
-- **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher), undo/redo, autosave, encodings and
+- **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher, a context menu with close, copy path and pin), undo/redo, autosave, encodings and
   line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS, SCSS, Less, Twig and YAML ([parity notes](docs/parity/web-highlighting.md)).
 - **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
   (`Alt+Shift+Click`, `Alt+J`), [line-wise paste and paste history](docs/parity/clipboard.md)

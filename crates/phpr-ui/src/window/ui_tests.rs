@@ -3069,3 +3069,196 @@ fn a_selection_dragged_above_the_terminal_scrolls_on(cx: &mut TestAppContext) {
     ui.cx.run_until_parked();
     assert_eq!(terminal_scrolled(&ui), stopped);
 }
+
+/// Opens the files next to `test.php` and waits for their tabs.
+fn open_tabs(ui: &mut Ui, names: &[&str]) {
+    for name in names {
+        let file = ui.dir.join(name);
+        if !file.exists() {
+            std::fs::write(file, format!("<?php // {name}\n")).unwrap();
+        }
+    }
+    let before = tab_names(ui).len();
+    let window = ui.window.clone();
+    let dir = ui.dir.clone();
+    // One after the other: files are loaded in the background and could arrive in any order.
+    for (opened, name) in names.iter().enumerate() {
+        let file = dir.join(name);
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| this.open_file(&file, w, cx));
+        });
+        let expected = before + opened + 1;
+        ui.wait("the tab", |ui| tab_names(ui).len() >= expected);
+    }
+}
+
+fn tab_names(ui: &Ui) -> Vec<String> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.tabs
+            .iter()
+            .map(|editor| editor.read(cx).file_name())
+            .collect()
+    })
+}
+
+fn open_tab_menu_of(ui: &mut Ui, index: usize) {
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_tab_menu(index, Point::default(), cx);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "tab menu",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    // One tab: nothing to close besides itself.
+    open_tabs(&mut ui, &["test.php"]);
+    open_tab_menu_of(&mut ui, 0);
+    let (entries, off) = context_menu_entries(&ui).expect("the tab menu");
+    assert_eq!(
+        entries,
+        [
+            "CloseContent",
+            "CloseAllEditorsButActive",
+            "CloseAllEditors",
+            "CloseAllUnmodifiedEditors",
+            "PinActiveEditorTab",
+        ]
+    );
+    assert_eq!(off, ["CloseAllEditorsButActive"]);
+    ui.keys("escape");
+
+    open_tabs(&mut ui, &["a.php", "b.php"]);
+    open_tab_menu_of(&mut ui, 1);
+    let (_, off) = context_menu_entries(&ui).unwrap();
+    assert!(off.is_empty(), "{off:?}");
+    let texts = ui.window.read_with(&ui.cx, |w, _| {
+        let menu = w.context_menu.as_ref().unwrap();
+        (
+            menu.text_of(&phpr_keymap::ActionId::new("CloseContent")),
+            menu.text_of(&phpr_keymap::ActionId::new("PinActiveEditorTab")),
+        )
+    });
+    assert_eq!(
+        texts,
+        (Some("Close".to_owned()), Some("Pin Tab".to_owned()))
+    );
+    // Pinning is for the tab the menu was opened for. Pinned tabs go to the left, and the menu of
+    // that tab then offers `Unpin Tab`.
+    choose_in_context_menu(&mut ui, "PinActiveEditorTab");
+    assert_eq!(
+        tab_names(&ui),
+        ["a.php", "test.php", "b.php"].map(str::to_owned)
+    );
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.tabs.is_pinned(0)));
+    open_tab_menu_of(&mut ui, 0);
+    let unpin = ui.window.read_with(&ui.cx, |w, _| {
+        w.context_menu
+            .as_ref()
+            .unwrap()
+            .text_of(&phpr_keymap::ActionId::new("PinActiveEditorTab"))
+    });
+    assert_eq!(unpin.as_deref(), Some("Unpin Tab"));
+    choose_in_context_menu(&mut ui, "PinActiveEditorTab");
+    assert!(!ui.window.read_with(&ui.cx, |w, _| w.tabs.is_pinned(0)));
+}
+
+#[gpui_kit::test]
+fn the_tab_menu_closes_tabs_around_the_tab_it_was_opened_for(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "tab close",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    open_tabs(&mut ui, &["test.php", "a.php", "b.php", "c.php"]);
+    assert_eq!(
+        tab_names(&ui),
+        ["test.php", "a.php", "b.php", "c.php"].map(str::to_owned)
+    );
+    // `Close` closes the tab under the mouse, not the active one (the last).
+    open_tab_menu_of(&mut ui, 1);
+    choose_in_context_menu(&mut ui, "CloseContent");
+    assert_eq!(
+        tab_names(&ui),
+        ["test.php", "b.php", "c.php"].map(str::to_owned)
+    );
+    // `Close Other Tabs` keeps that tab, also when another one is active.
+    open_tab_menu_of(&mut ui, 0);
+    choose_in_context_menu(&mut ui, "CloseAllEditorsButActive");
+    assert_eq!(tab_names(&ui), ["test.php".to_owned()]);
+
+    open_tabs(&mut ui, &["a.php", "b.php"]);
+    // Pinned tabs stay when the others are closed.
+    open_tab_menu_of(&mut ui, 0);
+    choose_in_context_menu(&mut ui, "PinActiveEditorTab");
+    open_tab_menu_of(&mut ui, 2);
+    choose_in_context_menu(&mut ui, "CloseAllEditorsButActive");
+    assert_eq!(tab_names(&ui), ["test.php", "b.php"].map(str::to_owned));
+    open_tab_menu_of(&mut ui, 1);
+    choose_in_context_menu(&mut ui, "CloseAllEditors");
+    assert!(tab_names(&ui).is_empty());
+}
+
+#[gpui_kit::test]
+fn the_tab_menu_closes_the_unmodified_tabs(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "tab unmodified",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    open_tabs(&mut ui, &["a.php", "b.php"]);
+    // The last tab is active: change it.
+    ui.type_text("x");
+    assert!(ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().unwrap().read(cx).is_modified()
+    }));
+    open_tab_menu_of(&mut ui, 0);
+    choose_in_context_menu(&mut ui, "CloseAllUnmodifiedEditors");
+    assert_eq!(tab_names(&ui), ["b.php".to_owned()]);
+    // Nothing is left to close.
+    open_tab_menu_of(&mut ui, 0);
+    let (_, off) = context_menu_entries(&ui).unwrap();
+    assert!(
+        off.contains(&"CloseAllUnmodifiedEditors".to_owned()),
+        "{off:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_tab_menu_copies_the_path_of_the_file(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "tab copy",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    open_tabs(&mut ui, &["a.php"]);
+    let file = ui.dir.join("a.php");
+    let clipboard = |ui: &Ui| ui.cx.read_from_clipboard().and_then(|item| item.text());
+    open_tab_menu_of(&mut ui, 0);
+    choose_in_context_menu(&mut ui, "CopyAbsolutePath");
+    assert_eq!(clipboard(&ui), Some(file.display().to_string()));
+    open_tab_menu_of(&mut ui, 0);
+    choose_in_context_menu(&mut ui, "CopyFileName");
+    assert_eq!(clipboard(&ui).as_deref(), Some("a.php"));
+    open_tab_menu_of(&mut ui, 0);
+    choose_in_context_menu(&mut ui, "CopyContentRootPath");
+    assert_eq!(clipboard(&ui).as_deref(), Some("a.php"));
+}
