@@ -16,6 +16,7 @@ use gpui_kit::gpui::{
     UniformListScrollHandle, Window, canvas, div, point, px, uniform_list,
 };
 use phpr_project::{EntryKind, Project, ProjectWatcher, Row};
+use phpr_settings::ProjectViewSettings;
 
 use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
@@ -33,6 +34,8 @@ const INDENT: f32 = 16.0;
 pub(crate) enum ProjectViewEvent {
     /// The user opened a file (double click or Enter).
     OpenFile(PathBuf),
+    /// A single click on a file, with `Open Files with Single Click`: opens it as a preview.
+    OpenPreview(PathBuf),
     /// `Delete` on the selected file or folder.
     Delete(PathBuf),
     /// `Shift+F6` on the selected file or folder.
@@ -98,6 +101,8 @@ pub(crate) struct ProjectView {
     statuses: FileStatuses,
     /// Where the selected row was drawn, for a menu opened with the keyboard.
     selected_at: Rc<Cell<Option<Point<Pixels>>>>,
+    /// The `Behavior` options.
+    behavior: ProjectViewSettings,
 }
 
 impl EventEmitter<ProjectViewEvent> for ProjectView {}
@@ -120,9 +125,15 @@ impl ProjectView {
             scroll: UniformListScrollHandle::new(),
             statuses: FileStatuses::default(),
             selected_at: Rc::default(),
+            behavior: ProjectViewSettings::default(),
         };
         view.start_polling(cx);
         view
+    }
+
+    /// The `Behavior` options: which clicks open files and folders.
+    pub(crate) fn set_behavior(&mut self, behavior: ProjectViewSettings) {
+        self.behavior = behavior;
     }
 
     pub(crate) fn set_file_statuses(&mut self, statuses: FileStatuses, cx: &mut Context<Self>) {
@@ -216,6 +227,14 @@ impl ProjectView {
         cx.notify();
     }
 
+    /// Whether the folder is open in the tree.
+    #[cfg(test)]
+    pub(crate) fn is_expanded(&self, path: &Path) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|project| project.expanded_directories().iter().any(|dir| dir == path))
+    }
+
     /// The file or folder under the selection.
     pub(crate) fn selected_path(&self) -> Option<PathBuf> {
         self.selected.clone()
@@ -278,6 +297,23 @@ impl ProjectView {
         }
         self.rebuild();
         cx.notify();
+    }
+
+    /// A click on a row. Two clicks open for good; one click opens only with the single click
+    /// options, a file as a preview.
+    pub(crate) fn clicked(&mut self, path: &Path, clicks: usize, cx: &mut Context<Self>) {
+        let is_dir = self.project.as_ref().is_some_and(|p| p.is_directory(path));
+        let single_dir = is_dir && self.behavior.open_directories_with_single_click;
+        if clicks >= 2 {
+            // The first click of a folder opened it already; the second must not close it again.
+            if !single_dir {
+                self.activate(path, cx);
+            }
+        } else if single_dir {
+            self.toggle(path, cx);
+        } else if !is_dir && self.behavior.open_files_with_single_click {
+            cx.emit(ProjectViewEvent::OpenPreview(path.to_owned()));
+        }
     }
 
     fn activate(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -441,10 +477,8 @@ impl ProjectView {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.selected = Some(path.clone());
-                    if event.click_count >= 2 {
-                        let target = path.clone();
-                        this.activate(&target, cx);
-                    }
+                    let target = path.clone();
+                    this.clicked(&target, event.click_count, cx);
                     cx.notify();
                 }),
             )

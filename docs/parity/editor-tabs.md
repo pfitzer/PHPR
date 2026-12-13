@@ -31,6 +31,17 @@ compared side by side with a running PhpStorm.
 - Switcher: lists the open files, most recently used first, starting on the previous one; `Up`,
   `Down`, `Enter`, `Esc`, click, `Backspace`/`Delete`.
 
+## Preview tab (#159)
+
+- A file opened by a single click in the Project view (with `Open Files with Single Click` and
+  `Enable Preview Tab`, see `project-view.md`) opens as the **preview tab**: its title is in
+  italics. Another file opened that way **takes its place** (same position), so single clicks
+  through the tree do not fill the tab bar.
+- It becomes a regular tab when the file is **edited**, when the tab is **double clicked**, when
+  the file is opened for good (double click or `Enter` in the tree, or any other way of opening
+  it), when it is **pinned**, or with `Keep Tab Open` in the menu of the tab.
+- There is at most one preview tab. A file that is open already is activated and keeps its kind.
+
 ## Tab context menu (#157)
 
 Right click on a tab. Group `EditorTabPopupMenu` and the texts of `ActionsBundle` read from the
@@ -49,19 +60,20 @@ activate the tab.
 | Copy Path/Reference... > Path from Content Root | `CopyContentRootPath` | `/` separators; project root as content root |
 | Copy Path/Reference... > Path in WSL | `PHPR.CopyWslPath` | only for a file in a WSL distribution (#156) |
 | Pin Tab / Unpin Tab | `PinActiveEditorTab` | |
+| Keep Tab Open | `KeepTabOpen` | greyed out unless the tab is the preview tab |
 | Bookmarks > Show Bookmarks... | `ShowBookmarks` | |
 | Open In > Explorer, Terminal | `RevealIn`, `Terminal.OpenInTerminal` | the terminal opens in the file's folder |
 | Rename File... | `RenameFile` | the dialog of the Project view (see `project-view.md`, #155) |
 
 ## Known deviations
 
-- The tab menu lacks `Split Right/Down` (no splits), `Keep Tab Open` (no preview tabs), `Open Tab in
+- The tab menu lacks `Split Right/Down` (no splits), `Open Tab in
   New Window`, `Configure Editor Tabs...`, `Override File Type`, `Run`/`Debug`, `Local History`,
   `Git` and plugin entries.
 - `Copy Path/Reference...` is a submenu here; PhpStorm opens a chooser with more entries (`Path
   with Line Number`, `Path from Source Root`, URLs). `Bookmarks` has only `Show Bookmarks...`.
 - The menu has not been compared on screen with a running PhpStorm.
-- No preview tab for a single click in the Project view, no tab limit.
+- No tab limit.
 - No overflow drop-down, only scrolling.
 - The switcher lists only open files, no tool windows and no recently closed files.
 - No `Reopen Closed Tab`, no split editors.

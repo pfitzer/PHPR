@@ -259,11 +259,17 @@ impl MainWindow {
         let focus = cx.focus_handle();
         let project_theme = theme.clone();
         let project_view = cx.new(|cx| ProjectView::new(project_theme, cx));
+        project_view.update(cx, |view, _| view.set_behavior(session.project_view()));
         cx.subscribe_in(
             &project_view,
             window,
             |this, _view, event, window, cx| match event {
                 ProjectViewEvent::OpenFile(path) => this.open_file(path, window, cx),
+                ProjectViewEvent::OpenPreview(path) => {
+                    // Without a preview tab a single click opens a regular one.
+                    let preview = this.session.project_view().preview_tab;
+                    this.open_file_as(path, preview, window, cx);
+                }
                 ProjectViewEvent::Delete(path) => this.ask_delete(path.clone(), window, cx),
                 ProjectViewEvent::Rename(path) => this.ask_rename(path.clone(), window, cx),
                 ProjectViewEvent::Cut(path) => this.copy_files(path.clone(), true, cx),
@@ -1020,6 +1026,18 @@ impl MainWindow {
 
     /// Opens a file in a tab; an already open file is activated instead.
     fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file_as(path, false, window, cx);
+    }
+
+    /// The same, as a preview tab if `preview`: it takes the place of the preview tab there is, and
+    /// is kept when the file is edited or opened for good. A file that is open stays as it is.
+    fn open_file_as(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.diff = None;
         let existing = self
             .tabs
@@ -1027,6 +1045,10 @@ impl MainWindow {
             .position(|editor| editor.read(cx).path() == Some(path));
         match existing {
             Some(index) => {
+                // Opening a preview for good keeps it.
+                if !preview {
+                    self.tabs.set_preview(index, false);
+                }
                 self.activate_tab(index, window, cx);
                 self.apply_pending_goto(cx);
             }
@@ -1042,7 +1064,7 @@ impl MainWindow {
                     this.update_in(cx, |this, window, cx| {
                         this.opening.remove(&target);
                         match result {
-                            Ok(file) => this.add_editor(target, file, window, cx),
+                            Ok(file) => this.add_editor(target, file, preview, window, cx),
                             Err(err) => tracing::error!(%err, "failed to open the file"),
                         }
                     })
@@ -1057,6 +1079,7 @@ impl MainWindow {
         &mut self,
         path: PathBuf,
         file: LoadedFile,
+        preview: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1064,7 +1087,6 @@ impl MainWindow {
         let kind = self.kind;
         let highlight_limit = self.session.highlight_limit();
         let (tab_width, indent) = self.session.code_style();
-        let shown = path.clone();
         let appearance = self.session.editor_settings();
         let folded = self.session.folds(&path.to_string_lossy());
         let editor = cx.new(|cx| {
@@ -1118,9 +1140,20 @@ impl MainWindow {
         )
         .detach();
         self.sync_open(&editor, cx);
-        let index = self.tabs.push(editor);
-        self.project_view
-            .update(cx, |view, cx| view.reveal(&shown, cx));
+        let replaced = if preview {
+            self.tabs.preview_index()
+        } else {
+            None
+        };
+        let mut index = self.tabs.push(editor);
+        if preview {
+            self.tabs.set_preview(index, true);
+            // The new preview takes the place of the one before, which was never edited.
+            if let Some(old) = replaced {
+                self.close_tab(old, window, cx);
+                index = self.tabs.move_to(index - 1, old).unwrap_or(index - 1);
+            }
+        }
         self.activate_tab(index, window, cx);
         self.apply_pending_goto(cx);
     }
@@ -1153,8 +1186,13 @@ impl MainWindow {
             .and_then(|editor| editor.read(cx).path().map(Path::to_owned))
         {
             self.recent_files.retain(|recent| *recent != path);
-            self.recent_files.insert(0, path);
+            self.recent_files.insert(0, path.clone());
             self.recent_files.truncate(50);
+            // `Always Select Opened File`: the tree follows the tab.
+            if self.session.project_view().always_select_opened_file {
+                self.project_view
+                    .update(cx, |view, cx| view.reveal(&path, cx));
+            }
         }
         self.tool_windows.deactivate();
         self.sync_focus(window, cx);

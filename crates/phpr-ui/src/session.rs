@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
 use phpr_settings::{
-    DisplayRect, IntelligenceSettings, LayoutState, Settings, SettingsStore, WindowState,
+    DisplayRect, IntelligenceSettings, LayoutState, ProjectViewSettings, Settings, SettingsStore,
+    WindowState,
 };
 
 /// Minimum time between two saves triggered by window moves and resizes.
@@ -55,6 +56,11 @@ impl Session {
     /// The language intelligence settings.
     pub(crate) fn intelligence(&self) -> IntelligenceSettings {
         self.settings.intelligence.clone()
+    }
+
+    /// The `Behavior` options of the Project view.
+    pub(crate) fn project_view(&self) -> ProjectViewSettings {
+        self.settings.project_view
     }
 
     /// The configured shell of the Terminal tool window.

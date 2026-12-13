@@ -1,11 +1,13 @@
-//! The tab model of the editor area: order, the active tab, pinned tabs (always on the left) and
-//! the most-recently-used order.
+//! The tab model of the editor area: order, the active tab, pinned tabs (always on the left), the
+//! preview tab and the most-recently-used order.
 
 /// One tab.
 #[derive(Debug)]
 struct Entry<T> {
     item: T,
     pinned: bool,
+    /// The preview tab: replaced by the next file opened as a preview, until it is kept.
+    preview: bool,
     /// When the tab was last activated; larger is more recent.
     used: u64,
 }
@@ -67,6 +69,29 @@ impl<T> Tabs<T> {
         self.entries.get(index).is_some_and(|entry| entry.pinned)
     }
 
+    /// Whether the tab is the preview tab.
+    pub(crate) fn is_preview(&self, index: usize) -> bool {
+        self.entries.get(index).is_some_and(|entry| entry.preview)
+    }
+
+    /// The preview tab, if there is one: at most one tab is.
+    pub(crate) fn preview_index(&self) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.preview)
+    }
+
+    /// Makes a tab the preview tab (the one before is kept as a regular tab), or keeps it. A pinned
+    /// tab is never a preview.
+    pub(crate) fn set_preview(&mut self, index: usize, preview: bool) {
+        if preview {
+            for entry in &mut self.entries {
+                entry.preview = false;
+            }
+        }
+        if let Some(entry) = self.entries.get_mut(index) {
+            entry.preview = preview && !entry.pinned;
+        }
+    }
+
     fn pinned_count(&self) -> usize {
         self.entries.iter().filter(|entry| entry.pinned).count()
     }
@@ -76,6 +101,7 @@ impl<T> Tabs<T> {
         self.entries.push(Entry {
             item,
             pinned: false,
+            preview: false,
             used: 0,
         });
         self.entries.len() - 1
@@ -140,6 +166,8 @@ impl<T> Tabs<T> {
             return;
         };
         entry.pinned = !entry.pinned;
+        // Pinning keeps the tab.
+        entry.preview = entry.preview && !entry.pinned;
         let border = self.pinned_count() - usize::from(self.is_pinned(index));
         self.move_to(index, border);
     }
@@ -223,6 +251,29 @@ mod tests {
         t.toggle_pin(0);
         assert_eq!(order(&t), "cdab");
         assert!(t.is_pinned(0) && !t.is_pinned(1));
+    }
+
+    #[test]
+    fn there_is_one_preview_tab_and_pinning_or_editing_keeps_it() {
+        let mut t = tabs("abc");
+        assert_eq!(t.preview_index(), None);
+        t.set_preview(1, true);
+        assert_eq!((t.preview_index(), t.is_preview(1)), (Some(1), true));
+        // A new preview takes over: the one before is a regular tab now.
+        t.set_preview(2, true);
+        assert_eq!(t.preview_index(), Some(2));
+        assert!(!t.is_preview(1));
+        // Moving keeps the mark, with the tab.
+        t.move_to(2, 0);
+        assert_eq!(t.preview_index(), Some(0));
+        // Pinning keeps it, and a pinned tab cannot be one.
+        t.toggle_pin(0);
+        assert_eq!(t.preview_index(), None);
+        t.set_preview(0, true);
+        assert_eq!(t.preview_index(), None);
+        t.set_preview(1, true);
+        t.set_preview(1, false);
+        assert_eq!(t.preview_index(), None);
     }
 
     #[test]
