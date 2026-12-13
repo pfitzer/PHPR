@@ -256,17 +256,30 @@ Reference: `Merge Conflicts` in PhpStorm's Commit window and its `Merge` dialog.
 - A merge is committed as a whole from the Commit window, whichever files are checked: git refuses
   to commit only some files of a merge. Finish a rebase with `Continue Rebase` (#192).
 
-The middle column shows the base version of a conflict (the lines both sides started from) until
-a side is taken. It is found by comparing the stages of the index (`git cat-file :1:`, `:2:`, `:3:`)
-and is only shown where that comparison finds the same conflict as git did; otherwise the middle
-says `Resolve this conflict`. The toolbar has arrows to the previous and the next conflict and the
-summary (`n conflicts`, `All conflicts resolved`) at the right.
+The result in the middle is an editor (#202): the same editor view as for files, with line numbers
+and the syntax colors of the file type, `Ctrl+Z`/`Ctrl+Shift+Z` and the other editing shortcuts. It
+starts with the base version of each conflict (the lines both sides started from, found by comparing
+the stages of the index with `git cat-file :1:`, `:2:`, `:3:`; empty where the comparison does not
+find the same conflict as git did). The conflicts are regions of that text with a tinted
+background (red while open, gray once dealt with); the regions follow what is typed, so `»`, `«`
+and `×` replace the text of a conflict where it is now, also after lines were added above it. Taking
+the other side as well keeps both; an edit inside a conflict clears that, so the next arrow replaces
+what was typed. A conflict counts as dealt with when a side was taken or its text differs from the
+base; undoing back to the base opens it again. `×` in the result takes the conflict back to the
+base version. `Apply Changes` writes the text of the result as it is.
 
-Deviation: the middle column is not editable; the result is built from the choices (ticket #202).
-There are no connecting lines between the columns, no word differences, no `Show Details`, and no
-`Apply non-conflicting changes` (git has merged those already, only conflicts are listed). Not
-there: binary files, conflicts of deleted or renamed files (use the `Accept` buttons), and the
-`Resolve` banner in the editor.
+The left and the right column are scrolled with the result: between two conflicts the lines are
+stretched so that each conflict stays next to its place in the result, and a band connects them in
+the strips between the columns. The mouse wheel works over any of the three. The toolbar has arrows
+to the previous and the next conflict and the summary (`n conflicts`, `All conflicts resolved`) at
+the right.
+
+Deviation: no word differences, no `Show Details`, and no `Apply non-conflicting changes` (git has
+merged those already, only conflicts are listed). The left and the right column are not editors
+(PhpStorm makes them read-only too) and have no syntax colors. The arrows sit at the top of a
+conflict in the side columns, not in the strip. Not there: binary files, conflicts of deleted or
+renamed files (use the `Accept` buttons), and the `Resolve` banner in the editor. Folding and soft
+wrap in the result are not supported (the columns would no longer line up).
 
 ## Rollback (#194)
 

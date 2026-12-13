@@ -301,6 +301,9 @@ impl Element for EditorElement {
             if row_index == caret_row && primary.is_empty() {
                 under_text.push(fill(row, hsla(editor.caret_row)));
             }
+            if let Some(tint) = view.tint_of(line) {
+                under_text.push(fill(row, tint));
+            }
             if first_row && view.execution_line() == Some(line) {
                 under_text.push(fill(row, hsla(editor.execution_line)));
             } else if first_row && view.has_breakpoint(line) {

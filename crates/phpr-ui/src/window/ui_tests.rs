@@ -1799,6 +1799,249 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
     ui.wait("the merge commit", |_| merged() == 2);
 }
 
+/// A repository with a merge that stops in two conflicts of `test.php`, far enough apart to stay
+/// two; the dialog is opened. `ours` and `theirs` replace the lines `two` and `six`.
+fn open_merge_with_two_conflicts(ui: &mut Ui) -> Entity<crate::merge_view::MergeView> {
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    let numbered = |a: &str, b: &str| {
+        let mut text = format!(
+            "one
+{a}
+"
+        );
+        for n in 3..15 {
+            text.push_str(&format!(
+                "line{n}
+"
+            ));
+        }
+        text.push_str(&format!(
+            "{b}
+end
+"
+        ));
+        text
+    };
+    std::fs::write(&file, numbered("two", "six")).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["switch", "-qc", "topic"]);
+    std::fs::write(&file, numbered("topic two", "topic six")).unwrap();
+    git(&dir, &["commit", "-qam", "topic"]);
+    git(&dir, &["switch", "-q", "main"]);
+    std::fs::write(&file, numbered("main two", "main six")).unwrap();
+    git(&dir, &["commit", "-qam", "main"]);
+    let merge_output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["merge", "topic"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&merge_output.stdout).contains("CONFLICT"));
+    let window = ui.window.clone();
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.show_merge("test.php", w, cx));
+    });
+    let merge = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.merge_dialog.as_ref().map(|dialog| dialog.view.clone())
+        })
+    };
+    ui.wait("the merge dialog with two open conflicts", |ui| {
+        merge(ui).is_some_and(|view| view.read_with(&ui.cx, |v, _| v.progress() == (0, 2)))
+    });
+    merge(ui).unwrap()
+}
+
+#[gpui_kit::test]
+fn the_result_of_the_merge_dialog_is_edited_and_the_sides_apply_where_the_text_is_now(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::start(
+        cx,
+        "merge edit",
+        "base
+",
+        Settings::default(),
+        true,
+    );
+    let view = open_merge_with_two_conflicts(&mut ui);
+    let text = |ui: &Ui| view.read_with(&ui.cx, |v, cx| v.result_text(cx)).unwrap();
+    let spans = |ui: &Ui| view.read_with(&ui.cx, |v, _| v.result_spans());
+    // The editor of the result is laid out in the dialog.
+    let editor = view.read_with(&ui.cx, |v, _| v.editor().cloned()).unwrap();
+    ui.wait("the result editor to be laid out", |ui| {
+        editor.read_with(&ui.cx, |e, _| e.viewport_height() > 100.0)
+    });
+    // The result starts with the base of each conflict, and the conflicts are marked.
+    assert!(
+        text(&ui).starts_with(
+            "one
+two
+line3
+"
+        ),
+        "{}",
+        text(&ui)
+    );
+    assert_eq!(spans(&ui), [1..2, 14..15]);
+    // Typing in the result changes it; the conflicts move down with the new line.
+    ui.type_text("head");
+    ui.keys("enter");
+    assert!(
+        text(&ui).starts_with(
+            "head
+one
+two
+"
+        ),
+        "{}",
+        text(&ui)
+    );
+    assert_eq!(spans(&ui), [2..3, 15..16]);
+    // A side is applied at the new place of its conflict.
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.press(1, false, cx)));
+    assert!(
+        text(&ui).contains(
+            "
+topic six
+"
+        ),
+        "{}",
+        text(&ui)
+    );
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.progress()), (1, 2));
+    // Undo takes it back, with the typing before it still there.
+    ui.keys("ctrl-z");
+    assert!(
+        text(&ui).contains(
+            "
+six
+"
+        ),
+        "{}",
+        text(&ui)
+    );
+    assert!(
+        text(&ui).starts_with(
+            "head
+"
+        ),
+        "{}",
+        text(&ui)
+    );
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.progress()), (0, 2));
+    // Both sides of a conflict, then the first one by hand.
+    ui.cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.press(1, true, cx);
+            v.press(1, false, cx);
+            v.press(0, false, cx);
+        });
+    });
+    assert!(
+        text(&ui).contains(
+            "
+main six
+topic six
+"
+        ),
+        "{}",
+        text(&ui)
+    );
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.progress()), (2, 2));
+    // The cross in the result takes a change back.
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.take_back(0, cx)));
+    assert!(
+        text(&ui).contains(
+            "
+two
+"
+        ),
+        "{}",
+        text(&ui)
+    );
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.progress()), (1, 2));
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.press(0, true, cx)));
+    // What is written is the text of the result, with the line typed at the top.
+    ui.cx.update(|_, cx| view.update(cx, |v, cx| v.apply(cx)));
+    ui.wait("the dialog to close after applying", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.merge_dialog.is_none())
+    });
+    let written = std::fs::read_to_string(ui.dir.join("test.php")).unwrap();
+    assert!(
+        written.starts_with(
+            "head
+one
+main two
+"
+        ),
+        "{written}"
+    );
+    assert!(
+        written.contains(
+            "
+main six
+topic six
+end
+"
+        ),
+        "{written}"
+    );
+}
+
+#[gpui_kit::test]
+fn an_edit_inside_a_conflict_counts_as_its_resolution(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "merge typing",
+        "base
+",
+        Settings::default(),
+        true,
+    );
+    let view = open_merge_with_two_conflicts(&mut ui);
+    let editor = view.read_with(&ui.cx, |v, _| v.editor().cloned()).unwrap();
+    // The caret goes to the end of the first conflict's line, and the text there is changed.
+    ui.cx
+        .update(|_, cx| editor.update(cx, |e, cx| e.goto(2, Some(4), cx)));
+    ui.type_text("!");
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.progress()), (1, 2));
+    assert!(
+        view.read_with(&ui.cx, |v, cx| v.result_text(cx))
+            .unwrap()
+            .contains(
+                "
+two!
+"
+            )
+    );
+    // Taking the side replaces what was typed in the conflict.
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.press(0, true, cx)));
+    let text = view.read_with(&ui.cx, |v, cx| v.result_text(cx)).unwrap();
+    assert!(
+        text.contains(
+            "
+main two
+"
+        ) && !text.contains("two!"),
+        "{text}"
+    );
+}
+
 #[gpui_kit::test]
 fn rollback_asks_first_restores_the_file_and_reloads_the_editor(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "rollback", "<?php\n", Settings::default(), true);

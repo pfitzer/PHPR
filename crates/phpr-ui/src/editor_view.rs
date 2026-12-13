@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{
     App, AppContext, Bounds, Context, CursorStyle, Entity, EntityInputHandler, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, Role, ScrollEvent,
     StatefulInteractiveElement as _, Styled, UTF16Selection, Window, div, point, px, size,
 };
@@ -289,6 +289,10 @@ pub(crate) struct EditorView {
     completion: Option<crate::completion::Completion>,
     /// The selections before each `Extend Selection`, each with the result it led to.
     extensions: Vec<(Selections, Selections)>,
+    /// The text is not a file on disk (the result of the merge dialog): the disk is not watched.
+    scratch: bool,
+    /// Lines with a background of their own.
+    tints: Vec<(Range<usize>, Hsla)>,
 }
 
 /// A selection being made with the mouse.
@@ -401,12 +405,80 @@ impl EditorView {
             lsp_changes: Vec::new(),
             completion: None,
             extensions: Vec::new(),
+            scratch: false,
+            tints: Vec::new(),
         };
         view.start_highlighting();
         view.request_analysis(cx);
         view.start_blinking(cx);
         view.start_watching_disk(cx);
         view
+    }
+
+    /// Creates a view of a text that is not saved to the file: the result of the merge dialog.
+    /// `path` only tells the language.
+    pub(crate) fn scratch(
+        theme: Theme,
+        kind: ThemeKind,
+        text: &str,
+        path: PathBuf,
+        highlight_limit: usize,
+        cx: &mut Context<Self>,
+    ) -> EditorView {
+        let file = LoadedFile {
+            text: text.to_owned(),
+            encoding: FileEncoding::UTF8,
+            read_only: false,
+            stamp: None,
+            lossy: false,
+        };
+        let mut view = EditorView::new(theme, kind, file, path, highlight_limit, cx);
+        view.scratch = true;
+        view
+    }
+
+    /// Replaces the bytes `range` of the text by `text` as one step of the undo history.
+    pub(crate) fn replace_bytes(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let buffer = self.document.buffer();
+        let range = buffer.byte_to_char(range.start)..buffer.byte_to_char(range.end);
+        let result = self.document.replace_ranges(vec![(range, text.to_owned())]);
+        self.edited(result, cx);
+    }
+
+    /// Gives these lines a background of their own.
+    pub(crate) fn set_tints(&mut self, tints: Vec<(Range<usize>, Hsla)>, cx: &mut Context<Self>) {
+        if self.tints != tints {
+            self.tints = tints;
+            cx.notify();
+        }
+    }
+
+    /// The background of a line set by [`EditorView::set_tints`].
+    pub(crate) fn tint_of(&self, line: usize) -> Option<Hsla> {
+        self.tints
+            .iter()
+            .find(|(lines, _)| lines.contains(&line))
+            .map(|(_, tint)| *tint)
+    }
+
+    /// Scrolls so that this pixel offset is at the top.
+    pub(crate) fn set_scroll_top(&mut self, top: f32, cx: &mut Context<Self>) {
+        let total = self.rows().len();
+        let top = top.clamp(0.0, Scroll::max_top(total, self.line_height()));
+        if (top - self.scroll_top).abs() > f32::EPSILON {
+            self.scroll_top = top;
+            cx.notify();
+        }
+    }
+
+    /// The height of the text area as painted last, 0 before the first paint.
+    pub(crate) fn viewport_height(&self) -> f32 {
+        self.view_height()
     }
 
     fn start_blinking(&self, cx: &mut Context<Self>) {
@@ -1202,7 +1274,7 @@ impl EditorView {
         self.selecting = None;
     }
 
-    fn scroll_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+    pub(crate) fn scroll_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(self.line_height()));
         // Positive deltas move the content down, i.e. the view up.
         let (mut dx, dy) = (-f32::from(delta.x), -f32::from(delta.y));
@@ -1750,7 +1822,7 @@ impl EditorView {
         let Some(path) = &self.path else {
             return;
         };
-        if self.busy || self.disk_change.is_some() {
+        if self.scratch || self.busy || self.disk_change.is_some() {
             return;
         }
         let now = FileStamp::of(path);
