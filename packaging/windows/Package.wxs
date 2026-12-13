@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Windows installer of PHPR (WiX v5, ticket #21). Built by scripts/package-windows.sh, which
+  stages the files first and passes:
+    -d Version=<major.minor.patch>   the MSI version (the pre-release suffix of the tag is dropped)
+    -d StageDir=<directory>          everything that goes into the installation folder
+    -d IconFile=<phpr.ico>
+  Everything in StageDir is installed next to phpr.exe: the language servers and the Linux builds
+  for projects in WSL are found there (docs/backend.md, docs/typescript.md).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="PHPR"
+      Manufacturer="PHPR contributors"
+      Version="$(Version)"
+      UpgradeCode="6f0c3a52-5b1d-4d6e-9a2c-3f1e8b7d4c10"
+      Scope="perMachine"
+      Compressed="yes">
+    <SummaryInformation Description="PHPR, a PHP IDE" />
+    <MajorUpgrade
+        DowngradeErrorMessage="A newer version of PHPR is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="PhprIcon" SourceFile="$(IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="PhprIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/pfitzer/PHPR" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="PHPR" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="PHPR" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="Application" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <!-- The executable, with the Start menu entry and the "Open with" entry for PHP files. -->
+    <ComponentGroup Id="Application" Directory="INSTALLFOLDER">
+      <Component Id="PhprExecutable" Guid="2c5e4f9a-71d3-4b88-9c1e-5a0d6b3f7e21">
+        <File Id="PhprExe" Source="$(StageDir)\phpr.exe" KeyPath="yes">
+          <Shortcut
+              Id="StartMenuShortcut"
+              Directory="ProgramMenuFolder"
+              Name="PHPR"
+              Description="PHP IDE"
+              WorkingDirectory="INSTALLFOLDER"
+              Icon="PhprIcon"
+              Advertise="no" />
+        </File>
+        <!-- Placeholder for the file association (#21): PHPR is offered in "Open with" for .php
+             files; it does not become the default program. -->
+        <RegistryValue
+            Root="HKLM"
+            Key="Software\Classes\.php\OpenWithProgids"
+            Name="PHPR.php"
+            Type="string"
+            Value="" />
+        <RegistryValue
+            Root="HKLM"
+            Key="Software\Classes\PHPR.php"
+            Type="string"
+            Value="PHP file" />
+        <RegistryValue
+            Root="HKLM"
+            Key="Software\Classes\PHPR.php\DefaultIcon"
+            Type="string"
+            Value="[INSTALLFOLDER]phpr.exe,0" />
+        <RegistryValue
+            Root="HKLM"
+            Key="Software\Classes\PHPR.php\shell\open\command"
+            Type="string"
+            Value="&quot;[INSTALLFOLDER]phpr.exe&quot; &quot;%1&quot;" />
+      </Component>
+      <!-- The rest of the staged files, with their folders. -->
+      <Files Include="$(StageDir)\**">
+        <Exclude Files="$(StageDir)\phpr.exe" />
+      </Files>
+    </ComponentGroup>
+
+  </Fragment>
+</Wix>

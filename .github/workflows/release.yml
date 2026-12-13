@@ -1,0 +1,144 @@
+name: Release
+
+# A tag `v<version>` (the version in Cargo.toml, see docs/releasing.md) builds the Windows packages
+# and publishes a GitHub release: a pre-release if the version has a suffix (`0.1.0-alpha.1`).
+# Run by hand ("Run workflow") or for a pull request that changes the pipeline, it builds everything
+# and keeps the packages as artifacts of the run, without publishing anything.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+  # A change of the pipeline itself builds the packages as well, so that it is tried before a tag.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/package-windows.sh
+      - scripts/release-version.sh
+      - packaging/windows/**
+      - cliff.toml
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must be the version in Cargo.toml
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+              scripts/release-version.sh "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+          else
+              version="$(scripts/release-version.sh)"
+              echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+              echo "prerelease=true" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # The static Linux builds for projects in WSL need Docker's Linux containers, which the Windows
+  # runners do not have.
+  linux:
+    name: Linux builds for WSL projects
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the language server and the file watcher (static, musl)
+        run: scripts/backend.sh linux
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-builds
+          path: |
+            target/release/phpantom_lsp-linux-x86_64
+            target/release/phpr-wsl-watch-linux-x86_64
+          if-no-files-found: error
+
+  windows:
+    name: Windows packages
+    needs: [version, linux]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-builds
+          path: target/release
+      - name: Build phpr
+        run: cargo build --release --locked -p phpr-app
+      - name: Build the language server backend
+        run: scripts/backend.sh install
+      - name: Install the TypeScript servers (Windows and Linux)
+        run: |
+          scripts/typescript.sh install
+          scripts/typescript.sh linux
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 5.0.2
+      - name: Package
+        run: scripts/package-windows.sh --version "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-packages
+          path: target/package/dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    # Only for a tag; a manual run stops at the artifacts.
+    if: github.ref_type == 'tag'
+    needs: [version, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The history for the notes, and the tags to tell the previous release.
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-packages
+          path: dist
+      - name: Release notes from the commits since the previous release
+        uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff
+      - name: Write the notes
+        run: |
+          git cliff --latest --strip header --output notes.md
+          {
+              echo
+              echo "## Checksums (SHA-256)"
+              echo
+              echo '```'
+              cat dist/SHA256SUMS.txt
+              echo '```'
+          } >> notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          flag=()
+          [ "$PRERELEASE" = true ] && flag=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* \
+              --title "PHPR ${GITHUB_REF_NAME#v}" \
+              --notes-file notes.md \
+              --verify-tag \
+              "${flag[@]}"
