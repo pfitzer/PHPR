@@ -4,7 +4,7 @@ All notable changes to PHPR, generated from the Conventional Commits with
 [git-cliff](https://git-cliff.org). Versions follow [Semantic Versioning](https://semver.org);
 see `docs/releasing.md`.
 
-## [Unreleased]
+## [0.1.0-alpha.1] - 2026-12-13
 
 ### Features
 
@@ -184,4 +184,7 @@ see `docs/releasing.md`.
 - **deps:** Replace the yanked serde 1.0.229 ([#263](https://github.com/pfitzer/PHPR/issues/263))
 - **deps:** Replace the yanked serde 1.0.229 in backend/ ([#263](https://github.com/pfitzer/PHPR/issues/263))
 - **terminal:** Wait for the end of the output before scrolling ([#256](https://github.com/pfitzer/PHPR/issues/256))
+- **release:** Add the release pipeline with a Windows installer ([#21](https://github.com/pfitzer/PHPR/issues/21))
+- **release:** Make the release scripts executable ([#21](https://github.com/pfitzer/PHPR/issues/21))
+[0.1.0-alpha.1]: https://github.com/pfitzer/PHPR/releases/tag/v0.1.0-alpha.1
 

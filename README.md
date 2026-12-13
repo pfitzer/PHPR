@@ -15,8 +15,8 @@ native, fast code base.
 > **Status: alpha.** PHPR can be used to browse and edit PHP projects, but large parts of an IDE
 > are still missing (see [Not there yet](#not-there-yet)): only a basic debugger (see below), no refactorings, no run
 > configurations, limited Git history. Windows is the primary platform and the only one that is
-> tested regularly; Linux builds exist but are less tested, and macOS is not supported yet. There is no
-> release yet: build from source (see below). Do not use it for work you cannot lose; it saves
+> tested regularly; Linux builds exist but are less tested, and macOS is not supported yet. The
+> [releases](https://github.com/pfitzer/PHPR/releases) have an unsigned Windows installer; or build from source (see below). Do not use it for work you cannot lose; it saves
 > files, so keep backups and version control. Follow the
 > [roadmap epics](https://github.com/pfitzer/PHPR/issues?q=is%3Aissue+label%3Aepic) for progress.
 

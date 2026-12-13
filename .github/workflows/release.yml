@@ -120,8 +120,18 @@ jobs:
         with:
           tool: git-cliff
       - name: Write the notes
+        env:
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
-          git cliff --latest --strip header --output notes.md
+          : > notes.md
+          # What an unsigned alpha needs to say: SmartScreen, the checksum, the gaps.
+          if [ "$PRERELEASE" = true ]; then
+              sed "s/<version>/${GITHUB_REF_NAME#v}/g" packaging/release/prerelease-notes.md >> notes.md
+          else
+              echo "## Changes" >> notes.md
+          fi
+          echo >> notes.md
+          git cliff --latest --strip header >> notes.md
           {
               echo
               echo "## Checksums (SHA-256)"
