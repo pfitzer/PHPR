@@ -780,8 +780,8 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
             this.open_project_menu(folder.clone(), Point::default(), cx);
         });
     });
-    // `Open In | Terminal` by keyboard: New, Find, Replace, Git, Delete, Bookmarks, Open In.
-    ui.keys("down down down down down down down right down enter");
+    // `Open In | Terminal` by keyboard: New, Find, Replace, Git, Rename, Delete, Bookmarks, Open In.
+    ui.keys("down down down down down down down down right down enter");
     wait_for_shell(&mut ui);
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
@@ -3132,6 +3132,7 @@ fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut Test
             "CloseAllEditors",
             "CloseAllUnmodifiedEditors",
             "PinActiveEditorTab",
+            "RenameFile",
         ]
     );
     assert_eq!(off, ["CloseAllEditorsButActive"]);
@@ -3261,4 +3262,303 @@ fn the_tab_menu_copies_the_path_of_the_file(cx: &mut TestAppContext) {
     open_tab_menu_of(&mut ui, 0);
     choose_in_context_menu(&mut ui, "CopyContentRootPath");
     assert_eq!(clipboard(&ui).as_deref(), Some("a.php"));
+}
+
+fn ask_rename_of(ui: &mut Ui, path: &std::path::Path) {
+    let window = ui.window.clone();
+    let path = path.to_owned();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.ask_rename(path, w, cx));
+    });
+}
+
+/// The text, the selection and the problem of the open `Rename`/`Move` dialog.
+type FileOpState = (String, Option<(usize, usize)>, Option<String>);
+
+fn file_op_state(ui: &Ui) -> Option<FileOpState> {
+    ui.window.read_with(&ui.cx, |w, _| {
+        w.file_op_dialog.as_ref().map(|dialog| {
+            (
+                dialog.field().text(),
+                dialog.field().selection(),
+                dialog.problem().map(str::to_owned),
+            )
+        })
+    })
+}
+
+fn editor_paths(ui: &Ui) -> Vec<PathBuf> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.tabs
+            .iter()
+            .filter_map(|editor| editor.read(cx).path().map(std::path::Path::to_owned))
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn rename_selects_the_name_without_extension_and_the_tab_follows(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "rename tab", "<?php\n", Settings::default(), true);
+    open_tabs(&mut ui, &["test.php", "a.php"]);
+    let (old, new) = (ui.dir.join("a.php"), ui.dir.join("z.php"));
+    ask_rename_of(&mut ui, &old);
+    let (text, selection, problem) = file_op_state(&ui).expect("the dialog");
+    assert_eq!(
+        (text.as_str(), selection, problem),
+        ("a.php", Some((0, 1)), None)
+    );
+    // Typing replaces `a`, the extension stays.
+    ui.type_text("z");
+    ui.keys("enter");
+    ui.wait("the file to be renamed", |ui| {
+        file_op_state(ui).is_none() && new.is_file()
+    });
+    assert!(!old.exists());
+    // The tab shows the new name, at the same place, and edits the new file.
+    assert_eq!(tab_names(&ui), ["test.php", "z.php"].map(str::to_owned));
+    assert_eq!(editor_paths(&ui), [ui.dir.join("test.php"), new.clone()]);
+}
+
+#[gpui_kit::test]
+fn an_existing_name_is_refused_and_nothing_is_replaced(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "rename exists", "<?php\n", Settings::default(), true);
+    open_tabs(&mut ui, &["test.php", "a.php"]);
+    let old = ui.dir.join("a.php");
+    let before = std::fs::read_to_string(ui.dir.join("test.php")).unwrap();
+    ask_rename_of(&mut ui, &old);
+    // `Ctrl+A` clears the field; then the name of the other file is typed.
+    ui.keys("ctrl-a");
+    ui.type_text("test.php");
+    ui.keys("enter");
+    ui.wait("the problem", |ui| {
+        file_op_state(ui).is_some_and(|(_, _, problem)| problem.is_some())
+    });
+    let (_, _, problem) = file_op_state(&ui).unwrap();
+    assert!(problem.unwrap().contains("already exists"));
+    assert!(old.is_file());
+    assert_eq!(
+        std::fs::read_to_string(ui.dir.join("test.php")).unwrap(),
+        before
+    );
+    // The dialog stays for another try; Escape closes it.
+    ui.keys("escape");
+    assert!(file_op_state(&ui).is_none());
+    assert_eq!(tab_names(&ui), ["test.php", "a.php"].map(str::to_owned));
+}
+
+#[gpui_kit::test]
+fn a_name_with_a_separator_is_refused_before_anything_happens(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "rename invalid", "<?php\n", Settings::default(), true);
+    open_tabs(&mut ui, &["test.php", "a.php"]);
+    let old = ui.dir.join("a.php");
+    ask_rename_of(&mut ui, &old);
+    ui.type_text("x/y");
+    ui.keys("enter");
+    let (text, _, problem) = file_op_state(&ui).expect("the dialog stays");
+    assert_eq!(text, "x/y.php");
+    assert!(problem.unwrap().contains("separator"));
+    assert!(old.is_file());
+}
+
+#[gpui_kit::test]
+fn unsaved_changes_and_breakpoints_go_with_a_renamed_file(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "rename state", "<?php\n", Settings::default(), true);
+    open_tabs(&mut ui, &["a.php"]);
+    let (old, new) = (ui.dir.join("a.php"), ui.dir.join("b.php"));
+    ui.window.update(&mut ui.cx, |w, _| {
+        w.session.set_breakpoints(vec![phpr_settings::Breakpoint {
+            path: old.to_string_lossy().into_owned(),
+            line: 0,
+        }]);
+    });
+    // An unsaved change is written to the new file.
+    ui.type_text("// kept");
+    ask_rename_of(&mut ui, &old);
+    ui.type_text("b");
+    ui.keys("enter");
+    ui.wait("the renamed file", |ui| {
+        new.is_file() && file_op_state(ui).is_none()
+    });
+    assert!(std::fs::read_to_string(&new).unwrap().contains("// kept"));
+    let breakpoints = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.breakpoints().to_vec());
+    assert_eq!(
+        breakpoints
+            .iter()
+            .map(|b| b.path.clone())
+            .collect::<Vec<_>>(),
+        [new.to_string_lossy().into_owned()]
+    );
+}
+
+#[gpui_kit::test]
+fn renaming_a_folder_moves_the_tabs_below_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "rename folder", "<?php\n", Settings::default(), true);
+    let folder = ui.dir.join("sub");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("x.php"), "<?php // x\n").unwrap();
+    open_tabs(&mut ui, &["test.php", "sub/x.php"]);
+    ask_rename_of(&mut ui, &folder);
+    // A folder is selected whole, so typing replaces the name.
+    let (_, selection, _) = file_op_state(&ui).unwrap();
+    assert_eq!(selection, Some((0, 3)));
+    ui.type_text("lib");
+    ui.keys("enter");
+    let moved = ui.dir.join("lib").join("x.php");
+    ui.wait("the folder to be renamed", |ui| {
+        moved.is_file() && file_op_state(ui).is_none()
+    });
+    assert!(!folder.exists());
+    assert_eq!(editor_paths(&ui), [ui.dir.join("test.php"), moved]);
+}
+
+#[gpui_kit::test]
+fn move_puts_a_file_into_another_folder_and_drag_and_drop_opens_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "move file", "<?php\n", Settings::default(), true);
+    let folder = ui.dir.join("target");
+    std::fs::create_dir_all(&folder).unwrap();
+    open_tabs(&mut ui, &["test.php", "a.php"]);
+    let (old, new) = (ui.dir.join("a.php"), folder.join("a.php"));
+    // A drop on a folder asks first, with that folder filled in.
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    ui.cx.update(|_, cx| {
+        view.update(cx, |_, cx| {
+            cx.emit(crate::project_view::ProjectViewEvent::MoveInto {
+                path: old.clone(),
+                folder: folder.clone(),
+            });
+        });
+    });
+    let (text, _, _) = file_op_state(&ui).expect("the dialog");
+    assert_eq!(text, folder.display().to_string());
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w
+            .file_op_dialog
+            .as_ref()
+            .map(|d| d.operation())),
+        Some(super::rename_dialog::Operation::Move)
+    );
+    assert!(old.is_file(), "nothing happens before the answer");
+    ui.keys("enter");
+    ui.wait("the file to be moved", |ui| {
+        new.is_file() && file_op_state(ui).is_none()
+    });
+    assert!(!old.exists());
+    assert_eq!(editor_paths(&ui), [ui.dir.join("test.php"), new]);
+}
+
+#[gpui_kit::test]
+fn move_refuses_a_file_that_is_in_the_way_and_a_folder_that_is_missing(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "move refused", "<?php\n", Settings::default(), true);
+    let folder = ui.dir.join("target");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.php"), "in the way").unwrap();
+    open_tabs(&mut ui, &["a.php"]);
+    let old = ui.dir.join("a.php");
+    let window = ui.window.clone();
+    let (path, to) = (old.clone(), folder.clone());
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.ask_move(path, Some(to), w, cx));
+    });
+    ui.keys("enter");
+    ui.wait("the problem", |ui| {
+        file_op_state(ui).is_some_and(|(_, _, problem)| problem.is_some())
+    });
+    assert!(
+        file_op_state(&ui)
+            .unwrap()
+            .2
+            .unwrap()
+            .contains("already exists")
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("a.php")).unwrap(),
+        "in the way"
+    );
+    assert!(old.is_file());
+    // A folder that is not there: the text is replaced by another one.
+    ui.keys("ctrl-a");
+    ui.type_text("missing");
+    ui.keys("enter");
+    ui.wait("the other problem", |ui| {
+        file_op_state(ui)
+            .is_some_and(|(_, _, problem)| problem.is_some_and(|p| p.contains("not a folder")))
+    });
+    assert!(old.is_file());
+}
+
+use gpui_kit::gpui::Focusable as _;
+
+#[gpui_kit::test]
+fn the_project_view_and_the_menus_open_rename_and_move(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "rename keys",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    open_tabs(&mut ui, &["test.php", "a.php"]);
+    let file = ui.dir.join("a.php");
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    ui.cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.reveal(&file, cx);
+            let focus = view.focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+    });
+    // `Shift+F6` renames and `F6` moves what is selected in the tree.
+    ui.keys("shift-f6");
+    let operation = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.file_op_dialog.as_ref().map(|dialog| dialog.operation())
+        })
+    };
+    assert_eq!(
+        operation(&ui),
+        Some(super::rename_dialog::Operation::Rename)
+    );
+    ui.keys("escape");
+    assert_eq!(operation(&ui), None);
+    ui.cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let focus = view.focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+    });
+    ui.keys("f6");
+    assert_eq!(operation(&ui), Some(super::rename_dialog::Operation::Move));
+    let (text, _, _) = file_op_state(&ui).unwrap();
+    assert_eq!(text, ui.dir.display().to_string(), "the folder it is in");
+    ui.keys("escape");
+
+    // `Rename...` in the context menu of the tree, and `Rename File...` in that of a tab.
+    let window = ui.window.clone();
+    let path = file.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_project_menu(path, Point::default(), cx);
+        });
+    });
+    let (entries, _) = context_menu_entries(&ui).expect("the project menu");
+    assert!(entries.contains(&"RenameElement".to_owned()), "{entries:?}");
+    choose_in_context_menu(&mut ui, "RenameElement");
+    assert_eq!(
+        operation(&ui),
+        Some(super::rename_dialog::Operation::Rename)
+    );
+    ui.keys("escape");
+    open_tab_menu_of(&mut ui, 1);
+    let (entries, off) = context_menu_entries(&ui).expect("the tab menu");
+    assert_eq!(entries.last().map(String::as_str), Some("RenameFile"));
+    assert!(!off.contains(&"RenameFile".to_owned()));
+    choose_in_context_menu(&mut ui, "RenameFile");
+    assert_eq!(
+        operation(&ui),
+        Some(super::rename_dialog::Operation::Rename)
+    );
+    assert_eq!(file_op_state(&ui).unwrap().0, "a.php");
 }

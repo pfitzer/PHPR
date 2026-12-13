@@ -2653,6 +2653,12 @@
       "description": "Show dropdown with the list of tabs that don't fit on the screen in a single-row tab layout"
     },
     {
+      "id": "RenameFile",
+      "group": "Refactor",
+      "text": "Rename File…",
+      "description": "Rename the selected file"
+    },
+    {
       "id": "CloseAllUnmodifiedEditors",
       "group": "Window",
       "text": "Close _Unmodified Tabs",

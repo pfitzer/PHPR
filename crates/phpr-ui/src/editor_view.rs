@@ -445,6 +445,15 @@ impl EditorView {
         self.path.as_deref()
     }
 
+    /// The file was renamed or moved: the view goes on editing it under its new path. The grammar
+    /// follows the new extension.
+    pub(crate) fn set_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.path = Some(path);
+        self.start_highlighting();
+        self.text_revision += 1;
+        cx.notify();
+    }
+
     /// The file name, or `Untitled`.
     pub(crate) fn file_name(&self) -> String {
         self.path
