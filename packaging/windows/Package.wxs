@@ -14,7 +14,7 @@
       Manufacturer="PHPR contributors"
       Version="$(Version)"
       UpgradeCode="6f0c3a52-5b1d-4d6e-9a2c-3f1e8b7d4c10"
-      Scope="perMachine"
+      Scope="perUser"
       Compressed="yes">
     <SummaryInformation Description="PHPR, a PHP IDE" />
     <MajorUpgrade
@@ -25,8 +25,11 @@
     <Property Id="ARPPRODUCTICON" Value="PhprIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/pfitzer/PHPR" />
 
-    <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="PHPR" />
+    <!-- Per user: %LocalAppData%\Programs\PHPR, no administrator rights (#278). -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="PHPR" />
+      </Directory>
     </StandardDirectory>
 
     <Feature Id="Main" Title="PHPR" Level="1" AllowAbsent="no">
@@ -51,23 +54,23 @@
         <!-- Placeholder for the file association (#21): PHPR is offered in "Open with" for .php
              files; it does not become the default program. -->
         <RegistryValue
-            Root="HKLM"
+            Root="HKCU"
             Key="Software\Classes\.php\OpenWithProgids"
             Name="PHPR.php"
             Type="string"
             Value="" />
         <RegistryValue
-            Root="HKLM"
+            Root="HKCU"
             Key="Software\Classes\PHPR.php"
             Type="string"
             Value="PHP file" />
         <RegistryValue
-            Root="HKLM"
+            Root="HKCU"
             Key="Software\Classes\PHPR.php\DefaultIcon"
             Type="string"
             Value="[INSTALLFOLDER]phpr.exe,0" />
         <RegistryValue
-            Root="HKLM"
+            Root="HKCU"
             Key="Software\Classes\PHPR.php\shell\open\command"
             Type="string"
             Value="&quot;[INSTALLFOLDER]phpr.exe&quot; &quot;%1&quot;" />
