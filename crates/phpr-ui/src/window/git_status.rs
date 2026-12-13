@@ -247,6 +247,35 @@ impl MainWindow {
         .detach();
     }
 
+    /// Reads the Git status off the UI thread right now instead of waiting for the polling loop,
+    /// for actions that change it: a resolved conflict, for example. A project opened in the
+    /// meantime (`git_generation`) discards the result.
+    pub(super) fn reread_git_status(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository.clone() else {
+            return;
+        };
+        let generation = self.git_generation;
+        cx.spawn(async move |this, cx| {
+            let state = cx
+                .background_spawn(async move {
+                    repository
+                        .status()
+                        .ok()
+                        .map(|status| GitState::new(repository.root(), &status))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.git_generation == generation
+                    && let Some(state) = state
+                {
+                    this.set_git_state(state, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Commits off the UI thread (hooks may take long) and reads the status right after.
     pub(super) fn run_commit(
         &mut self,

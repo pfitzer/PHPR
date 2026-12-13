@@ -31,6 +31,7 @@ impl MainWindow {
             match event {
                 MergeViewEvent::Resolved(path) => {
                     this.show_message(format!("Resolved {path}"), cx);
+                    this.reread_git_status(cx);
                 }
                 MergeViewEvent::Cancelled => {}
             }
@@ -114,6 +115,7 @@ impl MainWindow {
                     Err(err) => format!("Cannot resolve {path}: {err}"),
                 };
                 this.show_message(text, cx);
+                this.reread_git_status(cx);
             })
             .ok();
         })
