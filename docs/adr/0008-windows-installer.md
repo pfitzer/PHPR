@@ -28,7 +28,8 @@ icon, an entry in "Apps & features", upgrades.
 WiX v5, pinned to 5.0.2 (`packaging/windows/Package.wxs`), built by `scripts/package-windows.sh`,
 which stages the files and also makes a ZIP of the same content and `SHA256SUMS.txt`.
 
-- The MSI installs for all users into `Program Files\PHPR`, with a Start menu shortcut and the
+- The MSI installs **per user** (#278) into `%LocalAppData%\Programs\PHPR` and writes to `HKCU`, so
+  it needs no administrator rights; there is no all-users package yet. It has a Start menu shortcut and the
   icon (`packaging/windows/phpr.ico`, drawn from the SVG by `scripts/make-icon.py`).
 - The file association is a placeholder: PHPR is listed in "Open with" for `.php` files; it does not
   become the default program.
@@ -43,7 +44,9 @@ which stages the files and also makes a ZIP of the same content and `SHA256SUMS.
 
 ## Consequences
 
-- Installing, upgrading and removing work like any MSI, also for policies and deployment tools.
+- Installing, upgrading and removing work like any MSI. Without administrator rights anyone can try
+  PHPR, but the installation is for one user only; deployment by policy would want an all-users
+  package, which can be added next to this one.
 - The icon is not embedded in `phpr.exe` (the shortcut and "Apps & features" show it; Explorer
   shows the default icon for the file): that needs a resource compiler in every build.
 - WiX is a tool of the release job only; no Rust dependency is added.

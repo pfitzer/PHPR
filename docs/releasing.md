@@ -44,8 +44,9 @@ The workflow fails if the tag is not `v` plus the version in `Cargo.toml`.
 - **Windows packages** on `windows-latest`: `cargo build --release`, `scripts/backend.sh install`,
   `scripts/typescript.sh install` and `linux`, then `scripts/package-windows.sh`. It stages all of
   it with the notices and the license, and makes
-  - `PHPR-<version>-windows-x64.msi`: the installer (Start menu entry, icon, "Open with" entry for
-    `.php` files, upgrade of an older version),
+  - `PHPR-<version>-windows-x64.msi`: the installer, per user and without administrator rights
+    (`%LocalAppData%\Programs\PHPR`; Start menu entry, icon, "Open with" entry for `.php` files,
+    upgrade of an older version),
   - `PHPR-<version>-windows-x64.zip`: the same files without installing,
   - `SHA256SUMS.txt`.
 - **Publish**: `gh release create` with the notes from `git cliff --latest` and the checksums.

@@ -61,12 +61,18 @@ msi="$(cygpath -w "$dist/$name.msi")"
 target="$(cygpath -w "$work/extract")"
 powershell -NoProfile -Command "\$p = Start-Process msiexec -ArgumentList '/a','$msi','/qn','TARGETDIR=$target' -Wait -PassThru -NoNewWindow; exit \$p.ExitCode" \
     || fail "msiexec could not unpack the MSI"
-(cd "$work/extract/PFiles64/PHPR" && find . -type f | sort) > "$work/installed.txt"
+# The folder in the image depends on where the package installs (per user: LocalAppData\Programs).
+installed="$(dirname "$(find "$work/extract" -name phpr.exe | head -n 1)")"
+[ -d "$installed" ] || fail "phpr.exe is not in the unpacked MSI"
+(cd "$installed" && find . -type f | sort) > "$work/installed.txt"
 diff "$work/staged.txt" "$work/installed.txt" || fail "the MSI does not contain the staged files"
 
 # The version of the MSI: the suffix is dropped.
 wix msi decompile "$dist/$name.msi" -x "$work/decompiled" -o "$work/msi.wxs" >/dev/null
 grep -q 'Version="3.4.5"' "$work/msi.wxs" || fail "the MSI version is not 3.4.5"
 grep -q 'Name="PHPR"' "$work/msi.wxs" || fail "the Start menu entry is missing"
+# No administrator rights: per user, with the registry entries under HKCU.
+grep -q 'LocalAppDataFolder' "$work/msi.wxs" || fail "the MSI does not install into LocalAppData"
+! grep -q 'Root="HKLM"' "$work/msi.wxs" || fail "the MSI writes to HKLM"
 grep -q '<Shortcut' "$work/msi.wxs" || fail "the Start menu entry is missing"
 echo "ok"
