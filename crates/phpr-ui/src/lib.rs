@@ -44,6 +44,7 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use app::{AppOptions, run};
 pub use shortcuts::{Focus, Shortcuts, keystroke_from_gpui, newly_pressed};
+pub use shutdown::is_closing;
 pub use theme::{Color, EditorColors, Theme, ThemeError, ThemeKind, UiColors};
 pub use tool_window::{
     Anchor, PlaceholderToolWindow, ProjectToolWindow, ToolWindow, ToolWindows,

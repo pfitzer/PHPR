@@ -192,6 +192,8 @@ pub struct MainWindow {
     push_seq: u64,
     /// A dialog closed itself; the next render gives the focus back.
     focus_after_dialog: bool,
+    /// The window is being closed: its handle is gone soon, so it is not asked anything.
+    closing: bool,
     /// Grows with every opened project, which ends the reading for the previous one.
     git_generation: u64,
     /// The open Find in Files dialog, if any.
@@ -297,6 +299,10 @@ impl MainWindow {
         }
         // Persist the window rectangle when it changes (throttled) and when it closes.
         cx.observe_window_bounds(window, |this, window, _cx| {
+            // Closing moves and resizes the window once more, when its handle is already invalid.
+            if this.closing {
+                return;
+            }
             this.session.set_window(&window.window_bounds());
             this.session.save_throttled();
         })
@@ -424,6 +430,7 @@ impl MainWindow {
             push_dialog: None,
             push_seq: 0,
             focus_after_dialog: false,
+            closing: false,
             git_generation: 0,
             find_dialog: None,
             evaluate_dialog: None,
@@ -1218,6 +1225,8 @@ impl MainWindow {
 
     /// Everything to do before the window goes away.
     fn shut_down(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.closing = true;
+        crate::shutdown::begin_closing();
         self.save_all_now(cx);
         self.stop_intelligence();
         self.close_all_terminals(cx);

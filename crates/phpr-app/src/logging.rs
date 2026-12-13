@@ -1,13 +1,16 @@
 //! Logging with `tracing` to the console and to the log files, and the panic hook.
 
 use std::backtrace::Backtrace;
+use std::fmt;
 use std::panic;
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::layer::SubscriberExt as _;
+use tracing::field::{Field, Visit};
+use tracing::{Event, Level, Subscriber};
+use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::util::SubscriberInitExt as _;
+use tracing_subscriber::{EnvFilter, Layer};
 
 use crate::log_file::{LogFile, log_dir};
 
@@ -21,6 +24,54 @@ pub(crate) const DEFAULT_FILTER: &str = "info";
 pub(crate) fn build_filter(directive: Option<&str>) -> Result<EnvFilter> {
     EnvFilter::try_new(directive.unwrap_or(DEFAULT_FILTER))
         .map_err(|err| anyhow!("invalid log filter: {err}"))
+}
+
+/// The error codes that end the messages of the UI library about a window whose handle is gone:
+/// `ERROR_INVALID_WINDOW_HANDLE` and the one of the vsync thread. The text before them is in the
+/// system language.
+const WINDOW_GONE_CODES: [&str; 2] = ["(0x80070578)", "(0x80040102)"];
+
+/// Whether this is a message of the UI library about the handle of a window that is closed.
+fn is_window_gone(level: Level, message: &str) -> bool {
+    level == Level::ERROR
+        && WINDOW_GONE_CODES
+            .iter()
+            .any(|code| message.trim_end().ends_with(code))
+}
+
+/// Reads the message of an event.
+struct Message(String);
+
+impl Visit for Message {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
+}
+
+/// Drops the errors about an invalid window handle while the window is closing (`closing`).
+///
+/// Destroying a window makes the UI library (`gpui-windows`) ask for it once more from its own
+/// threads: the vsync thread, the dispatcher, the drop of the window. Each time it logs an error
+/// that nobody can act on, about 15 of them at every close. Everything else is still logged, and
+/// so is this very error while the window is open.
+pub(crate) struct ClosingNoise<F>(pub(crate) F);
+
+impl<S, F> Layer<S> for ClosingNoise<F>
+where
+    S: Subscriber,
+    F: Fn() -> bool + Send + Sync + 'static,
+{
+    fn event_enabled(&self, event: &Event<'_>, _ctx: Context<'_, S>) -> bool {
+        let level = *event.metadata().level();
+        if level != Level::ERROR || !(self.0)() {
+            return true;
+        }
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        !is_window_gone(level, &message.0)
+    }
 }
 
 /// Installs the global `tracing` subscriber and the panic hook. Call once at startup. Returns the
@@ -43,6 +94,7 @@ pub(crate) fn init() -> Result<Option<PathBuf>> {
             .with_writer(move || file.clone())
     });
     tracing_subscriber::registry()
+        .with(ClosingNoise(phpr_ui::is_closing))
         .with(filter)
         .with(tracing_subscriber::fmt::layer().with_target(true))
         .with(file_layer)
@@ -100,6 +152,80 @@ mod tests {
     #[test]
     fn invalid_filter_is_rejected() {
         assert!(build_filter(Some("phpr_app=notalevel")).is_err());
+    }
+
+    /// What a subscriber with `ClosingNoise` writes for these events.
+    fn logged(closing: bool, emit: impl FnOnce()) -> String {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone)]
+        struct Shared(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Shared {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                std::io::Write::write(&mut *self.0.lock().unwrap(), bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let buffer = Shared(Arc::new(Mutex::new(Vec::new())));
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::registry()
+            .with(ClosingNoise(move || closing))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(move || writer.clone()),
+            );
+        tracing::subscriber::with_default(subscriber, emit);
+        let bytes = buffer.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn invalid_window_handle_errors_are_dropped_while_the_window_closes() {
+        let text = logged(true, || {
+            tracing::error!("Ungültiges Fensterhandle (0x80070578)");
+            tracing::error!("Invalid window handle. (0x80040102)");
+            tracing::error!("failed to open a file (0x80070002)");
+            tracing::error!("a real error");
+            tracing::warn!("Invalid window handle. (0x80070578)");
+        });
+        for line in text.lines().filter(|line| line.contains("ERROR")) {
+            assert!(
+                !line.contains("0x80070578") && !line.contains("0x80040102"),
+                "{text}"
+            );
+        }
+        // Other errors, also with an error code, and warnings stay.
+        assert!(
+            text.contains("failed to open a file (0x80070002)"),
+            "{text}"
+        );
+        assert!(text.contains("a real error"), "{text}");
+        assert!(text.contains("WARN"), "{text}");
+        assert_eq!(text.matches("ERROR").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn invalid_window_handle_errors_are_logged_while_the_window_is_open() {
+        let text = logged(false, || {
+            tracing::error!("Invalid window handle. (0x80070578)");
+        });
+        assert!(
+            text.contains("Invalid window handle. (0x80070578)"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn only_the_two_codes_at_the_end_of_an_error_count() {
+        assert!(is_window_gone(Level::ERROR, "x (0x80070578)"));
+        assert!(is_window_gone(Level::ERROR, "x (0x80040102)\n"));
+        assert!(!is_window_gone(Level::ERROR, "(0x80070578) and more"));
+        assert!(!is_window_gone(Level::WARN, "x (0x80070578)"));
+        assert!(!is_window_gone(Level::ERROR, "x (0x80070005)"));
     }
 
     #[test]
