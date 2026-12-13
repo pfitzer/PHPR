@@ -9,5 +9,5 @@ mod shell;
 
 pub use catalog::{Choice, Installed, Launch, Section, detect, menu, shell_for};
 pub use keys::{Key, encode_key};
-pub use session::{Cell, CellColor, Screen, Session, TerminalError};
+pub use session::{Cell, CellColor, Screen, ScrollPosition, Session, TerminalError};
 pub use shell::{Shell, default_shell};

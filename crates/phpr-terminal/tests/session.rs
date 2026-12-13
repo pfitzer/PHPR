@@ -176,3 +176,42 @@ fn everything_is_selected_and_the_buffer_cleared() {
     drop(session);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_view_stays_where_it_is_while_output_arrives() {
+    let dir = directory("stay");
+    let session = Session::start(&shell(dir.clone()), 80, 10).unwrap();
+    wait(&session, "a prompt", |text| text.contains(['>', '$']));
+    for n in 1..=60 {
+        session.send(format!("echo stay{n}\r").as_bytes());
+    }
+    wait(&session, "the output", |text| text.contains("stay60"));
+    let position = session.scroll_position();
+    assert_eq!((position.offset, position.lines), (0, 10));
+    assert!(position.history >= 50, "{position:?}");
+    // The marker is built by the shell, so that the typed command does not hold it.
+    let late = if cfg!(windows) {
+        "Start-Sleep -Milliseconds 800; echo ('la'+'te')"
+    } else {
+        "sleep 1; echo la\"\"te"
+    };
+    session.send(format!("{late}\r").as_bytes());
+    // Scrolled up before the output comes; `send` brought the view to the end.
+    session.scroll_to(20);
+    assert_eq!(session.scroll_position().offset, 20);
+    wait(&session, "the late output", |_| {
+        session.select_all();
+        session
+            .selected_text()
+            .is_some_and(|text| text.lines().any(|line| line.trim() == "late"))
+    });
+    // The new lines pushed the old ones further up instead of moving the view.
+    assert!(session.scroll_position().offset >= 20);
+    session.scroll_to(0);
+    assert_eq!(session.scroll_position().offset, 0);
+    session.scroll_to(1_000_000);
+    let position = session.scroll_position();
+    assert_eq!(position.offset, position.history);
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}

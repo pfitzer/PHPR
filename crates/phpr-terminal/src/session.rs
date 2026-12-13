@@ -67,6 +67,51 @@ pub struct Cell {
     pub selected: bool,
 }
 
+/// Where the view is in the scrollback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollPosition {
+    /// Lines above the screen.
+    pub history: usize,
+    /// How many of them the view is scrolled up; 0 is the end.
+    pub offset: usize,
+    /// Lines of the screen.
+    pub lines: usize,
+}
+
+/// What the mouse wheel does with the terminal in its current state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Wheel {
+    /// Scrolls the scrollback.
+    Scrollback,
+    /// A full screen program has no scrollback: it gets these keys.
+    Keys(Vec<u8>),
+    /// The program turned the wheel off.
+    Nothing,
+}
+
+/// Decides what a wheel turn of `lines` (positive: up) does. A program on the alternate screen
+/// gets the cursor keys (xterm's alternate scroll mode) unless it switched that off.
+fn wheel_action(
+    alternate: bool,
+    alternate_scroll: bool,
+    application_cursor: bool,
+    lines: i32,
+) -> Wheel {
+    if !alternate {
+        return Wheel::Scrollback;
+    }
+    if !alternate_scroll || lines == 0 {
+        return Wheel::Nothing;
+    }
+    let key: &[u8] = match (lines > 0, application_cursor) {
+        (true, true) => b"\x1bOA",
+        (true, false) => b"\x1b[A",
+        (false, true) => b"\x1bOB",
+        (false, false) => b"\x1b[B",
+    };
+    Wheel::Keys(key.repeat(lines.unsigned_abs() as usize))
+}
+
 /// What the terminal shows now.
 #[derive(Debug, Clone)]
 pub struct Screen {
@@ -311,6 +356,47 @@ impl Session {
         self.revision.fetch_add(1, Ordering::Release);
     }
 
+    /// Scrolls `offset` lines up from the end (0 is the end), at most to the oldest line.
+    pub fn scroll_to(&self, offset: usize) {
+        {
+            let mut term = lock(&self.term);
+            let current = i32::try_from(term.grid().display_offset()).unwrap_or(i32::MAX);
+            let target = i32::try_from(offset).unwrap_or(i32::MAX);
+            term.scroll_display(Scroll::Delta(target.saturating_sub(current)));
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    /// Where the view is in the scrollback, for a scrollbar.
+    #[must_use]
+    pub fn scroll_position(&self) -> ScrollPosition {
+        let term = lock(&self.term);
+        ScrollPosition {
+            history: term.history_size(),
+            offset: term.grid().display_offset(),
+            lines: term.screen_lines(),
+        }
+    }
+
+    /// A turn of the mouse wheel by `lines` (positive: up): scrolls the scrollback, or, on the
+    /// alternate screen of a full screen program, sends it the cursor keys.
+    pub fn scroll_wheel(&self, lines: i32) {
+        let action = {
+            let mode = *lock(&self.term).mode();
+            wheel_action(
+                mode.contains(TermMode::ALT_SCREEN),
+                mode.contains(TermMode::ALTERNATE_SCROLL),
+                mode.contains(TermMode::APP_CURSOR),
+                lines,
+            )
+        };
+        match action {
+            Wheel::Scrollback => self.scroll(lines),
+            Wheel::Keys(keys) => write(&self.writer, &keys),
+            Wheel::Nothing => {}
+        }
+    }
+
     fn point(term: &Term<Replies>, line: usize, column: usize) -> Point {
         let line = line.min(term.screen_lines().saturating_sub(1));
         let column = column.min(term.columns().saturating_sub(1));
@@ -464,5 +550,43 @@ fn color(color: Color) -> CellColor {
             NamedColor::BrightWhite => CellColor::Indexed(15),
             _ => CellColor::Default,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wheel_scrolls_the_scrollback_of_a_shell() {
+        assert_eq!(wheel_action(false, true, false, 3), Wheel::Scrollback);
+        assert_eq!(wheel_action(false, false, true, -3), Wheel::Scrollback);
+    }
+
+    #[test]
+    fn the_wheel_sends_cursor_keys_to_a_full_screen_program() {
+        assert_eq!(
+            wheel_action(true, true, false, 2),
+            Wheel::Keys(b"\x1b[A\x1b[A".to_vec())
+        );
+        assert_eq!(
+            wheel_action(true, true, false, -1),
+            Wheel::Keys(b"\x1b[B".to_vec())
+        );
+        // Programs that asked for application cursor keys get those.
+        assert_eq!(
+            wheel_action(true, true, true, 1),
+            Wheel::Keys(b"\x1bOA".to_vec())
+        );
+        assert_eq!(
+            wheel_action(true, true, true, -2),
+            Wheel::Keys(b"\x1bOB\x1bOB".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_program_can_switch_the_wheel_off() {
+        assert_eq!(wheel_action(true, false, false, 3), Wheel::Nothing);
+        assert_eq!(wheel_action(true, true, false, 0), Wheel::Nothing);
     }
 }

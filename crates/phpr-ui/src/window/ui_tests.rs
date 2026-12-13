@@ -2899,3 +2899,154 @@ fn the_terminal_menu_clears_scrolls_and_opens_and_closes_tabs(cx: &mut TestAppCo
     choose_in_context_menu(&mut ui, "Terminal.CloseTab");
     assert_eq!(terminal_tabs(&ui), (vec!["Local".to_owned()], 0));
 }
+
+/// The shown terminal after a long output, with its prompt back.
+fn terminal_with_history(ui: &mut Ui) -> Entity<crate::terminal_view::TerminalView> {
+    ui.keys("alt-f12");
+    ui.wait("the shell prompt", |ui| {
+        terminal_text(ui).contains(['>', '$'])
+    });
+    ui.type_text(if cfg!(windows) {
+        "1..300; echo ('en'+'ded')"
+    } else {
+        "seq 1 300; echo en\"\"ded"
+    });
+    ui.keys("enter");
+    ui.wait("the long output and the prompt", |ui| {
+        let text = terminal_text(ui);
+        text.contains("ended") && text.ends_with(['>', '$'])
+    });
+    ui.window
+        .read_with(&ui.cx, |w, _| {
+            w.terminals.active().map(|tab| tab.view.clone())
+        })
+        .unwrap()
+}
+
+#[gpui_kit::test]
+fn the_terminal_scrollbar_shows_the_position_and_scrolls(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "terminal bar", "<?php\n", Settings::default(), true);
+    let view = terminal_with_history(&mut ui);
+    let (track, thumb) = view.read_with(&ui.cx, |v, _| (v.track(), v.thumb_geometry()));
+    let (track, (top, height)) = (
+        track.expect("a drawn terminal"),
+        thumb.expect("a scrollback"),
+    );
+    // At the end of the output the thumb is at the bottom of the track.
+    let track_height = f32::from(track.size.height);
+    assert!((top + height - track_height).abs() < 0.5, "{top} {height}");
+    let point_at = |y: f32| Point {
+        x: track.right() - px(4.0),
+        y: track.top() + px(y),
+    };
+
+    // Dragging the thumb to the top of the track shows the oldest line.
+    ui.cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.scrollbar_down(point_at(top + height / 2.0), cx);
+            v.drag_thumb(point_at(0.0), cx);
+            v.pointer_released();
+        });
+    });
+    let (scrolled, top_now) = view.read_with(&ui.cx, |v, _| {
+        (v.scrolled(), v.thumb_geometry().map(|(top, _)| top))
+    });
+    assert!(scrolled > 250, "{scrolled}");
+    assert_eq!(top_now, Some(0.0));
+    // A click in the track below the thumb scrolls a page down.
+    ui.cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.scrollbar_down(point_at(track_height - 2.0), cx)
+        });
+    });
+    let after = view.read_with(&ui.cx, |v, _| v.scrolled());
+    assert!(
+        after < scrolled && scrolled - after > 5,
+        "{scrolled} {after}"
+    );
+    // A drag that was released does not follow the mouse any more.
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.drag_thumb(point_at(0.0), cx)));
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.scrolled()), after);
+}
+
+use gpui_kit::gpui::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
+
+#[gpui_kit::test]
+fn the_wheel_scrolls_whole_lines_and_adds_up_small_movements(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "terminal wheel", "<?php\n", Settings::default(), true);
+    let view = terminal_with_history(&mut ui);
+    let wheel = |ui: &mut Ui, delta: ScrollDelta| {
+        let event = ScrollEvent {
+            position: Point::default(),
+            delta,
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        };
+        ui.cx
+            .update(|_, cx| view.update(cx, |v, cx| v.wheel(&event, cx)));
+    };
+    // A notch is three lines.
+    wheel(&mut ui, ScrollDelta::Lines(Point { x: 0.0, y: 3.0 }));
+    assert_eq!(terminal_scrolled(&ui), 3);
+    // A touchpad sends a few pixels at a time; none of them is lost.
+    for _ in 0..4 {
+        wheel(
+            &mut ui,
+            ScrollDelta::Pixels(Point {
+                x: px(0.0),
+                y: px(5.0),
+            }),
+        );
+    }
+    assert_eq!(terminal_scrolled(&ui), 4);
+    wheel(&mut ui, ScrollDelta::Lines(Point { x: 0.0, y: -3.0 }));
+    assert_eq!(terminal_scrolled(&ui), 1);
+}
+
+#[gpui_kit::test]
+fn a_selection_dragged_above_the_terminal_scrolls_on(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "terminal drag", "<?php\n", Settings::default(), true);
+    let view = terminal_with_history(&mut ui);
+    let origin = view
+        .read_with(&ui.cx, |v, _| v.grid_origin())
+        .expect("a drawn grid");
+    // Pressed in the last line, then dragged above the first one.
+    let inside = Point {
+        x: origin.x + px(20.0),
+        y: origin.y + px(2.0),
+    };
+    let above = Point {
+        x: origin.x + px(20.0),
+        y: origin.y - px(40.0),
+    };
+    ui.cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.mouse_down(
+                Point {
+                    y: origin.y + px(5000.0),
+                    ..inside
+                },
+                cx,
+            );
+            v.drag_selection(above, cx);
+        });
+    });
+    assert_eq!(terminal_scrolled(&ui), 0);
+    ui.wait("the view to scroll up", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_millis(100));
+        terminal_scrolled(ui) >= 10
+    });
+    // The selection grew over the lines that were scrolled through.
+    let selected = view.read_with(&ui.cx, |v, _| v.selected()).unwrap();
+    assert!(selected.lines().count() > 10, "{selected}");
+    // Released, it stops.
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, _| v.pointer_released()));
+    ui.cx.run_until_parked();
+    let stopped = terminal_scrolled(&ui);
+    ui.cx.executor().advance_clock(Duration::from_millis(500));
+    ui.cx.run_until_parked();
+    assert_eq!(terminal_scrolled(&ui), stopped);
+}
