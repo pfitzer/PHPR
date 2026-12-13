@@ -28,6 +28,7 @@ License of every icon below: ISC (Lucide); icons derived from Feather are MIT. B
 | Window minimize / close   | `minus` / `x`           | menu bar text          |
 | Window maximize / restore | `square` / `copy`       | menu bar text          |
 | Tree expanded / collapsed | `chevron-down` / `chevron-right` | muted         |
+| Project view `Expand Selected`, `Collapse All`, `⋮` options menu | `chevrons-up-down`, `chevrons-down-up`, `ellipsis-vertical` | foreground |
 | Folder                    | `folder`                | `#AFB1B3` / `#6E6E6E`  |
 | PHP                       | `file-code`             | `#B09CE0` / `#664DA8`  |
 | HTML                      | `code-xml`              | `#E88D67` / `#C25A2B`  |

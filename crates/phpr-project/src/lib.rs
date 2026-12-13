@@ -42,7 +42,7 @@ pub use search::{
     CompiledQuery, FileMatches, LineMatch, MAX_MATCHES, SearchError, SearchEvent, SearchFile,
     SearchHandle, SearchQuery, replace_in_file, start_search,
 };
-pub use tree::{Project, Row};
+pub use tree::{Project, Row, SortBy, Sorting};
 pub use vfs::{DirEntry, EntryKind, OsFs, Vfs};
 pub use watcher::ProjectWatcher;
 pub use wsl_install::{

@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
@@ -15,8 +15,8 @@ use gpui_kit::gpui::{
     Rgba, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
     UniformListScrollHandle, Window, canvas, div, point, px, uniform_list,
 };
-use phpr_project::{EntryKind, Project, ProjectWatcher, Row};
-use phpr_settings::ProjectViewSettings;
+use phpr_project::{EntryKind, Project, ProjectWatcher, Row, SortBy, Sorting};
+use phpr_settings::{ProjectSort, ProjectViewSettings};
 
 use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
@@ -61,6 +61,74 @@ pub(crate) enum ProjectViewEvent {
     ContextMenu(PathBuf, Point<Pixels>),
 }
 
+/// How many folders `Expand Selected` lists at most.
+const EXPAND_LIMIT: usize = 400;
+
+/// The order of the tree that the options ask for.
+fn sorting_of(options: &ProjectViewSettings) -> Sorting {
+    Sorting {
+        by: match options.sort_by {
+            ProjectSort::Name => SortBy::Name,
+            ProjectSort::Type => SortBy::Type,
+            ProjectSort::ModifiedNewestFirst => SortBy::ModifiedNewestFirst,
+            ProjectSort::ModifiedOldestFirst => SortBy::ModifiedOldestFirst,
+        },
+        folders_first: options.folders_always_on_top,
+    }
+}
+
+/// `1 B`, `2.3 kB`, `4.5 MB`: the size as PhpStorm writes it (units of 1000).
+fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+/// The text after the name of an entry with `File Details`: the size of a file, and the date of
+/// the last change.
+fn details_text(is_dir: bool, size: u64, modified: Option<SystemTime>) -> Option<String> {
+    let date = modified
+        .and_then(|time| jiff::Timestamp::try_from(time).ok())
+        .map(|time| {
+            time.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        });
+    match (is_dir, date) {
+        (true, date) => date,
+        (false, Some(date)) => Some(format!("{}, {date}", size_text(size))),
+        (false, None) => Some(size_text(size)),
+    }
+}
+
+/// The character a key types into the speed search, if it types one: no control character, and a
+/// space only into a search that is open.
+fn search_char(event: &KeyDownEvent, open: bool) -> Option<String> {
+    let text = event.keystroke.key_char.as_deref()?;
+    let mut chars = text.chars();
+    let typed = chars.next()?;
+    (chars.next().is_none() && !typed.is_control() && (open || !typed.is_whitespace()))
+        .then(|| text.to_owned())
+}
+
+/// The rows (indexes) whose names contain `text`, ignoring case.
+fn matching_rows(rows: &[Row], text: &str) -> Vec<usize> {
+    let needle = text.to_lowercase();
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| !needle.is_empty() && row.name.to_lowercase().contains(&needle))
+        .map(|(index, _)| index)
+        .collect()
+}
+
 /// The file or folder being dragged in the tree.
 #[derive(Clone)]
 struct DraggedPath(PathBuf);
@@ -103,6 +171,8 @@ pub(crate) struct ProjectView {
     selected_at: Rc<Cell<Option<Point<Pixels>>>>,
     /// The `Behavior` options.
     behavior: ProjectViewSettings,
+    /// The text of the speed search, while there is one.
+    search: Option<String>,
 }
 
 impl EventEmitter<ProjectViewEvent> for ProjectView {}
@@ -126,6 +196,7 @@ impl ProjectView {
             statuses: FileStatuses::default(),
             selected_at: Rc::default(),
             behavior: ProjectViewSettings::default(),
+            search: None,
         };
         view.start_polling(cx);
         view
@@ -134,6 +205,45 @@ impl ProjectView {
     /// The `Behavior` options: which clicks open files and folders.
     pub(crate) fn set_behavior(&mut self, behavior: ProjectViewSettings) {
         self.behavior = behavior;
+        if let Some(project) = &mut self.project {
+            project.set_sorting(sorting_of(&behavior));
+        }
+        self.rebuild();
+    }
+
+    /// `Expand Selected`: opens the selected folder and everything below it (the project folder if
+    /// a file or nothing is selected). Folders that `.gitignore` ignores and more than
+    /// [`EXPAND_LIMIT`] folders are left closed.
+    pub(crate) fn expand_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let target = self
+            .selected
+            .clone()
+            .filter(|path| project.is_directory(path))
+            .unwrap_or_else(|| project.root().to_owned());
+        project.expand_all(&target, EXPAND_LIMIT);
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// `Collapse All`: closes every folder; the project folder stays open and is selected.
+    pub(crate) fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        project.collapse_all();
+        self.selected = Some(project.root().to_owned());
+        self.rebuild();
+        self.scroll_to_selection();
+        cx.notify();
+    }
+
+    /// `Speed Search`: typing in the tree jumps to the entries whose name contains it.
+    pub(crate) fn start_speed_search(&mut self, cx: &mut Context<Self>) {
+        self.search.get_or_insert_with(String::new);
+        cx.notify();
     }
 
     pub(crate) fn set_file_statuses(&mut self, statuses: FileStatuses, cx: &mut Context<Self>) {
@@ -177,7 +287,9 @@ impl ProjectView {
     }
 
     /// Shows `project`; the previous one is closed.
-    pub(crate) fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
+    pub(crate) fn set_project(&mut self, mut project: Project, cx: &mut Context<Self>) {
+        project.set_sorting(sorting_of(&self.behavior));
+        self.search = None;
         self.watcher = match ProjectWatcher::for_root(project.root()) {
             Ok(watcher) => Some(watcher),
             Err(err) => {
@@ -225,6 +337,22 @@ impl ProjectView {
         }
         self.rebuild();
         cx.notify();
+    }
+
+    /// The names of the rows, indented by their depth.
+    #[cfg(test)]
+    pub(crate) fn row_names(&self) -> Vec<String> {
+        self.rows
+            .iter()
+            .skip(1)
+            .map(|row| format!("{}{}", "  ".repeat(row.depth - 1), row.name))
+            .collect()
+    }
+
+    /// The text of the speed search, if it is open.
+    #[cfg(test)]
+    pub(crate) fn search_text(&self) -> Option<&str> {
+        self.search.as_deref()
     }
 
     /// Whether the folder is open in the tree.
@@ -316,6 +444,85 @@ impl ProjectView {
         }
     }
 
+    /// A key while the speed search is open. Returns whether it was for the search.
+    fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let m = &event.keystroke.modifiers;
+        let plain = !m.control && !m.alt && !m.platform;
+        match event.keystroke.key.as_str() {
+            "escape" => self.search = None,
+            "backspace" if plain => {
+                if let Some(text) = &mut self.search {
+                    text.pop();
+                }
+                self.search_jump(cx);
+            }
+            "up" | "down" if plain => {
+                let forward = event.keystroke.key == "down";
+                self.search_step(forward, cx);
+            }
+            "enter" => {
+                self.search = None;
+                if let Some(path) = self.selected.clone() {
+                    self.activate(&path, cx);
+                }
+            }
+            _ if plain && let Some(text) = search_char(event, true) => {
+                if let Some(typed) = &mut self.search {
+                    typed.push_str(&text);
+                }
+                self.search_jump(cx);
+            }
+            // Any other key ends the search and does its own work.
+            _ => {
+                self.search = None;
+                cx.notify();
+                return false;
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Selects the first match at or after the selection, else the first one.
+    fn search_jump(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = &self.search else {
+            return;
+        };
+        let matches = matching_rows(&self.rows, text);
+        let from = self.selected_index().unwrap_or(0);
+        if let Some(&index) = matches
+            .iter()
+            .find(|&&index| index >= from)
+            .or(matches.first())
+        {
+            self.select_index(index, cx);
+        }
+    }
+
+    /// Selects the next (or previous) match, wrapping around.
+    fn search_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(text) = &self.search else {
+            return;
+        };
+        let matches = matching_rows(&self.rows, text);
+        let from = self.selected_index().unwrap_or(0);
+        let target = if forward {
+            matches
+                .iter()
+                .find(|&&index| index > from)
+                .or(matches.first())
+        } else {
+            matches
+                .iter()
+                .rev()
+                .find(|&&index| index < from)
+                .or(matches.last())
+        };
+        if let Some(&index) = target {
+            self.select_index(index, cx);
+        }
+    }
+
     fn activate(&mut self, path: &Path, cx: &mut Context<Self>) {
         let is_dir = self.project.as_ref().is_some_and(|p| p.is_directory(path));
         if is_dir {
@@ -327,7 +534,15 @@ impl ProjectView {
 
     /// Handles tree navigation keys. Returns whether the key was used.
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        // A key without a name (a simulated one) is nothing for the tree, least of all a reason to
+        // end the speed search.
+        if event.keystroke.key.is_empty() {
+            return false;
+        }
         let m = &event.keystroke.modifiers;
+        if self.search.is_some() && self.search_key(event, cx) {
+            return true;
+        }
         // The context menu key and `Shift+F10`.
         let menu_key = (event.keystroke.key == "menu" && !m.modified())
             || (event.keystroke.key == "f10" && m.shift && !m.control && !m.alt);
@@ -366,6 +581,17 @@ impl ProjectView {
             if let Some(path) = self.selected.clone() {
                 cx.emit(ProjectViewEvent::Delete(path));
             }
+            return true;
+        }
+        // Typing starts the speed search.
+        if !m.control
+            && !m.alt
+            && !m.platform
+            && let Some(text) = search_char(event, false)
+        {
+            self.search = Some(text);
+            self.search_jump(cx);
+            cx.notify();
             return true;
         }
         if m.control || m.alt || m.platform || m.shift {
@@ -477,6 +703,7 @@ impl ProjectView {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.selected = Some(path.clone());
+                    this.search = None;
                     let target = path.clone();
                     this.clicked(&target, event.click_count, cx);
                     cx.notify();
@@ -502,7 +729,24 @@ impl ProjectView {
                     .children(chevron.map(|name| icon(name, SMALL_ICON_SIZE, chevron_color))),
             )
             .child(icon(kind.name(), SMALL_ICON_SIZE, kind_color).mr(px(4.0)))
-            .child(label);
+            .child(label)
+            .children(
+                self.behavior
+                    .show_file_details
+                    .then(|| details_text(is_dir, row.size, row.modified))
+                    .flatten()
+                    .map(|text| {
+                        let shade = if on_selection {
+                            ui.selection_foreground
+                        } else {
+                            ui.menu_disabled_foreground
+                        };
+                        div()
+                            .ml(px(8.0))
+                            .text_color(color(shade))
+                            .child(SharedString::from(text))
+                    }),
+            );
         // Dragging a row onto a folder (or onto a file, which means its folder) moves it there.
         let dragged = DraggedPath(row.path.clone());
         let ghost = (
@@ -576,6 +820,7 @@ impl Render for ProjectView {
         let ui = &self.theme.ui;
         let root = div()
             .id("project-view")
+            .relative()
             .size_full()
             .bg(color(ui.tree_background))
             .text_color(color(ui.tree_foreground))
@@ -615,6 +860,117 @@ impl Render for ProjectView {
                 .track_scroll(&self.scroll)
                 .size_full(),
             )
+            .children(self.search.as_ref().map(|text| {
+                let shown = if text.is_empty() {
+                    "Type to search".to_owned()
+                } else {
+                    text.clone()
+                };
+                let matched = matching_rows(&self.rows, text);
+                // Red text when nothing matches, as the search of the IDE does.
+                let shade = if text.is_empty() || !matched.is_empty() {
+                    ui.foreground
+                } else {
+                    self.theme.editor.error
+                };
+                div()
+                    .id("speed-search")
+                    .absolute()
+                    .top(px(2.0))
+                    .left(px(24.0))
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(color(ui.popup_border))
+                    .bg(color(ui.popup_background))
+                    .text_color(color(shade))
+                    .child(SharedString::from(shown))
+            }))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(name: &str) -> Row {
+        Row {
+            path: PathBuf::from(name),
+            name: name.to_owned(),
+            depth: 1,
+            kind: EntryKind::File,
+            expanded: false,
+            ignored: false,
+            error: None,
+            size: 0,
+            modified: None,
+        }
+    }
+
+    #[test]
+    fn a_size_is_written_in_units_of_1000() {
+        assert_eq!(size_text(0), "0 B");
+        assert_eq!(size_text(999), "999 B");
+        assert_eq!(size_text(1_000), "1.0 kB");
+        assert_eq!(size_text(2_345), "2.3 kB");
+        assert_eq!(size_text(4_500_000), "4.5 MB");
+        assert_eq!(size_text(7_000_000_000), "7.0 GB");
+    }
+
+    #[test]
+    fn the_details_are_the_size_and_the_date_and_a_folder_has_a_date_only() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let file = details_text(false, 2_345, Some(at)).unwrap();
+        assert!(file.starts_with("2.3 kB, 2027-"), "{file}");
+        let folder = details_text(true, 0, Some(at)).unwrap();
+        assert!(
+            folder.starts_with("2027-") && !folder.contains("kB"),
+            "{folder}"
+        );
+        assert_eq!(details_text(false, 12, None).as_deref(), Some("12 B"));
+        assert_eq!(details_text(true, 0, None), None);
+    }
+
+    #[test]
+    fn the_search_finds_names_that_contain_the_text_in_any_case() {
+        let rows = [
+            row("src"),
+            row("Vendor"),
+            row("server.php"),
+            row("README.md"),
+        ];
+        assert_eq!(matching_rows(&rows, "ver"), [2]);
+        assert_eq!(matching_rows(&rows, "e"), [1, 2, 3]);
+        assert_eq!(matching_rows(&rows, "VEN"), [1]);
+        assert_eq!(matching_rows(&rows, "READ"), [3]);
+        assert_eq!(matching_rows(&rows, "zzz"), Vec::<usize>::new());
+        assert_eq!(
+            matching_rows(&rows, ""),
+            Vec::<usize>::new(),
+            "nothing typed, nothing found"
+        );
+    }
+
+    #[test]
+    fn the_options_give_the_order_of_the_tree() {
+        let mut options = ProjectViewSettings::default();
+        assert_eq!(
+            sorting_of(&options),
+            Sorting {
+                by: SortBy::Name,
+                folders_first: true
+            }
+        );
+        options.sort_by = ProjectSort::ModifiedOldestFirst;
+        options.folders_always_on_top = false;
+        assert_eq!(
+            sorting_of(&options),
+            Sorting {
+                by: SortBy::ModifiedOldestFirst,
+                folders_first: false
+            }
+        );
     }
 }

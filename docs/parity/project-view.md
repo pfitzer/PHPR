@@ -172,8 +172,8 @@ Reference: `⋮ | Behavior` of the Project view with `Enable Preview Tab`
 Click` (`ProjectView.OpenDirectoriesWithSingleClick`) and `Always Select Opened File`
 (`ProjectView.AutoscrollFromSource`); texts from `ActionsBundle` of the installed PhpStorm 2026.3.
 
-- The options are in the settings file (`project_view.*`, see `docs/settings.md`); **there is no
-  menu for them yet** (#158 adds the `⋮` menu).
+- The options are in the `⋮` menu (see below) and in the settings file (`project_view.*`, see
+  `docs/settings.md`).
 - **Defaults**: all four options are **off**, as in the IntelliJ IDEs (confirmed by the maintainer
   from PyCharm's menu, where none of them is checked). The maintainer's own PhpStorm has the
   checked ones set by hand: its options file (`projectView.xml`) holds `autoscrollToSource` (`Open
@@ -188,3 +188,38 @@ Click` (`ProjectView.OpenDirectoriesWithSingleClick`) and `Always Select Opened 
 - **Always Select Opened File**: when a tab becomes the active one (opened, or switched to), the
   tree expands to its file and selects it. Without the option the tree is left alone; before
   #159 PHPR always revealed a file when it opened it.
+
+## Header buttons and the `⋮` menu (#158)
+
+Reference: the maintainer's PyCharm (screenshot of the `⋮` menu) and `intellij.platform.projectView`
+of the installed PhpStorm 2026.3 (groups `ProjectView.ToolWindow.Behavior.Actions`,
+`...Appearance.Actions`, `...Sort.Actions`; texts of `ActionsBundle` for the place `ToolwindowPopup`).
+
+- **Header**: `+` (opens `New` for the selected folder, #153), `Expand Selected` (the selected
+  folder with everything in it, or the project folder; folders that `.gitignore` ignores stay
+  closed, and at most 400 folders are listed), `Collapse All` (the project folder stays open and
+  is selected) and `⋮`, then the button that hides the tool window.
+- **`⋮` menu**, as in PhpStorm: `Behavior` (the four options of #159, checked as set), `Appearance`,
+  `Sort By`, a separator and `Speed Search` (shown with `Ctrl+F or any symbol`).
+- **Appearance | File Details**: size and date of the last change after the name, muted (`2.3 kB,
+  2026-12-13 09:30`; a folder shows the date). The size is in units of 1000 as PhpStorm writes it;
+  the date format is PHPR's (not the system locale), the whole format is not compared.
+- **Sort By**: `Name` (default), `Type` (the extension, then the name), `Modification Time (Newest
+  First)` and `(Oldest First)`; the chosen one is checked. `Folders Always on Top` (default on)
+  keeps folders before files, else they are ordered with the files. Applies at once to all
+  folders that are listed.
+- **Speed Search**: typing in the focused tree opens a small box and selects the first entry at
+  or after the selection whose name **contains** the text (ignoring case). `Up` and `Down` go to
+  the next or previous match, wrapping around; `Backspace` deletes; `Enter` opens the selection and
+  closes the search; `Escape`, a click or any other key closes it. Text without a match turns red.
+  The menu entry opens the box empty and moves the focus to the tree. Only entries that are visible
+  (their folders open) are searched.
+- Every option is saved in the settings file when it is chosen.
+
+Deviations: `Appearance` has only `File Details`; `Show Modules`, `Members`, `Excluded Files`,
+`Visibility Icons`, `Libraries`, `Scratches`, `Compact Directories`, `File Nesting` and so on need
+features PHPR does not have. `Sort By` lacks `Manual Order`. Left out as the ticket says: `Edit
+Scopes...`, `Group Tabs`, `View Mode`, `Move to`, `Resize`, `Remove from Sidebar` and `Help`. The
+header has no `Select Opened File` button (the option `Always Select Opened File` does that). The
+speed search matches a substring, not PhpStorm's fuzzy or camel-hump matching, and does not
+highlight the match. Not compared on screen with a running PhpStorm.

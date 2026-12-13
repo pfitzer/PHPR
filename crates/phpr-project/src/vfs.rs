@@ -2,6 +2,7 @@
 //! sources can replace the operating system.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::ProjectError;
 
@@ -23,6 +24,10 @@ pub struct DirEntry {
     pub path: PathBuf,
     /// Whether it is a file or a directory.
     pub kind: EntryKind,
+    /// The size in bytes; 0 for a directory.
+    pub size: u64,
+    /// When it was last changed, if the file system tells.
+    pub modified: Option<SystemTime>,
 }
 
 /// Read access to a file system.
@@ -55,7 +60,8 @@ impl Vfs for OsFs {
             let entry = entry.map_err(io)?;
             let path = entry.path();
             // `metadata` follows links; a broken link is listed as a file.
-            let kind = if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
+            let meta = std::fs::metadata(&path).ok();
+            let kind = if meta.as_ref().is_some_and(std::fs::Metadata::is_dir) {
                 EntryKind::Directory
             } else {
                 EntryKind::File
@@ -64,6 +70,11 @@ impl Vfs for OsFs {
                 name: entry.file_name().to_string_lossy().into_owned(),
                 path,
                 kind,
+                size: meta
+                    .as_ref()
+                    .filter(|meta| meta.is_file())
+                    .map_or(0, std::fs::Metadata::len),
+                modified: meta.and_then(|meta| meta.modified().ok()),
             });
         }
         Ok(entries)

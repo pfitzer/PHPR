@@ -4,11 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Pixels, Point, Styled, Window,
-    anchored, deferred,
+    AnyElement, ClipboardItem, Context, Focusable as _, IntoElement, ParentElement, Pixels, Point,
+    Styled, Window, anchored, deferred,
 };
 use phpr_keymap::{ActionId, MainMenu, Menu, MenuHost, MenuItem, MenuNavigator};
 use phpr_project::WslPath;
+use phpr_settings::{ProjectSort, ProjectViewSettings};
 
 use super::MainWindow;
 use super::new_element::TEMPLATE_ACTIONS;
@@ -69,8 +70,25 @@ const TAB_ACTIONS: [&str; 14] = [
     "RenameFile",
 ];
 
+/// The actions of the options menu of the Project view (`⋮`).
+const OPTION_ACTIONS: [&str; 11] = [
+    "ProjectView.OpenInPreviewTab",
+    "ProjectView.AutoscrollToSource",
+    "ProjectView.OpenDirectoriesWithSingleClick",
+    "ProjectView.AutoscrollFromSource",
+    "ViewInplaceComments",
+    "ProjectView.SortByName",
+    "ProjectView.SortByType",
+    "ProjectView.SortByTimeDescending",
+    "ProjectView.SortByTimeAscending",
+    "ProjectView.FoldersAlwaysOnTop",
+    "SpeedSearch",
+];
+
 /// What a context menu was opened for.
 enum ContextTarget {
+    /// The `⋮` menu of the Project view.
+    ProjectOptions,
     /// A file or folder of the Project view.
     Path(PathBuf),
     /// The shown Terminal tab.
@@ -110,6 +128,7 @@ impl MenuHost for ContextHost<'_> {
         let listed = PROJECT_ACTIONS.contains(&action.as_str())
             || TERMINAL_ACTIONS.contains(&action.as_str())
             || TAB_ACTIONS.contains(&action.as_str())
+            || OPTION_ACTIONS.contains(&action.as_str())
             || TEMPLATE_ACTIONS
                 .iter()
                 .any(|(id, _)| *id == action.as_str());
@@ -149,6 +168,127 @@ fn copy_reference_menu() -> MenuItem {
             action("PHPR.CopyWslPath"),
         ],
     })
+}
+
+/// A submenu without a mnemonic, as the options menu of the Project view has none.
+fn plain_submenu(id: &str, text: &str, items: Vec<MenuItem>) -> MenuItem {
+    MenuItem::Submenu(Menu {
+        id: id.to_owned(),
+        text: text.to_owned(),
+        mnemonic: None,
+        items,
+    })
+}
+
+/// The `⋮` menu of the Project view: `Behavior`, `Appearance`, `Sort By` and `Speed Search`. What
+/// PHPR cannot do (`Edit Scopes`, view modes, `Group Tabs`, moving and resizing the tool window,
+/// `Help`) is left out.
+fn project_options_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "ProjectView.ToolWindow.SecondaryActions".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![
+                plain_submenu(
+                    "ProjectView.ToolWindow.Behavior.Actions",
+                    "Behavior",
+                    vec![
+                        action("ProjectView.OpenInPreviewTab"),
+                        action("ProjectView.AutoscrollToSource"),
+                        action("ProjectView.OpenDirectoriesWithSingleClick"),
+                        action("ProjectView.AutoscrollFromSource"),
+                    ],
+                ),
+                plain_submenu(
+                    "ProjectView.ToolWindow.Appearance.Actions",
+                    "Appearance",
+                    vec![action("ViewInplaceComments")],
+                ),
+                plain_submenu(
+                    "ProjectView.ToolWindow.Sort.Actions",
+                    "Sort By",
+                    vec![
+                        action("ProjectView.SortByName"),
+                        action("ProjectView.SortByType"),
+                        action("ProjectView.SortByTimeDescending"),
+                        action("ProjectView.SortByTimeAscending"),
+                        MenuItem::Separator,
+                        action("ProjectView.FoldersAlwaysOnTop"),
+                    ],
+                ),
+                MenuItem::Separator,
+                action("SpeedSearch"),
+            ],
+        }],
+    }
+}
+
+/// Which entries of the options menu are checked for these options.
+fn option_checks(options: &ProjectViewSettings) -> [(&'static str, bool); 10] {
+    [
+        ("ProjectView.OpenInPreviewTab", options.preview_tab),
+        (
+            "ProjectView.AutoscrollToSource",
+            options.open_files_with_single_click,
+        ),
+        (
+            "ProjectView.OpenDirectoriesWithSingleClick",
+            options.open_directories_with_single_click,
+        ),
+        (
+            "ProjectView.AutoscrollFromSource",
+            options.always_select_opened_file,
+        ),
+        ("ViewInplaceComments", options.show_file_details),
+        (
+            "ProjectView.SortByName",
+            options.sort_by == ProjectSort::Name,
+        ),
+        (
+            "ProjectView.SortByType",
+            options.sort_by == ProjectSort::Type,
+        ),
+        (
+            "ProjectView.SortByTimeDescending",
+            options.sort_by == ProjectSort::ModifiedNewestFirst,
+        ),
+        (
+            "ProjectView.SortByTimeAscending",
+            options.sort_by == ProjectSort::ModifiedOldestFirst,
+        ),
+        (
+            "ProjectView.FoldersAlwaysOnTop",
+            options.folders_always_on_top,
+        ),
+    ]
+}
+
+/// What choosing an entry of the options menu does to the options. `None`: not an option.
+fn changed_option(action: &str, mut options: ProjectViewSettings) -> Option<ProjectViewSettings> {
+    match action {
+        "ProjectView.OpenInPreviewTab" => options.preview_tab = !options.preview_tab,
+        "ProjectView.AutoscrollToSource" => {
+            options.open_files_with_single_click = !options.open_files_with_single_click;
+        }
+        "ProjectView.OpenDirectoriesWithSingleClick" => {
+            options.open_directories_with_single_click =
+                !options.open_directories_with_single_click;
+        }
+        "ProjectView.AutoscrollFromSource" => {
+            options.always_select_opened_file = !options.always_select_opened_file;
+        }
+        "ViewInplaceComments" => options.show_file_details = !options.show_file_details,
+        "ProjectView.SortByName" => options.sort_by = ProjectSort::Name,
+        "ProjectView.SortByType" => options.sort_by = ProjectSort::Type,
+        "ProjectView.SortByTimeDescending" => options.sort_by = ProjectSort::ModifiedNewestFirst,
+        "ProjectView.SortByTimeAscending" => options.sort_by = ProjectSort::ModifiedOldestFirst,
+        "ProjectView.FoldersAlwaysOnTop" => {
+            options.folders_always_on_top = !options.folders_always_on_top;
+        }
+        _ => return None,
+    }
+    Some(options)
 }
 
 /// PhpStorm's menu of the Project view, with the entries PHPR can perform, in its order.
@@ -454,6 +594,59 @@ impl MainWindow {
         }
     }
 
+    /// Opens the `⋮` menu of the Project view at the mouse. The checks follow the options.
+    pub(super) fn open_project_options(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.navigator.close_all();
+        let options = self.session.project_view();
+        for (id, checked) in option_checks(&options) {
+            if let Err(err) = self
+                .shortcuts
+                .registry_mut()
+                .set_toggled(&ActionId::new(id), Some(checked))
+            {
+                tracing::debug!(%err, id, "no entry to check");
+            }
+        }
+        let menu = project_options_menu();
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            target: ContextTarget::ProjectOptions,
+            unavailable: Vec::new(),
+            texts: Vec::new(),
+        });
+        cx.notify();
+    }
+
+    /// An entry of the `⋮` menu was chosen: an option changes and is kept, or the speed search
+    /// starts.
+    fn perform_project_option(
+        &mut self,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if action == "SpeedSearch" {
+            self.change_tool_windows(window, cx, |tool_windows| tool_windows.activate("Project"));
+            self.project_view.update(cx, |view, cx| {
+                view.start_speed_search(cx);
+                let focus = view.focus_handle(cx);
+                window.focus(&focus, cx);
+            });
+            return;
+        }
+        if let Some(options) = changed_option(action, self.session.project_view()) {
+            self.session.set_project_view(options);
+            self.session.save();
+            self.project_view
+                .update(cx, |view, _| view.set_behavior(options));
+            cx.notify();
+        }
+    }
+
     /// Opens the menu of the Terminal at the mouse.
     pub(super) fn open_terminal_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         self.navigator.close_all();
@@ -505,6 +698,11 @@ impl MainWindow {
             }
             ContextTarget::Tab(index) => {
                 self.perform_tab(index, action.as_str(), window, cx);
+                cx.notify();
+                return;
+            }
+            ContextTarget::ProjectOptions => {
+                self.perform_project_option(action.as_str(), window, cx);
                 cx.notify();
                 return;
             }

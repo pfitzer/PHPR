@@ -4051,3 +4051,280 @@ fn the_tree_does_not_follow_the_tabs_by_default(cx: &mut TestAppContext) {
 fn the_tree_follows_the_tabs_with_always_select_opened_file(cx: &mut TestAppContext) {
     check_the_tree_follows_the_tabs(cx, true);
 }
+
+/// Every action in the open context menu, also in its submenus.
+fn context_menu_actions(ui: &Ui) -> Vec<String> {
+    fn collect(items: &[phpr_keymap::MenuItem], out: &mut Vec<String>) {
+        for item in items {
+            match item {
+                phpr_keymap::MenuItem::Action(id) => out.push(id.as_str().to_owned()),
+                phpr_keymap::MenuItem::Submenu(menu) => collect(&menu.items, out),
+                phpr_keymap::MenuItem::Separator => {}
+            }
+        }
+    }
+    ui.window.read_with(&ui.cx, |w, _| {
+        let mut out = Vec::new();
+        if let Some(menu) = w.context_menu.as_ref().and_then(|c| c.menu.menus.first()) {
+            collect(&menu.items, &mut out);
+        }
+        out
+    })
+}
+
+fn open_project_options_menu(ui: &mut Ui) {
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_project_options(Point::default(), cx);
+        });
+    });
+}
+
+fn is_checked(ui: &Ui, id: &str) -> bool {
+    ui.window.read_with(&ui.cx, |w, _| {
+        w.shortcuts
+            .registry()
+            .get(&phpr_keymap::ActionId::new(id))
+            .is_some_and(|action| action.toggled == Some(true))
+    })
+}
+
+fn tree_names(ui: &Ui) -> Vec<String> {
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    view.read_with(&ui.cx, |v, _| v.row_names())
+}
+
+/// Reads the new files into the tree.
+fn reload_tree(ui: &mut Ui) {
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let dir = ui.dir.clone();
+    ui.cx
+        .update(|_, cx| view.update(cx, |view, cx| view.reload(&dir, cx)));
+}
+
+#[gpui_kit::test]
+fn the_options_menu_has_behavior_appearance_sort_by_and_speed_search(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "options menu", "<?php\n", Settings::default(), true);
+    open_project_options_menu(&mut ui);
+    assert_eq!(
+        context_menu_actions(&ui),
+        [
+            "ProjectView.OpenInPreviewTab",
+            "ProjectView.AutoscrollToSource",
+            "ProjectView.OpenDirectoriesWithSingleClick",
+            "ProjectView.AutoscrollFromSource",
+            "ViewInplaceComments",
+            "ProjectView.SortByName",
+            "ProjectView.SortByType",
+            "ProjectView.SortByTimeDescending",
+            "ProjectView.SortByTimeAscending",
+            "ProjectView.FoldersAlwaysOnTop",
+            "SpeedSearch",
+        ]
+    );
+    // The defaults: sorted by name with the folders on top, nothing else checked.
+    let checked: Vec<String> = context_menu_actions(&ui)
+        .into_iter()
+        .filter(|id| is_checked(&ui, id))
+        .collect();
+    assert_eq!(
+        checked,
+        ["ProjectView.SortByName", "ProjectView.FoldersAlwaysOnTop"]
+    );
+    ui.keys("escape");
+}
+
+#[gpui_kit::test]
+fn choosing_an_option_changes_it_at_once_and_the_menu_shows_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "options choose", "<?php\n", Settings::default(), true);
+    std::fs::create_dir_all(ui.dir.join("sub")).unwrap();
+    std::fs::write(ui.dir.join("a.php"), "a").unwrap();
+    reload_tree(&mut ui);
+    let file = ui.dir.join("a.php");
+    // One click opens nothing yet.
+    tree_click(&mut ui, &file, 1);
+    assert!(tab_names(&ui).is_empty());
+    open_project_options_menu(&mut ui);
+    choose_in_context_menu(&mut ui, "ProjectView.AutoscrollToSource");
+    let options = ui.window.read_with(&ui.cx, |w, _| w.session.project_view());
+    assert!(options.open_files_with_single_click);
+    // Now it does, and the menu shows the check.
+    tree_click(&mut ui, &file, 1);
+    ui.wait("the file", |ui| tab_names(ui) == ["a.php".to_owned()]);
+    open_project_options_menu(&mut ui);
+    assert!(is_checked(&ui, "ProjectView.AutoscrollToSource"));
+    assert!(!is_checked(
+        &ui,
+        "ProjectView.OpenDirectoriesWithSingleClick"
+    ));
+    // Choosing it again takes it back.
+    choose_in_context_menu(&mut ui, "ProjectView.AutoscrollToSource");
+    assert!(!ui.window.read_with(&ui.cx, |w, _| {
+        w.session.project_view().open_files_with_single_click
+    }));
+    // The other options and the file details are kept the same way.
+    for id in [
+        "ProjectView.OpenInPreviewTab",
+        "ProjectView.OpenDirectoriesWithSingleClick",
+        "ProjectView.AutoscrollFromSource",
+        "ViewInplaceComments",
+    ] {
+        open_project_options_menu(&mut ui);
+        choose_in_context_menu(&mut ui, id);
+    }
+    let options = ui.window.read_with(&ui.cx, |w, _| w.session.project_view());
+    assert!(options.preview_tab && options.open_directories_with_single_click);
+    assert!(options.always_select_opened_file && options.show_file_details);
+}
+
+#[gpui_kit::test]
+fn sort_by_orders_the_tree_and_folders_on_top_can_be_switched_off(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "options sort", "<?php\n", Settings::default(), true);
+    std::fs::create_dir_all(ui.dir.join("zdir")).unwrap();
+    for (name, seconds) in [("b.txt", 1_000), ("a.php", 3_000), ("c.php", 2_000)] {
+        let path = ui.dir.join(name);
+        std::fs::write(&path, "x").unwrap();
+        let at = std::time::UNIX_EPOCH + Duration::from_secs(seconds);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+    reload_tree(&mut ui);
+    let sort_as = |ui: &mut Ui, id: &str| {
+        open_project_options_menu(ui);
+        choose_in_context_menu(ui, id);
+        tree_names(ui)
+    };
+    assert_eq!(
+        tree_names(&ui),
+        ["zdir", "a.php", "b.txt", "c.php", "test.php"]
+    );
+    assert_eq!(
+        sort_as(&mut ui, "ProjectView.SortByType"),
+        ["zdir", "a.php", "c.php", "test.php", "b.txt"]
+    );
+    assert_eq!(
+        sort_as(&mut ui, "ProjectView.SortByTimeAscending"),
+        ["zdir", "b.txt", "c.php", "a.php", "test.php"]
+    );
+    assert_eq!(
+        sort_as(&mut ui, "ProjectView.SortByTimeDescending"),
+        ["zdir", "test.php", "a.php", "c.php", "b.txt"]
+    );
+    // Without the folders on top the folder goes among the files, by its time.
+    sort_as(&mut ui, "ProjectView.SortByTimeAscending");
+    assert_eq!(
+        sort_as(&mut ui, "ProjectView.FoldersAlwaysOnTop"),
+        ["b.txt", "c.php", "a.php", "test.php", "zdir"]
+    );
+    // The menu keeps the radio mark.
+    open_project_options_menu(&mut ui);
+    assert!(is_checked(&ui, "ProjectView.SortByTimeAscending"));
+    assert!(!is_checked(&ui, "ProjectView.SortByName"));
+    assert!(!is_checked(&ui, "ProjectView.FoldersAlwaysOnTop"));
+    ui.keys("escape");
+}
+
+#[gpui_kit::test]
+fn expand_selected_and_collapse_all_open_and_close_the_whole_tree(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "expand all", "<?php\n", Settings::default(), true);
+    std::fs::create_dir_all(ui.dir.join("src/a/b")).unwrap();
+    std::fs::write(ui.dir.join("src/a/b/c.php"), "c").unwrap();
+    std::fs::write(ui.dir.join(".gitignore"), "vendor/\n").unwrap();
+    std::fs::create_dir_all(ui.dir.join("vendor/lib")).unwrap();
+    reload_tree(&mut ui);
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    ui.cx
+        .update(|_, cx| view.update(cx, |view, cx| view.expand_selected(cx)));
+    // Everything is open except what `.gitignore` ignores.
+    assert_eq!(
+        tree_names(&ui),
+        [
+            "src",
+            "  a",
+            "    b",
+            "      c.php",
+            "vendor",
+            ".gitignore",
+            "test.php"
+        ]
+    );
+    ui.cx
+        .update(|_, cx| view.update(cx, |view, cx| view.collapse_all(cx)));
+    assert_eq!(tree_names(&ui), ["src", "vendor", ".gitignore", "test.php"]);
+}
+
+#[gpui_kit::test]
+fn typing_in_the_tree_is_a_speed_search_that_jumps_between_matches(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "speed search", "<?php\n", Settings::default(), true);
+    for name in ["alpha.php", "server.php", "beta.php", "observer.php"] {
+        std::fs::write(ui.dir.join(name), "x").unwrap();
+    }
+    reload_tree(&mut ui);
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    ui.cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let focus = view.focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+    });
+    let selected = |ui: &Ui| {
+        view.read_with(&ui.cx, |v, _| v.selected_path())
+            .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+    };
+    let text = |ui: &Ui| view.read_with(&ui.cx, |v, _| v.search_text().map(str::to_owned));
+    ui.type_text("ver");
+    assert_eq!(text(&ui).as_deref(), Some("ver"));
+    assert_eq!(selected(&ui).as_deref(), Some("observer.php"));
+    // `Up` and `Down` go from match to match, around the ends.
+    ui.keys("down");
+    assert_eq!(selected(&ui).as_deref(), Some("server.php"));
+    ui.keys("up");
+    assert_eq!(selected(&ui).as_deref(), Some("observer.php"));
+    ui.keys("up");
+    assert_eq!(selected(&ui).as_deref(), Some("server.php"));
+    // `Backspace` widens it, more text narrows it.
+    ui.keys("backspace");
+    ui.keys("backspace");
+    assert_eq!(text(&ui).as_deref(), Some("v"));
+    ui.type_text("er");
+    assert_eq!(text(&ui).as_deref(), Some("ver"));
+    // `Escape` ends it and keeps the selection.
+    ui.keys("escape");
+    assert_eq!(text(&ui), None);
+    assert!(selected(&ui).is_some_and(|name| name.contains("ver")));
+    // `Enter` opens the selected file and ends the search.
+    ui.type_text("alp");
+    assert_eq!(selected(&ui).as_deref(), Some("alpha.php"));
+    ui.keys("enter");
+    ui.wait("the file", |ui| tab_names(ui) == ["alpha.php".to_owned()]);
+    assert_eq!(text(&ui), None);
+}
+
+#[gpui_kit::test]
+fn the_speed_search_entry_of_the_menu_starts_an_empty_search(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "speed search menu",
+        "<?php\n",
+        Settings::default(),
+        true,
+    );
+    open_project_options_menu(&mut ui);
+    choose_in_context_menu(&mut ui, "SpeedSearch");
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    assert_eq!(
+        view.read_with(&ui.cx, |v, _| v.search_text().map(str::to_owned)),
+        Some(String::new())
+    );
+    // The entry shows what PhpStorm shows: any symbol starts the search.
+    let shortcut = ui.window.read_with(&ui.cx, |w, _| {
+        w.shortcuts
+            .shortcut_text(&phpr_keymap::ActionId::new("SpeedSearch"))
+    });
+    assert_eq!(shortcut.as_deref(), Some("Ctrl+F or any symbol"));
+}

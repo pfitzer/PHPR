@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
@@ -59,6 +60,7 @@ use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::evaluate_dialog::EvaluateDialog;
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
 use crate::find_view::{FindView, FindViewEvent};
+use crate::icons::{SMALL_ICON_SIZE, icon};
 use crate::incoming_dialog::IncomingDialog;
 use crate::mappings_dialog::MappingsDialog;
 use crate::metrics;
@@ -1805,7 +1807,7 @@ impl MainWindow {
                             }),
                     ),
             )
-            .children((id == "Project").then(|| self.new_button(cx)))
+            .children((id == "Project").then(|| self.project_buttons(cx)))
             .child(
                 div()
                     .id(SharedString::from(format!("hide-{id}")))
@@ -1874,21 +1876,59 @@ impl MainWindow {
         Some(element.into_any_element())
     }
 
-    /// `+` in the header of the Project view.
-    fn new_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let hover = color(self.theme.ui.hover_background);
+    /// The buttons of the Project view in the header of its tool window: `New`, `Expand Selected`,
+    /// `Collapse All` and the menu of the options.
+    fn project_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ui = &self.theme.ui;
+        let hover = color(ui.hover_background);
+        let icon_of = |name: IconName| icon(name, SMALL_ICON_SIZE, color(ui.foreground));
+        let button = |id: &'static str| {
+            div()
+                .id(id)
+                .px(px(5.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .hover(move |style| style.bg(hover))
+        };
         div()
-            .id("project-new")
             .ml_auto()
-            .px(px(7.0))
-            .rounded(px(4.0))
-            .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
-                if let Some(folder) = this.new_element_folder(cx) {
-                    this.open_new_element(folder, window, cx);
-                }
-            }))
-            .child("+")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .child(
+                button("project-new")
+                    .px(px(8.0))
+                    .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                        if let Some(folder) = this.new_element_folder(cx) {
+                            this.open_new_element(folder, window, cx);
+                        }
+                    }))
+                    .child("+"),
+            )
+            .child(
+                button("project-expand")
+                    .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.project_view
+                            .update(cx, |view, cx| view.expand_selected(cx));
+                    }))
+                    .child(icon_of(IconName::ChevronsUpDown)),
+            )
+            .child(
+                button("project-collapse")
+                    .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.project_view
+                            .update(cx, |view, cx| view.collapse_all(cx));
+                    }))
+                    .child(icon_of(IconName::ChevronsDownUp)),
+            )
+            .child(
+                button("project-options")
+                    .on_click(cx.listener(|this, event: &ClickEvent, _window, cx| {
+                        this.open_project_options(event.position(), cx);
+                    }))
+                    .child(icon_of(IconName::EllipsisVertical)),
+            )
             .into_any_element()
     }
 
