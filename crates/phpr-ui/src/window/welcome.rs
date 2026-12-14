@@ -4,17 +4,19 @@
 
 use std::path::{Path, PathBuf};
 
+use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
 use super::{MainWindow, color};
+use crate::icons::{SMALL_ICON_SIZE, icon};
 use crate::tabs::CloseSet;
 use crate::text_field::{FieldKey, TextField};
 
 /// Width of the `Projects` panel.
-const PANEL_WIDTH: f32 = 340.0;
+const PANEL_WIDTH: f32 = 420.0;
 
 /// The colors of the project icons (white initials on them).
 const ICON_COLORS: [u32; 8] = [
@@ -265,12 +267,13 @@ impl MainWindow {
             .flex()
             .flex_row()
             .items_center()
-            .h(px(28.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(color(ui.tab_selected_underline))
-            .bg(color(ui.tree_background));
+            .gap(px(8.0))
+            .h(px(40.0))
+            .px(px(12.0))
+            .border_t_1()
+            .border_b_1()
+            .border_color(color(ui.border))
+            .child(icon(IconName::Search, SMALL_ICON_SIZE, muted));
         if before.is_empty() && after.is_empty() {
             search = search
                 .child(div().w(px(1.0)).h(px(16.0)).bg(color(ui.foreground)))
@@ -284,16 +287,22 @@ impl MainWindow {
         let open = div()
             .id("welcome-open")
             .flex()
+            .flex_row()
             .items_center()
-            .justify_center()
-            .h(px(32.0))
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(color(ui.border))
-            .hover(|style| style.bg(color(ui.hover_background)))
+            .gap(px(10.0))
+            .h(px(34.0))
+            .px(px(12.0))
+            .rounded(px(6.0))
+            .bg(color(ui.hover_background))
+            .hover(|style| style.bg(color(ui.pressed_background)))
             .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
                 this.open_dialog(window, cx);
             }))
+            .child(icon(
+                IconName::Folder,
+                SMALL_ICON_SIZE,
+                color(ui.foreground),
+            ))
             .child("Open");
         let mut list = div()
             .id("welcome-projects")
@@ -301,6 +310,8 @@ impl MainWindow {
             .flex_col()
             .flex_1()
             .min_h(px(0.0))
+            .px(px(4.0))
+            .pt(px(8.0))
             .overflow_y_scroll();
         if entries.is_empty() {
             let text = if self.welcome.search.text().is_empty() {
@@ -318,8 +329,8 @@ impl MainWindow {
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .h(px(48.0))
-                .px(px(8.0))
+                .h(px(56.0))
+                .px(px(12.0))
                 .rounded(px(6.0))
                 .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
                     this.open_recent(&path, window, cx);
@@ -368,14 +379,26 @@ impl MainWindow {
         let panel = div()
             .flex()
             .flex_col()
-            .gap(px(10.0))
             .w(px(PANEL_WIDTH))
             .flex_none()
-            .p(px(12.0))
             .border_r_1()
             .border_color(color(ui.border))
-            .child(div().text_color(muted).child("Projects"))
-            .child(open)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(40.0))
+                    .px(px(12.0))
+                    .child("Projects and Files"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .px(px(12.0))
+                    .pb(px(12.0))
+                    .child(open),
+            )
             .child(search)
             .child(list);
         div()
