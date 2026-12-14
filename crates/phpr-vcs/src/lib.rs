@@ -7,6 +7,7 @@ mod branches;
 mod conflicts;
 mod console;
 mod git;
+mod head;
 mod history;
 mod log;
 mod merge_result;
@@ -22,6 +23,7 @@ pub use conflicts::{
 };
 pub use console::{Console, ConsoleLine, LineKind};
 pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
+pub use head::{Head, read_head};
 pub use history::{BlameLine, FileCommit};
 pub use log::{CommitRef, LogCommit, RefKind};
 pub use merge_result::{Anchor, MergeResult, Region, follow};
