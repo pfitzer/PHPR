@@ -2,12 +2,14 @@
 //! projects (newest first, with a search field) and has the `Open` button. The list comes from
 //! the settings; opening one starts the project in this window.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
 use super::{MainWindow, color};
@@ -28,9 +30,28 @@ const ICON_COLORS: [u32; 8] = [
 pub(super) struct WelcomeState {
     search: TextField,
     selected: usize,
+    /// The recent projects whose folder was not found. The folders are looked at off the UI
+    /// thread (a drive in WSL or on the network can take long), so a project is not in here
+    /// until the check is done.
+    missing: HashSet<String>,
 }
 
 impl WelcomeState {
+    /// Records the result of looking for the folder of `path`. Returns whether that changed
+    /// what is shown.
+    fn set_missing(&mut self, path: &str, missing: bool) -> bool {
+        if missing {
+            self.missing.insert(path.to_owned())
+        } else {
+            self.missing.remove(path)
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_missing(&self, path: &str) -> bool {
+        self.missing.contains(path)
+    }
+
     #[cfg(test)]
     pub(super) fn query(&self) -> String {
         self.search.text()
@@ -189,12 +210,60 @@ impl MainWindow {
         self.project_view
             .update(cx, |view, cx| view.clear_project(cx));
         self.welcome = WelcomeState::default();
+        self.check_recent_projects(cx);
         self.session.set_project_closed(true);
         self.session.save();
         self.sync_terminal(window, cx);
         self.sync_focus(window, cx);
         self.update_window_title(window, cx);
         cx.notify();
+    }
+
+    /// Looks for the folders of the recent projects, each on its own background task, so that
+    /// one slow drive does not hold up the others. Missing ones are shown greyed.
+    pub(super) fn check_recent_projects(&mut self, cx: &mut Context<Self>) {
+        for path in self.session.recent_projects() {
+            cx.spawn(async move |this, cx| {
+                let looked_at = path.clone();
+                let found = cx
+                    .background_spawn(async move { Path::new(&looked_at).is_dir() })
+                    .await;
+                this.update(cx, |this, cx| {
+                    if this.welcome.set_missing(&path, !found) {
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// `Remove from Welcome Screen`: takes the project off the list; the list is saved.
+    fn remove_recent_project(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.session.remove_recent_project(path);
+        self.session.save();
+        self.welcome.missing.remove(path);
+        self.refresh_recent_menu();
+        let count = self.welcome_entries().len();
+        self.welcome.selected = self.welcome.selected.min(count.saturating_sub(1));
+        cx.notify();
+    }
+
+    /// An entry of the context menu of a recent project was chosen.
+    pub(super) fn perform_recent_project_entry(
+        &mut self,
+        path: &str,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            crate::shortcuts::WELCOME_OPEN => self.open_recent(path, window, cx),
+            crate::shortcuts::WELCOME_REMOVE => self.remove_recent_project(path, cx),
+            "RevealIn" => cx.reveal_path(Path::new(path)),
+            other => tracing::debug!(action = other, "Welcome screen menu entry without behavior"),
+        }
     }
 
     /// Opens the project of a row. A folder that cannot be found stays in the list (it may be on
@@ -238,6 +307,12 @@ impl MainWindow {
                 let entries = self.welcome_entries();
                 if let Some(entry) = entries.get(self.welcome.selected) {
                     self.open_recent(&entry.path, window, cx);
+                }
+            }
+            "delete" if count > 0 => {
+                let entries = self.welcome_entries();
+                if let Some(entry) = entries.get(self.welcome.selected) {
+                    self.remove_recent_project(&entry.path, cx);
                 }
             }
             "escape" if self.welcome.search.text().is_empty() => return false,
@@ -323,6 +398,8 @@ impl MainWindow {
         }
         for (index, entry) in entries.into_iter().enumerate() {
             let path = entry.path.clone();
+            let menu_path = entry.path.clone();
+            let missing = self.welcome.missing.contains(&entry.path);
             let mut row = div()
                 .id(("welcome-project", index))
                 .flex()
@@ -334,7 +411,20 @@ impl MainWindow {
                 .rounded(px(6.0))
                 .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
                     this.open_recent(&path, window, cx);
-                }));
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                        let missing = this.welcome.missing.contains(&menu_path);
+                        this.open_recent_project_menu(
+                            menu_path.clone(),
+                            missing,
+                            event.position,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                );
             row = if index == selected {
                 row.bg(color(ui.selection_background))
                     .text_color(color(ui.selection_foreground))
@@ -346,6 +436,15 @@ impl MainWindow {
             } else {
                 muted
             };
+            // A project that is not there is greyed out, selected or not.
+            if missing && index != selected {
+                row = row.text_color(muted);
+            }
+            let icon_color = if missing {
+                rgb(0x6F7377)
+            } else {
+                rgb(ICON_COLORS[entry.color])
+            };
             list = list.child(
                 row.child(
                     div()
@@ -356,7 +455,7 @@ impl MainWindow {
                         .w(px(34.0))
                         .h(px(34.0))
                         .rounded(px(7.0))
-                        .bg(rgb(ICON_COLORS[entry.color]))
+                        .bg(icon_color)
                         .text_color(rgb(0xFFFFFF))
                         .child(SharedString::from(entry.initials)),
                 )
@@ -450,6 +549,18 @@ mod tests {
         assert_eq!(initials("my_cool_shop"), "MC");
         assert_eq!(initials("shop"), "S");
         assert_eq!(initials("..."), "?");
+    }
+
+    #[test]
+    fn a_missing_project_is_noted_once() {
+        let mut state = WelcomeState::default();
+        assert!(!state.set_missing("/a", false));
+        assert!(state.set_missing("/a", true));
+        assert!(!state.set_missing("/a", true));
+        assert!(state.is_missing("/a"));
+        // It came back (a drive was plugged in).
+        assert!(state.set_missing("/a", false));
+        assert!(!state.is_missing("/a"));
     }
 
     #[test]

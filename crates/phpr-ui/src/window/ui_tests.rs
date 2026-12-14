@@ -4769,3 +4769,85 @@ fn clear_list_empties_the_recent_projects(cx: &mut TestAppContext) {
     assert_eq!(recent_menu_ids(&ui), ["ManageRecentProjects"]);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui_kit::test]
+fn projects_that_cannot_be_found_are_marked_and_the_others_are_not(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-missing-{}", std::process::id()));
+    let there = base.join("there");
+    let gone = base.join("gone");
+    std::fs::create_dir_all(&there).unwrap();
+    let mut ui = Ui::welcome(cx, "missing marks", recent(&[&gone, &there]));
+    let gone_text = gone.to_string_lossy().into_owned();
+    ui.wait("the check of the folders", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.welcome.is_missing(&gone_text))
+    });
+    let there_text = there.to_string_lossy().into_owned();
+    assert!(
+        !ui.window
+            .read_with(&ui.cx, |w, _| w.welcome.is_missing(&there_text))
+    );
+    // Both stay in the list.
+    let all = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.recent_projects());
+    assert_eq!(all.len(), 2);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn delete_removes_the_selected_project_from_the_list(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-delete-{}", std::process::id()));
+    let (a, b) = (base.join("a"), base.join("b"));
+    let mut ui = Ui::welcome(cx, "welcome delete", recent(&[&a, &b]));
+    ui.keys("down delete");
+    let (left, selected, menu) = ui.window.read_with(&ui.cx, |w, _| {
+        (
+            w.session.recent_projects(),
+            w.welcome.selected(),
+            recent_menu_ids(&ui),
+        )
+    });
+    assert_eq!(left, [a.to_string_lossy().into_owned()]);
+    assert_eq!(selected, 0);
+    assert_eq!(menu[0], "OpenRecentProject0");
+    assert_ne!(menu[1], "OpenRecentProject1");
+}
+
+#[gpui_kit::test]
+fn the_menu_of_a_project_opens_removes_and_greys_what_a_missing_folder_cannot(
+    cx: &mut TestAppContext,
+) {
+    let gone = std::env::temp_dir().join(format!("phpr-menu-gone-{}", std::process::id()));
+    let mut ui = Ui::welcome(cx, "welcome menu", recent(&[&gone]));
+    let path = gone.to_string_lossy().into_owned();
+    let window = ui.window.clone();
+    let opened = path.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.open_recent_project_menu(opened, true, Point::default(), cx);
+        });
+    });
+    let (ids, unavailable) = ui.window.read_with(&ui.cx, |w, _| {
+        let menu = w.context_menu.as_ref().unwrap();
+        (context_menu_actions(&ui), menu.unavailable.clone())
+    });
+    assert_eq!(ids, ["PHPR.WelcomeOpen", "PHPR.WelcomeRemove", "RevealIn"]);
+    let off: Vec<_> = unavailable.iter().map(|id| id.as_str()).collect();
+    assert_eq!(off, ["PHPR.WelcomeOpen", "RevealIn"]);
+    perform_in_context_menu(&mut ui, "PHPR.WelcomeRemove");
+    let left = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.recent_projects());
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Chooses an entry of the context menu that is open.
+fn perform_in_context_menu(ui: &mut Ui, action: &str) {
+    let window = ui.window.clone();
+    let action = phpr_keymap::ActionId::new(action);
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| w.perform_context(&action, handle, cx));
+    });
+    ui.cx.run_until_parked();
+}

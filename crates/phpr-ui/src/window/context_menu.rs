@@ -95,6 +95,8 @@ enum ContextTarget {
     Terminal,
     /// The editor tab at this index.
     Tab(usize),
+    /// A recent project of the Welcome screen.
+    RecentProject(String),
 }
 
 /// The open context menu.
@@ -126,6 +128,7 @@ pub(super) struct ContextHost<'a>(pub(super) &'a dyn MenuHost, pub(super) &'a [A
 impl MenuHost for ContextHost<'_> {
     fn is_available(&self, action: &ActionId) -> bool {
         let listed = PROJECT_ACTIONS.contains(&action.as_str())
+            || crate::shortcuts::WELCOME_ACTIONS.contains(&action.as_str())
             || TERMINAL_ACTIONS.contains(&action.as_str())
             || TAB_ACTIONS.contains(&action.as_str())
             || OPTION_ACTIONS.contains(&action.as_str())
@@ -397,6 +400,17 @@ fn tab_menu() -> MainMenu {
     }
 }
 
+/// How the entry that shows a folder in the file manager is worded on this system.
+fn file_manager_text() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Show in Explorer"
+    } else if cfg!(target_os = "macos") {
+        "Reveal in Finder"
+    } else {
+        "Show in Files"
+    }
+}
+
 /// A glob that matches exactly this name.
 fn escape_glob(name: &str) -> String {
     name.chars()
@@ -471,6 +485,51 @@ impl MainWindow {
             target: ContextTarget::Path(path),
             unavailable,
             texts: Vec::new(),
+        });
+        cx.notify();
+    }
+
+    /// Opens the menu of a recent project of the Welcome screen: `Open`, `Remove from Welcome
+    /// Screen` and `Show in Explorer` (`Show in Files` / `Reveal in Finder` elsewhere).
+    pub(super) fn open_recent_project_menu(
+        &mut self,
+        path: String,
+        missing: bool,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigator.close_all();
+        let menu = MainMenu {
+            menus: vec![Menu {
+                id: "WelcomeScreen.RecentProject".to_owned(),
+                text: String::new(),
+                mnemonic: None,
+                items: vec![
+                    action(crate::shortcuts::WELCOME_OPEN),
+                    MenuItem::Separator,
+                    action(crate::shortcuts::WELCOME_REMOVE),
+                    action("RevealIn"),
+                ],
+            }],
+        };
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        // A folder that is not there can be neither opened nor shown.
+        let unavailable = if missing {
+            vec![
+                ActionId::new(crate::shortcuts::WELCOME_OPEN),
+                ActionId::new("RevealIn"),
+            ]
+        } else {
+            Vec::new()
+        };
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            target: ContextTarget::RecentProject(path),
+            unavailable,
+            texts: vec![(ActionId::new("RevealIn"), file_manager_text())],
         });
         cx.notify();
     }
@@ -703,6 +762,11 @@ impl MainWindow {
             }
             ContextTarget::ProjectOptions => {
                 self.perform_project_option(action.as_str(), window, cx);
+                cx.notify();
+                return;
+            }
+            ContextTarget::RecentProject(path) => {
+                self.perform_recent_project_entry(&path, action.as_str(), window, cx);
                 cx.notify();
                 return;
             }

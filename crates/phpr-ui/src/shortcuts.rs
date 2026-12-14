@@ -22,6 +22,15 @@ pub(crate) fn recent_project_action(index: usize) -> String {
 /// `File | Recent Projects | Clear List`.
 pub(crate) const CLEAR_RECENT_PROJECTS: &str = "ClearRecentProjects";
 
+/// `Open` in the context menu of a recent project of the Welcome screen.
+pub(crate) const WELCOME_OPEN: &str = "PHPR.WelcomeOpen";
+
+/// `Remove from Welcome Screen` in that menu.
+pub(crate) const WELCOME_REMOVE: &str = "PHPR.WelcomeRemove";
+
+/// The entries of the context menu of a recent project.
+pub(crate) const WELCOME_ACTIONS: [&str; 2] = [WELCOME_OPEN, WELCOME_REMOVE];
+
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
 const WINDOW_ACTIONS: [&str; 74] = [
@@ -181,6 +190,15 @@ impl Shortcuts {
             };
             if let Err(err) = registry.register(Action::new(id, "File", text, "")) {
                 tracing::warn!(%err, "failed to register a recent projects action");
+            }
+        }
+        // Entries of the context menu of the Welcome screen; the menu performs them itself.
+        for (id, text) in [
+            (WELCOME_OPEN, "Open"),
+            (WELCOME_REMOVE, "Remove from Welcome Screen"),
+        ] {
+            if let Err(err) = registry.register(Action::new(id, "File", text, "")) {
+                tracing::warn!(%err, "failed to register a Welcome screen action");
             }
         }
         for id in WINDOW_ACTIONS
