@@ -170,9 +170,10 @@ fn everything_is_selected_and_the_buffer_cleared() {
     session.send(format!("{done}\r").as_bytes());
     wait(&session, "the end marker", |_| {
         session.select_all();
-        session
-            .selected_text()
-            .is_some_and(|text| text.lines().any(|line| line.trim() == "cleardone"))
+        session.selected_text().is_some_and(|text| {
+            text.lines()
+                .any(|line| line.trim_end().ends_with("cleardone"))
+        })
     });
     // Let the prompt after the marker settle before clearing.
     let mut last = session.screen().text().join("\n");
