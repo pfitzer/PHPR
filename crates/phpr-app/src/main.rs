@@ -1,5 +1,9 @@
 //! PHPR application entry point.
 
+// Release builds on Windows are GUI processes: no console window next to the main window.
+// Debug builds keep the console so that `cargo run` shows the log output.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod cli;
 mod log_file;
 mod logging;
