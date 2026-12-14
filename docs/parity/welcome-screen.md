@@ -15,11 +15,13 @@ itself is stored by `phpr-settings` (`Settings::recent_projects`, ticket #24).
 | Open | `Open` button, native folder picker | `Open` button runs `File | Open...` |
 | Missing folder | Entry is greyed | A click or `Enter` shows a message; the entry stays in the list (not greyed yet, no remove action yet) |
 | `File | Close Project` | Closes the project, shows the Welcome screen; the next start shows it too | same: tabs, terminals, Git, index and language server end; a tab in conflict with the file on disk keeps the project open |
+| `File | Recent Projects` (`$LRU`; the ticket called it "Open Recent") | The recent projects with their paths, newest first, then `Clear List` and `Manage Projects…` | same, up to 10 entries, worded with the path; `Clear List` empties the list; `Manage Projects…` is not implemented |
+| Reopen at start | `Reopen projects on startup` (default on) | `reopen_last_project` in the settings file (default `true`); with it off the Welcome screen shows at start. No settings dialog yet |
 | Command line | `phpr <path>` | `phpr <folder or file>` opens it (existing); without arguments the last project |
 
 ## Not there yet
 
 - `New`, `Clone Repository` (needs the Git tickets), `Connect to Remote`, plugin and theme
   shortcuts on the right side, the header with the home drop down.
-- The setting "reopen the last project on start" (PHPR always does).
-- `File | Open Recent`.
+- A settings dialog for "reopen the last project on start" (#285 added the setting only).
+- `Manage Projects…`.

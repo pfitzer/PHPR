@@ -6,9 +6,21 @@ use std::time::{Duration, Instant};
 use crate::search_everywhere::ActionEntry;
 use gpui_kit::gpui;
 use phpr_keymap::{
-    ActionId, ActionRegistry, Context, ContextFlag, DispatchOutcome, DoubleModifierDetector, Key,
-    Keymap, KeymapResolver, Keystroke, LoadError, Modifier, Modifiers, RegistryHost, Resolution,
+    Action, ActionId, ActionRegistry, Context, ContextFlag, DispatchOutcome,
+    DoubleModifierDetector, Key, Keymap, KeymapResolver, Keystroke, LoadError, Modifier, Modifiers,
+    RegistryHost, Resolution,
 };
+
+/// How many recent projects `File | Recent Projects` lists.
+pub(crate) const MENU_PROJECTS: usize = 10;
+
+/// The action that opens the `index`-th recent project of the menu.
+pub(crate) fn recent_project_action(index: usize) -> String {
+    format!("OpenRecentProject{index}")
+}
+
+/// `File | Recent Projects | Clear List`.
+pub(crate) const CLEAR_RECENT_PROJECTS: &str = "ClearRecentProjects";
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
@@ -157,14 +169,30 @@ impl Shortcuts {
         let mut registry = ActionRegistry::builtin()?;
         let keymap = Keymap::default_keymap()?;
         let performed = Arc::new(Mutex::new(Vec::new()));
+        // The entries of `File | Recent Projects` are not in the catalog: the window words them
+        // after the list of projects.
+        let mut dynamic: Vec<String> = (0..MENU_PROJECTS).map(recent_project_action).collect();
+        dynamic.push(CLEAR_RECENT_PROJECTS.to_owned());
+        for id in &dynamic {
+            let text = if id == CLEAR_RECENT_PROJECTS {
+                "Clear List"
+            } else {
+                "Recent project"
+            };
+            if let Err(err) = registry.register(Action::new(id, "File", text, "")) {
+                tracing::warn!(%err, "failed to register a recent projects action");
+            }
+        }
         for id in WINDOW_ACTIONS
             .into_iter()
             .chain(crate::tool_window::ACTIVATE_ACTIONS)
             .chain(crate::editor_view::EDITOR_ACTIONS)
             // Elsewhere the action stays without a handler, so it is never offered.
             .filter(|id| *id != crate::desktop_entry::ACTION || crate::desktop_entry::SUPPORTED)
+            .map(str::to_owned)
+            .chain(dynamic)
         {
-            let id = ActionId::new(id);
+            let id = ActionId::new(&id);
             let queue = Arc::clone(&performed);
             let attached = registry.set_handler(
                 &id,

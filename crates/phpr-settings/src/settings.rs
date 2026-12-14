@@ -345,6 +345,8 @@ pub struct Settings {
     /// The last project was closed (`File | Close Project`): the next start shows the Welcome
     /// screen instead of reopening it.
     pub project_closed: bool,
+    /// Reopen the last project at start (PhpStorm: `Reopen projects on startup`).
+    pub reopen_last_project: bool,
 }
 
 impl Default for Settings {
@@ -368,6 +370,7 @@ impl Default for Settings {
             path_mappings: BTreeMap::new(),
             recent_projects: Vec::new(),
             project_closed: false,
+            reopen_last_project: true,
         }
     }
 }
@@ -393,6 +396,11 @@ impl Settings {
         let before = self.recent_projects.len();
         self.recent_projects.retain(|p| p.path != path);
         self.recent_projects.len() != before
+    }
+
+    /// Empties the list of recent projects.
+    pub fn clear_recent_projects(&mut self) {
+        self.recent_projects.clear();
     }
 
     /// The recent projects, newest first.
@@ -446,6 +454,15 @@ mod tests {
             .collect();
         assert_eq!(paths, ["/a", "/b"]);
         assert_eq!(settings.recent_projects()[0].last_opened, 3);
+    }
+
+    #[test]
+    fn recent_projects_can_be_cleared_and_startup_reopens_by_default() {
+        let mut settings = Settings::default();
+        assert!(settings.reopen_last_project);
+        settings.add_recent_project("/a", 1);
+        settings.clear_recent_projects();
+        assert!(settings.recent_projects().is_empty());
     }
 
     #[test]

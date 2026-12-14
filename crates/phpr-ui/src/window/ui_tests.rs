@@ -4684,3 +4684,88 @@ fn close_project_shows_the_welcome_screen_and_is_remembered(cx: &mut TestAppCont
     // The project stays in the list of recent projects.
     assert_eq!(recent.len(), 1);
 }
+
+/// The ids of the entries of the open `File | Recent Projects` group.
+fn recent_menu_ids(ui: &Ui) -> Vec<String> {
+    ui.window.read_with(&ui.cx, |w, _| {
+        let mut ids = Vec::new();
+        for menu in &w.main_menu.menus {
+            for item in &menu.items {
+                if let phpr_keymap::MenuItem::Submenu(sub) = item
+                    && sub.id == "$LRU"
+                {
+                    for entry in &sub.items {
+                        match entry {
+                            phpr_keymap::MenuItem::Action(id) => ids.push(id.as_str().to_owned()),
+                            _ => ids.push("-".to_owned()),
+                        }
+                    }
+                }
+            }
+        }
+        ids
+    })
+}
+
+fn perform(ui: &mut Ui, action: &str) {
+    let window = ui.window.clone();
+    let action = phpr_keymap::ActionId::new(action);
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| w.perform(&action, handle, cx));
+    });
+    ui.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn recent_projects_are_in_the_file_menu_and_open_from_there(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-lru-{}", std::process::id()));
+    let shop = base.join("shop");
+    let blog = base.join("blog");
+    std::fs::create_dir_all(&shop).unwrap();
+    std::fs::create_dir_all(&blog).unwrap();
+    let mut ui = Ui::welcome(cx, "recent menu", recent(&[&blog, &shop]));
+    let ids = recent_menu_ids(&ui);
+    assert_eq!(
+        ids[..4],
+        [
+            "OpenRecentProject0",
+            "OpenRecentProject1",
+            "ClearRecentProjects",
+            "-"
+        ]
+    );
+    // The entries are worded with the paths, newest first.
+    let text = ui.window.read_with(&ui.cx, |w, _| {
+        let id = phpr_keymap::ActionId::new("OpenRecentProject1");
+        w.shortcuts.registry().get(&id).map(|a| a.text.clone())
+    });
+    assert_eq!(text, Some(shop.to_string_lossy().into_owned()));
+    perform(&mut ui, "OpenRecentProject1");
+    ui.wait("the project to open", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| !w.welcome_visible(cx))
+    });
+    let root = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.project_view.read(cx).project_root());
+    assert_eq!(root.as_deref().map(|p| p.ends_with("shop")), Some(true));
+    // The opened project is the first entry now.
+    let first = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.recent_projects());
+    assert!(first[0].ends_with("shop"), "{first:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn clear_list_empties_the_recent_projects(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-lru-clear-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let mut ui = Ui::welcome(cx, "recent clear", recent(&[&base]));
+    perform(&mut ui, "ClearRecentProjects");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.recent_projects().is_empty())
+    );
+    assert_eq!(recent_menu_ids(&ui), ["ManageRecentProjects"]);
+    let _ = std::fs::remove_dir_all(&base);
+}
