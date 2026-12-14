@@ -218,6 +218,16 @@ impl Session {
         self.settings.project_closed
     }
 
+    /// Whether the last project is reopened at start.
+    pub(crate) fn reopen_last_project(&self) -> bool {
+        self.settings.reopen_last_project
+    }
+
+    /// Empties the list of recent projects.
+    pub(crate) fn clear_recent_projects(&mut self) {
+        self.settings.clear_recent_projects();
+    }
+
     /// Remembers that the project was closed (or opened again).
     pub(crate) fn set_project_closed(&mut self, closed: bool) {
         self.settings.project_closed = closed;

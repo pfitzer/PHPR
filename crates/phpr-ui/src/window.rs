@@ -36,6 +36,7 @@ mod new_element;
 mod paste_history;
 mod places;
 mod push_dialog;
+mod recent_menu;
 mod rename_dialog;
 mod rollback_dialog;
 mod search;
@@ -492,6 +493,7 @@ impl MainWindow {
             }
         })
         .detach();
+        this.refresh_recent_menu();
         match start {
             StartTarget::Empty => {}
             StartTarget::Project(path) => this.open_project(&path, window, cx),
@@ -1002,6 +1004,7 @@ impl MainWindow {
         self.session.add_recent_project(&root);
         self.session.set_project_closed(false);
         self.session.save();
+        self.refresh_recent_menu();
         self.update_window_title(window, cx);
         cx.notify();
     }
@@ -1576,6 +1579,9 @@ impl MainWindow {
                 || self.merge_dialog.is_some())
                 && action.as_str() != "Exit"
             {
+                continue;
+            }
+            if self.perform_recent(action.as_str(), window, cx) {
                 continue;
             }
             match action.as_str() {

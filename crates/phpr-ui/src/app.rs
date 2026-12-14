@@ -55,7 +55,7 @@ fn start_target(options: &AppOptions, session: &Session) -> StartTarget {
         }
         return StartTarget::File(path.clone());
     }
-    if session.project_closed() {
+    if session.project_closed() || !session.reopen_last_project() {
         return StartTarget::Empty;
     }
     session
@@ -174,6 +174,29 @@ mod tests {
         assert!(matches!(
             start_target(&options, &session),
             StartTarget::Empty
+        ));
+    }
+
+    #[test]
+    fn the_last_project_is_not_reopened_if_the_setting_is_off() {
+        let settings = Settings {
+            reopen_last_project: false,
+            ..Settings::default()
+        };
+        let mut session = Session::new(settings, None);
+        session.add_recent_project(&std::env::temp_dir().to_string_lossy());
+        assert!(matches!(
+            start_target(&AppOptions::default(), &session),
+            StartTarget::Empty
+        ));
+        // A path on the command line still opens.
+        let options = AppOptions {
+            open_path: Some(std::env::temp_dir()),
+            ..AppOptions::default()
+        };
+        assert!(matches!(
+            start_target(&options, &session),
+            StartTarget::Project(_)
         ));
     }
 

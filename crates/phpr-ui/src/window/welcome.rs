@@ -199,7 +199,7 @@ impl MainWindow {
 
     /// Opens the project of a row. A folder that cannot be found stays in the list (it may be on
     /// a drive that is not there at the moment); the user is told.
-    fn open_recent(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_recent(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !Path::new(path).is_dir() {
             self.show_message(format!("Project directory '{path}' does not exist"), cx);
             cx.notify();
