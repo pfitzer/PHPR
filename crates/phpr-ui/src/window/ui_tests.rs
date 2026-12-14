@@ -4906,3 +4906,147 @@ fn the_branch_of_a_project_in_a_repository_is_shown(cx: &mut TestAppContext) {
     assert_eq!(none, None);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Opens `Clone Repository` as the button of the Welcome screen does.
+fn open_clone_dialog(ui: &mut Ui) {
+    let window = ui.window.clone();
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| w.open_clone_dialog(handle, cx));
+    });
+    ui.cx.run_until_parked();
+}
+
+fn clone_state(ui: &Ui) -> Option<(String, String, Option<String>, bool)> {
+    ui.window.read_with(&ui.cx, |w, _| {
+        w.clone_dialog.as_ref().map(|d| {
+            (
+                d.url_text(),
+                d.directory_text(),
+                d.problem().map(str::to_owned),
+                d.is_running(),
+            )
+        })
+    })
+}
+
+/// A repository with one commit, for cloning.
+fn clone_source(base: &std::path::Path) -> PathBuf {
+    let source = base.join("source");
+    std::fs::create_dir_all(&source).unwrap();
+    for args in [
+        vec!["init", "-q", "-b", "main"],
+        vec!["config", "user.name", "t"],
+        vec!["config", "user.email", "t@example.com"],
+        vec!["config", "commit.gpgsign", "false"],
+    ] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&source)
+            .args(&args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    std::fs::write(source.join("index.php"), "<?php\n").unwrap();
+    for args in [vec!["add", "."], vec!["commit", "-q", "-m", "first"]] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&source)
+            .args(&args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    source
+}
+
+#[gpui_kit::test]
+fn the_clone_dialog_names_the_directory_after_the_url_and_closes_with_escape(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::welcome(cx, "clone names", Settings::default());
+    assert!(clone_state(&ui).is_none());
+    open_clone_dialog(&mut ui);
+    ui.type_text("https://github.com/team/app.git");
+    let (url, directory, _, _) = clone_state(&ui).unwrap();
+    assert_eq!(url, "https://github.com/team/app.git");
+    assert!(directory.ends_with("app"), "{directory}");
+    // A directory typed by the user stays when the URL changes.
+    ui.keys("tab ctrl-a");
+    ui.type_text("/somewhere/mine");
+    ui.keys("tab");
+    ui.type_text("x");
+    let (_, directory, _, _) = clone_state(&ui).unwrap();
+    assert_eq!(directory, "/somewhere/mine");
+    ui.keys("escape");
+    assert!(clone_state(&ui).is_none());
+}
+
+#[gpui_kit::test]
+fn the_clone_dialog_refuses_what_cannot_work_and_stays_open(cx: &mut TestAppContext) {
+    let mut ui = Ui::welcome(cx, "clone refuses", Settings::default());
+    open_clone_dialog(&mut ui);
+    ui.keys("enter");
+    let (_, _, problem, running) = clone_state(&ui).unwrap();
+    assert_eq!(problem.as_deref(), Some("Enter the URL of the repository"));
+    assert!(!running);
+    // Typing takes the message away again.
+    ui.type_text("-x");
+    assert_eq!(clone_state(&ui).unwrap().2, None);
+    ui.keys("enter");
+    assert_eq!(
+        clone_state(&ui).unwrap().2.as_deref(),
+        Some("The URL must not start with a dash")
+    );
+}
+
+#[gpui_kit::test]
+fn a_repository_is_cloned_and_opened_as_the_project(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-clone-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let source = clone_source(&base);
+    let target = base.join("clones").join("app");
+    let mut ui = Ui::welcome(cx, "clone works", Settings::default());
+    open_clone_dialog(&mut ui);
+    ui.type_text(&source.to_string_lossy());
+    ui.keys("tab ctrl-a");
+    ui.type_text(&target.to_string_lossy());
+    ui.keys("enter");
+    // The window shows the progress on a timer, which the test moves.
+    run_until(&mut ui, &|ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.clone_dialog.is_none() && !w.welcome_visible(cx)
+        })
+    });
+    let root = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.project_view.read(cx).project_root());
+    assert_eq!(
+        root.map(|root| root.ends_with("app")),
+        Some(true),
+        "the clone is the project"
+    );
+    assert!(target.join("index.php").is_file());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn a_failed_clone_says_what_git_said_and_the_dialog_stays(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-clone-ui-fail-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let target = base.join("app");
+    let mut ui = Ui::welcome(cx, "clone fails", Settings::default());
+    open_clone_dialog(&mut ui);
+    ui.type_text(&base.join("no such repository").to_string_lossy());
+    ui.keys("tab ctrl-a");
+    ui.type_text(&target.to_string_lossy());
+    ui.keys("enter");
+    run_until(&mut ui, &|ui| {
+        clone_state(ui).is_some_and(|(_, _, problem, running)| problem.is_some() && !running)
+    });
+    let problem = clone_state(&ui).unwrap().2.unwrap();
+    assert!(problem.contains("fatal"), "{problem}");
+    assert!(!target.exists());
+    let _ = std::fs::remove_dir_all(&base);
+}

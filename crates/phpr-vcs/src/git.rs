@@ -59,7 +59,10 @@ fn locked(line: &Mutex<String>) -> MutexGuard<'_, String> {
 
 /// Reads a stream to its end and hands every line (also those ending in `\r`, as progress does)
 /// to `line`, which says whether to keep it.
-fn collect(stream: Option<impl Read>, mut line: impl FnMut(&str) -> bool) -> io::Result<Vec<u8>> {
+pub(crate) fn collect(
+    stream: Option<impl Read>,
+    mut line: impl FnMut(&str) -> bool,
+) -> io::Result<Vec<u8>> {
     let mut kept = Vec::new();
     let Some(stream) = stream else {
         return Ok(kept);
@@ -155,6 +158,9 @@ pub enum GitError {
     /// The directory is not part of a repository.
     #[error("{0} is not in a git repository")]
     NotARepository(PathBuf),
+    /// The user ended the operation.
+    #[error("cancelled")]
+    Cancelled,
     /// Git, or the way to it, failed.
     #[error("git on {system} failed: {message}")]
     Failed {
@@ -218,6 +224,30 @@ impl Git {
         })
     }
 
+    /// The git for a clone: it runs in `directory`, which has to exist, and needs no trust (the
+    /// user asked for this clone, and nothing of the new folder runs before they are asked about
+    /// trusting it). Nothing is run yet.
+    pub(crate) fn for_clone(directory: &Path, paths: &GitPaths) -> Git {
+        let (system, configured) = match WslPath::parse(directory) {
+            Some(wsl) => (
+                System::Wsl(wsl.distro().to_owned()),
+                paths.wsl.get(wsl.distro()),
+            ),
+            None => (System::Local, paths.local.as_ref()),
+        };
+        let program = configured
+            .map(|path| path.trim())
+            .filter(|path| !path.is_empty())
+            .unwrap_or("git")
+            .to_owned();
+        Git {
+            system,
+            program,
+            directory: directory.to_owned(),
+            console: Console::default(),
+        }
+    }
+
     /// Records the commands that change something or talk to a remote in `console`.
     #[must_use]
     pub fn logging_to(mut self, console: Console) -> Git {
@@ -231,7 +261,7 @@ impl Git {
         &self.system
     }
 
-    fn command(
+    pub(crate) fn command(
         &self,
         args: &[&str],
         variables: &[(&str, &str)],
@@ -278,14 +308,14 @@ impl Git {
         command
     }
 
-    fn missing(&self) -> GitError {
+    pub(crate) fn missing(&self) -> GitError {
         GitError::Missing {
             system: self.system.clone(),
             program: self.program.clone(),
         }
     }
 
-    fn failed(&self, message: impl Into<String>) -> GitError {
+    pub(crate) fn failed(&self, message: impl Into<String>) -> GitError {
         GitError::Failed {
             system: self.system.clone(),
             message: message.into(),
