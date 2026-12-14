@@ -213,6 +213,16 @@ impl Session {
         self.settings.add_recent_project(path, now);
     }
 
+    /// Whether the last project was closed, so that the next start shows the Welcome screen.
+    pub(crate) fn project_closed(&self) -> bool {
+        self.settings.project_closed
+    }
+
+    /// Remembers that the project was closed (or opened again).
+    pub(crate) fn set_project_closed(&mut self, closed: bool) {
+        self.settings.project_closed = closed;
+    }
+
     pub(crate) fn set_layout(&mut self, layout: LayoutState) {
         self.settings.layout = layout;
     }

@@ -55,6 +55,9 @@ fn start_target(options: &AppOptions, session: &Session) -> StartTarget {
         }
         return StartTarget::File(path.clone());
     }
+    if session.project_closed() {
+        return StartTarget::Empty;
+    }
     session
         .recent_projects()
         .into_iter()
@@ -156,6 +159,23 @@ pub fn run(options: AppOptions) -> Result<(), ThemeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_project_is_not_reopened_at_start() {
+        let dir = std::env::temp_dir();
+        let mut session = Session::new(Settings::default(), None);
+        session.add_recent_project(&dir.to_string_lossy());
+        let options = AppOptions::default();
+        assert!(matches!(
+            start_target(&options, &session),
+            StartTarget::Project(_)
+        ));
+        session.set_project_closed(true);
+        assert!(matches!(
+            start_target(&options, &session),
+            StartTarget::Empty
+        ));
+    }
 
     #[test]
     fn embedded_fonts_are_truetype_data() {
