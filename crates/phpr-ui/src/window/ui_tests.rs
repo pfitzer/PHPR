@@ -56,6 +56,25 @@ impl Ui {
         } else {
             StartTarget::File(file)
         };
+        Self::launch(cx, dir, target, settings, name, !project)
+    }
+
+    /// A window without project and file, with `settings` (the recent projects).
+    fn welcome(cx: &mut TestAppContext, name: &str, settings: Settings) -> Ui {
+        let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self::launch(cx, dir, StartTarget::Empty, settings, name, false)
+    }
+
+    /// Opens the window on `target`; with `editor` it waits for the start file to open.
+    fn launch(
+        cx: &mut TestAppContext,
+        dir: PathBuf,
+        target: StartTarget,
+        settings: Settings,
+        name: &str,
+        editor: bool,
+    ) -> Ui {
         // The folder is trusted, so that no test but those of the question meets it.
         let mut settings = settings;
         if !name.starts_with("untrusted") {
@@ -93,7 +112,7 @@ impl Ui {
         };
         ui.wait("the start file to open", |ui| {
             ui.window
-                .read_with(&ui.cx, |w, _| project || w.active_editor().is_some())
+                .read_with(&ui.cx, |w, _| !editor || w.active_editor().is_some())
         });
         ui
     }
@@ -4570,4 +4589,98 @@ fn the_speed_search_entry_of_the_menu_starts_an_empty_search(cx: &mut TestAppCon
             .shortcut_text(&phpr_keymap::ActionId::new("SpeedSearch"))
     });
     assert_eq!(shortcut.as_deref(), Some("Ctrl+F or any symbol"));
+}
+
+/// Settings with these recent projects, newest first.
+fn recent(paths: &[&PathBuf]) -> Settings {
+    let mut settings = Settings::default();
+    for (index, path) in paths.iter().rev().enumerate() {
+        settings.add_recent_project(&path.to_string_lossy(), index as u64);
+    }
+    settings
+}
+
+#[gpui_kit::test]
+fn the_welcome_screen_shows_while_nothing_is_open(cx: &mut TestAppContext) {
+    let ui = Ui::welcome(cx, "welcome shows", Settings::default());
+    assert!(ui.window.read_with(&ui.cx, |w, cx| w.welcome_visible(cx)));
+    let ui2 = Ui::open(
+        cx,
+        "welcome hidden",
+        "<?php
+",
+    );
+    assert!(!ui2.window.read_with(&ui2.cx, |w, cx| w.welcome_visible(cx)));
+}
+
+#[gpui_kit::test]
+fn typing_searches_and_enter_opens_the_selected_recent_project(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-welcome-{}", std::process::id()));
+    let shop = base.join("shop");
+    let blog = base.join("blog");
+    std::fs::create_dir_all(&shop).unwrap();
+    std::fs::create_dir_all(&blog).unwrap();
+    let mut ui = Ui::welcome(cx, "welcome search", recent(&[&blog, &shop]));
+    ui.keys("down");
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.welcome.selected()), 1);
+    ui.keys("up");
+    ui.type_text("sho");
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.welcome.query()), "sho");
+    ui.keys("escape");
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.welcome.query()), "");
+    ui.type_text("shop");
+    ui.keys("enter");
+    ui.wait("the project to open", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| !w.welcome_visible(cx))
+    });
+    let root = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.project_view.read(cx).project_root());
+    assert_eq!(root.as_deref().map(|p| p.ends_with("shop")), Some(true));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn a_recent_project_that_cannot_be_found_stays_in_the_list(cx: &mut TestAppContext) {
+    let gone = std::env::temp_dir().join(format!("phpr-gone-{}", std::process::id()));
+    let mut ui = Ui::welcome(cx, "welcome gone", recent(&[&gone]));
+    ui.keys("enter");
+    assert!(ui.window.read_with(&ui.cx, |w, cx| w.welcome_visible(cx)));
+    let left = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.recent_projects());
+    assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[gpui_kit::test]
+fn close_project_shows_the_welcome_screen_and_is_remembered(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "close project",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    assert!(!ui.window.read_with(&ui.cx, |w, cx| w.welcome_visible(cx)));
+    let window = ui.window.clone();
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| {
+            w.perform(&phpr_keymap::ActionId::new("CloseProject"), handle, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    let (welcome, root, closed, recent) = ui.window.read_with(&ui.cx, |w, cx| {
+        (
+            w.welcome_visible(cx),
+            w.project_view.read(cx).project_root(),
+            w.session.project_closed(),
+            w.session.recent_projects(),
+        )
+    });
+    assert_eq!(root, None);
+    assert!(welcome);
+    assert!(closed);
+    // The project stays in the list of recent projects.
+    assert_eq!(recent.len(), 1);
 }

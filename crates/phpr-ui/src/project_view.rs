@@ -303,6 +303,16 @@ impl ProjectView {
         cx.notify();
     }
 
+    /// Closes the project: the tree is empty and nothing is watched any more.
+    pub(crate) fn clear_project(&mut self, cx: &mut Context<Self>) {
+        self.search = None;
+        self.watcher = None;
+        self.selected = None;
+        self.project = None;
+        self.rebuild();
+        cx.notify();
+    }
+
     /// The root directory of the open project.
     pub(crate) fn project_root(&self) -> Option<PathBuf> {
         self.project

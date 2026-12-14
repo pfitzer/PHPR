@@ -342,6 +342,9 @@ pub struct Settings {
     pub path_mappings: BTreeMap<String, Vec<PathMapping>>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
+    /// The last project was closed (`File | Close Project`): the next start shows the Welcome
+    /// screen instead of reopening it.
+    pub project_closed: bool,
 }
 
 impl Default for Settings {
@@ -364,6 +367,7 @@ impl Default for Settings {
             watches: BTreeMap::new(),
             path_mappings: BTreeMap::new(),
             recent_projects: Vec::new(),
+            project_closed: false,
         }
     }
 }

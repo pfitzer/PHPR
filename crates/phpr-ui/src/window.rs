@@ -44,6 +44,7 @@ mod sync_dialog;
 mod tab_bar;
 mod terminal_tabs;
 mod trust_dialog;
+mod welcome;
 
 pub(crate) use git_status::{FileStatus, FileStatuses};
 pub(crate) use push_dialog::KEY_CONTEXT as PUSH_CONTEXT;
@@ -109,6 +110,8 @@ pub struct MainWindow {
     kind: ThemeKind,
     /// The open files, one editor each.
     tabs: Tabs<Entity<EditorView>>,
+    /// The Welcome screen: the search text and the selected row.
+    welcome: welcome::WelcomeState,
     tab_scroll: ScrollHandle,
     switcher: Option<tab_bar::Switcher>,
     /// The navigation history.
@@ -438,6 +441,7 @@ impl MainWindow {
             alt_pending: false,
             alt_held: false,
             tool_windows: ToolWindows::new(tool_window::builtin(views), &layout),
+            welcome: welcome::WelcomeState::default(),
             drag: None,
             opening: std::collections::HashSet::new(),
             file_index: None,
@@ -996,6 +1000,7 @@ impl MainWindow {
         self.close_all_terminals(cx);
         self.sync_terminal(window, cx);
         self.session.add_recent_project(&root);
+        self.session.set_project_closed(false);
         self.session.save();
         self.update_window_title(window, cx);
         cx.notify();
@@ -1604,6 +1609,7 @@ impl MainWindow {
                     }
                 }
                 "OpenFile" => self.open_dialog(window, cx),
+                "CloseProject" => self.close_project(window, cx),
                 "Vcs.Push" => self.open_push_dialog(window, cx),
                 "Git.Branches" => self.open_branch_menu(window, cx),
                 "ChangesView.Revert" => self.open_rollback_dialog(window, cx),
@@ -2188,6 +2194,16 @@ impl Render for MainWindow {
         body = body.child(self.stripe(Some(Anchor::Left), Some(Anchor::Bottom), cx));
         body = body.child(center);
         body = body.child(self.stripe(None, Some(Anchor::Right), cx));
+        // Without a project and a file the Welcome screen takes the place of the tool windows.
+        let welcome = self.welcome_visible(cx);
+        if welcome {
+            body = div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(self.welcome_view(cx));
+        }
         let mut root = div()
             .track_focus(&self.focus)
             .capture_any_mouse_down(cx.listener(|this, _event: &MouseDownEvent, _window, _cx| {
@@ -2252,6 +2268,7 @@ impl Render for MainWindow {
                 this.shift_held = event.keystroke.modifiers.shift;
                 if this.paste_history_key_down(event, window, cx)
                     || this.switcher_key_down(event, window, cx)
+                    || this.welcome_key_down(event, window, cx)
                 {
                     cx.stop_propagation();
                     return;
@@ -2347,7 +2364,7 @@ impl Render for MainWindow {
             .text_size(px(metrics::UI_FONT_SIZE))
             .child(header)
             .child(body);
-        if self.show_status_bar {
+        if self.show_status_bar && !welcome {
             root = root.child(self.status_bar(cx));
         }
         let overlay: Option<AnyElement> = self

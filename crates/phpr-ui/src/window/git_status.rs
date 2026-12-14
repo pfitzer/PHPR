@@ -150,15 +150,20 @@ fn read(repository: Option<Repository>, git: Git) -> Result<(Repository, Status)
 }
 
 impl MainWindow {
-    /// Follows the Git status of the project at `root` until another one is opened. An
-    /// untrusted project runs no git.
-    pub(super) fn start_git(&mut self, root: &Path, cx: &mut Context<Self>) {
+    /// Forgets the repository of the closed project; a running refresh ends.
+    pub(super) fn reset_git(&mut self, cx: &mut Context<Self>) {
         self.git_generation += 1;
         self.repository = None;
         self.git_tabs.drop_log();
         self.sync_git_view(cx);
         self.set_git_state(GitState::default(), cx);
         self.clear_bases(cx);
+    }
+
+    /// Follows the Git status of the project at `root` until another one is opened. An
+    /// untrusted project runs no git.
+    pub(super) fn start_git(&mut self, root: &Path, cx: &mut Context<Self>) {
+        self.reset_git(cx);
         let git = match Git::for_directory(root, &self.session.git_paths(), self.session.trusted())
         {
             Ok(git) => git,
