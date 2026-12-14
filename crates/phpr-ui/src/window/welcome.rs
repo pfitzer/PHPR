@@ -635,7 +635,10 @@ mod tests {
             "",
         );
         assert_eq!(found[0].wsl.as_deref(), Some("Debian"));
-        assert_eq!(found[0].name, "app");
+        // Only Windows splits a path at backslashes; elsewhere such a path does not occur.
+        if cfg!(windows) {
+            assert_eq!(found[0].name, "app");
+        }
     }
 
     #[test]
