@@ -21,6 +21,27 @@ struct Ui {
     dir: PathBuf,
 }
 
+/// The names of the folders tests have taken. A folder is deleted when its window goes, so two
+/// tests with one name would delete each other's files while they run.
+static TAKEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The folder of the test `name`.
+///
+/// # Panics
+/// If another test used `name` already.
+#[track_caller]
+fn test_dir(name: &str) -> PathBuf {
+    let mut taken = TAKEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert!(
+        !taken.iter().any(|used| used == name),
+        "the test name {name:?} is used twice; its folder would be shared"
+    );
+    taken.push(name.to_owned());
+    std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()))
+}
+
 impl Drop for Ui {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -42,7 +63,7 @@ impl Ui {
         settings: Settings,
         project: bool,
     ) -> Ui {
-        let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
+        let dir = test_dir(name);
         std::fs::create_dir_all(&dir).unwrap();
         // A name that starts with `css` opens a stylesheet.
         let file = dir.join(if name.starts_with("css") {
@@ -61,7 +82,7 @@ impl Ui {
 
     /// A window without project and file, with `settings` (the recent projects).
     fn welcome(cx: &mut TestAppContext, name: &str, settings: Settings) -> Ui {
-        let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
+        let dir = test_dir(name);
         std::fs::create_dir_all(&dir).unwrap();
         Self::launch(cx, dir, StartTarget::Empty, settings, name, false)
     }
@@ -4272,13 +4293,15 @@ fn without_the_preview_tab_a_single_click_opens_a_regular_tab(cx: &mut TestAppCo
 fn check_the_tree_follows_the_tabs(cx: &mut TestAppContext, follow: bool) {
     let mut settings = Settings::default();
     settings.project_view.always_select_opened_file = follow;
+    // One folder per variant: the tests run side by side.
+    let name = if follow {
+        "select opened follow"
+    } else {
+        "select opened default"
+    };
     let mut ui = Ui::start(
-        cx,
-        "select opened",
-        "<?php
-",
-        settings,
-        true,
+        cx, name, "<?php
+", settings, true,
     );
     std::fs::create_dir_all(ui.dir.join("sub")).unwrap();
     std::fs::write(ui.dir.join("sub/a.php"), "a").unwrap();
