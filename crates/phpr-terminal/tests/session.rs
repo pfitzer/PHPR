@@ -160,9 +160,30 @@ fn everything_is_selected_and_the_buffer_cleared() {
     for n in 3..12 {
         session.send(format!("echo clearme{n}\r").as_bytes());
     }
-    wait(&session, "the last output", |text| {
-        text.contains("clearme11")
+    // The marker is built by the shell, so that the typed command does not hold it: once it
+    // shows up, the shell has run every `echo` before it and nothing is left to arrive.
+    let done = if cfg!(windows) {
+        "echo ('clear'+'done')"
+    } else {
+        "echo clear\"\"done"
+    };
+    session.send(format!("{done}\r").as_bytes());
+    wait(&session, "the end marker", |_| {
+        session.select_all();
+        session
+            .selected_text()
+            .is_some_and(|text| text.lines().any(|line| line.trim() == "cleardone"))
     });
+    // Let the prompt after the marker settle before clearing.
+    let mut last = session.screen().text().join("\n");
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let now = session.screen().text().join("\n");
+        if now == last {
+            break;
+        }
+        last = now;
+    }
     session.select_all();
     let all = session.selected_text().unwrap();
     assert!(
