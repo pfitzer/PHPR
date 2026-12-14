@@ -326,6 +326,7 @@ impl MainWindow {
             || self.incoming_dialog.is_some()
             || self.mappings_dialog.is_some()
             || self.trust_dialog.is_some()
+            || self.clone_dialog.is_some()
             || self.context_menu.is_some();
         if overlay || !self.welcome_visible(cx) {
             return false;
@@ -414,6 +415,26 @@ impl MainWindow {
                 color(ui.foreground),
             ))
             .child("Open");
+        let clone = div()
+            .id("welcome-clone")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .h(px(34.0))
+            .px(px(12.0))
+            .rounded(px(6.0))
+            .bg(color(ui.hover_background))
+            .hover(|style| style.bg(color(ui.pressed_background)))
+            .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                this.open_clone_dialog(window, cx);
+            }))
+            .child(icon(
+                IconName::GitBranch,
+                SMALL_ICON_SIZE,
+                color(ui.foreground),
+            ))
+            .child("Clone Repository");
         let mut list = div()
             .id("welcome-projects")
             .flex()
@@ -553,9 +574,11 @@ impl MainWindow {
                 div()
                     .flex()
                     .flex_col()
+                    .gap(px(8.0))
                     .px(px(12.0))
                     .pb(px(12.0))
-                    .child(open),
+                    .child(open)
+                    .child(clone),
             )
             .child(search)
             .child(list);
