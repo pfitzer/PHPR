@@ -64,10 +64,10 @@ fn a_local_repository_is_cloned_with_progress() {
         |line| lines.push(line.to_owned()),
     )
     .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(target.join("index.php")).unwrap(),
-        "<?php\n"
-    );
+    // The clone is made with the user's own git settings, which may turn line endings into CRLF
+    // on checkout (`core.autocrlf` of Git for Windows).
+    let text = std::fs::read_to_string(target.join("index.php")).unwrap();
+    assert_eq!(text.replace("\r\n", "\n"), "<?php\n");
     assert!(target.join(".git").is_dir());
     assert!(
         lines.iter().any(|line| line.contains("Cloning into")),
