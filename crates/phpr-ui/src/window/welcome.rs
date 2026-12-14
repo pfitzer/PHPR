@@ -2,7 +2,7 @@
 //! projects (newest first, with a search field) and has the `Open` button. The list comes from
 //! the settings; opening one starts the project in this window.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
@@ -11,6 +11,8 @@ use gpui_kit::gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
+
+use phpr_project::WslPath;
 
 use super::{MainWindow, color};
 use crate::icons::{SMALL_ICON_SIZE, icon};
@@ -34,6 +36,9 @@ pub(super) struct WelcomeState {
     /// thread (a drive in WSL or on the network can take long), so a project is not in here
     /// until the check is done.
     missing: HashSet<String>,
+    /// The branch (or the abbreviated commit) of the projects that are in a repository, read off
+    /// the UI thread like the check for missing folders.
+    branches: HashMap<String, String>,
 }
 
 impl WelcomeState {
@@ -45,6 +50,20 @@ impl WelcomeState {
         } else {
             self.missing.remove(path)
         }
+    }
+
+    /// Records the branch found for `path` (`None`: it is no repository). Returns whether that
+    /// changed what is shown.
+    fn set_branch(&mut self, path: &str, branch: Option<String>) -> bool {
+        match branch {
+            Some(branch) => self.branches.insert(path.to_owned(), branch.clone()) != Some(branch),
+            None => self.branches.remove(path).is_some(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn branch(&self, path: &str) -> Option<&str> {
+        self.branches.get(path).map(String::as_str)
     }
 
     #[cfg(test)]
@@ -70,12 +89,19 @@ pub(super) struct Entry {
     pub(super) path: String,
     /// The folder name.
     pub(super) name: String,
+    /// The WSL distribution of a project that lives in one.
+    pub(super) wsl: Option<String>,
     /// The path as shown: the home folder is `~`.
     pub(super) shown_path: String,
     /// One or two capital letters for the icon.
     pub(super) initials: String,
     /// Index into the icon colors.
     pub(super) color: usize,
+}
+
+/// The WSL distribution a project path lies in (a path of the `wsl.localhost` share).
+pub(super) fn wsl_distro(path: &str) -> Option<String> {
+    WslPath::parse(Path::new(path)).map(|wsl| wsl.distro().to_owned())
 }
 
 /// The folder name of a project path (the whole path for a root).
@@ -150,6 +176,7 @@ pub(super) fn entries(recent: &[String], home: Option<&Path>, query: &str) -> Ve
                 return None;
             }
             Some(Entry {
+                wsl: wsl_distro(path),
                 path: path.clone(),
                 initials: initials(&name),
                 color: color_index(path),
@@ -225,11 +252,18 @@ impl MainWindow {
         for path in self.session.recent_projects() {
             cx.spawn(async move |this, cx| {
                 let looked_at = path.clone();
-                let found = cx
-                    .background_spawn(async move { Path::new(&looked_at).is_dir() })
+                let (found, branch) = cx
+                    .background_spawn(async move {
+                        let folder = Path::new(&looked_at);
+                        let branch =
+                            phpr_vcs::read_head(folder).map(|head| head.label().to_owned());
+                        (folder.is_dir(), branch)
+                    })
                     .await;
                 this.update(cx, |this, cx| {
-                    if this.welcome.set_missing(&path, !found) {
+                    let missing = this.welcome.set_missing(&path, !found);
+                    let branch = this.welcome.set_branch(&path, branch);
+                    if missing || branch {
                         cx.notify();
                     }
                 })
@@ -244,6 +278,7 @@ impl MainWindow {
         self.session.remove_recent_project(path);
         self.session.save();
         self.welcome.missing.remove(path);
+        self.welcome.branches.remove(path);
         self.refresh_recent_menu();
         let count = self.welcome_entries().len();
         self.welcome.selected = self.welcome.selected.min(count.saturating_sub(1));
@@ -400,13 +435,14 @@ impl MainWindow {
             let path = entry.path.clone();
             let menu_path = entry.path.clone();
             let missing = self.welcome.missing.contains(&entry.path);
+            let branch = self.welcome.branches.get(&entry.path).cloned();
             let mut row = div()
                 .id(("welcome-project", index))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .h(px(56.0))
+                .h(px(if branch.is_some() { 72.0 } else { 56.0 }))
                 .px(px(12.0))
                 .rounded(px(6.0))
                 .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
@@ -464,14 +500,37 @@ impl MainWindow {
                         .flex()
                         .flex_col()
                         .min_w(px(0.0))
-                        .child(div().truncate().child(SharedString::from(entry.name)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .gap(px(4.0))
+                                .truncate()
+                                .child(SharedString::from(entry.name))
+                                .children(entry.wsl.map(|distro| {
+                                    div()
+                                        .text_color(path_color)
+                                        .child(SharedString::from(format!("(WSL: {distro})")))
+                                })),
+                        )
                         .child(
                             div()
                                 .truncate()
                                 .text_size(px(11.0))
                                 .text_color(path_color)
                                 .child(SharedString::from(entry.shown_path)),
-                        ),
+                        )
+                        .children(branch.map(|branch| {
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_size(px(11.0))
+                                .text_color(path_color)
+                                .child(icon(IconName::GitBranch, 12.0, path_color))
+                                .child(div().truncate().child(SharedString::from(branch)))
+                        })),
                 ),
             );
         }
@@ -561,6 +620,37 @@ mod tests {
         // It came back (a drive was plugged in).
         assert!(state.set_missing("/a", false));
         assert!(!state.is_missing("/a"));
+    }
+
+    #[test]
+    fn a_wsl_project_names_its_distribution() {
+        assert_eq!(
+            wsl_distro("\\\\wsl.localhost\\Ubuntu-24.04\\home\\me\\code\\app"),
+            Some("Ubuntu-24.04".to_owned())
+        );
+        assert_eq!(wsl_distro("C:\\work\\app"), None);
+        let found = entries(
+            &["\\\\wsl.localhost\\Debian\\home\\me\\app".to_owned()],
+            None,
+            "",
+        );
+        assert_eq!(found[0].wsl.as_deref(), Some("Debian"));
+        // Only Windows splits a path at backslashes; elsewhere such a path does not occur.
+        if cfg!(windows) {
+            assert_eq!(found[0].name, "app");
+        }
+    }
+
+    #[test]
+    fn a_branch_is_noted_when_it_changes() {
+        let mut state = WelcomeState::default();
+        assert!(!state.set_branch("/a", None));
+        assert!(state.set_branch("/a", Some("main".to_owned())));
+        assert!(!state.set_branch("/a", Some("main".to_owned())));
+        assert!(state.set_branch("/a", Some("dev".to_owned())));
+        assert_eq!(state.branch("/a"), Some("dev"));
+        assert!(state.set_branch("/a", None));
+        assert_eq!(state.branch("/a"), None);
     }
 
     #[test]

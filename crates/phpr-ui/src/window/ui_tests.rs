@@ -4874,3 +4874,35 @@ fn perform_in_context_menu(ui: &mut Ui, action: &str) {
     });
     ui.cx.run_until_parked();
 }
+
+#[gpui_kit::test]
+fn the_branch_of_a_project_in_a_repository_is_shown(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-branch-{}", std::process::id()));
+    let repo = base.join("repo");
+    let plain = base.join("plain");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::write(
+        repo.join(".git/HEAD"),
+        "ref: refs/heads/topic
+",
+    )
+    .unwrap();
+    std::fs::create_dir_all(&plain).unwrap();
+    let mut ui = Ui::welcome(cx, "welcome branch", recent(&[&repo, &plain]));
+    let repo_text = repo.to_string_lossy().into_owned();
+    ui.wait("the branch", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.welcome.branch(&repo_text).is_some())
+    });
+    let (branch, none) = ui.window.read_with(&ui.cx, |w, _| {
+        (
+            w.welcome.branch(&repo_text).map(str::to_owned),
+            w.welcome
+                .branch(&plain.to_string_lossy())
+                .map(str::to_owned),
+        )
+    });
+    assert_eq!(branch.as_deref(), Some("topic"));
+    assert_eq!(none, None);
+    let _ = std::fs::remove_dir_all(&base);
+}
