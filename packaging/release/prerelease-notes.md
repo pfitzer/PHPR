@@ -4,7 +4,8 @@
 
 ## What works, and what does not
 
-Works: the main window with the Darcula and IntelliJ Light themes, the Project view, the editor
+Works: the main window with the Darcula and IntelliJ Light themes, the Welcome screen with the
+recent projects and `Clone Repository`, the Project view, the editor
 (carets, folding, find and replace, smart typing), PHP, JS/TS and web completion and Go to
 Declaration, Git (status, commit, push, pull, merge, conflicts, history, blame, rollback), the
 terminal, projects in WSL, and a first step of the Xdebug debugger. The details, with every

@@ -4,6 +4,32 @@ All notable changes to PHPR, generated from the Conventional Commits with
 [git-cliff](https://git-cliff.org). Versions follow [Semantic Versioning](https://semver.org);
 see `docs/releasing.md`.
 
+## [0.1.1-alpha.1] - 2026-12-14
+
+### Features
+
+- **ui:** Add the Welcome screen and File | Close Project ([#40](https://github.com/pfitzer/PHPR/issues/40))
+- **ui:** Align the Welcome screen with the PhpStorm layout ([#40](https://github.com/pfitzer/PHPR/issues/40))
+- **ui:** Add File | Recent Projects and the reopen-on-startup setting ([#285](https://github.com/pfitzer/PHPR/issues/285))
+- **ui:** Grey out missing recent projects and allow removing them ([#286](https://github.com/pfitzer/PHPR/issues/286))
+- **ui:** Show the Git branch and the WSL distribution of recent projects ([#287](https://github.com/pfitzer/PHPR/issues/287))
+- **vcs:** Add Clone Repository to the Welcome screen ([#288](https://github.com/pfitzer/PHPR/issues/288))
+
+### Bug fixes
+
+- **terminal:** Wait for a shell-built end marker in the clear-buffer test ([#280](https://github.com/pfitzer/PHPR/issues/280))
+- **terminal:** Match the end marker after the prompt on its line ([#280](https://github.com/pfitzer/PHPR/issues/280))
+- **app:** Hide the console window of Windows release builds ([#282](https://github.com/pfitzer/PHPR/issues/282))
+
+### Documentation
+
+- **parity:** Fix the UNC path in the Welcome screen notes ([#287](https://github.com/pfitzer/PHPR/issues/287))
+
+### Maintenance
+
+- **ui:** Give each variant of the tree-follows-tabs test its own folder ([#290](https://github.com/pfitzer/PHPR/issues/290))
+- **ui:** Take the folder name of a UNC path only on Windows ([#287](https://github.com/pfitzer/PHPR/issues/287))
+- **vcs:** Compare the cloned file without its line endings ([#288](https://github.com/pfitzer/PHPR/issues/288))
 ## [0.1.0-alpha.1] - 2026-12-13
 
 ### Features
@@ -186,5 +212,8 @@ see `docs/releasing.md`.
 - **terminal:** Wait for the end of the output before scrolling ([#256](https://github.com/pfitzer/PHPR/issues/256))
 - **release:** Add the release pipeline with a Windows installer ([#21](https://github.com/pfitzer/PHPR/issues/21))
 - **release:** Make the release scripts executable ([#21](https://github.com/pfitzer/PHPR/issues/21))
+- **release:** Install the MSI per user without administrator rights ([#278](https://github.com/pfitzer/PHPR/issues/278))
+- **release:** Prepare 0.1.0-alpha.1 ([#231](https://github.com/pfitzer/PHPR/issues/231))
+[0.1.1-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.1.0-alpha.1...v0.1.1-alpha.1
 [0.1.0-alpha.1]: https://github.com/pfitzer/PHPR/releases/tag/v0.1.0-alpha.1
 
