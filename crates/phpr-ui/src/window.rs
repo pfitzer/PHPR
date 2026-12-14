@@ -494,6 +494,7 @@ impl MainWindow {
         })
         .detach();
         this.refresh_recent_menu();
+        this.check_recent_projects(cx);
         match start {
             StartTarget::Empty => {}
             StartTarget::Project(path) => this.open_project(&path, window, cx),

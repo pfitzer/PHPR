@@ -13,7 +13,8 @@ itself is stored by `phpr-settings` (`Settings::recent_projects`, ticket #24).
 | Search | `Search projects` field | Typing filters; every word has to occur in the name or the path (case-insensitive); `Escape` clears it |
 | Keyboard | `Up`/`Down`, `Enter` | same; the first row is selected, a new search selects the first match |
 | Open | `Open` button, native folder picker | `Open` button runs `File | Open...` |
-| Missing folder | Entry is greyed | A click or `Enter` shows a message; the entry stays in the list (not greyed yet, no remove action yet) |
+| Missing folder | Entry is greyed; the context menu has `Remove from Welcome Screen` | The folders are looked at on background tasks (one per project, so a slow drive does not hold up the rest); missing ones are greyed (icon, name, path). A click or `Enter` still shows a message and keeps the entry |
+| Context menu of an entry | `Open`, `Remove from Welcome Screen`, `Show in Explorer` | same (`Show in Files` / `Reveal in Finder` on other systems); `Open` and the file manager entry are greyed for a missing folder. `Delete` removes the selected entry. The list is saved |
 | `File | Close Project` | Closes the project, shows the Welcome screen; the next start shows it too | same: tabs, terminals, Git, index and language server end; a tab in conflict with the file on disk keeps the project open |
 | `File | Recent Projects` (`$LRU`; the ticket called it "Open Recent") | The recent projects with their paths, newest first, then `Clear List` and `Manage Projects…` | same, up to 10 entries, worded with the path; `Clear List` empties the list; `Manage Projects…` is not implemented |
 | Reopen at start | `Reopen projects on startup` (default on) | `reopen_last_project` in the settings file (default `true`); with it off the Welcome screen shows at start. No settings dialog yet |

@@ -223,6 +223,11 @@ impl Session {
         self.settings.reopen_last_project
     }
 
+    /// Takes a project off the list of recent projects.
+    pub(crate) fn remove_recent_project(&mut self, path: &str) {
+        self.settings.remove_recent_project(path);
+    }
+
     /// Empties the list of recent projects.
     pub(crate) fn clear_recent_projects(&mut self) {
         self.settings.clear_recent_projects();
