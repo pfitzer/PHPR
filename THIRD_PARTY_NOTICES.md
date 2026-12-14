@@ -1123,17 +1123,17 @@ Apache License
 
 Used by:
 
-- phpr-app 0.1.0
-- phpr-debug 0.1.0
-- phpr-editor 0.1.0
-- phpr-keymap 0.1.0
-- phpr-lsp 0.1.0
-- phpr-project 0.1.0
-- phpr-settings 0.1.0
-- phpr-syntax 0.1.0
-- phpr-terminal 0.1.0
-- phpr-ui 0.1.0
-- phpr-vcs 0.1.0
+- phpr-app 0.1.1-alpha.1
+- phpr-debug 0.1.1-alpha.1
+- phpr-editor 0.1.1-alpha.1
+- phpr-keymap 0.1.1-alpha.1
+- phpr-lsp 0.1.1-alpha.1
+- phpr-project 0.1.1-alpha.1
+- phpr-settings 0.1.1-alpha.1
+- phpr-syntax 0.1.1-alpha.1
+- phpr-terminal 0.1.1-alpha.1
+- phpr-ui 0.1.1-alpha.1
+- phpr-vcs 0.1.1-alpha.1
 - dunce 1.0.5
 - gl_generator 0.14.0
 - gpui-kit-assets 0.12.0
