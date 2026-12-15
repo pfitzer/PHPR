@@ -444,6 +444,9 @@
         "-",
         "Git.Branches",
         "-",
+        "Git.Stash",
+        "Git.Show.Stash",
+        "-",
         "Vcs.ShowTabbedFileHistory",
         "Annotate"
       ]

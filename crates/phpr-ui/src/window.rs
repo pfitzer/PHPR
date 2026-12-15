@@ -35,6 +35,7 @@ mod intelligence;
 mod menu_bar;
 mod merge_dialog;
 mod new_element;
+mod new_project_dialog;
 mod paste_history;
 mod places;
 mod push_dialog;
@@ -43,6 +44,7 @@ mod rename_dialog;
 mod rollback_dialog;
 mod search;
 mod search_everywhere;
+mod stash_dialog;
 mod sync_dialog;
 mod tab_bar;
 mod terminal_tabs;
@@ -51,7 +53,9 @@ mod welcome;
 
 pub(crate) use clone_dialog::KEY_CONTEXT as CLONE_CONTEXT;
 pub(crate) use git_status::{FileStatus, FileStatuses};
+pub(crate) use new_project_dialog::KEY_CONTEXT as NEW_PROJECT_CONTEXT;
 pub(crate) use push_dialog::KEY_CONTEXT as PUSH_CONTEXT;
+pub(crate) use stash_dialog::KEY_CONTEXT as STASH_CONTEXT;
 pub(crate) use trust_dialog::KEY_CONTEXT as TRUST_CONTEXT;
 #[cfg(test)]
 mod ui_tests;
@@ -158,6 +162,10 @@ pub struct MainWindow {
     /// Blocks of files that are left out of the next commit: the file name (path from the root
     /// of the repository) to the included blocks and the text of the file they were chosen in.
     partial_commits: HashMap<String, (Vec<bool>, String)>,
+    /// `Stash Changes...`.
+    stash_dialog: Option<stash_dialog::StashDialog>,
+    /// `New Project`.
+    new_project_dialog: Option<new_project_dialog::NewProjectDialog>,
     /// What was cut or copied in the Project view.
     file_clipboard: Option<crate::file_clipboard::Copied>,
     /// A paste of files that is not finished (it waits for a new name, or for the work).
@@ -441,6 +449,8 @@ impl MainWindow {
             file_op_dialog: None,
             clone_dialog: None,
             partial_commits: HashMap::new(),
+            stash_dialog: None,
+            new_project_dialog: None,
             file_clipboard: None,
             paste_job: None,
             branch_menu: None,
@@ -1338,6 +1348,8 @@ impl MainWindow {
         if self.trust_dialog.is_some()
             || self.push_dialog.is_some()
             || self.clone_dialog.is_some()
+            || self.stash_dialog.is_some()
+            || self.new_project_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
             || self.file_op_dialog.is_some()
@@ -1584,6 +1596,8 @@ impl MainWindow {
             if (self.trust_dialog.is_some()
                 || self.push_dialog.is_some()
                 || self.clone_dialog.is_some()
+                || self.stash_dialog.is_some()
+                || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
                 || self.file_op_dialog.is_some()
                 || self.branch_menu.is_some()
@@ -1631,6 +1645,8 @@ impl MainWindow {
                 "CloseProject" => self.close_project(window, cx),
                 "Vcs.Push" => self.open_push_dialog(window, cx),
                 "Git.Branches" => self.open_branch_menu(window, cx),
+                "Git.Stash" => self.open_stash_dialog(window, cx),
+                "Git.Show.Stash" => self.show_stash(window, cx),
                 "ChangesView.Revert" => self.open_rollback_dialog(window, cx),
                 "Git.Fetch" => self.fetch(cx),
                 "Git.Pull" => self.open_pull_dialog(window, cx),
@@ -2279,6 +2295,14 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.stash_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.new_project_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.file_op_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2476,6 +2500,12 @@ impl Render for MainWindow {
         if self.clone_dialog.is_some() {
             root = root.key_context(CLONE_CONTEXT);
         }
+        if self.stash_dialog.is_some() {
+            root = root.key_context(STASH_CONTEXT);
+        }
+        if self.new_project_dialog.is_some() {
+            root = root.key_context(NEW_PROJECT_CONTEXT);
+        }
         root.children(self.value_popup_overlay())
             .children(self.rollback_overlay(cx))
             .children(self.merge_overlay())
@@ -2484,6 +2514,8 @@ impl Render for MainWindow {
             .children(self.delete_overlay(cx))
             .children(self.file_op_overlay(cx))
             .children(self.clone_overlay(cx))
+            .children(self.stash_overlay(cx))
+            .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))
             .children(self.push_overlay(cx))

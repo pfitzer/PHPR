@@ -1238,6 +1238,88 @@ fn a_merge_commit_lists_its_changes_against_the_first_parent() {
 }
 
 #[test]
+fn stashing_listing_applying_popping_and_dropping() {
+    let folder = Folder::new("stash");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write("a.php", "1\n");
+    folder.git(&["add", "."]);
+    folder.git(&["commit", "-q", "-m", "first"]);
+    let repository = open(&folder.0).unwrap();
+    assert!(repository.stashes().unwrap().is_empty());
+
+    // Nothing to stash: git says nothing is wrong, PHPR does.
+    let err = repository.stash("", false, false).unwrap_err();
+    assert!(err.to_string().contains("No local changes"), "{err}");
+
+    folder.write("a.php", "2\n");
+    folder.write("new.php", "x\n");
+    repository.stash("first stash", false, false).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(folder.0.join("a.php")).unwrap(),
+        "1\n"
+    );
+    assert!(folder.0.join("new.php").exists(), "untracked files stay");
+    let stashes = repository.stashes().unwrap();
+    assert_eq!(stashes.len(), 1);
+    assert_eq!(stashes[0].name, "stash@{0}");
+    assert_eq!(
+        (stashes[0].branch.as_str(), stashes[0].message.as_str()),
+        ("main", "first stash")
+    );
+    let files = repository.stash_files("stash@{0}").unwrap();
+    assert_eq!(
+        files
+            .iter()
+            .map(|f| (f.status, f.path.as_str()))
+            .collect::<Vec<_>>(),
+        [('M', "a.php")]
+    );
+
+    // Apply keeps the stash, pop drops it.
+    repository
+        .unstash("stash@{0}", &phpr_vcs::Unstash::default())
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(folder.0.join("a.php")).unwrap(),
+        "2\n"
+    );
+    assert_eq!(repository.stashes().unwrap().len(), 1);
+    folder.git(&["checkout", "--", "a.php"]);
+    let pop = phpr_vcs::Unstash {
+        pop: true,
+        ..Default::default()
+    };
+    repository.unstash("stash@{0}", &pop).unwrap();
+    assert!(repository.stashes().unwrap().is_empty());
+
+    // Untracked files are stashed on request, and a stash can become a branch.
+    repository.stash("with untracked", true, false).unwrap();
+    assert!(!folder.0.join("new.php").exists());
+    let branch = phpr_vcs::Unstash {
+        branch: Some("rescue".to_owned()),
+        ..Default::default()
+    };
+    repository.unstash("stash@{0}", &branch).unwrap();
+    assert_eq!(
+        repository.branches().unwrap().current.as_deref(),
+        Some("rescue")
+    );
+    assert!(repository.stashes().unwrap().is_empty());
+
+    // Drop and clear; names that are no stash are refused.
+    folder.git(&["stash", "push", "-q", "-m", "one"]);
+    folder.write("a.php", "3\n");
+    repository.stash("two", false, false).unwrap();
+    repository.drop_stash("stash@{0}").unwrap();
+    assert_eq!(repository.stashes().unwrap().len(), 1);
+    repository.clear_stashes().unwrap();
+    assert!(repository.stashes().unwrap().is_empty());
+    for name in ["", "HEAD", "--all", "stash@{}", "stash@{x}"] {
+        assert!(repository.drop_stash(name).is_err(), "{name:?}");
+    }
+}
+
+#[test]
 fn commits_parts_of_a_file_and_leaves_the_rest_of_the_work_tree_and_index_alone() {
     let folder = Folder::new("parts");
     folder.git(&["init", "-q", "-b", "main"]);

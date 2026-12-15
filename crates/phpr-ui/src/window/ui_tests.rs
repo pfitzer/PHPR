@@ -10,6 +10,7 @@ use gpui_kit::gpui::{
 };
 use phpr_settings::Settings;
 
+use super::new_project_dialog::Target;
 use super::{FileStatus, MainWindow, StartTarget};
 use crate::session::Session;
 use crate::theme::{Theme, ThemeKind};
@@ -5049,6 +5050,215 @@ fn a_failed_clone_says_what_git_said_and_the_dialog_stays(cx: &mut TestAppContex
     assert!(problem.contains("fatal"), "{problem}");
     assert!(!target.exists());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The target, shown folder, folder names and selected name of the `New Project` dialog.
+type NewProjectView = (Target, Option<PathBuf>, Vec<String>, Option<String>);
+
+/// What the `New Project` dialog shows, or `None` while it is closed.
+fn new_project_state(ui: &Ui) -> Option<NewProjectView> {
+    ui.window.read_with(&ui.cx, |w, _| {
+        w.new_project_dialog.as_ref().map(|d| {
+            (
+                d.target(),
+                d.folder().map(std::path::Path::to_path_buf),
+                d.names(),
+                d.selected_name().map(str::to_owned),
+            )
+        })
+    })
+}
+
+/// Opens the dialog as the button of the Welcome screen does and shows `folder` in it.
+fn open_new_project_dialog(ui: &mut Ui, folder: &std::path::Path) {
+    let window = ui.window.clone();
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| {
+            w.open_new_project_dialog(handle, cx);
+            w.set_new_project_distributions(Vec::new(), cx);
+            w.show_new_project_folder(folder.to_path_buf(), cx);
+        });
+    });
+    run_until(ui, &|ui| {
+        new_project_state(ui).is_some_and(|(_, shown, _, _)| shown.as_deref() == Some(folder))
+    });
+}
+
+#[gpui_kit::test]
+fn the_new_project_dialog_browses_the_folders_of_this_system(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-new-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for name in ["beta/inner", "Alpha"] {
+        std::fs::create_dir_all(base.join(name)).unwrap();
+    }
+    std::fs::write(base.join("file.txt"), "x").unwrap();
+    let mut ui = Ui::welcome(cx, "new project browse", Settings::default());
+    open_new_project_dialog(&mut ui, &base);
+    let (target, _, names, selected) = new_project_state(&ui).unwrap();
+    assert_eq!(target, Target::Local);
+    assert_eq!(names, ["Alpha", "beta"], "only folders, sorted");
+    assert_eq!(selected, None);
+    // Down selects, Right goes into the folder, Left back out.
+    ui.keys("down down right");
+    run_until(&mut ui, &|ui| {
+        new_project_state(ui).is_some_and(|(_, shown, _, _)| shown == Some(base.join("beta")))
+    });
+    assert_eq!(new_project_state(&ui).unwrap().2, ["inner"]);
+    ui.keys("left");
+    run_until(&mut ui, &|ui| {
+        new_project_state(ui).is_some_and(|(_, shown, _, _)| shown.as_deref() == Some(&*base))
+    });
+    ui.keys("escape");
+    assert!(new_project_state(&ui).is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn the_new_project_dialog_opens_the_selected_folder_as_the_project(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-new-project-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("app")).unwrap();
+    let mut ui = Ui::welcome(cx, "new project open", Settings::default());
+    open_new_project_dialog(&mut ui, &base);
+    ui.keys("down enter");
+    ui.cx.run_until_parked();
+    assert!(new_project_state(&ui).is_none());
+    let root = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.project_view.read(cx).project_root());
+    assert_eq!(root.map(|root| root.ends_with("app")), Some(true));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn the_new_project_dialog_switches_to_wsl_and_back_with_tab(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-new-project-wsl-{}", std::process::id()));
+    std::fs::create_dir_all(base.join("app")).unwrap();
+    let mut ui = Ui::welcome(cx, "new project wsl", Settings::default());
+    // No running distribution (set by the helper, so that `wsl.exe` is not asked).
+    open_new_project_dialog(&mut ui, &base);
+    ui.keys("tab");
+    let (target, folder, names, _) = new_project_state(&ui).unwrap();
+    assert_eq!(target, Target::Wsl);
+    assert_eq!((folder, names.len()), (None, 0), "nothing to browse");
+    let distros = ui.window.read_with(&ui.cx, |w, _| {
+        w.new_project_dialog
+            .as_ref()
+            .and_then(|d| d.distributions().map(<[String]>::len))
+    });
+    assert_eq!(distros, Some(0));
+    ui.keys("tab");
+    assert_eq!(new_project_state(&ui).unwrap().0, Target::Local);
+    ui.keys("escape");
+    assert!(new_project_state(&ui).is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn the_stash_dialog_stashes_and_the_stash_tab_applies_drops_and_clears(cx: &mut TestAppContext) {
+    use crate::stash_view::Operation;
+
+    let mut ui = Ui::start(cx, "git stash", "one\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "First version"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&file, w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    std::fs::write(&file, "two\n").unwrap();
+
+    // `Git | Stash Changes...`: a message, then `Enter`.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_stash_dialog(w, cx)));
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.stash_dialog.is_some()));
+    ui.type_text("my stash");
+    ui.keys("enter");
+    ui.wait("the stash", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.stash_dialog.is_none() && w.git_tabs.stash_view().is_some()
+        })
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+    let stash = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.stash_view().cloned().unwrap());
+    ui.wait("the stash in the list with its files", |ui| {
+        stash.read_with(&ui.cx, |v, _| {
+            v.messages() == ["my stash"] && v.file_paths() == ["test.php"]
+        })
+    });
+
+    // Apply keeps the stash.
+    ui.cx
+        .update(|_, cx| stash.update(cx, |v, cx| v.run(Operation::Apply, cx)));
+    ui.wait("the applied stash", |ui| {
+        stash.read_with(&ui.cx, |v, _| {
+            v.notice()
+                .is_some_and(|(text, failed)| !failed && text.starts_with("Applied"))
+        })
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+    assert_eq!(stash.read_with(&ui.cx, |v, _| v.messages().len()), 1);
+
+    // Drop removes it; there is nothing to select then.
+    ui.cx
+        .update(|_, cx| stash.update(cx, |v, cx| v.run(Operation::Drop, cx)));
+    ui.wait("the dropped stash", |ui| {
+        stash.read_with(&ui.cx, |v, _| {
+            v.messages().is_empty() && v.selected_index().is_none()
+        })
+    });
+
+    // Clear needs a second press.
+    git(&dir, &["stash", "push", "-q", "-m", "again"]);
+    ui.cx.update(|_, cx| stash.update(cx, |v, cx| v.reload(cx)));
+    ui.wait("the new stash", |ui| {
+        stash.read_with(&ui.cx, |v, _| v.messages() == ["again"])
+    });
+    ui.cx
+        .update(|_, cx| stash.update(cx, |v, cx| v.run(Operation::Clear, cx)));
+    assert!(stash.read_with(&ui.cx, |v, _| v.is_confirming_clear()
+        && v.messages().len() == 1));
+    ui.cx
+        .update(|_, cx| stash.update(cx, |v, cx| v.run(Operation::Clear, cx)));
+    ui.wait("the cleared stashes", |ui| {
+        stash.read_with(&ui.cx, |v, _| v.messages().is_empty())
+    });
+}
+
+#[gpui_kit::test]
+fn the_stash_dialog_says_when_there_is_nothing_to_stash(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git stash empty", "one\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "First version"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&file, w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_stash_dialog(w, cx)));
+    ui.keys("enter");
+    ui.wait("the problem", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.stash_dialog
+                .as_ref()
+                .is_some_and(|d| !d.is_running() && d.problem().is_some())
+        })
+    });
+    ui.keys("escape");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.stash_dialog.is_none()));
 }
 
 #[gpui_kit::test]

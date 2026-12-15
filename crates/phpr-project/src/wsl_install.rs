@@ -106,8 +106,8 @@ fn tag(bytes: &[u8]) -> String {
 }
 
 /// `wsl.exe` writes its own messages in UTF-16, programs in the distribution in UTF-8.
-fn text(output: &[u8]) -> String {
-    if output.len() >= 2 && output[1] == 0 {
+pub(crate) fn text(output: &[u8]) -> String {
+    if output.starts_with(&[0xff, 0xfe]) || (output.len() >= 2 && output[1] == 0) {
         let units: Vec<u16> = output
             .as_chunks::<2>()
             .0
@@ -133,7 +133,7 @@ pub(crate) fn hidden(command: &mut Command) {
 }
 
 /// Runs a program in the distribution with `input` on its standard input and returns its output.
-fn run(distro: &str, args: &[&str], input: &[u8]) -> Result<String, InstallError> {
+pub(crate) fn run(distro: &str, args: &[&str], input: &[u8]) -> Result<String, InstallError> {
     let mut command = Command::new("wsl.exe");
     command
         .args(["-d", distro, "--exec"])

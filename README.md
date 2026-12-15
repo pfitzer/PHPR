@@ -35,7 +35,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 
 - **Window:** main menu, tool window stripes, status bar, Darcula and IntelliJ Light.
 - **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
-  start, a [Welcome screen](docs/parity/welcome-screen.md) with the recent projects and a search when no project is open, `File | Recent Projects`, `Clone Repository`, `Rename...` (`Shift+F6`) and `Move...` (`F6`, drag and drop) of files and folders with open tabs following, cut/copy/paste of files (also with Explorer), `Copy Path/Reference...`, and the Project view's header buttons and `⋮` menu (behavior options, sort order, file details, speed search).
+  start, a [Welcome screen](docs/parity/welcome-screen.md) with the recent projects and a search when no project is open, `File | Recent Projects`, `Clone Repository`, [`New Project`](docs/parity/new-project.md) (choose where the code runs, this system or a running WSL distribution, and browse its folders), `Rename...` (`Shift+F6`) and `Move...` (`F6`, drag and drop) of files and folders with open tabs following, cut/copy/paste of files (also with Explorer), `Copy Path/Reference...`, and the Project view's header buttons and `⋮` menu (behavior options, sort order, file details, speed search).
 - **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher, a context menu with close, copy path and pin, a preview tab for single clicks), undo/redo, autosave, encodings and
   line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS, SCSS, Less, Twig and YAML ([parity notes](docs/parity/web-highlighting.md)).
 - **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
@@ -62,7 +62,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   [branch popup](docs/parity/git.md) (switch, create, rename, delete), `Fetch`, `Pull...` and
   `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, the history of
   commit messages, merge and rebase with `Continue`/`Abort`, resolving conflicts
-  (`Accept Yours`, `Accept Theirs`, a three-column `Merge...` dialog with an editable result), `Rollback...` (`Ctrl+Alt+Z`), committing single blocks of a file (checkboxes in the diff), the `Log` tab (commits of all branches with labels, search by text or hash, the files and the diff of a commit; a click on an annotation jumps to its commit) and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
+  (`Accept Yours`, `Accept Theirs`, a three-column `Merge...` dialog with an editable result), `Rollback...` (`Ctrl+Alt+Z`), committing single blocks of a file (checkboxes in the diff), `Stash Changes...` with a `Stash` tab (pop, apply, drop, clear), the `Log` tab (commits of all branches with labels, search by text or hash, the files and the diff of a commit; a click on an annotation jumps to its commit) and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
   distribution). No commit graph, stash or worktrees yet.
 - **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
