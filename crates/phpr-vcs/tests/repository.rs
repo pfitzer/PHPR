@@ -1462,7 +1462,8 @@ fn adding_listing_removing_and_pruning_worktrees() {
     }
 
     // The main worktree and the open one stay; a worktree with changes needs `force`.
-    assert!(repository.remove_worktree(&folder.0, true).is_err());
+    let refused = repository.remove_worktree(&only[0].path, true).unwrap_err();
+    assert!(refused.to_string().contains("main worktree"), "{refused}");
     std::fs::write(other.join("untracked.php"), "x\n").unwrap();
     assert!(repository.remove_worktree(&other, false).is_err());
     assert!(other.exists(), "nothing was discarded");

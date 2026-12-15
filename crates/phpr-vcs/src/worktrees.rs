@@ -47,7 +47,17 @@ fn normal(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Reads `git worktree list --porcelain`. `to_path` turns the paths of git into local ones.
+/// Whether two folders are the same one: written alike, or, where both exist, the same folder
+/// after links and short names (`RUNNER~1`) are resolved.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    if normal(&a.to_string_lossy()) == normal(&b.to_string_lossy()) {
+        return true;
+    }
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Reads `git worktree list --porcelain`. `to_path` turns the paths of git into local ones;
+/// `current` is the top folder of the repository as git writes it.
 fn parse_list(output: &str, current: &str, to_path: &dyn Fn(&str) -> PathBuf) -> Vec<Worktree> {
     let mut list: Vec<Worktree> = Vec::new();
     let mut open = false;
@@ -116,12 +126,22 @@ impl Repository {
     /// What git said.
     pub fn worktrees(&self) -> Result<Vec<Worktree>, GitError> {
         let output = self.read(&["worktree", "list", "--porcelain"])?;
+        // Git names the worktree this runs in the way it lists it, whatever the path this
+        // repository was opened with looks like (short names, links, case).
+        let top = self.read(&["rev-parse", "--show-toplevel"])?;
         let wsl = WslPath::parse(self.root());
         let to_path = |path: &str| match &wsl {
             Some(wsl) => wsl.to_windows(path).unwrap_or_else(|| PathBuf::from(path)),
             None => PathBuf::from(path),
         };
-        Ok(parse_list(&output, &self.git_path(self.root()), &to_path))
+        let mut list = parse_list(&output, top.trim(), &to_path);
+        // Where git's names do not match, the folder itself decides.
+        if !list.iter().any(|tree| tree.current) {
+            for tree in &mut list {
+                tree.current = same_folder(&tree.path, self.root());
+            }
+        }
+        Ok(list)
     }
 
     /// Adds a worktree.
@@ -161,12 +181,8 @@ impl Repository {
     /// # Errors
     /// What git said; the main worktree and the one this repository was opened in are refused.
     pub fn remove_worktree(&self, path: &Path, force: bool) -> Result<(), GitError> {
-        let git_path = self.git_path(path);
         let listed = self.worktrees()?;
-        let Some(target) = listed
-            .iter()
-            .find(|tree| normal(&self.git_path(&tree.path)) == normal(&git_path))
-        else {
+        let Some(target) = listed.iter().find(|tree| same_folder(&tree.path, path)) else {
             return Err(self.refuse("This is not a worktree of the repository"));
         };
         if target.main {
@@ -176,6 +192,8 @@ impl Repository {
             return Err(self
                 .refuse("This worktree is the open project. Open another one before deleting it"));
         }
+        // The way git wrote it, so that it finds it.
+        let git_path = self.git_path(&target.path);
         let mut args = vec!["worktree", "remove"];
         if force {
             args.push("--force");
@@ -218,5 +236,18 @@ mod tests {
     #[test]
     fn paths_are_compared_the_way_git_writes_them() {
         assert_eq!(normal("C:\\Users\\Me\\App\\"), normal("c:/users/me/app"));
+    }
+
+    #[test]
+    fn folders_are_the_same_when_they_are_written_alike_or_resolve_to_one() {
+        let folder = std::env::temp_dir().join(format!("phpr-same-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("a")).unwrap();
+        assert!(same_folder(&folder.join("a"), &folder.join("a")));
+        assert!(same_folder(
+            &folder.join("a"),
+            &folder.join("a").join("..").join("a")
+        ));
+        assert!(!same_folder(&folder.join("a"), &folder.join("b")));
+        std::fs::remove_dir_all(&folder).ok();
     }
 }
