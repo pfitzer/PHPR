@@ -1,12 +1,12 @@
 //! Finding and running git.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, BufRead as _, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use phpr_project::ExecutablePaths;
 use phpr_project::WslPath;
 use phpr_project::wsl_shell::{self, NOT_FOUND, PROGRAM_MARK, is_shell_noise as shell_noise};
 
@@ -144,14 +144,9 @@ pub enum GitError {
     },
 }
 
-/// The configured paths of the git executable, per system.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GitPaths {
-    /// On the system PHPR runs on; `None` means `git` from the `PATH`.
-    pub local: Option<String>,
-    /// Per WSL distribution.
-    pub wsl: BTreeMap<String, String>,
-}
+/// The configured paths of the git executable: for the project, for the WSL distribution, for all
+/// local projects.
+pub type GitPaths = ExecutablePaths;
 
 /// The git that belongs to a directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,18 +172,12 @@ impl Git {
         if !is_trusted(directory, trusted) {
             return Err(GitError::Untrusted(directory.to_owned()));
         }
-        let (system, configured) = match WslPath::parse(directory) {
-            Some(wsl) => {
-                let configured = paths.wsl.get(wsl.distro());
-                (System::Wsl(wsl.distro().to_owned()), configured)
-            }
-            None => (System::Local, paths.local.as_ref()),
+        let system = match WslPath::parse(directory) {
+            Some(wsl) => System::Wsl(wsl.distro().to_owned()),
+            None => System::Local,
         };
-        let program = configured
-            .map(|path| path.trim())
-            .filter(|path| !path.is_empty())
-            .unwrap_or("git")
-            .to_owned();
+        let configured = paths.choose(directory).program;
+        let program = configured.unwrap_or_else(|| "git".to_owned());
         Ok(Git {
             system,
             program,
@@ -201,18 +190,14 @@ impl Git {
     /// user asked for this clone, and nothing of the new folder runs before they are asked about
     /// trusting it). Nothing is run yet.
     pub(crate) fn for_clone(directory: &Path, paths: &GitPaths) -> Git {
-        let (system, configured) = match WslPath::parse(directory) {
-            Some(wsl) => (
-                System::Wsl(wsl.distro().to_owned()),
-                paths.wsl.get(wsl.distro()),
-            ),
-            None => (System::Local, paths.local.as_ref()),
+        let system = match WslPath::parse(directory) {
+            Some(wsl) => System::Wsl(wsl.distro().to_owned()),
+            None => System::Local,
         };
-        let program = configured
-            .map(|path| path.trim())
-            .filter(|path| !path.is_empty())
-            .unwrap_or("git")
-            .to_owned();
+        let program = paths
+            .choose(directory)
+            .program
+            .unwrap_or_else(|| "git".to_owned());
         Git {
             system,
             program,

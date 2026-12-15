@@ -108,5 +108,5 @@ Option 2.
   `detect()` asks for `PHP_VERSION` and `PHP_BINARY`; `run()` starts it in the project folder with
   the arguments that are paths of the distribution translated to Linux paths; `local_paths_in()`
   turns the Linux paths in what it wrote into `\wsl.localhost\...` paths. Local projects use
-  `php.path` or `php` from the `PATH`. There is no settings dialog and no feature that runs PHP yet
+  `php.path` or `php` from the `PATH`. The paths are set in the Settings dialog (#330, per project since #334) or in the file. No feature runs PHP yet
   (Run and Test); nothing in the window uses it so far.

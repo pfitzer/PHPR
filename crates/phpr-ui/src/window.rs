@@ -51,6 +51,7 @@ mod rename_dialog;
 mod rollback_dialog;
 mod search;
 mod search_everywhere;
+mod settings_dialog;
 mod stash_dialog;
 mod sync_dialog;
 mod tab_bar;
@@ -63,6 +64,7 @@ pub(crate) use clone_dialog::KEY_CONTEXT as CLONE_CONTEXT;
 pub(crate) use git_status::{FileStatus, FileStatuses};
 pub(crate) use new_project_dialog::KEY_CONTEXT as NEW_PROJECT_CONTEXT;
 pub(crate) use push_dialog::KEY_CONTEXT as PUSH_CONTEXT;
+pub(crate) use settings_dialog::KEY_CONTEXT as SETTINGS_CONTEXT;
 pub(crate) use stash_dialog::KEY_CONTEXT as STASH_CONTEXT;
 pub(crate) use trust_dialog::KEY_CONTEXT as TRUST_CONTEXT;
 pub(crate) use worktree_dialog::KEY_CONTEXT as WORKTREE_CONTEXT;
@@ -175,6 +177,8 @@ pub struct MainWindow {
     partial_commits: HashMap<String, (Vec<bool>, String)>,
     /// `Stash Changes...`.
     stash_dialog: Option<stash_dialog::StashDialog>,
+    /// `Settings`.
+    settings_dialog: Option<settings_dialog::SettingsDialog>,
     /// `New Worktree`, `Delete Worktree` and `Prune Worktrees`.
     worktree_dialog: Option<worktree_dialog::WorktreeDialog>,
     /// `New Project`.
@@ -463,6 +467,7 @@ impl MainWindow {
             clone_dialog: None,
             partial_commits: HashMap::new(),
             stash_dialog: None,
+            settings_dialog: None,
             worktree_dialog: None,
             new_project_dialog: None,
             file_clipboard: None,
@@ -1379,6 +1384,7 @@ impl MainWindow {
             || self.push_dialog.is_some()
             || self.clone_dialog.is_some()
             || self.stash_dialog.is_some()
+            || self.settings_dialog.is_some()
             || self.worktree_dialog.is_some()
             || self.new_project_dialog.is_some()
             || self.new_element.is_some()
@@ -1628,6 +1634,7 @@ impl MainWindow {
                 || self.push_dialog.is_some()
                 || self.clone_dialog.is_some()
                 || self.stash_dialog.is_some()
+                || self.settings_dialog.is_some()
                 || self.worktree_dialog.is_some()
                 || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
@@ -1658,7 +1665,7 @@ impl MainWindow {
                     Some(dir) => cx.open_with_system(dir),
                     None => self.show_message("No log files are written".to_owned(), cx),
                 },
-                "ShowSettings" => tracing::info!("Settings are not implemented yet"),
+                "ShowSettings" => self.open_settings_dialog(window, cx),
                 crate::desktop_entry::ACTION => self.create_desktop_entry(cx),
                 "HideAllWindows" => self.tool_windows.toggle_hide_all(),
                 "HideActiveWindow" => self.tool_windows.hide_active(),
@@ -2400,6 +2407,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.settings_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.worktree_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2608,6 +2619,9 @@ impl Render for MainWindow {
         if self.stash_dialog.is_some() {
             root = root.key_context(STASH_CONTEXT);
         }
+        if self.settings_dialog.is_some() {
+            root = root.key_context(SETTINGS_CONTEXT);
+        }
         if self.worktree_dialog.is_some() {
             root = root.key_context(WORKTREE_CONTEXT);
         }
@@ -2623,6 +2637,7 @@ impl Render for MainWindow {
             .children(self.file_op_overlay(cx))
             .children(self.clone_overlay(cx))
             .children(self.stash_overlay(cx))
+            .children(self.settings_overlay(cx))
             .children(self.worktree_overlay(cx))
             .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))

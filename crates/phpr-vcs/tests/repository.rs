@@ -191,6 +191,7 @@ fn a_repository_in_wsl_uses_the_git_of_the_distribution() {
     let paths = GitPaths {
         local: None,
         wsl: [(distro.clone(), "/no/such/git".to_owned())].into(),
+        projects: Default::default(),
     };
     let git = Git::for_directory(&share, &paths, &[&share]).unwrap();
     assert!(matches!(
