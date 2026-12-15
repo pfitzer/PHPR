@@ -21,6 +21,7 @@ mod tree;
 mod vfs;
 pub mod watch_helper;
 mod watcher;
+mod wsl_distros;
 mod wsl_install;
 mod wsl_watch;
 
@@ -45,6 +46,10 @@ pub use search::{
 pub use tree::{Project, Row, SortBy, Sorting};
 pub use vfs::{DirEntry, EntryKind, OsFs, Vfs};
 pub use watcher::ProjectWatcher;
+pub use wsl_distros::{
+    distribution_home, distribution_root, list_folders, parent_folder, parse_distributions,
+    running_distributions,
+};
 pub use wsl_install::{
     Bundle, InstallError, Program, install as install_in_wsl,
     install_bundle as install_bundle_in_wsl,

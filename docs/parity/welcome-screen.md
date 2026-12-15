@@ -21,11 +21,12 @@ itself is stored by `phpr-settings` (`Settings::recent_projects`, ticket #24).
 | `File | Recent Projects` (`$LRU`; the ticket called it "Open Recent") | The recent projects with their paths, newest first, then `Clear List` and `Manage Projects…` | same, up to 10 entries, worded with the path; `Clear List` empties the list; `Manage Projects…` is not implemented |
 | Reopen at start | `Reopen projects on startup` (default on) | `reopen_last_project` in the settings file (default `true`); with it off the Welcome screen shows at start. No settings dialog yet |
 | `Clone Repository` | Dialog with `URL` and `Directory`; clones in the background, then opens the project | Button on the Welcome screen. `Directory` starts as `~/PhpstormProjects` and follows the repository name of the URL until it is edited; the `…` button picks the parent folder. `Enter` clones, `Escape` closes (while cloning it cancels), `Tab` changes the field. The progress line of git is shown, a failure shows what git said, a cancelled or failed clone leaves no folder behind. The clone opens as the project (the trust question comes first). Credentials come from the user's credential helper, nothing is asked on a terminal |
+| `New Project` | Dialog that asks where the code runs (local, WSL, ...) | Button on the Welcome screen, see [new-project.md](new-project.md) |
 | Command line | `phpr <path>` | `phpr <folder or file>` opens it (existing); without arguments the last project |
 
 ## Not there yet
 
-- `New`, `Connect to Remote`, plugin and theme
+- `Connect to Remote`, plugin and theme
   shortcuts on the right side, the header with the home drop down.
 - A settings dialog for "reopen the last project on start" (#285 added the setting only).
 - `Manage Projects…`.
