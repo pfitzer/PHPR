@@ -8,6 +8,7 @@ mod clone;
 mod conflicts;
 mod console;
 mod git;
+mod graph;
 mod head;
 mod history;
 mod log;
@@ -28,6 +29,7 @@ pub use conflicts::{
 };
 pub use console::{Console, ConsoleLine, LineKind};
 pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, System, Version};
+pub use graph::{GraphBuilder, GraphRow};
 pub use head::{Head, read_head};
 pub use history::{BlameLine, FileCommit};
 pub use log::{CommitRef, LogCommit, RefKind};

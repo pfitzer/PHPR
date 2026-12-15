@@ -1,4 +1,4 @@
-# Git (#176, #168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
+# Git (#204, #176, #168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
 
 ## Reference
 
@@ -387,10 +387,21 @@ Reference: the `Log` tab of PhpStorm's Git tool window (`Alt+9`).
 - The right side shows the selected commit, the files it changed (coloured by added, changed,
   deleted) and the diff of the selected file, side by side.
 - The log is read again when `HEAD` moves (commit, pull, checkout).
+- **Graph (#204):** the first column of the list is the commit graph. Every commit is a dot in a
+  lane, lines join it to its parents; a merge opens a lane for each further parent, and lines that
+  lead to the same commit meet before it. The commit that is checked out is a ring. Commits that
+  are not an ancestor of `HEAD` (other branches, other people's work) are drawn and written faint.
+  A lane keeps its color from where it starts to where it ends; the lanes are numbered from the
+  left and at most ten are drawn (the rest in the last one). The rows are made once from the
+  parents of the commits in the order of the log, so loading the next page does not move rows
+  already shown; 100,000 commits take about half a second. A search shows commits that are not
+  connected, so there is no graph then. The colors of the lanes (blue, orange, green, purple, red,
+  teal, olive, grey-blue) are not PhpStorm's; its palette was not read. Not compared with PhpStorm
+  side by side.
 - `Annotate with Git Blame` (#129): a click on an annotation selects that commit in the log, reading
   pages until it is found, and shows its changes.
 
-Not there yet: the commit graph (#204), the branch tree and the filters by branch, user, date and
+Not there yet: the branch tree and the filters by branch, user, date and
 path (#205), `Regex` and `Match Case`, cherry-pick, the context menu of a commit, and the
 details of merge commits against the second parent.
 

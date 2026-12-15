@@ -1,15 +1,18 @@
 //! The `Log` tab of the Git tool window: the commits of all branches, newest first, and what the
 //! selected one changed.
 
+use std::sync::Arc;
+
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use phpr_syntax::SyntaxTheme;
-use phpr_vcs::{CommitChange, CommitRef, LogCommit, RefKind, Repository};
+use phpr_vcs::{CommitChange, CommitRef, GraphBuilder, GraphRow, LogCommit, RefKind, Repository};
 
 use crate::diff_view::{DiffFile, DiffView, Revisions};
+use crate::graph_view;
 use crate::history_view::date;
 use crate::text_field::TextField;
 use crate::theme::Theme;
@@ -35,6 +38,12 @@ pub(crate) struct LogView {
     repository: Repository,
     state: State,
     commits: Vec<LogCommit>,
+    /// The graph of the commits, one row each; empty while a search narrows the list (the commits
+    /// found are not connected).
+    graph: Arc<Vec<GraphRow>>,
+    builder: GraphBuilder,
+    /// The lanes of the widest row so far.
+    lanes: usize,
     /// There may be more commits than are loaded.
     more: bool,
     loading_more: bool,
@@ -70,6 +79,9 @@ impl LogView {
             repository,
             state: State::Loading,
             commits: Vec::new(),
+            graph: Arc::new(Vec::new()),
+            builder: GraphBuilder::new(),
+            lanes: 0,
             more: false,
             loading_more: false,
             generation: 0,
@@ -107,6 +119,7 @@ impl LogView {
                     Ok(commits) => {
                         this.more = commits.len() == PAGE;
                         this.commits = commits;
+                        this.rebuild_graph();
                         this.state = State::Ready;
                         this.selected = None;
                         // The selection stays on the same commit if it is still there.
@@ -128,6 +141,29 @@ impl LogView {
             .ok();
         })
         .detach();
+    }
+
+    /// Makes the graph of the commits again, from the first.
+    fn rebuild_graph(&mut self) {
+        self.builder = GraphBuilder::new();
+        self.graph = Arc::new(Vec::new());
+        self.lanes = 0;
+        self.extend_graph(0);
+    }
+
+    /// Adds the rows of the commits from `first` on. The rows made earlier stay as they are.
+    fn extend_graph(&mut self, first: usize) {
+        // Commits found by a search are not connected: no graph.
+        if !self.search.text().trim().is_empty() {
+            self.graph = Arc::new(Vec::new());
+            return;
+        }
+        let rows = Arc::make_mut(&mut self.graph);
+        for commit in self.commits.iter().skip(first) {
+            let row = self.builder.push(commit);
+            self.lanes = self.lanes.max(row.width());
+            rows.push(row);
+        }
     }
 
     /// Reads the next page.
@@ -154,7 +190,9 @@ impl LogView {
                 match page {
                     Ok(page) => {
                         this.more = page.len() == PAGE;
+                        let first = this.commits.len();
                         this.commits.extend(page);
+                        this.extend_graph(first);
                     }
                     Err(_) => this.more = false,
                 }
@@ -198,6 +236,20 @@ impl LogView {
         self.selected
             .and_then(|i| self.commits.get(i))
             .map(|c| c.id.clone())
+    }
+
+    /// The lane of every commit and whether it is an ancestor of `HEAD`.
+    #[cfg(test)]
+    pub(crate) fn graph_nodes(&self) -> Vec<(usize, bool)> {
+        self.graph
+            .iter()
+            .map(|row| (row.node, row.reachable))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn graph_lanes(&self) -> usize {
+        self.lanes
     }
 
     #[cfg(test)]
@@ -398,6 +450,9 @@ impl Render for LogView {
                     .collect();
                 let selected = self.selected;
                 let count = rows.len();
+                let graph = Arc::clone(&self.graph);
+                let lanes = self.lanes;
+                let background = color(self.theme.editor.background);
                 uniform_list(
                     "log-rows",
                     count,
@@ -419,6 +474,7 @@ impl Render for LogView {
                                         rows[index].1.clone(),
                                         rows[index].2.clone(),
                                     );
+                                    let graph_row = graph.get(index);
                                     let mut row = div()
                                         .id(SharedString::from(format!("log-{index}")))
                                         .flex()
@@ -434,6 +490,12 @@ impl Render for LogView {
                                                 this.select(index, cx);
                                             },
                                         ))
+                                        .children(graph_row.map(|graph_row| {
+                                            let is_head = rows[index].3.iter().any(|r| r.head);
+                                            graph_view::cell(
+                                                graph_row, lanes, ROW_HEIGHT, background, is_head,
+                                            )
+                                        }))
                                         .children(chips)
                                         .child(
                                             div()
@@ -446,6 +508,11 @@ impl Render for LogView {
                                         .child(SharedString::from(when));
                                     if selected == Some(index) {
                                         row = row.bg(select_bg).text_color(select_fg);
+                                    } else if graph_row
+                                        .is_some_and(|graph_row| !graph_row.reachable)
+                                    {
+                                        // Not in the current branch.
+                                        row = row.text_color(muted);
                                     }
                                     row
                                 })
