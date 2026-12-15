@@ -8,6 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::executables::{ExecutablePaths, Source};
 use crate::location::{Location, WslPath};
@@ -27,6 +28,28 @@ pub enum InterpreterError {
         program: String,
         /// Where (`on this system`, `in the WSL distribution X`).
         place: String,
+    },
+    /// `direnv` does not run the program: it has not been told that the `.envrc` of the folder
+    /// may be loaded.
+    #[error(
+        "The environment of the project is not allowed yet. Run `direnv allow` in the project \
+         folder ({detail})"
+    )]
+    Blocked {
+        /// What `direnv` said.
+        detail: String,
+    },
+    /// The program did not answer in time. A Nix environment that is loaded for the first time
+    /// is built or downloaded first, which can take minutes, and goes on in the distribution.
+    #[error(
+        "PHP did not answer within {seconds} seconds {place}. An environment that is loaded for \
+         the first time can take minutes and keeps loading: try again later"
+    )]
+    TimedOut {
+        /// Where.
+        place: String,
+        /// How long it was waited for.
+        seconds: u64,
     },
     /// The program could not be started or ended with a message instead of an answer.
     #[error("cannot run PHP {place}: {message}")]
@@ -108,12 +131,25 @@ impl PhpInterpreter {
         }
     }
 
-    /// Asks the interpreter for its version and its executable.
+    /// Asks the interpreter for its version and its executable, waiting [`DETECT_LIMIT`] at most.
     ///
     /// # Errors
-    /// [`InterpreterError::NotFound`] if there is no `php`, else what went wrong.
+    /// [`InterpreterError::NotFound`] if there is no `php`, [`InterpreterError::Blocked`] for an
+    /// environment that is not allowed, [`InterpreterError::TimedOut`] if it takes too long, else
+    /// what went wrong.
     pub fn detect(&self) -> Result<PhpInfo, InterpreterError> {
-        let output = self.run(["-r", r#"echo PHP_VERSION, "\n", PHP_BINARY;"#])?;
+        self.detect_within(DETECT_LIMIT)
+    }
+
+    /// Like [`detect`](Self::detect), waiting `limit` at most.
+    ///
+    /// # Errors
+    /// As [`detect`](Self::detect).
+    pub fn detect_within(&self, limit: Duration) -> Result<PhpInfo, InterpreterError> {
+        let output = self.run_within(
+            ["-r", r#"echo PHP_VERSION, "\n", PHP_BINARY;"#],
+            Some(limit),
+        )?;
         if output.code != Some(0) {
             return Err(InterpreterError::Failed {
                 place: self.place(),
@@ -182,9 +218,28 @@ impl PhpInterpreter {
     /// Runs the interpreter and waits for it. Blocks: call it off the UI thread.
     ///
     /// # Errors
-    /// [`InterpreterError::NotFound`] if there is no `php`, [`InterpreterError::Failed`] if it
-    /// cannot be started. A program that ends with an error code is a result, not an error.
+    /// [`InterpreterError::NotFound`] if there is no `php`, [`InterpreterError::Blocked`] if
+    /// `direnv` does not load the environment, [`InterpreterError::Failed`] if it cannot be
+    /// started. A program that ends with an error code is a result, not an error.
     pub fn run<I, S>(&self, args: I) -> Result<PhpOutput, InterpreterError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.run_within(args, None)
+    }
+
+    /// Like [`run`](Self::run), but ended after `limit` ([`InterpreterError::TimedOut`]). The
+    /// program inside a distribution may go on: an environment that was being built is finished
+    /// then, so that the next try is fast.
+    ///
+    /// # Errors
+    /// As [`run`](Self::run), and [`InterpreterError::TimedOut`].
+    pub fn run_within<I, S>(
+        &self,
+        args: I,
+        limit: Option<Duration>,
+    ) -> Result<PhpOutput, InterpreterError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
@@ -209,14 +264,30 @@ impl PhpInterpreter {
         };
         let mut child = command.spawn().map_err(fail)?;
         // Both streams are read at once, so that neither fills up and blocks the program.
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let (stdout, stderr) = std::thread::scope(|scope| {
-            let errors = scope.spawn(move || read_all(stderr));
-            let output = read_all(stdout);
-            (output, errors.join().unwrap_or_default())
-        });
-        let status = child.wait().map_err(fail)?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let output = std::thread::spawn(move || read_all(stdout));
+        let errors = std::thread::spawn(move || read_all(stderr));
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(fail)? {
+                break Some(status);
+            }
+            if limit.is_some_and(|limit| started.elapsed() >= limit) {
+                // Ends the start of the program; its pipes close with it.
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(POLL);
+        };
+        let stdout = output.join().unwrap_or_default();
+        let stderr = errors.join().unwrap_or_default();
+        let Some(status) = status else {
+            return Err(InterpreterError::TimedOut {
+                place: self.place(),
+                seconds: limit.map_or(0, |limit| limit.as_secs()),
+            });
+        };
         let shell = matches!(self.location, Location::Wsl(_));
         if shell && status.code() == Some(NOT_FOUND) {
             return Err(InterpreterError::NotFound {
@@ -229,6 +300,11 @@ impl PhpInterpreter {
             .filter(|line| !is_shell_noise(line) && !line.starts_with(PROGRAM_MARK))
             .collect::<Vec<_>>()
             .join("\n");
+        if status.code() != Some(0)
+            && let Some(detail) = blocked_environment(&stderr)
+        {
+            return Err(InterpreterError::Blocked { detail });
+        }
         Ok(PhpOutput {
             code: status.code(),
             stdout: String::from_utf8_lossy(&stdout).into_owned(),
@@ -246,6 +322,22 @@ impl PhpInterpreter {
             Location::Local => text.to_owned(),
         }
     }
+}
+
+/// How long `detect` waits: more than a started environment needs, less than one that is built
+/// from nothing.
+pub const DETECT_LIMIT: Duration = Duration::from_secs(120);
+
+/// How often a running program is looked at.
+const POLL: Duration = Duration::from_millis(25);
+
+/// What `direnv` says when it does not load a folder's `.envrc` before the user allowed it:
+/// `direnv: error /home/me/app/.envrc is blocked. Run `direnv allow` to approve its content`.
+fn blocked_environment(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .find(|line| line.contains("direnv") && line.contains("is blocked"))
+        .map(|line| line.trim().to_owned())
 }
 
 fn read_all(stream: Option<impl io::Read>) -> Vec<u8> {
@@ -343,6 +435,46 @@ mod tests {
         ] {
             assert_eq!(windows_paths_in(text, &project), text, "{text}");
         }
+    }
+
+    #[test]
+    fn a_blocked_environment_is_told_from_what_direnv_says() {
+        let message = "direnv: error /home/me/app/.envrc is blocked. Run `direnv allow` to approve its content";
+        assert_eq!(
+            blocked_environment(&format!("some noise\n{message}\n")).as_deref(),
+            Some(message)
+        );
+        assert_eq!(blocked_environment("PHP Warning: x in /a/b.php"), None);
+        assert_eq!(blocked_environment(""), None);
+        let error = InterpreterError::Blocked {
+            detail: message.to_owned(),
+        };
+        assert!(error.to_string().contains("direnv allow"), "{error}");
+    }
+
+    #[test]
+    fn a_program_that_is_too_slow_is_ended_and_said() {
+        // Only on a system where `sleep` is a program: a long wait stands in for a slow start.
+        let (program, args): (&str, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "30", "127.0.0.1"])
+        } else {
+            ("sleep", &["30"])
+        };
+        let paths = PhpPaths {
+            local: Some(program.to_owned()),
+            ..PhpPaths::default()
+        };
+        let interpreter = PhpInterpreter::for_directory(&std::env::temp_dir(), &paths);
+        let started = Instant::now();
+        let error = interpreter
+            .run_within(args, Some(Duration::from_millis(300)))
+            .unwrap_err();
+        assert!(
+            matches!(error, InterpreterError::TimedOut { .. }),
+            "{error:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(error.to_string().contains("try again later"));
     }
 
     #[test]

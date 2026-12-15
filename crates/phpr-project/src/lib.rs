@@ -39,7 +39,7 @@ pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file
 pub use ignore_rules::IgnoreRules;
 pub use index::{FileIndex, Hit, IndexedFile};
 pub use interpreter::{
-    InterpreterError, PhpInfo, PhpInterpreter, PhpOutput, PhpPaths, windows_paths_in,
+    DETECT_LIMIT, InterpreterError, PhpInfo, PhpInterpreter, PhpOutput, PhpPaths, windows_paths_in,
 };
 pub use location::{Location, WslPath};
 pub use matcher::{Match, Pattern};
