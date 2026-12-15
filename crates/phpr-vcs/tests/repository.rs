@@ -1236,3 +1236,99 @@ fn a_merge_commit_lists_its_changes_against_the_first_parent() {
     let changes: Vec<_> = changes.iter().map(|c| (c.path.as_str(), c.kind)).collect();
     assert_eq!(changes, [("b.php", 'A')]);
 }
+
+#[test]
+fn commits_parts_of_a_file_and_leaves_the_rest_of_the_work_tree_and_index_alone() {
+    let folder = Folder::new("parts");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write("a.php", "1\n2\n3\n4\n5\n");
+    folder.write("c.php", "c\n");
+    folder.git(&["add", "."]);
+    folder.git(&["commit", "-q", "-m", "first"]);
+    // The hook writes down what it is going to commit.
+    let hook = folder.0.join(".git").join("hooks").join("pre-commit");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\ngit diff --cached --name-only > \"$(git rev-parse --git-dir)/seen\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // Two changes in a.php, a new file, and a change of c.php that the user staged.
+    folder.write("a.php", "1\ntwo\n3\n4\nfive\n");
+    folder.write("b.php", "b\n");
+    folder.write("c.php", "c changed\n");
+    folder.git(&["add", "c.php"]);
+    let repository = open(&folder.0).unwrap();
+    let part = phpr_vcs::CommitPart {
+        path: "a.php".to_owned(),
+        text: "1\ntwo\n3\n4\n5\n".to_owned(),
+    };
+    repository
+        .commit_with_parts(&[file("b.php", None, true)], &[part], "partial")
+        .unwrap();
+
+    let show = |args: &[&str]| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&folder.0)
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+    };
+    assert_eq!(show(&["show", "HEAD:a.php"]), "1\ntwo\n3\n4\n5\n");
+    assert_eq!(show(&["show", "HEAD:b.php"]), "b\n");
+    assert_eq!(
+        show(&["show", "HEAD:c.php"]),
+        "c\n",
+        "staged c.php is not in it"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.0.join("a.php")).unwrap(),
+        "1\ntwo\n3\n4\nfive\n",
+        "the work tree keeps all changes"
+    );
+    // a.php has its second change left, c.php is still staged, nothing is left over.
+    assert_eq!(
+        show(&["status", "--porcelain"]).lines().collect::<Vec<_>>(),
+        [" M a.php", "M  c.php"]
+    );
+    let seen = std::fs::read_to_string(folder.0.join(".git").join("seen")).unwrap();
+    assert_eq!(seen.lines().collect::<Vec<_>>(), ["a.php", "b.php"]);
+    assert!(!folder.0.join(".git").join("phpr-partial-index").exists());
+}
+
+#[test]
+fn a_part_of_a_file_the_last_commit_does_not_have_is_refused() {
+    let folder = Folder::new("parts new");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write("a.php", "1\n");
+    folder.git(&["add", "."]);
+    folder.git(&["commit", "-q", "-m", "first"]);
+    folder.write("new.php", "x\n");
+    let repository = open(&folder.0).unwrap();
+    let part = phpr_vcs::CommitPart {
+        path: "new.php".to_owned(),
+        text: String::new(),
+    };
+    assert!(
+        repository
+            .commit_with_parts(&[], &[part], "partial")
+            .is_err()
+    );
+    // Nothing was committed, and the failed attempt left nothing behind.
+    assert_eq!(
+        Command::new("git")
+            .arg("-C")
+            .arg(&folder.0)
+            .args(["rev-list", "--count", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+        b"1\n"
+    );
+}

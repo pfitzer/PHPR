@@ -1,5 +1,6 @@
 //! The diff of a changed file: the last commit beside the current version, or in one column.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,8 @@ const NUMBER_WIDTH: f32 = 52.0;
 /// Columns drawn from the horizontal scroll position.
 const COLUMNS: usize = 400;
 const TAB_WIDTH: usize = 4;
+/// The column of the checkboxes that include blocks in a commit.
+const PARTS_WIDTH: f32 = 24.0;
 
 /// A file that can be shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +56,10 @@ pub(crate) enum DiffViewEvent {
     Close,
     /// Open the file at this line (from 0).
     Edit(PathBuf, usize),
+    /// The blocks of a file that are to be committed changed: its name (path from the root of
+    /// the repository) and, unless all blocks are included, which blocks and the text of the
+    /// file they were chosen in.
+    Parts(String, Option<(Vec<bool>, String)>),
 }
 
 /// One side of the comparison with its colors.
@@ -95,6 +102,14 @@ struct Content {
     new: Side,
     rows: Vec<DiffRow>,
     unified: Vec<DiffRow>,
+    /// The first row of every block, in both kinds of rows.
+    starts: Vec<usize>,
+    unified_starts: Vec<usize>,
+    /// The text of the file on disk.
+    new_text: String,
+    /// Single blocks can be left out of a commit: a file of the last commit that is neither
+    /// renamed nor deleted, compared with the file on disk.
+    parts: bool,
 }
 
 enum State {
@@ -144,8 +159,18 @@ fn load(repository: &Repository, file: &DiffFile) -> Result<Content, String> {
         .and_then(|e| e.to_str())
         .and_then(Language::from_extension);
     let rows = diff_rows(&old, new);
+    let unified = unified_rows(&rows);
+    let parts = file.revisions.is_none()
+        && !file.new
+        && file.path == file.committed
+        && !new.is_empty()
+        && !old.is_empty();
     Ok(Content {
-        unified: unified_rows(&rows),
+        starts: difference_starts(&rows),
+        unified_starts: difference_starts(&unified),
+        new_text: new.to_owned(),
+        parts,
+        unified,
         rows,
         old: Side::new(&old, language),
         new: Side::new(new, language),
@@ -182,6 +207,10 @@ pub(crate) struct DiffView {
     scroll: UniformListScrollHandle,
     /// Identifies the latest load.
     revision: u64,
+    /// The blocks left out of the commit, per file name; files not in it are included whole.
+    parts: HashMap<String, Vec<bool>>,
+    /// Which blocks of the shown file are included.
+    included: Vec<bool>,
 }
 
 impl EventEmitter<DiffViewEvent> for DiffView {}
@@ -215,6 +244,8 @@ impl DiffView {
             column: 0,
             scroll: UniformListScrollHandle::new(),
             revision: 0,
+            parts: HashMap::new(),
+            included: Vec::new(),
         };
         view.show(index, cx);
         view
@@ -231,6 +262,63 @@ impl DiffView {
         let mut view = DiffView::new(theme, syntax, repository, vec![file], 0, cx);
         view.embedded = true;
         view
+    }
+
+    /// Takes over the blocks chosen earlier (file name to included blocks).
+    pub(crate) fn restore_parts(&mut self, parts: HashMap<String, Vec<bool>>) {
+        self.parts = parts;
+        self.included = self.included_for_shown();
+    }
+
+    /// The included blocks of the shown file; all of them unless it was chosen otherwise.
+    fn included_for_shown(&self) -> Vec<bool> {
+        let blocks = self.starts().len();
+        self.files
+            .get(self.index)
+            .and_then(|file| self.parts.get(&file.name))
+            .filter(|chosen| chosen.len() == blocks)
+            .cloned()
+            .unwrap_or_else(|| vec![true; blocks])
+    }
+
+    /// The first rows of the blocks of what is shown.
+    fn starts(&self) -> &[usize] {
+        match &self.state {
+            State::Ready(content) if self.unified => &content.unified_starts,
+            State::Ready(content) => &content.starts,
+            _ => &[],
+        }
+    }
+
+    /// Whether the checkboxes of the blocks are shown.
+    fn parts_enabled(&self) -> bool {
+        !self.embedded && matches!(&self.state, State::Ready(content) if content.parts)
+    }
+
+    /// Includes or leaves out one block of the file in the commit.
+    pub(crate) fn toggle_block(&mut self, block: usize, cx: &mut Context<Self>) {
+        let (State::Ready(content), Some(file)) = (&self.state, self.files.get(self.index)) else {
+            return;
+        };
+        if !content.parts || block >= self.included.len() {
+            return;
+        }
+        self.included[block] = !self.included[block];
+        let name = file.name.clone();
+        let chosen = if self.included.iter().all(|&on| on) {
+            self.parts.remove(&name);
+            None
+        } else {
+            self.parts.insert(name.clone(), self.included.clone());
+            Some((self.included.clone(), content.new_text.clone()))
+        };
+        cx.emit(DiffViewEvent::Parts(name, chosen));
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn included(&self) -> &[bool] {
+        &self.included
     }
 
     /// Loads another file of the list.
@@ -256,6 +344,7 @@ impl DiffView {
                     Ok(content) => State::Ready(Box::new(content)),
                     Err(problem) => State::Failed(problem),
                 };
+                this.included = this.included_for_shown();
                 this.jump(0);
                 cx.notify();
             })
@@ -333,6 +422,10 @@ impl DiffView {
                 self.step_file(event.keystroke.key == "right", cx);
             }
             "f4" if !m.modified() => self.edit(cx),
+            // The block last jumped to goes into the commit or stays out of it.
+            "space" if !m.modified() && self.parts_enabled() => {
+                self.toggle_block(self.difference, cx);
+            }
             "escape" if !m.modified() => cx.emit(DiffViewEvent::Close),
             _ => return false,
         }
@@ -431,7 +524,41 @@ impl DiffView {
         cell.into_any_element()
     }
 
-    fn row(&self, index: usize) -> AnyElement {
+    /// The checkbox of the block that starts in this row, or room for it.
+    fn block_box(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let gutter = div()
+            .w(px(PARTS_WIDTH))
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center();
+        let Some(block) = self.starts().binary_search(&index).ok() else {
+            return gutter.into_any_element();
+        };
+        let on = self.included.get(block).copied().unwrap_or(true);
+        let ui = &self.theme.ui;
+        gutter
+            .justify_center()
+            .child(
+                div()
+                    .id(SharedString::from(format!("block-{block}")))
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(2.0))
+                    .border_1()
+                    .border_color(color(ui.popup_border))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_block(block, cx);
+                    }))
+                    .child(if on { "\u{2713}" } else { "" }),
+            )
+            .into_any_element()
+    }
+
+    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let (State::Ready(content), Some(row)) = (&self.state, self.rows().get(index).copied())
         else {
             return div().into_any_element();
@@ -447,7 +574,10 @@ impl DiffView {
                 ChangeKind::Modified => editor.diff_modified,
             })
         };
-        let element = div().flex().flex_row().w_full().h(px(ROW_HEIGHT));
+        let mut element = div().flex().flex_row().w_full().h(px(ROW_HEIGHT));
+        if self.parts_enabled() {
+            element = element.child(self.block_box(index, cx));
+        }
         if self.unified {
             let (side, line) = match row.right {
                 Some(line) => (&content.new, Some(line)),
@@ -487,6 +617,13 @@ impl DiffView {
         } else {
             format!("{count} differences")
         };
+        let included = self.included.iter().filter(|&&on| on).count();
+        let included = self.parts_enabled().then(|| {
+            format!(
+                "{included} of {} changes in the commit",
+                self.included.len()
+            )
+        });
         let position = format!("{}/{} files", self.index + 1, self.files.len());
         let viewer = if self.unified {
             "Unified viewer"
@@ -528,6 +665,7 @@ impl DiffView {
                     ))
             }))
             .child(div().flex_1())
+            .children(included.map(|text| div().px(px(8.0)).child(SharedString::from(text))))
             .child(
                 div()
                     .px(px(8.0))
@@ -582,6 +720,9 @@ impl Render for DiffView {
                 .child(text)
         };
         let mut headings = div().flex().flex_row().flex_none().py(px(2.0));
+        if self.parts_enabled() {
+            headings = headings.child(div().w(px(PARTS_WIDTH)).flex_none());
+        }
         // Two commits are compared as before and after; else the last commit and the file.
         let compares_commits = self
             .files
@@ -605,8 +746,8 @@ impl Render for DiffView {
             State::Ready(_) => uniform_list(
                 "diff-rows",
                 self.rows().len(),
-                cx.processor(|this: &mut DiffView, range: Range<usize>, _, _| {
-                    range.map(|index| this.row(index)).collect::<Vec<_>>()
+                cx.processor(|this: &mut DiffView, range: Range<usize>, _, cx| {
+                    range.map(|index| this.row(index, cx)).collect::<Vec<_>>()
                 }),
             )
             .track_scroll(&self.scroll)

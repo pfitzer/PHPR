@@ -5050,3 +5050,77 @@ fn a_failed_clone_says_what_git_said_and_the_dialog_stays(cx: &mut TestAppContex
     assert!(!target.exists());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui_kit::test]
+fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
+    let numbered = "1\n2\n3\n4\n5\n6\n7\n8\n";
+    let mut ui = Ui::start(cx, "git parts", numbered, Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    std::fs::write(dir.join("test.php"), "one\n2\n3\n4\n5\n6\n7\neight\n").unwrap();
+    ui.keys("ctrl-k");
+    let window = ui.window.clone();
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait("the changed file in the Commit window", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        commit.read_with(&ui.cx, |view, _| view.listed() == ["test.php"])
+    });
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.show_diff("test.php", w, cx));
+    });
+    let diff = |ui: &Ui| ui.window.read_with(&ui.cx, |w, _| w.diff.clone().unwrap());
+    let view = diff(&ui);
+    ui.wait("the diff with its two blocks", |ui| {
+        view.read_with(&ui.cx, |v, _| v.differences() == 2)
+    });
+    assert_eq!(
+        view.read_with(&ui.cx, |v, _| v.included().to_vec()),
+        [true, true]
+    );
+    // The second block stays out.
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(1, cx)));
+    assert_eq!(
+        view.read_with(&ui.cx, |v, _| v.included().to_vec()),
+        [true, false]
+    );
+    ui.cx.update(|w, cx| {
+        commit.update(cx, |v, cx| {
+            v.set_message("first block", w, cx);
+            v.check_all(cx);
+            v.commit(false, cx);
+        });
+    });
+    let show = |spec: &str| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["show", spec])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+    };
+    ui.wait("the commit", |_| {
+        show("HEAD:test.php") == "one\n2\n3\n4\n5\n6\n7\n8\n"
+    });
+    // The work tree keeps both changes; the second one is still to commit.
+    assert_eq!(
+        std::fs::read_to_string(dir.join("test.php")).unwrap(),
+        "one\n2\n3\n4\n5\n6\n7\neight\n"
+    );
+    ui.wait("the rest of the file in the Commit window", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        commit.read_with(&ui.cx, |view, _| view.listed() == ["test.php"])
+    });
+    // The choice is used up: a new diff starts with both blocks included.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.show_diff("test.php", w, cx));
+    });
+    let view = diff(&ui);
+    ui.wait("the diff of the rest", |ui| {
+        view.read_with(&ui.cx, |v, _| v.differences() == 1)
+    });
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.included().to_vec()), [true]);
+}
