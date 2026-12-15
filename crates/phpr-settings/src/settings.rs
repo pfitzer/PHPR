@@ -278,6 +278,17 @@ pub struct GitSettings {
     pub wsl_paths: BTreeMap<String, String>,
 }
 
+/// PHP (`Settings | PHP`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhpSettings {
+    /// `CLI Interpreter` on the system PHPR runs on; `None` means `php` from the `PATH`.
+    pub path: Option<String>,
+    /// The same per WSL distribution; without one `php` is what the login shell of the
+    /// distribution finds (ADR 0003).
+    pub wsl_paths: BTreeMap<String, String>,
+}
+
 /// The language server that provides PHP intelligence (ADR 0002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -328,6 +339,8 @@ pub struct Settings {
     pub project_view: ProjectViewSettings,
     /// Git.
     pub git: GitSettings,
+    /// PHP.
+    pub php: PhpSettings,
     /// Folders whose projects may run git; their subfolders included.
     pub trusted_projects: Vec<String>,
     /// The folded header lines per file.
@@ -362,6 +375,7 @@ impl Default for Settings {
             terminal: TerminalSettings::default(),
             project_view: ProjectViewSettings::default(),
             git: GitSettings::default(),
+            php: PhpSettings::default(),
             trusted_projects: Vec::new(),
             folds: BTreeMap::new(),
             bookmarks: Vec::new(),
@@ -533,6 +547,25 @@ mod tests {
             "below the screen"
         );
         assert!(!window(0.0, 0.0, 1000.0, 700.0).is_reachable(&[]));
+    }
+
+    #[test]
+    fn the_php_interpreter_is_looked_for_unless_a_path_is_set() {
+        let settings = Settings::default();
+        assert_eq!(settings.php.path, None);
+        assert!(settings.php.wsl_paths.is_empty());
+        let settings: Settings = serde_json::from_str(
+            r#"{"php":{"path":"C:\\php\\php.exe","wsl_paths":{"Ubuntu":"/opt/php/bin/php"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.php.path.as_deref(), Some(r"C:\php\php.exe"));
+        assert_eq!(
+            settings.php.wsl_paths.get("Ubuntu").map(String::as_str),
+            Some("/opt/php/bin/php")
+        );
+        // A file without the section, as every settings file before it, still reads.
+        let old: Settings = serde_json::from_str(r#"{"git":{"path":"git"}}"#).unwrap();
+        assert_eq!(old.php, PhpSettings::default());
     }
 
     #[test]

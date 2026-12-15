@@ -12,6 +12,7 @@ mod error;
 mod file;
 mod ignore_rules;
 mod index;
+mod interpreter;
 mod local_watch;
 mod location;
 mod matcher;
@@ -24,6 +25,7 @@ pub mod watch_helper;
 mod watcher;
 mod wsl_distros;
 mod wsl_install;
+pub mod wsl_shell;
 mod wsl_watch;
 
 /// Name of this crate, used in diagnostics and log targets.
@@ -34,6 +36,9 @@ pub use error::ProjectError;
 pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file, write_file};
 pub use ignore_rules::IgnoreRules;
 pub use index::{FileIndex, Hit, IndexedFile};
+pub use interpreter::{
+    InterpreterError, PhpInfo, PhpInterpreter, PhpOutput, PhpPaths, windows_paths_in,
+};
 pub use location::{Location, WslPath};
 pub use matcher::{Match, Pattern};
 pub use move_file::{
