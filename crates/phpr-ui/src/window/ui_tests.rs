@@ -5153,3 +5153,110 @@ fn the_new_project_dialog_switches_to_wsl_and_back_with_tab(cx: &mut TestAppCont
     assert!(new_project_state(&ui).is_none());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui_kit::test]
+fn the_stash_dialog_stashes_and_the_stash_tab_applies_drops_and_clears(cx: &mut TestAppContext) {
+    use crate::stash_view::Operation;
+
+    let mut ui = Ui::start(cx, "git stash", "one\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "First version"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&file, w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    std::fs::write(&file, "two\n").unwrap();
+
+    // `Git | Stash Changes...`: a message, then `Enter`.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_stash_dialog(w, cx)));
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.stash_dialog.is_some()));
+    ui.type_text("my stash");
+    ui.keys("enter");
+    ui.wait("the stash", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.stash_dialog.is_none() && w.git_tabs.stash_view().is_some()
+        })
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+    let stash = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.stash_view().cloned().unwrap());
+    ui.wait("the stash in the list with its files", |ui| {
+        stash.read_with(&ui.cx, |v, _| {
+            v.messages() == ["my stash"] && v.file_paths() == ["test.php"]
+        })
+    });
+
+    // Apply keeps the stash.
+    ui.cx
+        .update(|_, cx| stash.update(cx, |v, cx| v.run(Operation::Apply, cx)));
+    ui.wait("the applied stash", |ui| {
+        stash.read_with(&ui.cx, |v, _| {
+            v.notice()
+                .is_some_and(|(text, failed)| !failed && text.starts_with("Applied"))
+        })
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+    assert_eq!(stash.read_with(&ui.cx, |v, _| v.messages().len()), 1);
+
+    // Drop removes it; there is nothing to select then.
+    ui.cx
+        .update(|_, cx| stash.update(cx, |v, cx| v.run(Operation::Drop, cx)));
+    ui.wait("the dropped stash", |ui| {
+        stash.read_with(&ui.cx, |v, _| {
+            v.messages().is_empty() && v.selected_index().is_none()
+        })
+    });
+
+    // Clear needs a second press.
+    git(&dir, &["stash", "push", "-q", "-m", "again"]);
+    ui.cx.update(|_, cx| stash.update(cx, |v, cx| v.reload(cx)));
+    ui.wait("the new stash", |ui| {
+        stash.read_with(&ui.cx, |v, _| v.messages() == ["again"])
+    });
+    ui.cx
+        .update(|_, cx| stash.update(cx, |v, cx| v.run(Operation::Clear, cx)));
+    assert!(stash.read_with(&ui.cx, |v, _| v.is_confirming_clear()
+        && v.messages().len() == 1));
+    ui.cx
+        .update(|_, cx| stash.update(cx, |v, cx| v.run(Operation::Clear, cx)));
+    ui.wait("the cleared stashes", |ui| {
+        stash.read_with(&ui.cx, |v, _| v.messages().is_empty())
+    });
+}
+
+#[gpui_kit::test]
+fn the_stash_dialog_says_when_there_is_nothing_to_stash(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git stash empty", "one\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    let file = dir.join("test.php");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "First version"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&file, w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_stash_dialog(w, cx)));
+    ui.keys("enter");
+    ui.wait("the problem", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.stash_dialog
+                .as_ref()
+                .is_some_and(|d| !d.is_running() && d.problem().is_some())
+        })
+    });
+    ui.keys("escape");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.stash_dialog.is_none()));
+}

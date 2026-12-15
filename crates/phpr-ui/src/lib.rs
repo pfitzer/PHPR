@@ -33,6 +33,7 @@ mod search_everywhere;
 mod session;
 mod shortcuts;
 mod shutdown;
+mod stash_view;
 mod tabs;
 mod terminal_view;
 mod text_field;

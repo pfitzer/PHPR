@@ -1,4 +1,4 @@
-# Git (#125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
+# Git (#169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
 
 ## Reference
 
@@ -78,7 +78,7 @@ Reference: the maintainer's PhpStorm (layout in ticket #128). `Alt+0` shows the 
   nix); status and file contents are read without the shell, to stay fast.
 - Merge conflicts cannot be checked; during a merge git refuses to commit only some files.
 
-Not there: parts of a file (#168), stash (#169), message
+Not there: parts of a file (#168), message
 history, commit checks, folders as groups, a resizable message field.
 
 ## Amend and push (#167)
@@ -302,6 +302,27 @@ Reference: `Rollback...` (`ChangesView.Revert`, `Ctrl+Alt+Z`) in PhpStorm's Comm
 Deviation: the list has no checkboxes to leave single files out (check fewer files in the Commit
 window instead), and there is no `Rollback` button in a toolbar of the Commit window yet. Not there:
 rolling back single lines (that is the change marker's `Rollback`, #127) and rolling back a commit.
+
+## Stash (#169)
+
+Reference: texts and action ids from the installed PhpStorm (`GitBundle`, `intellij.vcs.git.backend.xml`).
+Not compared with PhpStorm side by side.
+
+- `Git | Stash Changes...` (`Git.Stash`): the dialog `Stash Changes` with `Message:`, `Keep index`
+  (`Alt+I`) and `Include untracked` (`Alt+U`), `Create Stash` (`Enter`) and `Cancel` (`Escape`).
+  Open files are saved first; the open editors then show the files as they are after stashing.
+  Without local changes the dialog stays open and says `No local changes to save`.
+- `Git | Show Git Stash` (`Git.Show.Stash`) and the tab `Stash` (next to `Log`) list the stashes,
+  newest first: message, branch, date. The right side lists the files of the selected stash
+  (colored by added, changed, deleted). `Up`/`Down` move the selection.
+- The buttons `Pop` (`Git.Stash.Pop`), `Apply` (`Git.Stash.Apply`), `Drop` (`Git.Stash.Drop`,
+  also `Delete`), `Clear` (`Git.Stash.Clear`) and `Refresh` (`Git.Stash.Refresh`). What git says
+  about a failure (for example conflicts, then the stash is kept) is shown in the tab.
+- Deviation: `Clear` asks by turning into `Clear all?`, which a second press confirms.
+
+Not there: the `Unstash Changes...` dialog (`Git.Unstash`) with `As new branch` and `Reinstate
+index` (the library supports both), `Stash Silently`, the diff preview of a stash file, and the
+untracked files of a stash in its file list.
 
 ## Log (#175)
 
