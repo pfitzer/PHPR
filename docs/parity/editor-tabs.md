@@ -96,10 +96,32 @@ PhpStorm 2026.3 (action ids `SplitVertically`, `SplitHorizontally`, `MoveTabRigh
   in the second view undoes what the first one typed too, as a change of the text, which the first
   one follows. PhpStorm shares one document and one undo history.
 
-Not there yet: restoring the groups (tabs are not restored at all yet), `Unsplit`, `Unsplit All`,
+Not there yet: `Unsplit`, `Unsplit All`,
 `Change Splitter Orientation`, `Stretch Editor to ...`, `Move to Opposite Group`, `Open in Opposite
 Group`, dragging tabs between groups or to the edge of the editor area, resizing groups with the
 divider, and a shared undo history.
+
+## Restoring the tabs and groups (#324)
+
+PhpStorm reopens the files and splitters of a project as they were when it was closed; the entries
+below are what PHPR does, not compared with a running PhpStorm.
+
+- The open files of every group, their order, which are pinned, the active tab of each group, the
+  group that had the focus, the arrangement of the groups (side by side or one above the other,
+  also nested), and the caret and the scroll position of each tab are kept per project in the
+  settings file (`editors`, keyed like `git.projects`). They are written when a tab is opened,
+  closed, activated or pinned, or the focus goes to another group (at most every few seconds), and
+  when PHPR ends.
+- They are restored when the project is opened (also at start, with the last project): the files
+  are read off the UI thread, then the groups and tabs are made. A file that is gone is skipped, a
+  group whose files are all gone is dropped. Nothing is restored if a tab is open already (a file
+  named on the command line).
+- `File | Close Project` keeps the state: the tabs close, and opening the project brings them
+  back. Opening another project closes the tabs of the first one the same way.
+- Tabs of the preview kind come back as regular tabs. A tab without a file is not saved.
+- Closing the tabs of a project closes those of **all** groups (before, `Close Project` closed
+  those of the active group only).
+- The sizes of the groups are not saved (they are all equal); folds were saved before.
 
 ## Known deviations
 

@@ -207,6 +207,27 @@ impl Session {
         }
     }
 
+    /// The open tabs and groups of a project, as they were saved.
+    pub(crate) fn editors(&self, project: &str) -> Option<phpr_settings::SavedEditors> {
+        self.settings.editors.get(project).cloned()
+    }
+
+    /// Remembers the open tabs and groups of a project; `None` forgets them.
+    pub(crate) fn set_editors(
+        &mut self,
+        project: String,
+        editors: Option<phpr_settings::SavedEditors>,
+    ) {
+        match editors {
+            Some(editors) => {
+                self.settings.editors.insert(project, editors);
+            }
+            None => {
+                self.settings.editors.remove(&project);
+            }
+        }
+    }
+
     /// The paths that are set for a project and for everything it belongs to with it: the
     /// distribution of a WSL project, else all local projects. Empty where none is set.
     pub(crate) fn executable_values(

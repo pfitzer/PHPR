@@ -1,14 +1,15 @@
 //! The editor groups of the main window: `Split Right`, `Split Down`, moving a tab into a new
 //! group, going from group to group, and keeping the views of one file in several groups equal.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{AppContext as _, Context, Entity, ScrollHandle, Window};
 use phpr_editor::TextChange;
-use phpr_project::read_file;
+use phpr_project::{LoadedFile, project_key, read_file};
+use phpr_settings::{SavedEditors, SavedGroup, SavedLayout, SavedTab};
 
 use super::MainWindow;
-use crate::editor_groups::GroupId;
+use crate::editor_groups::{GroupId, Shape};
 use crate::editor_view::EditorView;
 
 impl MainWindow {
@@ -46,7 +47,19 @@ impl MainWindow {
         }
         self.sync_focus(window, cx);
         self.update_window_title(window, cx);
+        self.save_editor_state(cx);
         cx.notify();
+    }
+
+    /// Closes the tabs of every group (a group goes with its last tab). A tab whose file changed on
+    /// disk stays, as with any close.
+    pub(super) fn close_all_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for id in self.tabs.ids() {
+            // A group that went with its last tab is not there any more.
+            if self.tabs.set_active(id) {
+                self.close_tabs(crate::tabs::CloseSet::All, window, cx);
+            }
+        }
     }
 
     /// `Go to Next Splitter` and `Go to Previous Splitter`.
@@ -155,5 +168,221 @@ impl MainWindow {
                 sibling.update(cx, |sibling, cx| sibling.replace_all_text(text, cx));
             }
         }
+    }
+}
+
+/// The arrangement as it is saved.
+fn saved_layout(shape: &Shape) -> SavedLayout {
+    match shape {
+        Shape::Group(index) => SavedLayout::Group { index: *index },
+        Shape::Split {
+            vertical,
+            first,
+            second,
+        } => SavedLayout::Split {
+            vertical: *vertical,
+            first: Box::new(saved_layout(first)),
+            second: Box::new(saved_layout(second)),
+        },
+    }
+}
+
+/// The arrangement that was saved.
+fn shape_of(layout: &SavedLayout) -> Shape {
+    match layout {
+        SavedLayout::Group { index } => Shape::Group(*index),
+        SavedLayout::Split {
+            vertical,
+            first,
+            second,
+        } => Shape::Split {
+            vertical: *vertical,
+            first: Box::new(shape_of(first)),
+            second: Box::new(shape_of(second)),
+        },
+    }
+}
+
+impl MainWindow {
+    /// The tabs and groups as they are now, for saving; `None` without a file in any tab.
+    pub(super) fn editor_state(&self, cx: &gpui_kit::gpui::App) -> Option<SavedEditors> {
+        let ids = self.tabs.ids();
+        let mut groups = Vec::new();
+        for id in &ids {
+            let tabs = self.tabs.group(*id)?;
+            let mut group = SavedGroup::default();
+            let mut active = None;
+            for (index, editor) in tabs.iter().enumerate() {
+                let editor = editor.read(cx);
+                // A tab without a file (a text that was never saved) cannot be opened again.
+                let Some(path) = editor.path() else { continue };
+                if tabs.active_index() == Some(index) {
+                    active = Some(group.tabs.len());
+                }
+                let caret = editor.caret_position();
+                group.tabs.push(SavedTab {
+                    path: path.to_string_lossy().into_owned(),
+                    pinned: tabs.is_pinned(index),
+                    line: caret.line,
+                    column: caret.column,
+                    scroll: editor.scroll_top(),
+                });
+            }
+            group.active = active.unwrap_or(0);
+            groups.push(group);
+        }
+        if groups.iter().all(|group| group.tabs.is_empty()) {
+            return None;
+        }
+        Some(SavedEditors {
+            groups,
+            layout: saved_layout(&self.tabs.shape()),
+            active_group: ids
+                .iter()
+                .position(|id| *id == self.tabs.active_id())
+                .unwrap_or(0),
+        })
+    }
+
+    /// Writes the tabs and groups of the open project to the settings, now.
+    pub(super) fn write_editor_state(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.project_view.read(cx).project_root() else {
+            return;
+        };
+        let state = self.editor_state(cx);
+        self.session.set_editors(project_key(&root), state);
+    }
+
+    /// Remembers the tabs and groups after a change; written to disk at most once in a while,
+    /// and when PHPR ends.
+    pub(super) fn save_editor_state(&mut self, cx: &mut Context<Self>) {
+        // While they are restored or closed on purpose the saved state is what counts.
+        if self.keep_editor_state || self.closing {
+            return;
+        }
+        self.write_editor_state(cx);
+        self.session.save_throttled();
+    }
+
+    /// Opens the tabs of a project as they were when it was closed: the files are read off the UI
+    /// thread, the groups are made as they were, and files that are gone are skipped.
+    pub(super) fn restore_editors(
+        &mut self,
+        root: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Something was opened already (a file named on the command line): leave it.
+        if self.tabs.all().next().is_some() {
+            return;
+        }
+        let Some(saved) = self.session.editors(&project_key(root)) else {
+            return;
+        };
+        let paths: Vec<Vec<PathBuf>> = saved
+            .groups
+            .iter()
+            .map(|group| {
+                group
+                    .tabs
+                    .iter()
+                    .map(|tab| PathBuf::from(&tab.path))
+                    .collect()
+            })
+            .collect();
+        self.keep_editor_state = true;
+        let project = root.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = cx
+                .background_spawn(async move {
+                    paths
+                        .into_iter()
+                        .map(|group| {
+                            group
+                                .into_iter()
+                                .map(|path| read_file(&path).ok().map(|file| (path, file)))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.finish_restoring(&project, &saved, read, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Makes the groups and tabs that were read.
+    fn finish_restoring(
+        &mut self,
+        root: &Path,
+        saved: &SavedEditors,
+        read: Vec<Vec<Option<(PathBuf, LoadedFile)>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let still_there = self.project_view.read(cx).project_root().as_deref() == Some(root)
+            && self.tabs.all().next().is_none();
+        if !still_there {
+            self.keep_editor_state = false;
+            return;
+        }
+        let ids = self.tabs.rebuild(&shape_of(&saved.layout));
+        for id in ids.iter().skip(1) {
+            self.tab_scrolls
+                .insert(*id, gpui_kit::gpui::ScrollHandle::new());
+        }
+        for (index, files) in read.into_iter().enumerate() {
+            let (Some(&id), Some(group)) = (ids.get(index), saved.groups.get(index)) else {
+                continue;
+            };
+            self.tabs.set_active(id);
+            let mut kept = Vec::new();
+            for (tab, file) in group.tabs.iter().zip(files) {
+                if let Some((path, file)) = file {
+                    self.add_editor(path, file, false, window, cx);
+                    kept.push(tab);
+                }
+            }
+            // Pinned tabs are the first ones; the active one and the caret of each.
+            let Some(tabs) = self.tabs.group_mut(id) else {
+                continue;
+            };
+            for (at, tab) in kept.iter().enumerate() {
+                if tab.pinned {
+                    tabs.toggle_pin(at);
+                }
+            }
+            let active = group
+                .tabs
+                .get(group.active)
+                .and_then(|active| kept.iter().position(|tab| std::ptr::eq(*tab, active)))
+                .unwrap_or(0);
+            tabs.activate(active);
+            for (at, tab) in kept.iter().enumerate() {
+                if let Some(editor) = tabs.get(at) {
+                    let (line, column, scroll) = (tab.line, tab.column, tab.scroll);
+                    editor.update(cx, |editor, cx| {
+                        editor.restore_view(line, column, scroll, cx)
+                    });
+                }
+            }
+        }
+        // A group whose files are all gone goes.
+        for id in ids.iter().rev() {
+            if self.tabs.remove_if_empty(*id) {
+                self.tab_scrolls.remove(id);
+            }
+        }
+        if let Some(&id) = ids.get(saved.active_group) {
+            self.tabs.set_active(id);
+        }
+        self.keep_editor_state = false;
+        self.scroll_to_active_tab();
+        self.sync_focus(window, cx);
+        self.update_window_title(window, cx);
+        cx.notify();
     }
 }

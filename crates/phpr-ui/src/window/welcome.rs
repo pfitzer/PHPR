@@ -16,7 +16,6 @@ use phpr_project::WslPath;
 
 use super::{MainWindow, color};
 use crate::icons::{SMALL_ICON_SIZE, icon};
-use crate::tabs::CloseSet;
 use crate::text_field::{FieldKey, TextField};
 
 /// Width of the `Projects` panel.
@@ -219,7 +218,11 @@ impl MainWindow {
         if self.project_view.read(cx).project_root().is_none() {
             return;
         }
-        self.close_tabs(CloseSet::All, window, cx);
+        // Closing the tabs on purpose does not forget them: the project comes back as it was.
+        self.write_editor_state(cx);
+        self.keep_editor_state = true;
+        self.close_all_groups(window, cx);
+        self.keep_editor_state = false;
         if self.tabs.active().is_some() {
             self.show_message(
                 "The project stays open: a file changed on disk".to_owned(),

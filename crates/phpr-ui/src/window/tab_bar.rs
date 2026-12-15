@@ -96,6 +96,7 @@ impl MainWindow {
         if let Some(index) = self.tabs.active_index() {
             self.tabs.toggle_pin(index);
             self.scroll_to_active_tab();
+            self.save_editor_state(cx);
             cx.notify();
         }
     }
@@ -280,6 +281,7 @@ impl MainWindow {
                     this.tabs.set_active(group);
                     if this.tabs.is_pinned(index) {
                         this.tabs.toggle_pin(index);
+                        this.save_editor_state(cx);
                         cx.notify();
                     } else {
                         this.close_tab(index, window, cx);
