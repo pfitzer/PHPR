@@ -1,6 +1,6 @@
-# JavaScript, TypeScript, HTML, CSS and YAML highlighting
+# JavaScript, TypeScript, HTML, CSS, YAML, JSON and XML highlighting
 
-Parity reference for ticket #182. Implementation: `crates/phpr-syntax` (`Language`, `Syntax`).
+Parity reference for tickets #182 and #319. Implementation: `crates/phpr-syntax` (`Language`, `Syntax`).
 Color facts come from PhpStorm 2026.3 (`DefaultColorSchemesManager.xml`, `themes/Light.xml`); see
 [php-highlighting.md](php-highlighting.md) for the method.
 
@@ -17,8 +17,10 @@ Color facts come from PhpStorm 2026.3 (`DefaultColorSchemesManager.xml`, `themes
 | Less | `less` | tree-sitter-less 1.0.0 (MIT) |
 | Twig | `twig` (also `*.html.twig`) | tree-sitter-jinja-dialects 0.1.1 (MIT; Jinja2, Twig and Nunjucks) |
 | YAML | `yml yaml` | tree-sitter-yaml (MIT) |
+| JSON | `json jsonc geojson webmanifest` | tree-sitter-json 0.24.8 (MIT) |
+| XML | `xml xsd xsl xslt svg plist xliff wsdl csproj` | tree-sitter-xml 0.7.0 (MIT) |
 
-Files with other extensions are shown as plain text (before, every file used the PHP grammar).
+A file ending in `.dist` (`phpunit.xml.dist`, `composer.json.dist`) has the language of the extension before it. Files with other extensions are shown as plain text (before, every file used the PHP grammar).
 
 ## Embedded languages
 
@@ -42,6 +44,24 @@ All other groups reuse the PHP styles (`Keyword`, `String`, `Number`, `Comment`,
 `Constant`, `Variable`). Mappings: JS `this`, `super`, `true`, `false`, `null`, `undefined` are
 keywords; YAML `true`/`false`/`null` are keywords; CSS colors and units use the number color;
 CSS custom properties use the variable color.
+
+## JSON and XML (ticket #319)
+
+Colors from PhpStorm 2026.3 (`DefaultColorSchemesManager.xml`): `XML_TAG`, `XML_TAG_NAME` and
+`XML_PROLOGUE` `#E8BF6A` (Darcula), `XML_ATTRIBUTE_NAME` `#BABABA`. They use the HTML groups.
+
+- XML: tag names together with the brackets (`<phpunit`, `/>`, `</phpunit>`) and the prolog
+  (`<?xml`, `?>`), processing instruction targets and `DOCTYPE` in the `Tag` group; attribute names
+  (also `version` and `encoding` of the prolog) in `Attribute`; attribute values with their quotes in
+  `AttributeValue`; comments. Text between tags stays plain.
+- JSON (with `//` and `/* */` comments, JSONC): property keys use the `Property` group, which
+  is the color of PhpStorm's `INSTANCE_FIELD` that `JSON.PROPERTY_KEY` falls back to (from IntelliJ's
+  JSON highlighter, not verified side by side); strings, numbers, comments as everywhere;
+  `true`, `false` and `null` the keyword color. Braces, brackets, commas and colons stay plain.
+
+Not there: entity references (`XML_ENTITY_REFERENCE`, Darcula `#6D9CBE`), the color of CDATA,
+valid and invalid escape sequences in JSON strings, JSON5, folding and syntax errors (the grammars
+report errors, but the editor does not use them for these languages yet), completion and schemas.
 
 ## SCSS and Less (ticket #208)
 

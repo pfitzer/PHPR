@@ -16,12 +16,14 @@ tree-sitter.workspace = true
 serde_json.workspace = true
 tree-sitter-css.workspace = true
 tree-sitter-html.workspace = true
+tree-sitter-json.workspace = true
 tree-sitter-jinja-dialects.workspace = true
 tree-sitter-javascript.workspace = true
 tree-sitter-less.workspace = true
 tree-sitter-php.workspace = true
 cortexkit-tree-sitter-scss.workspace = true
 tree-sitter-typescript.workspace = true
+tree-sitter-xml.workspace = true
 tree-sitter-yaml.workspace = true
 
 [dev-dependencies]

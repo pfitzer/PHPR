@@ -906,6 +906,76 @@ mod tests {
     }
 
     #[test]
+    fn highlights_json() {
+        let syntax = lang(
+            Language::Json,
+            "{
+  // c
+  \"name\": \"x\",
+  \"n\": [1, 2.5, -3e2],
+  \"ok\": true,
+  \"no\": null
+}
+",
+        );
+        let spans = all(&syntax);
+        assert!(has(&spans, "// c", HighlightGroup::Comment), "{spans:?}");
+        assert!(
+            has(&spans, "\"name\"", HighlightGroup::Property),
+            "{spans:?}"
+        );
+        assert!(has(&spans, "\"n\"", HighlightGroup::Property), "{spans:?}");
+        assert!(has(&spans, "\"x\"", HighlightGroup::String), "{spans:?}");
+        assert!(has(&spans, "1", HighlightGroup::Number), "{spans:?}");
+        assert!(has(&spans, "2.5", HighlightGroup::Number), "{spans:?}");
+        assert!(has(&spans, "true", HighlightGroup::Keyword), "{spans:?}");
+        assert!(has(&spans, "null", HighlightGroup::Keyword), "{spans:?}");
+    }
+
+    #[test]
+    fn highlights_xml() {
+        let syntax = lang(
+            Language::Xml,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!-- c -->
+<phpunit bootstrap=\"vendor/autoload.php\">
+  <testsuite name=\"a\"/>
+</phpunit>
+",
+        );
+        let spans = all(&syntax);
+        assert!(
+            has(&spans, "<!-- c -->", HighlightGroup::Comment),
+            "{spans:?}"
+        );
+        // The brackets around a tag are colored as the tag, in one span with its name.
+        assert!(has(&spans, "<phpunit", HighlightGroup::Tag), "{spans:?}");
+        assert!(has(&spans, "</phpunit>", HighlightGroup::Tag), "{spans:?}");
+        assert!(has(&spans, "<testsuite", HighlightGroup::Tag), "{spans:?}");
+        assert!(has(&spans, "<?xml", HighlightGroup::Tag), "{spans:?}");
+        assert!(
+            has(&spans, "bootstrap", HighlightGroup::Attribute),
+            "{spans:?}"
+        );
+        assert!(
+            has(&spans, "version", HighlightGroup::Attribute),
+            "{spans:?}"
+        );
+        assert!(
+            has(
+                &spans,
+                "\"vendor/autoload.php\"",
+                HighlightGroup::AttributeValue
+            ),
+            "{spans:?}"
+        );
+        assert!(
+            has(&spans, "\"UTF-8\"", HighlightGroup::AttributeValue),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
     fn highlights_yaml() {
         let syntax = lang(
             Language::Yaml,

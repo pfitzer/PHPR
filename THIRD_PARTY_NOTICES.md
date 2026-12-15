@@ -21,7 +21,7 @@ PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpSt
 
 ## Overview of Rust crate licenses
 
-- [MIT License](#MIT) (546)
+- [MIT License](#MIT) (548)
 - [Apache License 2.0](#Apache-2.0) (47)
 - [Unicode License v3](#Unicode-3.0) (23)
 - [BSD 3-Clause "New" or "Revised" License](#BSD-3-Clause) (9)
@@ -8828,8 +8828,10 @@ Used by:
 - taffy 0.15.1
 - tauri-winrt-notification 0.8.1
 - tree-sitter-html 0.23.2
+- tree-sitter-json 0.24.8
 - tree-sitter-less 1.0.0
 - tree-sitter-typescript 0.23.2
+- tree-sitter-xml 0.7.0
 - windows-collections 0.3.2
 - windows-core 0.62.2
 - windows-future 0.3.2

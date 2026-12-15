@@ -29,7 +29,43 @@ pub enum Language {
     Yaml,
     /// Twig templates, with HTML around the Twig syntax.
     Twig,
+    /// JSON, with comments (JSONC).
+    Json,
+    /// XML.
+    Xml,
 }
+
+/// What XML is colored with: the tag names, the brackets around them and the prolog in the tag
+/// color, attribute names and values as in HTML. Written for the node names of
+/// `tree-sitter-xml`, which ships a query for another editor's captions.
+const XML_QUERY: &str = r#"
+(Comment) @comment
+(STag (Name) @tag)
+(ETag (Name) @tag)
+(EmptyElemTag (Name) @tag)
+(Attribute (Name) @attribute)
+(Attribute (AttValue) @string)
+(PseudoAtt (Name) @attribute)
+(PseudoAtt (PseudoAttValue) @string)
+(PI (PITarget) @tag)
+(doctypedecl "DOCTYPE" @tag)
+(XMLDecl "xml" @tag)
+(XMLDecl ["version" "encoding" "standalone"] @attribute)
+(XMLDecl (VersionNum) @string)
+(XMLDecl (EncName) @string)
+(XMLDecl ["\"" "'"] @string)
+["<" ">" "</" "/>" "<?" "?>" "<!"] @tag
+"#;
+
+/// What JSON is colored with. Keys come first: they are strings as well and would be colored as
+/// such otherwise.
+const JSON_QUERY: &str = r#"
+(pair key: (string) @property)
+(string) @string
+(number) @number
+[(true) (false) (null)] @constant.builtin
+(comment) @comment
+"#;
 
 /// Mapping keys of YAML; they come before the generic scalar patterns, which would win otherwise.
 const YAML_KEYS: &str = r#"
@@ -79,8 +115,24 @@ impl Language {
             "less" => Self::Less,
             "yml" | "yaml" => Self::Yaml,
             "twig" => Self::Twig,
+            "json" | "jsonc" | "geojson" | "webmanifest" => Self::Json,
+            "xml" | "xsd" | "xsl" | "xslt" | "svg" | "plist" | "xliff" | "wsdl" | "csproj" => {
+                Self::Xml
+            }
             _ => return None,
         })
+    }
+
+    /// The language of a file by its name: the extension, where `.dist` (`phpunit.xml.dist`) is
+    /// looked through to the extension before it.
+    #[must_use]
+    pub fn from_path(path: &std::path::Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?;
+        if extension.eq_ignore_ascii_case("dist") {
+            let stem = std::path::Path::new(path.file_stem()?);
+            return Self::from_extension(stem.extension()?.to_str()?);
+        }
+        Self::from_extension(extension)
     }
 
     fn grammar(self) -> tree_sitter::Language {
@@ -95,6 +147,8 @@ impl Language {
             Self::Less => tree_sitter_less::language(),
             Self::Yaml => tree_sitter_yaml::LANGUAGE.into(),
             Self::Twig => tree_sitter_jinja_dialects::LANGUAGE.into(),
+            Self::Json => tree_sitter_json::LANGUAGE.into(),
+            Self::Xml => tree_sitter_xml::LANGUAGE_XML.into(),
         }
     }
 
@@ -137,6 +191,8 @@ impl Language {
             // The delimiters of a comment belong to the comment, not to the tag color.
             Self::Twig => tree_sitter_jinja_dialects::HIGHLIGHTS_QUERY
                 .replace("\"{#\" \"{#-\" \"{#~\" \"#}\" \"-#}\" \"~#}\"", ""),
+            Self::Json => JSON_QUERY.to_owned(),
+            Self::Xml => XML_QUERY.to_owned(),
         }
     }
 
@@ -186,6 +242,21 @@ impl Language {
                 "property" => G::Property,
                 // `{{`, `{%`, `{#` and their closing counterparts.
                 "punctuation.special" => G::PhpTag,
+                _ => return None,
+            }),
+            Self::Json => Some(match capture {
+                "property" => G::Property,
+                "string" => G::String,
+                "number" => G::Number,
+                "constant.builtin" => G::Keyword,
+                "comment" => G::Comment,
+                _ => return None,
+            }),
+            Self::Xml => Some(match capture {
+                "tag" => G::Tag,
+                "attribute" => G::Attribute,
+                "string" => G::AttributeValue,
+                "comment" => G::Comment,
                 _ => return None,
             }),
             Self::Yaml => Some(match capture {
@@ -251,6 +322,29 @@ mod tests {
         assert_eq!(Language::from_extension("tsx"), Some(Language::Tsx));
         assert_eq!(Language::from_extension("yml"), Some(Language::Yaml));
         assert_eq!(Language::from_extension("txt"), None);
+        assert_eq!(Language::from_extension("JSON"), Some(Language::Json));
+        assert_eq!(Language::from_extension("svg"), Some(Language::Xml));
+    }
+
+    #[test]
+    fn dist_files_have_the_language_of_the_extension_before() {
+        use std::path::Path;
+        assert_eq!(
+            Language::from_path(Path::new("/p/phpunit.xml.dist")),
+            Some(Language::Xml)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("composer.JSON.dist")),
+            Some(Language::Json)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("a/b/index.php")),
+            Some(Language::Php)
+        );
+        // Nothing to look through to.
+        assert_eq!(Language::from_path(Path::new(".env.dist")), None);
+        assert_eq!(Language::from_path(Path::new("x.dist")), None);
+        assert_eq!(Language::from_path(Path::new("Makefile")), None);
     }
 
     #[test]

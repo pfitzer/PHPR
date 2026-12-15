@@ -37,7 +37,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 - **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
   start, a [Welcome screen](docs/parity/welcome-screen.md) with the recent projects and a search when no project is open, `File | Recent Projects`, `Clone Repository`, [`New Project`](docs/parity/new-project.md) (choose where the code runs, this system or a running WSL distribution, and browse its folders), `Rename...` (`Shift+F6`) and `Move...` (`F6`, drag and drop) of files and folders with open tabs following, cut/copy/paste of files (also with Explorer), `Copy Path/Reference...`, and the Project view's header buttons and `⋮` menu (behavior options, sort order, file details, speed search).
 - **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher, a context menu with close, copy path and pin, a preview tab for single clicks), undo/redo, autosave, encodings and
-  line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS, SCSS, Less, Twig and YAML ([parity notes](docs/parity/web-highlighting.md)).
+  line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS, SCSS, Less, Twig, YAML, JSON and XML ([parity notes](docs/parity/web-highlighting.md)).
 - **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
   (`Alt+Shift+Click`, `Alt+J`), [line-wise paste and paste history](docs/parity/clipboard.md)
   (`Ctrl+Shift+V`).
@@ -124,7 +124,7 @@ PHPR is a Cargo workspace:
 | `phpr-app` | Binary `phpr`: startup, command line, logging |
 | `phpr-ui` | Windowing, theming, widgets (GPUI), PhpStorm look and feel |
 | `phpr-editor` | Text buffer (rope), selections, undo/redo, typing and line actions |
-| `phpr-syntax` | Parsing and highlighting for PHP, JS/TS, HTML, CSS, YAML (tree-sitter) |
+| `phpr-syntax` | Parsing and highlighting for PHP, JS/TS, HTML, CSS, YAML, JSON, XML (tree-sitter) |
 | `phpr-keymap` | Action system and the PhpStorm default keymap |
 | `phpr-settings` | Settings storage, window state, recent projects |
 | `phpr-project` | Project model, file watching, file index, search |
