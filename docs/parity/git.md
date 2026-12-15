@@ -1,4 +1,4 @@
-# Git (#332, #204, #176, #168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
+# Git (#205, #332, #204, #176, #168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
 
 ## Reference
 
@@ -405,9 +405,28 @@ Reference: the `Log` tab of PhpStorm's Git tool window (`Alt+9`).
 - `Annotate with Git Blame` (#129): a click on an annotation selects that commit in the log, reading
   pages until it is found, and shows its changes.
 
-Not there yet: the branch tree and the filters by branch, user, date and
-path (#205), `Regex` and `Match Case`, cherry-pick, the context menu of a commit, and the
-details of merge commits against the second parent.
+- **Branches and filters (#205):** the tree at the left of the list has a search field `Branch or tag`,
+  `HEAD (Current Branch)` and the groups `Local`, `Remote` and `Tags` (a click on the heading folds
+  it). The branches show how many commits they are behind (`↓`) and ahead (`↑`) of their upstream,
+  the checked out one is bold, `main` and `master` have a star. A click on a name shows only the
+  commits reachable from it; a second click takes it back. The search only narrows the tree.
+  Above the list: `Text or hash` with `.*` (regular expression, `Alt+X`) and `Cc` (the case counts,
+  `Alt+C`), then `User`, the days `From` and `To` (`2026-01-31`, or what git understands, such as
+  `2 weeks ago`) and `Paths` (files or folders, separated by commas). Clicking under `User` offers
+  the authors that match what is typed. All filters apply together, as typed; `Tab` and
+  `Shift+Tab` go from field to field, `Escape` empties the field and, if it was empty, all of
+  them. A regular expression that git does not accept is said under the fields and the list
+  stays. The text and the user are matched literally unless `.*` is on, without regard to case
+  unless `Cc` is on. The graph is drawn when only a branch or tag is chosen; with any other filter
+  the commits found are not connected, so there is none.
+  Not compared with PhpStorm side by side; the layout follows the description in the ticket (tree
+  at the left, `Text or hash` with `.*` and `Cc`, the filters `Branch`, `User`, `Date`, `Paths`
+  above the list). Known difference: there the four filters are drop-downs above the list; here the
+  branch is chosen in the tree and `User`, `Date` and `Paths` are text fields. The width of the
+  tree is fixed (230 px).
+
+Not there yet: cherry-pick, the context menu of a commit, choosing several branches, drop-downs
+for the filters, and the details of merge commits against the second parent.
 
 ## Behavior in PHPR (`phpr-vcs`, ADR 0004)
 

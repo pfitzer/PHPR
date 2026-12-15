@@ -212,7 +212,7 @@ impl MainWindow {
                                 .is_some_and(|old| old != head)
                                 && let Some(log) = this.git_tabs.log.clone()
                             {
-                                log.update(cx, |log, cx| log.reload(cx));
+                                log.update(cx, |log, cx| log.refresh(cx));
                             }
                             let state = GitState::new(repository.root(), status);
                             this.set_git_state(state, cx);

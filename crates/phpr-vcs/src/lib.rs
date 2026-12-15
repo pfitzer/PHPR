@@ -32,7 +32,7 @@ pub use git::{CommitFile, Git, GitError, GitPaths, MINIMUM_VERSION, Repository, 
 pub use graph::{GraphBuilder, GraphRow};
 pub use head::{Head, read_head};
 pub use history::{BlameLine, FileCommit};
-pub use log::{CommitRef, LogCommit, RefKind};
+pub use log::{CommitRef, LogCommit, LogFilter, RefKind};
 pub use merge_result::{Anchor, MergeResult, Region, follow};
 pub use parts::CommitPart;
 pub use push::{CommitChange, OutgoingCommit, PushOptions, PushTarget};

@@ -71,6 +71,7 @@ fn start_target(options: &AppOptions, session: &Session) -> StartTarget {
 pub(crate) fn bind_keys(cx: &mut App) {
     let contexts = [
         crate::editor_view::KEY_CONTEXT,
+        crate::log_view::KEY_CONTEXT,
         crate::find_dialog::KEY_CONTEXT,
         crate::terminal_view::KEY_CONTEXT,
         crate::window::TRUST_CONTEXT,
