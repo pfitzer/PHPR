@@ -276,6 +276,9 @@ pub struct GitSettings {
     pub path: Option<String>,
     /// The same per WSL distribution.
     pub wsl_paths: BTreeMap<String, String>,
+    /// The same per project, by the key of the project (`phpr_project::project_key`); it comes
+    /// before the other two.
+    pub projects: BTreeMap<String, String>,
 }
 
 /// PHP (`Settings | PHP`).
@@ -287,6 +290,9 @@ pub struct PhpSettings {
     /// The same per WSL distribution; without one `php` is what the login shell of the
     /// distribution finds (ADR 0003).
     pub wsl_paths: BTreeMap<String, String>,
+    /// The same per project, by the key of the project (`phpr_project::project_key`); it comes
+    /// before the other two.
+    pub projects: BTreeMap<String, String>,
 }
 
 /// The language server that provides PHP intelligence (ADR 0002).
@@ -566,6 +572,27 @@ mod tests {
         // A file without the section, as every settings file before it, still reads.
         let old: Settings = serde_json::from_str(r#"{"git":{"path":"git"}}"#).unwrap();
         assert_eq!(old.php, PhpSettings::default());
+    }
+
+    #[test]
+    fn the_paths_of_git_and_php_can_be_set_per_project() {
+        let mut settings = Settings::default();
+        assert!(settings.git.projects.is_empty() && settings.php.projects.is_empty());
+        settings.php.projects.insert(
+            "//wsl.localhost/ubuntu/home/me/erp".to_owned(),
+            "/nix/php".to_owned(),
+        );
+        settings
+            .git
+            .projects
+            .insert("c:/work/app".to_owned(), r"D:\git\git.exe".to_owned());
+        let json = serde_json::to_string(&settings).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.php.projects, settings.php.projects);
+        assert_eq!(back.git.projects, settings.git.projects);
+        // A file from before, without the entries, still reads.
+        let old: Settings = serde_json::from_str(r#"{"php":{"path":"php8"}}"#).unwrap();
+        assert!(old.php.projects.is_empty() && old.git.projects.is_empty());
     }
 
     #[test]

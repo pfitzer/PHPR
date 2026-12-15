@@ -9,6 +9,7 @@
 
 mod delete;
 mod error;
+mod executables;
 mod file;
 mod ignore_rules;
 mod index;
@@ -33,6 +34,7 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use delete::{DeleteError, Disposal, delete};
 pub use error::ProjectError;
+pub use executables::{Chosen, ExecutablePaths, Source, project_key};
 pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file, write_file};
 pub use ignore_rules::IgnoreRules;
 pub use index::{FileIndex, Hit, IndexedFile};

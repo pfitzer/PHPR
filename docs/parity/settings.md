@@ -1,0 +1,52 @@
+# Settings dialog
+
+Tickets: #330 (dialog), #334 (paths per project). Reference: the `Settings` dialog of PhpStorm
+(`ShowSettings`, `Ctrl+Alt+S`; texts of the pages from the installed PhpStorm 2026.3 where they
+are quoted). Not compared on screen with a running PhpStorm.
+
+Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are chosen by
+`phpr_project::ExecutablePaths`.
+
+## Behavior
+
+- `File | Settings...` and `Ctrl+Alt+S` open the dialog; `Escape` or `Cancel` closes it and writes
+  nothing; `Enter` or `OK` writes and closes; `Apply` writes and keeps it open. Everything is
+  written to the user's `settings.json` through the settings store, on the UI thread as the other
+  settings (a small file).
+- A tree at the left with a search field (`Tab` goes between the search and the page): the groups
+  `Appearance & Behavior` (page `System Settings`), `Version Control` (page `Git`) and the page
+  `PHP`. The search matches the names and what is on a page (`reopen`, `executable`, ...).
+- `System Settings`: `Reopen projects on startup` (`reopen_last_project`); click or `Space`. Takes
+  effect at the next start.
+- `Git`: `Path to Git executable:` and `Test`.
+- `PHP`: `CLI Interpreter:` and `Test`. Nothing runs PHP yet, so the setting has no effect on the
+  window so far.
+- With a project open, `Git` and `PHP` ask for whom the path is set: `This project`, or `All
+  projects in <distribution>` (a project in WSL) / `All local projects`. Each has its own value; an
+  empty one removes the setting. Without a project (the Welcome screen) only the second exists, and
+  it is for local projects.
+- Under the field the page says which setting is in effect for the project: the path set for the
+  project, for its distribution, for all local projects, or none (`git` from the `PATH`, `php` as the
+  login shell of the distribution finds it). It follows what is typed.
+- `Test` runs the program that is typed (for the folder of the project, or a temporary folder
+  without one) off the UI thread and shows the answer: `git 2.51.1`, `PHP 8.3.6 (/usr/bin/php)`, or
+  why it could not be run (not found, too old, ...). Typing clears the answer.
+
+## Where the paths are stored (#334)
+
+In `settings.json`: `git.path`, `git.wsl_paths.<distribution>`, `git.projects.<key>` and the same
+for `php`. The key of a project is its folder written in one form (`/`, the distribution in lower
+case, `\wsl$` and `\wsl.localhost` the same, lower case on Windows). The order is: the project
+(the longest key that starts the folder, so a folder inside a project belongs to it), then its
+distribution or, for a local folder, the general path, then the default. A path is **never** read
+from a file of the project: a cloned repository must not choose a program PHPR starts.
+
+## Not there yet
+
+- Other pages (editor, keymap, themes, plugins, `Languages & Frameworks`), a list of several PHP
+  interpreters with names, and the check of `php.ini`, Composer and the language level.
+- A chooser for the file (`...` button) and `Detect`; the path is typed.
+- Keyboard use of the scope buttons (a click chooses), a `Reset` and the hint `Not saved` while
+  the dialog has changes.
+- The note for a blocked `.envrc` of a Nix environment on the PHP page (#329).
+- Changes to the Git path take effect when the project is opened again.

@@ -28,5 +28,5 @@ itself is stored by `phpr-settings` (`Settings::recent_projects`, ticket #24).
 
 - `Connect to Remote`, plugin and theme
   shortcuts on the right side, the header with the home drop down.
-- A settings dialog for "reopen the last project on start" (#285 added the setting only).
+- "Reopen the last project on start" is in the Settings dialog (#330), see [settings.md](settings.md).
 - `Manage Projects…`.

@@ -4,23 +4,18 @@
 //! project folder, and paths are translated between the Windows and the Linux form at the
 //! boundary.
 
-use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::executables::{ExecutablePaths, Source};
 use crate::location::{Location, WslPath};
 use crate::wsl_shell::{self, NOT_FOUND, PROGRAM_MARK, is_shell_noise};
 
-/// The configured `php` executables.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PhpPaths {
-    /// On the system PHPR runs on; `None` means `php` from the `PATH`.
-    pub local: Option<String>,
-    /// Per WSL distribution; `None` means `php` as the login shell finds it.
-    pub wsl: BTreeMap<String, String>,
-}
+/// The configured `php` executables: for the project, for the WSL distribution, for all local
+/// projects.
+pub type PhpPaths = ExecutablePaths;
 
 /// Why `php` could not be run.
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +63,7 @@ pub struct PhpOutput {
 pub struct PhpInterpreter {
     location: Location,
     program: String,
+    source: Source,
     directory: PathBuf,
 }
 
@@ -77,20 +73,20 @@ impl PhpInterpreter {
     #[must_use]
     pub fn for_directory(directory: &Path, paths: &PhpPaths) -> PhpInterpreter {
         let location = Location::of(directory);
-        let configured = match &location {
-            Location::Wsl(wsl) => paths.wsl.get(wsl.distro()),
-            Location::Local => paths.local.as_ref(),
-        };
-        let program = configured
-            .map(|path| path.trim())
-            .filter(|path| !path.is_empty())
-            .unwrap_or("php")
-            .to_owned();
+        let chosen = paths.choose(directory);
+        let program = chosen.program.unwrap_or_else(|| "php".to_owned());
         PhpInterpreter {
             location,
             program,
+            source: chosen.source,
             directory: directory.to_owned(),
         }
+    }
+
+    /// Which setting decided the program.
+    #[must_use]
+    pub fn source(&self) -> Source {
+        self.source
     }
 
     /// The program that is run: the configured path or `php`.

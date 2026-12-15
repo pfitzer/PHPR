@@ -5965,3 +5965,188 @@ fn the_log_is_narrowed_by_the_tree_and_the_filters(cx: &mut TestAppContext) {
             && log.read_with(&ui.cx, |l, _| l.filter_error().is_none())
     });
 }
+
+/// A program that answers `php -r` with a version and a binary, as the stand-in for `php`.
+#[cfg(windows)]
+fn fake_php(dir: &std::path::Path) -> PathBuf {
+    let path = dir.join("fake-php.cmd");
+    std::fs::write(
+        &path,
+        "@echo off
+echo 8.9.9
+echo fake-binary
+",
+    )
+    .unwrap();
+    path
+}
+
+/// A program that answers `php -r` with a version and a binary, as the stand-in for `php`.
+#[cfg(unix)]
+fn fake_php(dir: &std::path::Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = dir.join("fake-php");
+    std::fs::write(
+        &path,
+        "#!/bin/sh
+echo 8.9.9
+echo fake-binary
+",
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+fn open_settings(ui: &mut Ui) {
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_settings_dialog(w, cx)));
+}
+
+#[gpui_kit::test]
+fn the_settings_dialog_stores_the_paths_per_project_and_everywhere(cx: &mut TestAppContext) {
+    use crate::session::Tool;
+
+    let mut ui = Ui::start(cx, "settings paths", "one\n", Settings::default(), true);
+    let project = ui.dir.clone();
+    let window = ui.window.clone();
+    open_settings(&mut ui);
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.settings_dialog.is_some())
+    );
+    // The path for this project, and the one for all local projects.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            dialog.type_path(Tool::Php, true, "/p/php");
+            dialog.type_path(Tool::Php, false, "/all/php");
+            dialog.type_path(Tool::Git, true, "/p/git");
+        });
+    });
+    // `Cancel` writes nothing.
+    ui.keys("escape");
+    let php = |ui: &Ui, tool| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.executables(tool))
+    };
+    assert!(php(&ui, Tool::Php).projects.is_empty() && php(&ui, Tool::Php).local.is_none());
+    // `OK` (Enter) does.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            dialog.type_path(Tool::Php, true, "/p/php");
+            dialog.type_path(Tool::Php, false, "/all/php");
+            dialog.type_path(Tool::Git, true, "/p/git");
+            dialog.set_reopen(false);
+        });
+    });
+    ui.keys("enter");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.settings_dialog.is_none())
+    );
+    let key = phpr_project::project_key(&project);
+    let stored = php(&ui, Tool::Php);
+    assert_eq!(
+        stored.projects.get(&key).map(String::as_str),
+        Some("/p/php")
+    );
+    assert_eq!(stored.local.as_deref(), Some("/all/php"));
+    assert_eq!(
+        php(&ui, Tool::Git).projects.get(&key).map(String::as_str),
+        Some("/p/git")
+    );
+    assert!(
+        !ui.window
+            .read_with(&ui.cx, |w, _| w.session.reopen_last_project())
+    );
+    // The project's own path comes first; opened again, the dialog shows what is stored.
+    assert_eq!(stored.choose(&project).program.as_deref(), Some("/p/php"));
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            dialog.type_path(Tool::Php, true, "");
+        });
+    });
+    // An empty path removes the setting of the project; the general one stays.
+    ui.keys("enter");
+    let stored = php(&ui, Tool::Php);
+    assert!(stored.projects.is_empty());
+    assert_eq!(stored.local.as_deref(), Some("/all/php"));
+}
+
+#[gpui_kit::test]
+fn the_test_button_runs_the_program_that_is_typed(cx: &mut TestAppContext) {
+    use crate::session::Tool;
+
+    let mut ui = Ui::start(cx, "settings test", "one\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let program = fake_php(&ui.dir);
+    open_settings(&mut ui);
+    // A program that answers like php.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.settings_dialog.as_mut().unwrap().type_path(
+                Tool::Php,
+                true,
+                &program.to_string_lossy(),
+            );
+            this.test_settings_tool(Tool::Php, w, cx);
+        });
+    });
+    let result = |ui: &Ui, tool| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.settings_dialog.as_ref().unwrap().result(tool)
+        })
+    };
+    ui.wait("the answer of php", |ui| result(ui, Tool::Php).is_some());
+    assert_eq!(
+        result(&ui, Tool::Php),
+        Some(Ok("PHP 8.9.9 (fake-binary)".to_owned()))
+    );
+    // A program that does not exist is said, not mistaken for an answer.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.settings_dialog
+                .as_mut()
+                .unwrap()
+                .type_path(Tool::Php, true, "phpr-no-such-php");
+            this.test_settings_tool(Tool::Php, w, cx);
+        });
+    });
+    ui.wait("the message", |ui| result(ui, Tool::Php).is_some());
+    let failed = result(&ui, Tool::Php).unwrap().unwrap_err();
+    assert!(failed.contains("phpr-no-such-php"), "{failed}");
+    // Git of the system answers with its version; a path that is wrong is said.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.settings_dialog
+                .as_mut()
+                .unwrap()
+                .type_path(Tool::Git, true, "");
+            this.test_settings_tool(Tool::Git, w, cx);
+        });
+    });
+    ui.wait("the version of git", |ui| result(ui, Tool::Git).is_some());
+    assert!(
+        result(&ui, Tool::Git)
+            .unwrap()
+            .is_ok_and(|text| text.starts_with("git "))
+    );
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.settings_dialog
+                .as_mut()
+                .unwrap()
+                .type_path(Tool::Git, true, "phpr-no-such-git");
+            this.test_settings_tool(Tool::Git, w, cx);
+        });
+    });
+    ui.wait("the message of git", |ui| {
+        result(ui, Tool::Git).is_some_and(|r| r.is_err())
+    });
+}

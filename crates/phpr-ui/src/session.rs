@@ -185,6 +185,7 @@ impl Session {
         phpr_vcs::GitPaths {
             local: self.settings.git.path.clone(),
             wsl: self.settings.git.wsl_paths.clone(),
+            projects: self.settings.git.projects.clone(),
         }
     }
 
@@ -194,7 +195,93 @@ impl Session {
         phpr_project::PhpPaths {
             local: self.settings.php.path.clone(),
             wsl: self.settings.php.wsl_paths.clone(),
+            projects: self.settings.php.projects.clone(),
         }
+    }
+
+    /// The configured executables of a tool.
+    pub(crate) fn executables(&self, tool: Tool) -> phpr_project::ExecutablePaths {
+        match tool {
+            Tool::Git => self.git_paths(),
+            Tool::Php => self.php_paths(),
+        }
+    }
+
+    /// The paths that are set for a project and for everything it belongs to with it: the
+    /// distribution of a WSL project, else all local projects. Empty where none is set.
+    pub(crate) fn executable_values(
+        &self,
+        tool: Tool,
+        project: Option<&std::path::Path>,
+    ) -> (String, String) {
+        let paths = self.executables(tool);
+        let in_project = project
+            .and_then(|project| paths.projects.get(&phpr_project::project_key(project)))
+            .cloned()
+            .unwrap_or_default();
+        let wide = match project.map(phpr_project::Location::of) {
+            Some(phpr_project::Location::Wsl(wsl)) => paths
+                .wsl
+                .iter()
+                .find(|(distro, _)| distro.eq_ignore_ascii_case(wsl.distro()))
+                .map(|(_, path)| path.clone()),
+            _ => paths.local,
+        };
+        (in_project, wide.unwrap_or_default())
+    }
+
+    /// Stores the paths of a tool: `in_project` for the project (when there is one) and `wide` for
+    /// its distribution or, without a WSL project, for all local projects. An empty path removes
+    /// the setting.
+    pub(crate) fn set_executables(
+        &mut self,
+        tool: Tool,
+        project: Option<&std::path::Path>,
+        in_project: &str,
+        wide: &str,
+    ) {
+        let (local, wsl, projects) = match tool {
+            Tool::Git => (
+                &mut self.settings.git.path,
+                &mut self.settings.git.wsl_paths,
+                &mut self.settings.git.projects,
+            ),
+            Tool::Php => (
+                &mut self.settings.php.path,
+                &mut self.settings.php.wsl_paths,
+                &mut self.settings.php.projects,
+            ),
+        };
+        let (in_project, wide) = (in_project.trim(), wide.trim());
+        if let Some(project) = project {
+            let key = phpr_project::project_key(project);
+            if in_project.is_empty() {
+                projects.remove(&key);
+            } else {
+                projects.insert(key, in_project.to_owned());
+            }
+        }
+        match project.map(phpr_project::Location::of) {
+            Some(phpr_project::Location::Wsl(wsl_path)) => {
+                // The name of the distribution as it is written there already.
+                let name = wsl
+                    .keys()
+                    .find(|distro| distro.eq_ignore_ascii_case(wsl_path.distro()))
+                    .cloned()
+                    .unwrap_or_else(|| wsl_path.distro().to_owned());
+                if wide.is_empty() {
+                    wsl.remove(&name);
+                } else {
+                    wsl.insert(name, wide.to_owned());
+                }
+            }
+            _ => *local = (!wide.is_empty()).then(|| wide.to_owned()),
+        }
+    }
+
+    /// `Reopen projects on startup`.
+    pub(crate) fn set_reopen_last_project(&mut self, reopen: bool) {
+        self.settings.reopen_last_project = reopen;
     }
 
     /// Whether the folder is trusted, itself or through a parent.
@@ -273,6 +360,15 @@ impl Session {
             self.save();
         }
     }
+}
+
+/// The tools whose executable can be set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tool {
+    /// `git`.
+    Git,
+    /// `php`.
+    Php,
 }
 
 /// Converts GPUI window bounds to the persisted form. Fullscreen is stored as a normal window with

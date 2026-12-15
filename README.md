@@ -35,7 +35,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
 
 - **Window:** main menu, tool window stripes, status bar, Darcula and IntelliJ Light.
 - **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
-  start, a [Welcome screen](docs/parity/welcome-screen.md) with the recent projects and a search when no project is open, `File | Recent Projects`, `Clone Repository`, [`New Project`](docs/parity/new-project.md) (choose where the code runs, this system or a running WSL distribution, and browse its folders), [editor groups](docs/parity/editor-tabs.md) (`Split Right`, `Split Down`, the same file in two groups stays equal), `Rename...` (`Shift+F6`) and `Move...` (`F6`, drag and drop) of files and folders with open tabs following, cut/copy/paste of files (also with Explorer), `Copy Path/Reference...`, and the Project view's header buttons and `⋮` menu (behavior options, sort order, file details, speed search).
+  start, a [Welcome screen](docs/parity/welcome-screen.md) with the recent projects and a search when no project is open, `File | Recent Projects`, `Clone Repository`, [`New Project`](docs/parity/new-project.md) (choose where the code runs, this system or a running WSL distribution, and browse its folders), [editor groups](docs/parity/editor-tabs.md) (`Split Right`, `Split Down`, the same file in two groups stays equal), a [Settings dialog](docs/parity/settings.md) (`Ctrl+Alt+S`) with the paths of Git and PHP per project, `Rename...` (`Shift+F6`) and `Move...` (`F6`, drag and drop) of files and folders with open tabs following, cut/copy/paste of files (also with Explorer), `Copy Path/Reference...`, and the Project view's header buttons and `⋮` menu (behavior options, sort order, file details, speed search).
 - **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher, a context menu with close, copy path and pin, a preview tab for single clicks), undo/redo, autosave, encodings and
   line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS, SCSS, Less, Twig, YAML, JSON and XML ([parity notes](docs/parity/web-highlighting.md)).
 - **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
@@ -81,7 +81,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 ## Not there yet
 
 Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol,
-the commit graph, running and testing, a settings dialog, and Docker
+the commit graph, running and testing, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.
 
