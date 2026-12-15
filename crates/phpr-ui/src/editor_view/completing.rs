@@ -136,7 +136,12 @@ impl EditorView {
             )
             .min(caret.column);
         let typed = self.text_between(caret.line, start, caret.column);
-        let completion = Completion::new(items, incomplete, caret.line, start, &typed);
+        let mut completion = Completion::new(items, incomplete, caret.line, start, &typed);
+        // After `->` and `?->` the list holds the members of an object.
+        let before: String = line.chars().take(start).collect();
+        if before.ends_with("->") {
+            completion = completion.for_members(&typed);
+        }
         if completion.len() == 0 {
             self.close_completion(cx);
             return false;

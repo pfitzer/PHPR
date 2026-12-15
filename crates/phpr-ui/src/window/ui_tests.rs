@@ -5493,3 +5493,63 @@ fn pruning_removes_the_records_of_missing_worktrees(cx: &mut TestAppContext) {
         view.read_with(&ui.cx, |v, _| v.paths().len() == 1)
     });
 }
+
+#[gpui_kit::test]
+fn the_members_after_an_arrow_are_listed_as_phpstorm_does(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "member-order", "<?php\n$model->");
+    ui.keys("ctrl-end");
+    let item = |label: &str, filter: &str, kind: u32, origin: &str| phpr_lsp::CompletionItem {
+        label: label.to_owned(),
+        type_text: String::new(),
+        origin: origin.to_owned(),
+        kind,
+        filter_text: filter.to_owned(),
+        start: None,
+        insert: label.to_owned(),
+        caret: label.chars().count(),
+        additional: Vec::new(),
+    };
+    // What `phpantom_lsp` answers after `$model->` for the `Model` of the fixture.
+    let answer = vec![
+        item("owner", "owner", 10, "Model"),
+        item("creator()", "creator", 2, "Model"),
+        item("greet()", "greet", 2, "Greets"),
+        item("__call($name, $arguments)", "__call", 2, "Model"),
+        item("__get($name)", "__get", 2, "Model"),
+    ];
+    let shown = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .map(|editor| editor.read(cx).completion_labels())
+                .unwrap_or_default()
+        })
+    };
+    let window = ui.window.clone();
+    let list = answer.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            let editor = w.active_editor().unwrap().clone();
+            editor.update(cx, |editor, cx| {
+                let asked = phpr_editor::Position { line: 1, column: 8 };
+                editor.show_completion(list, false, asked, false, cx);
+            });
+        });
+    });
+    assert_eq!(shown(&ui), ["creator()", "owner", "greet()"]);
+    // Typing an underscore brings the magic methods.
+    ui.type_text("_");
+    assert_eq!(shown(&ui), ["__call($name, $arguments)", "__get($name)"]);
+    // Another place than an object's members keeps the order of the server.
+    ui.keys("escape ctrl-a");
+    ui.type_text("<?php\nfoo(");
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            let editor = w.active_editor().unwrap().clone();
+            editor.update(cx, |editor, cx| {
+                let asked = phpr_editor::Position { line: 1, column: 4 };
+                editor.show_completion(answer, false, asked, false, cx);
+            });
+        });
+    });
+    assert_eq!(shown(&ui)[0], "owner");
+}

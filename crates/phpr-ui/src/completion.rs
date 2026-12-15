@@ -47,10 +47,48 @@ fn rank(text: &str, typed: &str) -> Option<u8> {
     typed.iter().all(|c| rest.any(|t| t == c)).then_some(1)
 }
 
+/// Orders the members of an object (the answer after `->`) as PhpStorm lists them: the members of
+/// the class that comes first stay first, then those of the next class or trait, and within one
+/// class by name, whether property or method (so the members of PHPDoc `@method` and `@property`
+/// stand among the others). The server puts properties before methods.
+///
+/// Measured in PhpStorm 2026.3 on one case (`docs/parity/php-intelligence.md`): `creator()`,
+/// `owner`, then `greet()` of a trait; the rule is derived from it.
+fn order_members(items: Vec<CompletionItem>) -> Vec<CompletionItem> {
+    let mut origins: Vec<String> = Vec::new();
+    for item in &items {
+        if !origins.contains(&item.origin) {
+            origins.push(item.origin.clone());
+        }
+    }
+    let mut keyed: Vec<(usize, String, CompletionItem)> = items
+        .into_iter()
+        .map(|item| {
+            let group = origins.iter().position(|o| *o == item.origin).unwrap_or(0);
+            let name = if item.filter_text.is_empty() {
+                &item.label
+            } else {
+                &item.filter_text
+            };
+            (group, name.to_lowercase(), item)
+        })
+        .collect();
+    // Stable: equal names keep the order of the server.
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    keyed.into_iter().map(|(_, _, item)| item).collect()
+}
+
+/// Whether an item is a magic method (`__call`, `__get`, ...), which `->` does not offer.
+fn is_magic(item: &CompletionItem) -> bool {
+    item.filter_text.starts_with("__") || item.label.starts_with("__")
+}
+
 /// An open completion list.
 #[derive(Debug, Clone)]
 pub(crate) struct Completion {
     items: Vec<CompletionItem>,
+    /// The members of an object (after `->`): magic methods only show for what starts with `_`.
+    members: bool,
     /// Indexes of the matching items, best first.
     visible: Vec<usize>,
     selected: usize,
@@ -73,6 +111,7 @@ impl Completion {
     ) -> Completion {
         let mut completion = Completion {
             items,
+            members: false,
             visible: Vec::new(),
             selected: 0,
             line,
@@ -83,6 +122,15 @@ impl Completion {
         completion
     }
 
+    /// The list holds the members of an object: ordered as PhpStorm does, without the magic
+    /// methods unless the typed text starts with an underscore.
+    pub(crate) fn for_members(mut self, typed: &str) -> Completion {
+        self.items = order_members(std::mem::take(&mut self.items));
+        self.members = true;
+        self.filter(typed);
+        self
+    }
+
     /// Keeps the items matching `typed`: prefix matches first, then the looser ones, each in the
     /// order of the server. The selection goes back to the first.
     pub(crate) fn filter(&mut self, typed: &str) {
@@ -90,6 +138,7 @@ impl Completion {
             .items
             .iter()
             .enumerate()
+            .filter(|(_, item)| !(self.members && !typed.starts_with('_') && is_magic(item)))
             .filter_map(|(index, item)| Some((rank(&item.filter_text, typed)?, index)))
             .collect();
         ranked.sort_by_key(|&(rank, _)| rank);
@@ -211,6 +260,73 @@ mod tests {
         completion.filter("x");
         assert_eq!(completion.len(), 0);
         assert!(completion.selected_item().is_none());
+    }
+
+    /// An item as `phpantom_lsp` answers after `$model->`.
+    fn member(label: &str, filter: &str, kind: u32, origin: &str) -> CompletionItem {
+        CompletionItem {
+            kind,
+            origin: origin.to_owned(),
+            filter_text: filter.to_owned(),
+            ..item(label)
+        }
+    }
+
+    /// The answer of the server for the `Model` of the fixture: properties first, then methods,
+    /// the magic ones last.
+    fn model_members() -> Vec<CompletionItem> {
+        vec![
+            member("owner", "owner", 10, "Model"),
+            member("creator()", "creator", 2, "Model"),
+            member("greet()", "greet", 2, "Greets"),
+            member("__call($name, $arguments)", "__call", 2, "Model"),
+            member("__get($name)", "__get", 2, "Model"),
+        ]
+    }
+
+    #[test]
+    fn members_are_listed_as_phpstorm_does() {
+        let completion = Completion::new(model_members(), false, 0, 0, "").for_members("");
+        // PhpStorm 2026.3: `creator()`, `owner`, `greet()`; no magic methods.
+        assert_eq!(labels(&completion), ["creator()", "owner", "greet()"]);
+    }
+
+    #[test]
+    fn magic_methods_show_for_an_underscore() {
+        let completion = Completion::new(model_members(), false, 0, 0, "_").for_members("_");
+        assert_eq!(
+            labels(&completion),
+            ["__call($name, $arguments)", "__get($name)"]
+        );
+        // Narrowing keeps working on the same list.
+        let mut completion = Completion::new(model_members(), false, 0, 0, "").for_members("");
+        completion.filter("gr");
+        assert_eq!(labels(&completion), ["greet()"]);
+        completion.filter("__g");
+        assert_eq!(labels(&completion), ["__get($name)"]);
+    }
+
+    #[test]
+    fn other_lists_keep_the_order_of_the_server() {
+        let completion = Completion::new(model_members(), false, 0, 0, "");
+        assert_eq!(labels(&completion).len(), 5);
+        assert_eq!(labels(&completion)[0], "owner");
+    }
+
+    #[test]
+    fn members_of_one_class_are_ordered_by_name_ignoring_case_and_kind() {
+        let items = vec![
+            member("zeta()", "zeta", 2, "A"),
+            member("Beta", "Beta", 10, "A"),
+            member("alpha()", "alpha", 2, "A"),
+            member("parentOne()", "parentOne", 2, "Base"),
+            member("aa()", "aa", 2, "Base"),
+        ];
+        let completion = Completion::new(items, false, 0, 0, "").for_members("");
+        assert_eq!(
+            labels(&completion),
+            ["alpha()", "Beta", "zeta()", "aa()", "parentOne()"]
+        );
     }
 
     #[test]
