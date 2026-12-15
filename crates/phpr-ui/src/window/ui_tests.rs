@@ -5057,6 +5057,11 @@ fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "git parts", numbered, Settings::default(), true);
     let dir = ui.dir.clone();
     git(&dir, &["init", "-q", "-b", "main"]);
+    // The commit of the window runs without the `-c` options of `git`, and CI has no identity.
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["config", "commit.gpgsign", "false"]);
     git(&dir, &["add", "test.php"]);
     git(&dir, &["commit", "-qm", "first"]);
     std::fs::write(dir.join("test.php"), "one\n2\n3\n4\n5\n6\n7\neight\n").unwrap();
