@@ -5708,3 +5708,68 @@ fn a_tab_can_be_moved_into_a_new_group_and_a_file_open_elsewhere_is_shown_there(
         .update(|w, cx| window.update(cx, |this, cx| this.step_group(true, w, cx)));
     assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.active_id()), 2);
 }
+
+#[gpui_kit::test]
+fn the_log_has_a_graph_with_lanes_and_greys_what_is_not_in_the_branch(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git log graph", "one\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "root"]);
+    // A branch that is merged into main, and one that is not.
+    git(&dir, &["switch", "-q", "-c", "feature"]);
+    std::fs::write(dir.join("f.php"), "f\n").unwrap();
+    git(&dir, &["add", "f.php"]);
+    git(&dir, &["commit", "-qm", "feature work"]);
+    git(&dir, &["switch", "-q", "main"]);
+    std::fs::write(dir.join("m.php"), "m\n").unwrap();
+    git(&dir, &["add", "m.php"]);
+    git(&dir, &["commit", "-qm", "main work"]);
+    git(
+        &dir,
+        &["merge", "-q", "--no-ff", "-m", "merge feature", "feature"],
+    );
+    git(&dir, &["switch", "-q", "-c", "side", "HEAD~2"]);
+    std::fs::write(dir.join("s.php"), "s\n").unwrap();
+    git(&dir, &["add", "s.php"]);
+    git(&dir, &["commit", "-qm", "side work"]);
+    git(&dir, &["switch", "-q", "main"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&dir.join("test.php"), w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.show_log(w, cx)));
+    let log = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.log_view().cloned().unwrap());
+    ui.wait("the log", |ui| {
+        log.read_with(&ui.cx, |l, _| l.subjects().len() == 5)
+    });
+    let subjects = log.read_with(&ui.cx, |l, _| l.subjects());
+    let nodes = log.read_with(&ui.cx, |l, _| l.graph_nodes());
+    assert_eq!(nodes.len(), subjects.len(), "{subjects:?}");
+    // Only `side work` is not in main, and the history needs more than one lane.
+    for (subject, (_, reachable)) in subjects.iter().zip(&nodes) {
+        assert_eq!(*reachable, subject != "side work", "{subject}");
+    }
+    assert!(log.read_with(&ui.cx, |l, _| l.graph_lanes()) >= 2);
+    // A search shows commits that are not connected: no graph then.
+    ui.cx
+        .update(|_, cx| log.update(cx, |l, cx| l.set_search("work", cx)));
+    ui.wait("the search", |ui| {
+        log.read_with(&ui.cx, |l, _| l.subjects().len() == 3)
+    });
+    assert!(log.read_with(&ui.cx, |l, _| l.graph_nodes().is_empty()));
+    ui.cx
+        .update(|_, cx| log.update(cx, |l, cx| l.set_search("", cx)));
+    ui.wait("the graph again", |ui| {
+        log.read_with(&ui.cx, |l, _| l.graph_nodes().len() == 5)
+    });
+}

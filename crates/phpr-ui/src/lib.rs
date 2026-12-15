@@ -18,6 +18,7 @@ mod evaluate_dialog;
 mod file_clipboard;
 mod find_dialog;
 mod find_view;
+mod graph_view;
 mod history_view;
 mod icons;
 mod incoming_dialog;
