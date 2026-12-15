@@ -9,7 +9,7 @@ use phpr_project::{LoadedFile, project_key, read_file};
 use phpr_settings::{SavedEditors, SavedGroup, SavedLayout, SavedTab};
 
 use super::MainWindow;
-use crate::editor_groups::{GroupId, Shape};
+use crate::editor_groups::{GroupId, Shape, Taken};
 use crate::editor_view::EditorView;
 
 impl MainWindow {
@@ -59,6 +59,104 @@ impl MainWindow {
             if self.tabs.set_active(id) {
                 self.close_tabs(crate::tabs::CloseSet::All, window, cx);
             }
+        }
+    }
+
+    /// Puts the tabs of a group that was taken out into `target`. A file that is open there
+    /// already is not opened twice; the tab that was active stays the active one.
+    fn merge_into(
+        &mut self,
+        taken: Taken<Entity<EditorView>>,
+        target: GroupId,
+        cx: &mut Context<Self>,
+    ) {
+        let mut active = None;
+        for (position, (editor, pinned)) in taken.items.into_iter().enumerate() {
+            let was_active = taken.active == Some(position);
+            let path = editor.read(cx).path().map(Path::to_owned);
+            let existing = path.as_deref().and_then(|path| {
+                self.tabs
+                    .group(target)?
+                    .iter()
+                    .position(|other| other.read(cx).path() == Some(path))
+            });
+            if let Some(index) = existing {
+                // The other view has the same text; what this one has not written is.
+                editor.update(cx, |editor, cx| editor.save(cx));
+                if was_active {
+                    active = Some(index);
+                }
+                continue;
+            }
+            let Some(tabs) = self.tabs.group_mut(target) else {
+                continue;
+            };
+            let index = tabs.push(editor.clone());
+            if pinned {
+                tabs.toggle_pin(index);
+            }
+            if was_active {
+                active = tabs.iter().position(|other| *other == editor);
+            }
+        }
+        if let (Some(index), Some(tabs)) = (active, self.tabs.group_mut(target)) {
+            tabs.activate(index);
+        }
+    }
+
+    /// What the window shows after groups went.
+    fn groups_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_to_active_tab();
+        self.sync_focus(window, cx);
+        self.update_window_title(window, cx);
+        self.save_editor_state(cx);
+        cx.notify();
+    }
+
+    /// `Unsplit`: the active group goes; its tabs join the group next to it.
+    pub(super) fn unsplit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.tabs.active_id();
+        let Some(taken) = self.tabs.take_group(id) else {
+            return;
+        };
+        self.tab_scrolls.remove(&id);
+        let target = self.tabs.active_id();
+        self.merge_into(taken, target, cx);
+        self.groups_changed(window, cx);
+    }
+
+    /// `Unsplit All`: one group with the tabs of all, the first group's first.
+    pub(super) fn unsplit_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.tabs.ids();
+        let Some(&first) = ids.first() else {
+            return;
+        };
+        let active = self.active_editor().cloned();
+        for id in ids.into_iter().skip(1) {
+            if let Some(taken) = self.tabs.take_group(id) {
+                self.tab_scrolls.remove(&id);
+                self.merge_into(taken, first, cx);
+            }
+        }
+        self.tabs.set_active(first);
+        // The tab that was shown stays the one that is shown.
+        let shown = active.and_then(|active| {
+            self.tabs
+                .group(first)?
+                .iter()
+                .position(|other| *other == active)
+        });
+        if let (Some(index), Some(tabs)) = (shown, self.tabs.group_mut(first)) {
+            tabs.activate(index);
+        }
+        self.groups_changed(window, cx);
+    }
+
+    /// `Change Splitter Orientation`: side by side becomes one above the other, and back.
+    pub(super) fn change_split_orientation(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.change_orientation() {
+            self.save_editor_state(cx);
+            cx.notify();
         }
     }
 

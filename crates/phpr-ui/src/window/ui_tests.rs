@@ -3421,6 +3421,9 @@ fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut Test
             "MoveTabRight",
             "SplitHorizontally",
             "MoveTabDown",
+            "ChangeSplitOrientation",
+            "Unsplit",
+            "UnsplitAll",
             "PinActiveEditorTab",
             "KeepTabOpen",
             "RenameFile",
@@ -3435,6 +3438,9 @@ fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut Test
             "KeepTabOpen",
             "MoveTabRight",
             "MoveTabDown",
+            "ChangeSplitOrientation",
+            "Unsplit",
+            "UnsplitAll",
         ]
     );
     ui.keys("escape");
@@ -3443,7 +3449,17 @@ fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut Test
     open_tab_menu_of(&mut ui, 1);
     let (_, off) = context_menu_entries(&ui).unwrap();
     // The files are not in a WSL distribution and none of the tabs is a preview.
-    assert_eq!(off, ["PHPR.CopyWslPath", "KeepTabOpen"]);
+    // With one group there is no splitter to turn or to remove.
+    assert_eq!(
+        off,
+        [
+            "PHPR.CopyWslPath",
+            "KeepTabOpen",
+            "ChangeSplitOrientation",
+            "Unsplit",
+            "UnsplitAll"
+        ]
+    );
     let texts = ui.window.read_with(&ui.cx, |w, _| {
         let menu = w.context_menu.as_ref().unwrap();
         (
@@ -6292,4 +6308,93 @@ fn closing_and_opening_a_project_brings_back_its_groups(cx: &mut TestAppContext)
         .update(|w, cx| window.update(cx, |this, cx| this.open_project(&root, w, cx)));
     ui.wait("the tabs again", |ui| group_files(ui).len() == 3);
     assert_eq!(group_files(&ui), before);
+}
+
+#[gpui_kit::test]
+fn unsplit_gives_the_tabs_to_the_neighbor_and_does_not_open_a_file_twice(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "unsplit", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    open_tabs(&mut ui, &["a.php", "b.php"]);
+    // `b` is open in a second group as well, and `c` only there.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.split_editor(true, w, cx)));
+    ui.wait("the second group", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tabs.all().count() == 3)
+    });
+    open_tabs(&mut ui, &["c.php"]);
+    assert_eq!(
+        group_files(&ui)
+            .into_iter()
+            .map(|(group, name, ..)| (group, name))
+            .collect::<Vec<_>>(),
+        [
+            (0, "a.php".to_owned()),
+            (0, "b.php".to_owned()),
+            (1, "b.php".to_owned()),
+            (1, "c.php".to_owned())
+        ]
+    );
+    // `Unsplit` of the group that has the focus: `c` is added, `b` is there already.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.unsplit(w, cx)));
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 1);
+    assert_eq!(
+        tab_names(&ui),
+        ["a.php", "b.php", "c.php"].map(str::to_owned)
+    );
+    // The tab that was shown (`c`) is the one that is shown.
+    let shown = ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().map(|editor| editor.read(cx).file_name())
+    });
+    assert_eq!(shown.as_deref(), Some("c.php"));
+    // The only group stays.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.unsplit(w, cx)));
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 1);
+}
+
+#[gpui_kit::test]
+fn unsplit_all_makes_one_group_and_the_orientation_can_be_turned(cx: &mut TestAppContext) {
+    use crate::editor_groups::Layout;
+
+    let mut ui = Ui::start(cx, "unsplit all", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    open_tabs(&mut ui, &["a.php", "b.php"]);
+    for vertical in [true, false] {
+        ui.cx
+            .update(|w, cx| window.update(cx, |this, cx| this.split_editor(vertical, w, cx)));
+        let expected = if vertical { 3 } else { 4 };
+        ui.wait("the group", |ui| {
+            ui.window
+                .read_with(&ui.cx, |w, _| w.tabs.all().count() == expected)
+        });
+    }
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 3);
+    // The innermost split turns, from one above the other to side by side.
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, cx| this.change_split_orientation(cx)));
+    let inner_vertical = ui.window.read_with(&ui.cx, |w, _| match w.tabs.layout() {
+        Layout::Split { second, .. } => {
+            matches!(**second, Layout::Split { vertical: true, .. })
+        }
+        Layout::Group(_) => false,
+    });
+    assert!(inner_vertical);
+    // `Unsplit All`: one group, every file once, the first group's tabs first.
+    let shown = ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().map(|editor| editor.read(cx).file_name())
+    });
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.unsplit_all(w, cx)));
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 1);
+    assert_eq!(tab_names(&ui), ["a.php", "b.php"].map(str::to_owned));
+    let now = ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().map(|editor| editor.read(cx).file_name())
+    });
+    assert_eq!(now, shown);
+    // With one group there is no split to turn.
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, cx| this.change_split_orientation(cx)));
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 1);
 }

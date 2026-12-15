@@ -386,6 +386,9 @@ fn tab_menu() -> MainMenu {
                 action("MoveTabRight"),
                 action("SplitHorizontally"),
                 action("MoveTabDown"),
+                action("ChangeSplitOrientation"),
+                action("Unsplit"),
+                action("UnsplitAll"),
                 MenuItem::Separator,
                 action("PinActiveEditorTab"),
                 action("KeepTabOpen"),
@@ -580,6 +583,9 @@ impl MainWindow {
         // Moving the only tab of a group would leave the group empty.
         off("MoveTabRight", self.tabs.len() < 2);
         off("MoveTabDown", self.tabs.len() < 2);
+        off("ChangeSplitOrientation", self.tabs.group_count() < 2);
+        off("Unsplit", self.tabs.group_count() < 2);
+        off("UnsplitAll", self.tabs.group_count() < 2);
         off("SplitVertically", path.is_none());
         off("SplitHorizontally", path.is_none());
         off("RenameFile", path.is_none());
@@ -646,6 +652,9 @@ impl MainWindow {
                     self.split_editor(vertical, window, cx);
                 }
             }
+            "ChangeSplitOrientation" => self.change_split_orientation(cx),
+            "Unsplit" => self.unsplit(window, cx),
+            "UnsplitAll" => self.unsplit_all(window, cx),
             "ShowBookmarks" => self.open_bookmarks(window, cx),
             "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" | "PHPR.CopyWslPath" => {
                 let root = self.project_view.read(cx).project_root();
