@@ -633,7 +633,7 @@ impl EditorView {
     /// The grammar for the file; a text without a file is taken for PHP.
     fn highlight_language(&self) -> Option<phpr_syntax::Language> {
         match &self.path {
-            Some(path) => phpr_syntax::Language::from_extension(path.extension()?.to_str()?),
+            Some(path) => phpr_syntax::Language::from_path(path),
             None => Some(phpr_syntax::Language::Php),
         }
     }

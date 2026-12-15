@@ -42,12 +42,7 @@ impl EditorView {
     /// The suggestions for HTML and CSS files, from static data (ADR 0006): `None` for other
     /// files, `Some` (maybe empty) where the editor completes by itself.
     pub(crate) fn web_completion(&self) -> Option<Vec<CompletionItem>> {
-        let language = self
-            .path
-            .as_deref()?
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .and_then(phpr_syntax::Language::from_extension)?;
+        let language = phpr_syntax::Language::from_path(self.path.as_deref()?)?;
         if !matches!(
             language,
             phpr_syntax::Language::Html | phpr_syntax::Language::Css
