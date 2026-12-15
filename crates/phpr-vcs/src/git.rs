@@ -8,6 +8,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use phpr_project::WslPath;
+use phpr_project::wsl_shell::{self, NOT_FOUND, PROGRAM_MARK, is_shell_noise as shell_noise};
 
 use crate::console::Console;
 use crate::status::Status;
@@ -16,28 +17,6 @@ use crate::trust::is_trusted;
 /// The oldest git that has everything used here (`--pathspec-from-file`).
 pub const MINIMUM_VERSION: Version = Version(2, 26, 0);
 
-/// What `env` returns when the program does not exist.
-const NOT_FOUND: i32 = 127;
-
-/// Run by `sh` in a distribution: starts the user's login shell, interactive so that it reads
-/// everything the Terminal reads, and in it `$1` (a script) with the remaining arguments. Shells
-/// that do not understand `sh` syntax are replaced by `bash`.
-const IN_LOGIN_SHELL: &str = r#"inner=$1; shift
-shell=$(getent passwd "$(id -u)" | cut -d: -f7)
-case ${shell##*/} in bash|zsh|sh|dash|ksh) ;; *) shell=bash ;; esac
-exec "$shell" -ilc 'exec sh -c "$0" sh "$@"' "$inner" "$@""#;
-
-/// What the script below writes in front of the path of the program it runs.
-const PROGRAM_MARK: &str = "phpr-program:";
-
-/// Loads the environment `direnv` gives the folder, if `direnv` is installed (it refuses folders
-/// whose `.envrc` the user has not allowed), says which program is found there and runs it.
-const WITH_DIRENV: &str = r#"report='printf "phpr-program:%s\n" "$(command -v "$1")" >&2; exec "$@"'
-if command -v direnv >/dev/null 2>&1; then
-exec direnv exec . sh -c "$report" sh "$@"
-fi
-exec sh -c "$report" sh "$@""#;
-
 /// Where a program of the distribution runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Environment {
@@ -45,12 +24,6 @@ pub(crate) enum Environment {
     Plain,
     /// With what the user's shell and `direnv` set up, for hooks and the tools they call.
     Shell,
-}
-
-/// What a shell without a terminal says about that.
-fn shell_noise(line: &str) -> bool {
-    line.contains("cannot set terminal process group")
-        || line.contains("no job control in this shell")
 }
 
 fn locked(line: &Mutex<String>) -> MutexGuard<'_, String> {
@@ -270,24 +243,14 @@ impl Git {
         // Only changed on Windows (below).
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut command = match (&self.system, WslPath::parse(&self.directory)) {
-            (System::Wsl(distro), Some(wsl)) => {
-                let mut command = Command::new("wsl.exe");
-                command.args(["-d", distro, "--cd", wsl.linux_path(), "--exec", "env"]);
-                command.args(
-                    variables
-                        .iter()
-                        .map(|(name, value)| format!("{name}={value}")),
-                );
-                if environment == Environment::Shell {
-                    // `direnv` would list the names of all variables it sets.
-                    command.arg("DIRENV_LOG_FORMAT=");
-                    command.args(["sh", "-c", IN_LOGIN_SHELL, "sh", WITH_DIRENV]);
-                }
-                command.arg(&self.program).args(args);
-                // The messages of `wsl.exe` itself.
-                command.env("WSL_UTF8", "1");
-                command
-            }
+            (System::Wsl(distro), Some(wsl)) => wsl_shell::command(
+                distro,
+                wsl.linux_path(),
+                variables,
+                environment == Environment::Shell,
+                &self.program,
+                args,
+            ),
             _ => {
                 let mut command = Command::new(&self.program);
                 command.arg("-C").arg(&self.directory).args(args);

@@ -99,3 +99,14 @@ Option 2.
 6. Terminal tool window with the shell of the distribution (needs a terminal emulator; its own
    design decision).
 7. PHP interpreter of the distribution (needed with Run/Test features).
+
+## Status of the follow-up tickets
+
+- **PHP interpreter of the distribution (#91):** `phpr_project::PhpInterpreter`. The program is the
+  path in `php.wsl_paths.<distribution>` of the settings file, else `php` as the login shell and
+  `direnv` of the distribution find it (the same start as for Git hooks, `phpr_project::wsl_shell`).
+  `detect()` asks for `PHP_VERSION` and `PHP_BINARY`; `run()` starts it in the project folder with
+  the arguments that are paths of the distribution translated to Linux paths; `local_paths_in()`
+  turns the Linux paths in what it wrote into `\wsl.localhost\...` paths. Local projects use
+  `php.path` or `php` from the `PATH`. There is no settings dialog and no feature that runs PHP yet
+  (Run and Test); nothing in the window uses it so far.

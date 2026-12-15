@@ -188,6 +188,15 @@ impl Session {
         }
     }
 
+    /// The configured PHP interpreters.
+    #[allow(dead_code, reason = "used by the Run and Test features")]
+    pub(crate) fn php_paths(&self) -> phpr_project::PhpPaths {
+        phpr_project::PhpPaths {
+            local: self.settings.php.path.clone(),
+            wsl: self.settings.php.wsl_paths.clone(),
+        }
+    }
+
     /// Whether the folder is trusted, itself or through a parent.
     pub(crate) fn is_trusted(&self, folder: &std::path::Path) -> bool {
         phpr_vcs::is_trusted(folder, &self.settings.trusted_projects)
