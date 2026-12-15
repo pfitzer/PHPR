@@ -22,6 +22,7 @@ mod graph_view;
 mod history_view;
 mod icons;
 mod incoming_dialog;
+mod log_filters;
 mod log_view;
 mod mappings_dialog;
 mod merge_view;

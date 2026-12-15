@@ -1489,3 +1489,183 @@ fn adding_listing_removing_and_pruning_worktrees() {
     repository.prune_worktrees().unwrap();
     assert_eq!(repository.worktrees().unwrap().len(), 1);
 }
+
+/// Commits a change of `file` as `author` on `date` (`2026-01-10`).
+fn commit_as(folder: &Folder, file: &str, text: &str, message: &str, author: &str, date: &str) {
+    folder.write(file, text);
+    folder.git(&["add", file]);
+    let when = format!("{date}T12:00:00");
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&folder.0)
+        .args(["commit", "-q", "-m", message])
+        .env("GIT_AUTHOR_NAME", author)
+        .env(
+            "GIT_AUTHOR_EMAIL",
+            format!("{}@example.com", author.to_lowercase().replace(' ', ".")),
+        )
+        .env("GIT_AUTHOR_DATE", &when)
+        .env("GIT_COMMITTER_NAME", author)
+        .env("GIT_COMMITTER_EMAIL", "c@example.com")
+        .env("GIT_COMMITTER_DATE", &when)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn subjects(commits: &[phpr_vcs::LogCommit]) -> Vec<&str> {
+    commits.iter().map(|c| c.subject.as_str()).collect()
+}
+
+#[test]
+fn the_log_is_narrowed_by_text_user_date_path_and_branch() {
+    let folder = Folder::new("log filters");
+    folder.git(&["init", "-q", "-b", "main"]);
+    commit_as(
+        &folder,
+        "src/a.php",
+        "1\n",
+        "Add a",
+        "Ann Lee",
+        "2026-01-10",
+    );
+    commit_as(
+        &folder,
+        "docs/readme.md",
+        "r\n",
+        "Fix the Docs (draft)",
+        "Bob Roe",
+        "2026-02-10",
+    );
+    commit_as(
+        &folder,
+        "src/a.php",
+        "2\n",
+        "fix a bug",
+        "Ann Lee",
+        "2026-03-10",
+    );
+    folder.git(&["switch", "-q", "-c", "topic"]);
+    commit_as(
+        &folder,
+        "src/t.php",
+        "t\n",
+        "Topic work",
+        "Bob Roe",
+        "2026-04-10",
+    );
+    folder.git(&["tag", "v1", "main"]);
+    folder.git(&["switch", "-q", "main"]);
+    let repository = open(&folder.0).unwrap();
+    let filter = phpr_vcs::LogFilter::default;
+    let log = |f: &phpr_vcs::LogFilter| repository.log_filtered(0, 50, f).unwrap();
+
+    // Everything: all branches, newest first.
+    assert_eq!(
+        subjects(&log(&filter())),
+        ["Topic work", "fix a bug", "Fix the Docs (draft)", "Add a"]
+    );
+    // Text: literal and without regard to case by default, also with parentheses.
+    let text = |t: &str| phpr_vcs::LogFilter {
+        text: t.to_owned(),
+        ..filter()
+    };
+    assert_eq!(
+        subjects(&log(&text("fix"))),
+        ["fix a bug", "Fix the Docs (draft)"]
+    );
+    assert_eq!(
+        subjects(&log(&text("docs (draft)"))),
+        ["Fix the Docs (draft)"]
+    );
+    // The case counts when asked, and a regular expression when asked.
+    let exact = phpr_vcs::LogFilter {
+        text: "fix".to_owned(),
+        case_sensitive: true,
+        ..filter()
+    };
+    assert_eq!(subjects(&log(&exact)), ["fix a bug"]);
+    let regex = phpr_vcs::LogFilter {
+        text: "^(Add|Topic)".to_owned(),
+        regex: true,
+        ..filter()
+    };
+    assert_eq!(subjects(&log(&regex)), ["Topic work", "Add a"]);
+    // A regular expression that is not valid is an error, not an empty list.
+    let invalid = phpr_vcs::LogFilter {
+        text: "(".to_owned(),
+        regex: true,
+        ..filter()
+    };
+    assert!(repository.log_filtered(0, 50, &invalid).is_err());
+    // User: by name, literally.
+    let user = |u: &str| phpr_vcs::LogFilter {
+        user: u.to_owned(),
+        ..filter()
+    };
+    assert_eq!(subjects(&log(&user("Ann Lee"))), ["fix a bug", "Add a"]);
+    assert_eq!(
+        subjects(&log(&user("bob"))),
+        ["Topic work", "Fix the Docs (draft)"]
+    );
+    // The dot is not a wild card: `A.n Lee` would match `Ann Lee` as an expression.
+    assert!(log(&user("A.n Lee")).is_empty());
+    let as_regex = phpr_vcs::LogFilter {
+        user: "A.n Lee".to_owned(),
+        regex: true,
+        ..filter()
+    };
+    assert_eq!(subjects(&log(&as_regex)), ["fix a bug", "Add a"]);
+    // Dates.
+    let days = |since: &str, until: &str| phpr_vcs::LogFilter {
+        since: since.to_owned(),
+        until: until.to_owned(),
+        ..filter()
+    };
+    assert_eq!(
+        subjects(&log(&days("2026-02-01", "2026-03-31"))),
+        ["fix a bug", "Fix the Docs (draft)"]
+    );
+    assert_eq!(subjects(&log(&days("2026-04-01", ""))), ["Topic work"]);
+    assert_eq!(subjects(&log(&days("", "2026-01-31"))), ["Add a"]);
+    // Paths: a file, a folder.
+    let paths = |p: &[&str]| phpr_vcs::LogFilter {
+        paths: p.iter().map(|p| (*p).to_owned()).collect(),
+        ..filter()
+    };
+    assert_eq!(
+        subjects(&log(&paths(&["src/a.php"]))),
+        ["fix a bug", "Add a"]
+    );
+    assert_eq!(subjects(&log(&paths(&["docs"]))), ["Fix the Docs (draft)"]);
+    // Branches: only what is reachable from them.
+    let on = |r: &[&str]| phpr_vcs::LogFilter {
+        revisions: r.iter().map(|r| (*r).to_owned()).collect(),
+        ..filter()
+    };
+    assert_eq!(
+        subjects(&log(&on(&["refs/heads/main"]))),
+        ["fix a bug", "Fix the Docs (draft)", "Add a"]
+    );
+    assert_eq!(
+        subjects(&log(&on(&["refs/tags/v1"]))),
+        ["fix a bug", "Fix the Docs (draft)", "Add a"]
+    );
+    assert_eq!(subjects(&log(&on(&["HEAD", "refs/heads/topic"]))).len(), 4);
+    // Everything together: Bob, in the second quarter, in `src`, on `topic`.
+    let all = phpr_vcs::LogFilter {
+        text: "work".to_owned(),
+        user: "Bob".to_owned(),
+        since: "2026-04-01".to_owned(),
+        paths: vec!["src".to_owned()],
+        revisions: vec!["refs/heads/topic".to_owned()],
+        ..filter()
+    };
+    assert_eq!(subjects(&log(&all)), ["Topic work"]);
+    // The id still finds its commit, with the other filters off.
+    let id = log(&filter())[3].id.clone();
+    assert_eq!(subjects(&log(&text(&id[..8])))[0], "Add a");
+    // Tags and authors, for the lists of the Log.
+    assert_eq!(repository.tags().unwrap(), ["v1"]);
+    assert_eq!(repository.authors().unwrap(), ["Ann Lee", "Bob Roe"]);
+}

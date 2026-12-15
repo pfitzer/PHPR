@@ -5811,3 +5811,157 @@ fn the_log_details_take_half_the_width_and_the_divider_moves_them(cx: &mut TestA
         .update(|_, cx| log.update(cx, |l, cx| l.drag_divider_to(px(1990.0), cx)));
     assert_eq!(log.read_with(&ui.cx, |l, _| l.details_share()), 0.2);
 }
+
+#[gpui_kit::test]
+fn the_log_is_narrowed_by_the_tree_and_the_filters(cx: &mut TestAppContext) {
+    use crate::log_filters::Revision;
+    use crate::text_field::TextField;
+
+    let mut ui = Ui::start(cx, "git log filters", "one\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    // The helper commits as `t`.
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first by Ann"]);
+    git(&dir, &["tag", "v1"]);
+    git(&dir, &["switch", "-q", "-c", "topic"]);
+    std::fs::write(dir.join("t.php"), "t\n").unwrap();
+    git(&dir, &["add", "t.php"]);
+    git(
+        &dir,
+        &[
+            "-c",
+            "user.name=Bob Roe",
+            "-c",
+            "user.email=bob@example.com",
+            "commit",
+            "-qm",
+            "topic by Bob",
+        ],
+    );
+    git(&dir, &["switch", "-q", "main"]);
+    std::fs::write(dir.join("m.php"), "m\n").unwrap();
+    git(&dir, &["add", "m.php"]);
+    git(&dir, &["commit", "-qm", "main by Ann"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&dir.join("test.php"), w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.show_log(w, cx)));
+    let log = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.log_view().cloned().unwrap());
+    let subjects = |ui: &Ui| log.read_with(&ui.cx, |l, _| l.subjects());
+    ui.wait("the log and the tree", |ui| {
+        log.read_with(&ui.cx, |l, _| {
+            l.subjects().len() == 3 && !l.tree_names().3.is_empty()
+        })
+    });
+    let (local, remote, tags, authors) = log.read_with(&ui.cx, |l, _| l.tree_names());
+    assert_eq!(
+        (local.len(), remote.len(), tags, authors),
+        (
+            2,
+            0,
+            vec!["v1".to_owned()],
+            vec!["t".to_owned(), "Bob Roe".to_owned()]
+        )
+    );
+
+    // A branch of the tree: only its commits, and the graph stays.
+    ui.cx.update(|_, cx| {
+        log.update(cx, |l, cx| {
+            l.apply(
+                |f| f.revision = Some(Revision::Branch("topic".to_owned())),
+                cx,
+            );
+        });
+    });
+    ui.wait("the commits of topic", |ui| {
+        subjects(ui) == ["topic by Bob", "first by Ann"]
+    });
+    assert_eq!(log.read_with(&ui.cx, |l, _| l.graph_nodes().len()), 2);
+    // A tag, too.
+    ui.cx.update(|_, cx| {
+        log.update(cx, |l, cx| {
+            l.apply(|f| f.revision = Some(Revision::Tag("v1".to_owned())), cx);
+        });
+    });
+    ui.wait("the commits of v1", |ui| subjects(ui) == ["first by Ann"]);
+
+    // The user narrows the list of all branches; the commits found are not connected.
+    ui.cx.update(|_, cx| {
+        log.update(cx, |l, cx| {
+            l.apply(
+                |f| {
+                    f.revision = None;
+                    f.user = TextField::with_text("Bob");
+                },
+                cx,
+            );
+        });
+    });
+    ui.wait("the commits of Bob", |ui| subjects(ui) == ["topic by Bob"]);
+    assert!(log.read_with(&ui.cx, |l, _| l.graph_nodes().is_empty()));
+    // The paths and the text together with the user.
+    ui.cx.update(|_, cx| {
+        log.update(cx, |l, cx| {
+            l.apply(
+                |f| {
+                    f.user = TextField::with_text("");
+                    f.paths = TextField::with_text("m.php");
+                    f.search = TextField::with_text("MAIN");
+                },
+                cx,
+            );
+        });
+    });
+    ui.wait("the commits in m.php", |ui| subjects(ui) == ["main by Ann"]);
+    // The case counts when asked.
+    ui.cx
+        .update(|_, cx| log.update(cx, |l, cx| l.apply(|f| f.case_sensitive = true, cx)));
+    ui.wait("nothing in that case", |ui| subjects(ui).is_empty());
+
+    // A regular expression that is not valid is said, and the list stays.
+    ui.cx.update(|_, cx| {
+        log.update(cx, |l, cx| {
+            l.apply(
+                |f| {
+                    f.paths = TextField::with_text("");
+                    f.case_sensitive = false;
+                    f.search = TextField::with_text("by");
+                },
+                cx,
+            );
+        });
+    });
+    ui.wait("the commits with by", |ui| subjects(ui).len() == 3);
+    ui.cx.update(|_, cx| {
+        log.update(cx, |l, cx| {
+            l.apply(
+                |f| {
+                    f.regex = true;
+                    f.search = TextField::with_text("(");
+                },
+                cx,
+            );
+        });
+    });
+    ui.wait("the message about the expression", |ui| {
+        log.read_with(&ui.cx, |l, _| l.filter_error().is_some())
+    });
+    assert_eq!(subjects(&ui).len(), 3, "the list before stays");
+    ui.cx.update(|_, cx| {
+        log.update(cx, |l, cx| {
+            l.apply(|f| f.search = TextField::with_text("^(first|topic)"), cx);
+        });
+    });
+    ui.wait("the commits of the expression", |ui| {
+        subjects(ui) == ["topic by Bob", "first by Ann"]
+            && log.read_with(&ui.cx, |l, _| l.filter_error().is_none())
+    });
+}

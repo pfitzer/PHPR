@@ -41,6 +41,106 @@ pub struct LogCommit {
     pub refs: Vec<CommitRef>,
 }
 
+/// What the log is narrowed to (the filters of the `Log` tab).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogFilter {
+    /// Words of the message, or the start of an id.
+    pub text: String,
+    /// `text` and `user` are regular expressions, else they are taken literally.
+    pub regex: bool,
+    /// The case of `text` and `user` counts.
+    pub case_sensitive: bool,
+    /// Only the commits reachable from these (`HEAD`, `refs/heads/main`, `refs/tags/v1`); all
+    /// branches and tags if empty.
+    pub revisions: Vec<String>,
+    /// Name or email of the author.
+    pub user: String,
+    /// Not older than this day (`2026-01-31`, or what git understands, `2 weeks ago`).
+    pub since: String,
+    /// Not newer than this day.
+    pub until: String,
+    /// Only commits that change one of these paths or folders.
+    pub paths: Vec<String>,
+}
+
+impl LogFilter {
+    /// Whether nothing narrows the log.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == LogFilter::default() || self.is_only_default_options()
+    }
+
+    fn is_only_default_options(&self) -> bool {
+        self.text.trim().is_empty()
+            && self.revisions.is_empty()
+            && self.user.trim().is_empty()
+            && self.since.trim().is_empty()
+            && self.until.trim().is_empty()
+            && self.paths.is_empty()
+    }
+
+    /// Whether the commits found are all the ancestors of some commits, so that the graph of the
+    /// history is complete: only the branches are chosen.
+    #[must_use]
+    pub fn keeps_history_connected(&self) -> bool {
+        self.text.trim().is_empty()
+            && self.user.trim().is_empty()
+            && self.since.trim().is_empty()
+            && self.until.trim().is_empty()
+            && self.paths.is_empty()
+    }
+}
+
+/// The arguments of `git log` for a page of the log with this filter.
+fn log_args(skip: usize, limit: usize, filter: &LogFilter) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "log",
+        "--date-order",
+        "--decorate=short",
+        &format!("--skip={skip}"),
+        &format!("--max-count={limit}"),
+        FORMAT,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let (text, user) = (filter.text.trim(), filter.user.trim());
+    if !text.is_empty() {
+        args.push(format!("--grep={text}"));
+    }
+    if !user.is_empty() {
+        args.push(format!("--author={user}"));
+    }
+    if !text.is_empty() || !user.is_empty() {
+        if !filter.case_sensitive {
+            args.push("--regexp-ignore-case".to_owned());
+        }
+        // Both patterns are literal, or both are regular expressions.
+        args.push(
+            if filter.regex {
+                "--extended-regexp"
+            } else {
+                "--fixed-strings"
+            }
+            .to_owned(),
+        );
+    }
+    for (option, day) in [("--since", &filter.since), ("--until", &filter.until)] {
+        if !day.trim().is_empty() {
+            args.push(format!("{option}={}", day.trim()));
+        }
+    }
+    if filter.revisions.is_empty() {
+        args.push("--all".to_owned());
+    } else {
+        args.extend(filter.revisions.iter().cloned());
+    }
+    if !filter.paths.is_empty() {
+        args.push("--".to_owned());
+        args.extend(filter.paths.iter().cloned());
+    }
+    args
+}
+
 /// The format of one commit: fields separated by `0x1f`, commits started by `0x01`.
 const FORMAT: &str = "--format=%x01%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s";
 
@@ -128,25 +228,30 @@ impl Repository {
         limit: usize,
         query: Option<&str>,
     ) -> Result<Vec<LogCommit>, GitError> {
-        let (skip, limit) = (format!("--skip={skip}"), format!("--max-count={limit}"));
-        let mut args = vec![
-            "log",
-            "--all",
-            "--date-order",
-            "--decorate=short",
-            &skip,
-            &limit,
-            FORMAT,
-        ];
-        let query = query.map(str::trim).filter(|q| !q.is_empty());
-        let grep = query.map(|q| format!("--grep={q}"));
-        if let Some(grep) = &grep {
-            args.extend([grep.as_str(), "--regexp-ignore-case", "--fixed-strings"]);
-        }
+        let filter = LogFilter {
+            text: query.unwrap_or_default().to_owned(),
+            ..LogFilter::default()
+        };
+        self.log_filtered(skip, limit, &filter)
+    }
+
+    /// A page of the log, newest first, narrowed by `filter`. A commit named by its id (or the
+    /// start of it, four digits or more) comes first on the first page.
+    ///
+    /// # Errors
+    /// If git fails, for example in a repository without commits, or when a regular expression
+    /// is not valid.
+    pub fn log_filtered(
+        &self,
+        skip: usize,
+        limit: usize,
+        filter: &LogFilter,
+    ) -> Result<Vec<LogCommit>, GitError> {
+        let args = log_args(skip, limit, filter);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let mut commits = parse_log(&self.read(&args)?);
-        // A commit named by its id (or the start of it) comes first, on the first page.
-        if skip == "--skip=0"
-            && let Some(query) = query
+        let query = filter.text.trim();
+        if skip == 0
             && query.len() >= 4
             && query.chars().all(|c| c.is_ascii_hexdigit())
             && let Ok(output) = self.read(&["log", "-n", "1", "--decorate=short", FORMAT, query])
@@ -158,6 +263,34 @@ impl Repository {
             }
         }
         Ok(commits)
+    }
+
+    /// The tags, the newest first.
+    ///
+    /// # Errors
+    /// What git said.
+    pub fn tags(&self) -> Result<Vec<String>, GitError> {
+        Ok(self
+            .read(&["tag", "--list", "--sort=-creatordate"])?
+            .lines()
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// The names of the authors in all branches, those with the most commits first.
+    ///
+    /// # Errors
+    /// What git said.
+    pub fn authors(&self) -> Result<Vec<String>, GitError> {
+        Ok(self
+            .read(&["shortlog", "--summary", "--numbered", "--all"])?
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(_, name)| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .collect())
     }
 
     /// One commit by id, with its branches and tags.
@@ -173,6 +306,79 @@ impl Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn args(filter: &LogFilter) -> Vec<String> {
+        log_args(30, 300, filter)
+    }
+
+    #[test]
+    fn without_a_filter_all_branches_are_listed() {
+        let args = args(&LogFilter::default());
+        assert!(args.contains(&"--all".to_owned()));
+        assert!(args.contains(&"--skip=30".to_owned()));
+        assert!(!args.iter().any(|a| a.starts_with("--grep")));
+        assert!(!args.contains(&"--".to_owned()));
+    }
+
+    #[test]
+    fn the_text_is_literal_and_ignores_case_unless_told_otherwise() {
+        let literal = args(&LogFilter {
+            text: "fix (a)".to_owned(),
+            ..LogFilter::default()
+        });
+        assert!(literal.contains(&"--grep=fix (a)".to_owned()));
+        assert!(literal.contains(&"--fixed-strings".to_owned()));
+        assert!(literal.contains(&"--regexp-ignore-case".to_owned()));
+        let regex = args(&LogFilter {
+            text: "fix|bug".to_owned(),
+            regex: true,
+            case_sensitive: true,
+            ..LogFilter::default()
+        });
+        assert!(regex.contains(&"--extended-regexp".to_owned()));
+        assert!(!regex.contains(&"--regexp-ignore-case".to_owned()));
+        assert!(!regex.contains(&"--fixed-strings".to_owned()));
+    }
+
+    #[test]
+    fn user_dates_branches_and_paths_become_options_and_a_path_list() {
+        let filter = LogFilter {
+            user: "A.B (x)".to_owned(),
+            since: "2026-01-01".to_owned(),
+            until: " 2026-02-01 ".to_owned(),
+            revisions: vec!["refs/heads/main".to_owned(), "refs/tags/v1".to_owned()],
+            paths: vec!["src/a.php".to_owned(), "docs".to_owned()],
+            ..LogFilter::default()
+        };
+        let args = args(&filter);
+        // Literal as typed (`--fixed-strings` is in the arguments too).
+        assert!(args.contains(&"--author=A.B (x)".to_owned()), "{args:?}");
+        assert!(args.contains(&"--fixed-strings".to_owned()));
+        assert!(args.contains(&"--since=2026-01-01".to_owned()));
+        assert!(args.contains(&"--until=2026-02-01".to_owned()));
+        assert!(!args.contains(&"--all".to_owned()));
+        let tail: Vec<&str> = args
+            .iter()
+            .rev()
+            .take(5)
+            .rev()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            tail,
+            ["refs/heads/main", "refs/tags/v1", "--", "src/a.php", "docs"]
+        );
+    }
+
+    #[test]
+    fn only_the_branches_keep_the_history_connected() {
+        let mut filter = LogFilter::default();
+        assert!(filter.is_empty() && filter.keeps_history_connected());
+        filter.revisions = vec!["HEAD".to_owned()];
+        assert!(!filter.is_empty() && filter.keeps_history_connected());
+        filter.user = "ann".to_owned();
+        assert!(!filter.keeps_history_connected());
+    }
 
     #[test]
     fn reads_commits_with_parents_and_refs() {
