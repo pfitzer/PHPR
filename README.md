@@ -62,8 +62,8 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   [branch popup](docs/parity/git.md) (switch, create, rename, delete), `Fetch`, `Pull...` and
   `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, the history of
   commit messages, merge and rebase with `Continue`/`Abort`, resolving conflicts
-  (`Accept Yours`, `Accept Theirs`, a three-column `Merge...` dialog with an editable result), `Rollback...` (`Ctrl+Alt+Z`), committing single blocks of a file (checkboxes in the diff), `Stash Changes...` with a `Stash` tab (pop, apply, drop, clear), the `Log` tab (commits of all branches with labels, search by text or hash, the files and the diff of a commit; a click on an annotation jumps to its commit) and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
-  distribution). No commit graph, stash or worktrees yet.
+  (`Accept Yours`, `Accept Theirs`, a three-column `Merge...` dialog with an editable result), `Rollback...` (`Ctrl+Alt+Z`), committing single blocks of a file (checkboxes in the diff), `Stash Changes...` with a `Stash` tab (pop, apply, drop, clear), a `Worktrees` tab (add, open, delete, prune), the `Log` tab (commits of all branches with labels, search by text or hash, the files and the diff of a commit; a click on an annotation jumps to its commit) and a console](docs/parity/git.md), with the Git of the system the code is on (WSL: of that
+  distribution). No commit graph yet.
 - **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
 - **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
   project in WSL the shell of its distribution. Several tabs, a menu to choose the shell, `Open in Terminal` in the Project view, a context menu with copy, paste, select all, clear and scrolling, a scrollbar, and the mouse wheel in full screen programs.
@@ -81,7 +81,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 ## Not there yet
 
 Among others: Find Usages, refactorings, inspections and the Problems view, Go to Class and Symbol,
-the commit graph, stash and worktrees, running and testing, a settings dialog, and Docker
+the commit graph, running and testing, a settings dialog, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.
 

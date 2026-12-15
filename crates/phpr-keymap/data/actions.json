@@ -376,6 +376,18 @@
       "description": ""
     },
     {
+      "id": "Git.Show.WorkingTrees",
+      "group": "Git",
+      "text": "Worktrees\u2026",
+      "description": ""
+    },
+    {
+      "id": "Git.CreateNewWorkingTree",
+      "group": "Git",
+      "text": "New Worktree\u2026",
+      "description": ""
+    },
+    {
       "id": "Git.Branches",
       "group": "Git",
       "text": "_Branches…",

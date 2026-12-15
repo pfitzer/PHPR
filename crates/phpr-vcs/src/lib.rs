@@ -19,6 +19,7 @@ mod stash;
 mod status;
 mod sync;
 mod trust;
+mod worktrees;
 
 pub use branches::{Branches, LocalBranch, Operation};
 pub use clone::{CloneProblem, CloneProgress, clone_repository, repository_name, validate_clone};
@@ -37,3 +38,4 @@ pub use stash::{Stash, StashFile, Unstash};
 pub use status::{Branch, Change, Entry, EntryKind, Status};
 pub use sync::PullMode;
 pub use trust::is_trusted;
+pub use worktrees::{NewWorktree, Worktree};

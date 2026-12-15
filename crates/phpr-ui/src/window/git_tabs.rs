@@ -11,6 +11,7 @@ use super::{MainWindow, color};
 use crate::history_view::HistoryView;
 use crate::log_view::LogView;
 use crate::stash_view::StashView;
+use crate::worktrees_view::{WorktreesEvent, WorktreesView};
 
 /// A tab other than the console.
 pub(super) struct HistoryTab {
@@ -30,6 +31,9 @@ pub(super) struct GitTabs {
     /// The stashes of the repository, made when first shown.
     pub(super) stash: Option<Entity<StashView>>,
     stash_active: bool,
+    /// The worktrees of the repository, made when first shown.
+    pub(super) worktrees: Option<Entity<WorktreesView>>,
+    worktrees_active: bool,
     /// The commit `HEAD` had when the log was read; the log is read again when it moves.
     pub(super) head: Option<String>,
 }
@@ -57,6 +61,11 @@ impl GitTabs {
         {
             return Some(stash.read(cx).focus_handle(cx));
         }
+        if self.worktrees_active
+            && let Some(worktrees) = &self.worktrees
+        {
+            return Some(worktrees.read(cx).focus_handle(cx));
+        }
         self.active_view()
             .map(|view| view.read(cx).focus_handle(cx))
     }
@@ -67,12 +76,19 @@ impl GitTabs {
         self.log_active = false;
         self.stash = None;
         self.stash_active = false;
+        self.worktrees = None;
+        self.worktrees_active = false;
         self.head = None;
     }
 
     #[cfg(test)]
     pub(super) fn log_view(&self) -> Option<&Entity<LogView>> {
         self.log.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn worktrees_view(&self) -> Option<&Entity<WorktreesView>> {
+        self.worktrees.as_ref()
     }
 
     #[cfg(test)]
@@ -123,6 +139,7 @@ impl MainWindow {
         self.git_tabs.active = Some(index);
         self.git_tabs.log_active = false;
         self.git_tabs.stash_active = false;
+        self.git_tabs.worktrees_active = false;
         self.sync_git_view(cx);
         self.change_tool_windows(window, cx, |tool_windows| {
             tool_windows.show("Git");
@@ -142,17 +159,24 @@ impl MainWindow {
             .stash
             .clone()
             .filter(|_| self.git_tabs.stash_active);
+        let worktrees = self
+            .git_tabs
+            .worktrees
+            .clone()
+            .filter(|_| self.git_tabs.worktrees_active);
         let view = match (
             log,
             stash,
+            worktrees,
             self.git_tabs
                 .active
                 .and_then(|i| self.git_tabs.histories.get(i)),
         ) {
-            (Some(log), _, _) => log.into(),
-            (None, Some(stash), _) => stash.into(),
-            (None, None, Some(tab)) => tab.view.clone().into(),
-            (None, None, None) => self.console_view.clone().into(),
+            (Some(log), _, _, _) => log.into(),
+            (None, Some(stash), _, _) => stash.into(),
+            (None, None, Some(worktrees), _) => worktrees.into(),
+            (None, None, None, Some(tab)) => tab.view.clone().into(),
+            (None, None, None, None) => self.console_view.clone().into(),
         };
         self.tool_windows.set_view("Git", Some(view));
         let _ = cx;
@@ -162,6 +186,7 @@ impl MainWindow {
         self.git_tabs.active = tab;
         self.git_tabs.log_active = false;
         self.git_tabs.stash_active = false;
+        self.git_tabs.worktrees_active = false;
         self.sync_git_view(cx);
         self.sync_focus(window, cx);
         cx.notify();
@@ -179,6 +204,7 @@ impl MainWindow {
         }
         self.git_tabs.log_active = true;
         self.git_tabs.stash_active = false;
+        self.git_tabs.worktrees_active = false;
         self.git_tabs.active = None;
         self.sync_git_view(cx);
         self.change_tool_windows(window, cx, |tool_windows| {
@@ -201,6 +227,48 @@ impl MainWindow {
             }
         }
         self.git_tabs.stash_active = true;
+        self.git_tabs.worktrees_active = false;
+        self.git_tabs.log_active = false;
+        self.git_tabs.active = None;
+        self.sync_git_view(cx);
+        self.change_tool_windows(window, cx, |tool_windows| {
+            tool_windows.show("Git");
+            tool_windows.activate("Git");
+        });
+        self.sync_focus(window, cx);
+    }
+
+    /// Shows the `Worktrees` tab; its list is read again when it is shown.
+    pub(super) fn show_worktrees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository.clone() else {
+            self.show_message("There is no Git repository".to_owned(), cx);
+            return;
+        };
+        match self.git_tabs.worktrees.clone() {
+            Some(worktrees) => worktrees.update(cx, |view, cx| view.reload(cx)),
+            None => {
+                let theme = self.theme.clone();
+                let view = cx.new(|cx| WorktreesView::new(theme, repository, cx));
+                cx.subscribe_in(
+                    &view,
+                    window,
+                    |this, _view, event, window, cx| match event {
+                        WorktreesEvent::New => this.open_new_worktree(window, cx),
+                        WorktreesEvent::Open(path) => this.open_project(path, window, cx),
+                        WorktreesEvent::Delete(path) => {
+                            this.ask_delete_worktree(path.clone(), window, cx);
+                        }
+                        WorktreesEvent::Prune(paths) => {
+                            this.ask_prune_worktrees(paths.clone(), window, cx);
+                        }
+                    },
+                )
+                .detach();
+                self.git_tabs.worktrees = Some(view);
+            }
+        }
+        self.git_tabs.worktrees_active = true;
+        self.git_tabs.stash_active = false;
         self.git_tabs.log_active = false;
         self.git_tabs.active = None;
         self.sync_git_view(cx);
@@ -262,7 +330,8 @@ impl MainWindow {
         };
         let console_active = self.git_tabs.active.is_none()
             && !self.git_tabs.log_active
-            && !self.git_tabs.stash_active;
+            && !self.git_tabs.stash_active
+            && !self.git_tabs.worktrees_active;
         let mut header = div().flex().flex_row().items_center().gap(px(4.0));
         if self.repository.is_some() {
             header = header.child(
@@ -278,6 +347,16 @@ impl MainWindow {
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.show_stash(window, cx);
+                })),
+            );
+            header = header.child(
+                tab(
+                    "git-worktrees".into(),
+                    "Worktrees".to_owned(),
+                    self.git_tabs.worktrees_active,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.show_worktrees(window, cx);
                 })),
             );
         }

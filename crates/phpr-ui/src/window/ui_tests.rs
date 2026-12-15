@@ -5339,3 +5339,157 @@ fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
     });
     assert_eq!(view.read_with(&ui.cx, |v, _| v.included().to_vec()), [true]);
 }
+
+/// A repository with one commit in the folder of the window, and a linked worktree next to it.
+fn repository_with_worktree(ui: &mut Ui) -> (PathBuf, PathBuf) {
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    let linked = dir.with_file_name(format!(
+        "{}-linked",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = std::fs::remove_dir_all(&linked);
+    git(
+        &dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "topic",
+            &linked.to_string_lossy(),
+        ],
+    );
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&dir.join("test.php"), w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    (dir, linked)
+}
+
+#[gpui_kit::test]
+fn the_worktrees_tab_lists_adds_and_deletes_worktrees(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git worktrees", "one\n", Settings::default(), true);
+    let (dir, linked) = repository_with_worktree(&mut ui);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.show_worktrees(w, cx)));
+    let view = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.worktrees_view().cloned().unwrap());
+    ui.wait("the two worktrees", |ui| {
+        view.read_with(&ui.cx, |v, _| v.paths().len() == 2)
+    });
+    assert_eq!(
+        view.read_with(&ui.cx, |v, _| v.branches()),
+        [Some("main".to_owned()), Some("topic".to_owned())]
+    );
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.current_index()), Some(0));
+
+    // `New Worktree`: the path follows the branch until it is typed; `Enter` creates it.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_new_worktree(w, cx)));
+    ui.type_text("feature/x");
+    let proposed = ui.window.read_with(&ui.cx, |w, _| {
+        w.worktree_dialog.as_ref().and_then(|d| d.path_text())
+    });
+    let added = dir.with_file_name(format!(
+        "{}-feature-x",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = std::fs::remove_dir_all(&added);
+    assert_eq!(proposed.map(PathBuf::from), Some(added.clone()));
+    ui.keys("enter");
+    ui.wait("the new worktree", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.worktree_dialog.is_none())
+            && added.join("test.php").is_file()
+    });
+    ui.wait("the three worktrees", |ui| {
+        view.read_with(&ui.cx, |v, _| v.paths().len() == 3)
+    });
+
+    // Deleting a worktree with a file git does not know is refused and nothing is lost; the
+    // second answer means it.
+    std::fs::write(added.join("unknown.php"), "x\n").unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.ask_delete_worktree(added.clone(), w, cx)
+        });
+    });
+    ui.keys("enter");
+    ui.wait("the refusal", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.worktree_dialog
+                .as_ref()
+                .is_some_and(|d| !d.is_running() && d.problem().is_some() && d.is_force())
+        })
+    });
+    assert!(added.join("unknown.php").is_file());
+    ui.keys("enter");
+    ui.wait("the deleted worktree", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.worktree_dialog.is_none())
+            && !added.exists()
+    });
+    ui.wait("the two worktrees again", |ui| {
+        view.read_with(&ui.cx, |v, _| v.paths().len() == 2)
+    });
+    std::fs::remove_dir_all(&linked).ok();
+}
+
+#[gpui_kit::test]
+fn pruning_removes_the_records_of_missing_worktrees(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "git worktrees prune",
+        "one\n",
+        Settings::default(),
+        true,
+    );
+    let (_dir, linked) = repository_with_worktree(&mut ui);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.show_worktrees(w, cx)));
+    let view = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.worktrees_view().cloned().unwrap());
+    ui.wait("the two worktrees", |ui| {
+        view.read_with(&ui.cx, |v, _| v.paths().len() == 2)
+    });
+    // Nothing to prune yet: a message, no question.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.ask_prune_worktrees(Vec::new(), w, cx)));
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.worktree_dialog.is_none())
+    );
+
+    std::fs::remove_dir_all(&linked).unwrap();
+    ui.cx.update(|_, cx| view.update(cx, |v, cx| v.reload(cx)));
+    ui.wait("the missing worktree marked", |ui| {
+        view.read_with(&ui.cx, |v, _| v.prunable_paths().len() == 1)
+    });
+    let missing = view.read_with(&ui.cx, |v, _| v.prunable_paths());
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.ask_prune_worktrees(missing.clone(), w, cx)
+        });
+    });
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.worktree_dialog.is_some())
+    );
+    ui.keys("enter");
+    ui.wait("the pruned list", |ui| {
+        view.read_with(&ui.cx, |v, _| v.paths().len() == 1)
+    });
+}
