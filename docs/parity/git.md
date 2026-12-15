@@ -1,4 +1,4 @@
-# Git (#204, #176, #168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
+# Git (#332, #204, #176, #168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
 
 ## Reference
 
@@ -386,6 +386,10 @@ Reference: the `Log` tab of PhpStorm's Git tool window (`Alt+9`).
   of its id (four characters or more). `Escape` clears it. Up/Down move the selection.
 - The right side shows the selected commit, the files it changed (coloured by added, changed,
   deleted) and the diff of the selected file, side by side.
+  The right side starts with half of the width (it was a fixed 520 px, which cut the lines of the
+  diff, #332); the divider between the list and the details can be dragged, between a fifth and
+  four fifths of the width. The share is not kept after a restart. Lines that are still longer
+  than a column are cut: `Shift+Wheel` scrolls them sideways; there is no scrollbar for that.
 - The log is read again when `HEAD` moves (commit, pull, checkout).
 - **Graph (#204):** the first column of the list is the commit graph. Every commit is a dot in a
   lane, lines join it to its parents; a merge opens a lane for each further parent, and lines that

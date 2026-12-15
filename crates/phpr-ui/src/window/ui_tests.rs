@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{
     AppContext as _, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels,
-    Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px, size,
+    Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size,
 };
 use phpr_settings::Settings;
 
@@ -5772,4 +5772,42 @@ fn the_log_has_a_graph_with_lanes_and_greys_what_is_not_in_the_branch(cx: &mut T
     ui.wait("the graph again", |ui| {
         log.read_with(&ui.cx, |l, _| l.graph_nodes().len() == 5)
     });
+}
+
+#[gpui_kit::test]
+fn the_log_details_take_half_the_width_and_the_divider_moves_them(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git log divider", "one\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&dir.join("test.php"), w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.show_log(w, cx)));
+    let log = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.log_view().cloned().unwrap());
+    // Half of a window 2500 px wide leaves more than 500 px for each column of the diff.
+    assert_eq!(log.read_with(&ui.cx, |l, _| l.details_share()), 0.5);
+    let area = Bounds::new(point(px(0.0), px(0.0)), size(px(2000.0), px(600.0)));
+    ui.cx.update(|_, cx| {
+        log.update(cx, |l, cx| {
+            l.set_area(area);
+            l.drag_divider_to(px(1200.0), cx);
+        });
+    });
+    assert!((log.read_with(&ui.cx, |l, _| l.details_share()) - 0.4).abs() < 0.001);
+    // The share stays within bounds, so that neither part can be dragged away.
+    ui.cx
+        .update(|_, cx| log.update(cx, |l, cx| l.drag_divider_to(px(50.0), cx)));
+    assert_eq!(log.read_with(&ui.cx, |l, _| l.details_share()), 0.8);
+    ui.cx
+        .update(|_, cx| log.update(cx, |l, cx| l.drag_divider_to(px(1990.0), cx)));
+    assert_eq!(log.read_with(&ui.cx, |l, _| l.details_share()), 0.2);
 }

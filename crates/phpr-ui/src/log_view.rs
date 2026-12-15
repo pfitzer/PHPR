@@ -1,12 +1,15 @@
 //! The `Log` tab of the Git tool window: the commits of all branches, newest first, and what the
 //! selected one changed.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, canvas, div, px, uniform_list,
 };
 use phpr_syntax::SyntaxTheme;
 use phpr_vcs::{CommitChange, CommitRef, GraphBuilder, GraphRow, LogCommit, RefKind, Repository};
@@ -19,6 +22,10 @@ use crate::theme::Theme;
 use crate::window::color;
 
 const ROW_HEIGHT: f32 = 24.0;
+/// The share of the width the details (the changes of the commit) start with.
+const DETAILS_SHARE: f32 = 0.5;
+/// The smallest and the largest share the divider can be dragged to.
+const DETAILS_SHARES: (f32, f32) = (0.2, 0.8);
 /// Commits read at once.
 const PAGE: usize = 300;
 /// Pages that are read at most to find a commit that was asked for.
@@ -55,6 +62,12 @@ pub(crate) struct LogView {
     selected_file: usize,
     diff: Option<Entity<DiffView>>,
     scroll: UniformListScrollHandle,
+    /// The share of the width that the details take.
+    details_share: f32,
+    /// Where the view was drawn last, for dragging the divider.
+    area: Rc<Cell<Bounds<Pixels>>>,
+    /// The divider is being dragged.
+    resizing: bool,
     /// A commit to select as soon as it is loaded.
     reveal: Option<(String, usize)>,
 }
@@ -91,6 +104,9 @@ impl LogView {
             selected_file: 0,
             diff: None,
             scroll: UniformListScrollHandle::new(),
+            details_share: DETAILS_SHARE,
+            area: Rc::new(Cell::new(Bounds::default())),
+            resizing: false,
             reveal: None,
         };
         view.reload(cx);
@@ -342,6 +358,32 @@ impl LogView {
             self.repository.clone(),
         );
         self.diff = Some(cx.new(|cx| DiffView::embedded(theme, syntax, repository, file, cx)));
+    }
+
+    /// Moves the divider to the mouse.
+    fn drag_divider(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let area = self.area.get();
+        let width = f32::from(area.size.width);
+        if width > 0.0 {
+            let share = f32::from(area.right() - x) / width;
+            self.details_share = share.clamp(DETAILS_SHARES.0, DETAILS_SHARES.1);
+            cx.notify();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn details_share(&self) -> f32 {
+        self.details_share
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_area(&self, area: Bounds<Pixels>) {
+        self.area.set(area);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drag_divider_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        self.drag_divider(x, cx);
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -627,11 +669,22 @@ impl Render for LogView {
                     .into_any_element()
             }
         };
+        let area = Rc::clone(&self.area);
+        let share = self.details_share;
+        // The list and the details share the width; the divider moves the share.
+        let mut list_pane = div().min_w(px(0.0)).h_full().flex().flex_col();
+        list_pane.style().flex_grow = Some(1.0 - share);
+        list_pane.style().flex_basis = Some(px(0.0).into());
+        let mut details_pane = div().min_w(px(0.0)).h_full().overflow_hidden();
+        details_pane.style().flex_grow = Some(share);
+        details_pane.style().flex_basis = Some(px(0.0).into());
         div()
+            .id("log")
             .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_row()
+            .relative()
             .bg(color(editor.background))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
@@ -639,18 +692,47 @@ impl Render for LogView {
                     cx.stop_propagation();
                 }
             }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if this.resizing && event.dragging() {
+                    this.drag_divider(event.position.x, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if std::mem::take(&mut this.resizing) {
+                        cx.notify();
+                    }
+                }),
+            )
+            // Where the view is, for the divider.
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .border_r_1()
-                    .border_color(color(ui.border))
+                canvas(move |bounds, _, _| area.set(bounds), |_, (), _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(
+                list_pane
                     .child(search)
                     .child(div().flex_1().min_h(px(0.0)).child(list)),
             )
-            .child(div().w(px(520.0)).flex_none().h_full().child(details))
+            .child(
+                div()
+                    .id("log-divider")
+                    .w(px(5.0))
+                    .h_full()
+                    .flex_none()
+                    .cursor_col_resize()
+                    .border_l_1()
+                    .border_color(color(ui.border))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.resizing = true;
+                            cx.stop_propagation();
+                        }),
+                    ),
+            )
+            .child(details_pane.child(details))
     }
 }
