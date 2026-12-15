@@ -153,11 +153,7 @@ fn load(repository: &Repository, file: &DiffFile) -> Result<Content, String> {
         return Err("The file is too large to compare".to_owned());
     }
     let new = new.trim_start_matches(|c| u32::from(c) == 0xFEFF);
-    let language = file
-        .path
-        .extension()
-        .and_then(|e| e.to_str())
-        .and_then(Language::from_extension);
+    let language = Language::from_path(&file.path);
     let rows = diff_rows(&old, new);
     let unified = unified_rows(&rows);
     let parts = file.revisions.is_none()

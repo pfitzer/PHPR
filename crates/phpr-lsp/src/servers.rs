@@ -22,8 +22,7 @@ impl ServerKind {
     /// The kind of server for a file, chosen by its extension; `None` if no server handles it.
     #[must_use]
     pub fn of_path(path: &Path) -> Option<Self> {
-        let extension = path.extension()?.to_str()?;
-        match Language::from_extension(extension)? {
+        match Language::from_path(path)? {
             Language::Php => Some(Self::Php),
             Language::JavaScript | Language::TypeScript | Language::Tsx => Some(Self::TypeScript),
             Language::Html
@@ -31,7 +30,9 @@ impl ServerKind {
             | Language::Scss
             | Language::Less
             | Language::Yaml
-            | Language::Twig => None,
+            | Language::Twig
+            | Language::Json
+            | Language::Xml => None,
         }
     }
 

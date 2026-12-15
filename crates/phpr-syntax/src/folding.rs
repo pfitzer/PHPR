@@ -57,7 +57,8 @@ fn region(language: Language, node: Node<'_>) -> Option<(usize, usize)> {
             "comment" => Some(end),
             _ => None,
         },
-        Language::Twig => return None,
+        // Folding of JSON and XML is a ticket of its own.
+        Language::Twig | Language::Json | Language::Xml => return None,
         Language::Yaml => match node.kind() {
             "block_mapping_pair" | "block_sequence_item" | "block_scalar" => Some(end),
             _ => None,
