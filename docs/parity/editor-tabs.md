@@ -96,10 +96,17 @@ PhpStorm 2026.3 (action ids `SplitVertically`, `SplitHorizontally`, `MoveTabRigh
   in the second view undoes what the first one typed too, as a change of the text, which the first
   one follows. PhpStorm shares one document and one undo history.
 
-Not there yet: `Unsplit`, `Unsplit All`,
-`Change Splitter Orientation`, `Stretch Editor to ...`, `Move to Opposite Group`, `Open in Opposite
-Group`, dragging tabs between groups or to the edge of the editor area, resizing groups with the
-divider, and a shared undo history.
+- `Unsplit` (`Unsplit` in the tab menu and `Window | Editor Tabs`, #325): the group that has the focus
+  goes and gives its space to the group next to it. Its tabs are appended there (pinned ones stay
+  pinned), except files that are open there already, which are not opened twice; the tab that was
+  shown stays shown. `Unsplit All` does this for all groups: one group, the tabs of the first
+  group first, the shown tab unchanged. `Change Splitter Orientation` turns the split the group
+  that has the focus is part of: side by side becomes one above the other, and back. All three are
+  greyed out in the tab menu with one group.
+
+Not there yet: `Stretch Editor to ...` (needs the sizes of #326), `Move to Opposite Group`, `Open in
+Opposite Group`, dragging tabs between groups or to the edge of the editor area, resizing groups
+with the divider, and a shared undo history.
 
 ## Restoring the tabs and groups (#324)
 

@@ -39,6 +39,48 @@ impl Layout {
         }
     }
 
+    /// Turns the split that has the group `id` as one of its two parts: side by side becomes one
+    /// above the other and the other way round. Returns whether the group is in a split.
+    fn flip_around(&mut self, id: GroupId) -> bool {
+        match self {
+            Layout::Group(_) => false,
+            Layout::Split {
+                vertical,
+                first,
+                second,
+            } => {
+                if **first == Layout::Group(id) || **second == Layout::Group(id) {
+                    *vertical = !*vertical;
+                    true
+                } else {
+                    first.flip_around(id) || second.flip_around(id)
+                }
+            }
+        }
+    }
+
+    /// The first group of the part that is next to the group `id`.
+    fn neighbor_of(&self, id: GroupId) -> Option<GroupId> {
+        let Layout::Split { first, second, .. } = self else {
+            return None;
+        };
+        let part = if **first == Layout::Group(id) {
+            Some(second)
+        } else if **second == Layout::Group(id) {
+            Some(first)
+        } else {
+            None
+        };
+        match part {
+            Some(part) => {
+                let mut ids = Vec::new();
+                part.collect(&mut ids);
+                ids.first().copied()
+            }
+            None => first.neighbor_of(id).or_else(|| second.neighbor_of(id)),
+        }
+    }
+
     /// Replaces the group `id` by `with`. Returns whether it was found.
     fn replace(&mut self, id: GroupId, with: &mut Option<Layout>) -> bool {
         match self {
@@ -105,6 +147,14 @@ impl<T> Group<T> {
             tabs: Tabs::new(),
         }
     }
+}
+
+/// What is left of a group that was taken out: its tabs in order, whether each is pinned, and
+/// which one was active.
+#[derive(Debug)]
+pub(crate) struct Taken<T> {
+    pub(crate) items: Vec<(T, bool)>,
+    pub(crate) active: Option<usize>,
 }
 
 /// All editor groups; at least one exists, and one is active.
@@ -282,6 +332,39 @@ impl<T> EditorGroups<T> {
         self.layout.replace(before.id, &mut with);
         self.others.push(before);
         id
+    }
+
+    /// Turns the split the active group is in (`Change Splitter Orientation`). Returns whether
+    /// there is one.
+    pub(crate) fn change_orientation(&mut self) -> bool {
+        let id = self.current.id;
+        self.layout.flip_around(id)
+    }
+
+    /// The group whose place a group takes over when it goes: the first of the part next to it.
+    pub(crate) fn sibling_of(&self, id: GroupId) -> Option<GroupId> {
+        self.layout.neighbor_of(id)
+    }
+
+    /// Takes a group out, with its tabs, and gives its space to its neighbor. The neighbor
+    /// becomes the active group if this one was. `None` for the only group.
+    pub(crate) fn take_group(&mut self, id: GroupId) -> Option<Taken<T>> {
+        let target = self.sibling_of(id)?;
+        let tabs = self.group_mut(id)?;
+        let pinned: Vec<bool> = (0..tabs.len()).map(|index| tabs.is_pinned(index)).collect();
+        let active = tabs.active_index();
+        let mut items = Vec::with_capacity(pinned.len());
+        for pinned in pinned {
+            if let Some(item) = tabs.remove(0) {
+                items.push((item, pinned));
+            }
+        }
+        self.layout.remove(id);
+        if self.current.id == id {
+            self.set_active(target);
+        }
+        self.others.retain(|group| group.id != id);
+        Some(Taken { items, active })
     }
 
     /// Removes a group that has no tabs, unless it is the only one; the neighbor that takes its
@@ -521,6 +604,63 @@ mod tests {
         let ids = groups.rebuild(&Shape::Group(0));
         assert_eq!(ids, [1]);
         assert_eq!(groups.group_count(), 1);
+    }
+
+    #[test]
+    fn the_orientation_of_the_split_around_the_active_group_turns() {
+        let mut groups: EditorGroups<&str> = EditorGroups::new();
+        assert!(!groups.change_orientation(), "one group has no split");
+        let right = groups.split(true);
+        let below = groups.split(false);
+        // The active group is the lowest: the inner split turns.
+        assert!(groups.change_orientation());
+        assert_eq!(
+            groups.layout(),
+            &Layout::Split {
+                vertical: true,
+                first: Box::new(Layout::Group(1)),
+                second: Box::new(Layout::Split {
+                    vertical: true,
+                    first: Box::new(Layout::Group(right)),
+                    second: Box::new(Layout::Group(below)),
+                }),
+            }
+        );
+        // The first group: the outer one.
+        groups.set_active(1);
+        assert!(groups.change_orientation());
+        assert!(matches!(
+            groups.layout(),
+            Layout::Split {
+                vertical: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_group_that_is_taken_out_gives_its_tabs_and_its_space_to_the_neighbor() {
+        let mut groups = filled(&["a", "b", "c"]);
+        groups.toggle_pin(0);
+        groups.activate(1);
+        let right = groups.split(true);
+        let below = groups.split(false);
+        assert_eq!(groups.sibling_of(1), Some(right));
+        assert_eq!(groups.sibling_of(right), Some(below));
+        assert_eq!(groups.sibling_of(below), Some(right));
+        // The first group has three tabs, `a` pinned, `b` active.
+        let taken = groups.take_group(1).unwrap();
+        assert_eq!(taken.items, [("a", true), ("b", false), ("c", false)]);
+        assert_eq!(taken.active, Some(1));
+        assert_eq!(groups.ids(), [right, below]);
+        assert_eq!(groups.group_count(), 2);
+        // The active group was `below`; it stays. A taken active group hands over.
+        assert_eq!(groups.active_id(), below);
+        let taken = groups.take_group(below).unwrap();
+        assert!(taken.items.is_empty());
+        assert_eq!(groups.active_id(), right);
+        assert_eq!(groups.layout(), &Layout::Group(right));
+        assert!(groups.take_group(right).is_none(), "the only group stays");
     }
 
     #[test]
