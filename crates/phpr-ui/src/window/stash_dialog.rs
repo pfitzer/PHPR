@@ -100,7 +100,7 @@ impl MainWindow {
                     Ok(()) => {
                         this.stash_dialog = None;
                         // The files on disk went back to the last commit.
-                        for editor in this.tabs.iter().cloned().collect::<Vec<_>>() {
+                        for editor in this.tabs.all().cloned().collect::<Vec<_>>() {
                             editor.update(cx, |editor, cx| editor.reload(cx));
                         }
                         this.show_stash(window, cx);

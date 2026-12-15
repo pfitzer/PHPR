@@ -432,7 +432,7 @@ impl MainWindow {
 
     fn open_files(&self, cx: &Context<Self>) -> Vec<OpenFile> {
         self.tabs
-            .iter()
+            .all()
             .filter_map(|editor| {
                 let editor = editor.read(cx);
                 let path = editor.path()?.to_owned();
@@ -443,7 +443,7 @@ impl MainWindow {
 
     fn set_bases(&mut self, commit: Option<String>, bases: &[Base], cx: &mut Context<Self>) {
         for (path, text) in bases {
-            for editor in self.tabs.iter() {
+            for editor in self.tabs.all() {
                 if editor.read(cx).path() == Some(path.as_path()) {
                     let (commit, text) = (commit.clone(), text.clone());
                     editor.update(cx, |editor, cx| editor.set_base(commit, text, cx));
@@ -453,7 +453,7 @@ impl MainWindow {
     }
 
     fn clear_bases(&mut self, cx: &mut Context<Self>) {
-        for editor in self.tabs.iter() {
+        for editor in self.tabs.all() {
             if editor.read(cx).base_commit().is_some() {
                 editor.update(cx, |editor, cx| editor.set_base(None, None, cx));
             }

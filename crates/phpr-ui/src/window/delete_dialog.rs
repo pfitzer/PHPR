@@ -111,7 +111,7 @@ impl MainWindow {
         let (path, disposal) = (dialog.path.clone(), dialog.disposal);
         // What goes to the recycle bin should be what the editors show.
         if disposal == Disposal::RecycleBin {
-            for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+            for editor in self.tabs.all().cloned().collect::<Vec<_>>() {
                 if editor.read(cx).path().is_some_and(|p| p.starts_with(&path)) {
                     editor.update(cx, |editor, _cx| editor.save_now());
                 }
@@ -153,23 +153,15 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let gone: Vec<usize> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, editor)| {
-                editor
-                    .read(cx)
-                    .path()
-                    .is_some_and(|p| p.starts_with(path) && !p.exists())
-            })
-            .map(|(index, _)| index)
-            .collect();
-        for index in gone.into_iter().rev() {
-            if let Some(closed) = self.tabs.remove(index)
-                && let Some(path) = closed.read(cx).path()
-            {
-                self.sync_close(path);
+        let closed = self.tabs.remove_matching(|editor| {
+            editor
+                .read(cx)
+                .path()
+                .is_some_and(|p| p.starts_with(path) && !p.exists())
+        });
+        for editor in closed {
+            if let Some(path) = editor.read(cx).path() {
+                self.sync_close(path, cx);
             }
         }
         self.scroll_to_active_tab();

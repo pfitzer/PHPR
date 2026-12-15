@@ -771,7 +771,7 @@ impl MainWindow {
     }
 
     fn refresh_debug_marks(&self, cx: &mut Context<Self>) {
-        let editors: Vec<_> = self.tabs.iter().cloned().collect();
+        let editors: Vec<_> = self.tabs.all().cloned().collect();
         for editor in editors {
             self.show_breakpoints_in(&editor, cx);
         }

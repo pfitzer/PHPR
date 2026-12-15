@@ -33,7 +33,7 @@ pub(crate) const WELCOME_ACTIONS: [&str; 2] = [WELCOME_OPEN, WELCOME_REMOVE];
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 78] = [
+const WINDOW_ACTIONS: [&str; 84] = [
     crate::desktop_entry::ACTION,
     "PhprDebugPathMappings",
     "EvaluateExpression",
@@ -51,6 +51,12 @@ const WINDOW_ACTIONS: [&str; 78] = [
     "Git.Pull",
     "Vcs.UpdateProject",
     "Git.Branches",
+    "SplitVertically",
+    "SplitHorizontally",
+    "MoveTabRight",
+    "MoveTabDown",
+    "NextSplitter",
+    "PrevSplitter",
     "Git.Stash",
     "Git.Show.Stash",
     "Git.Show.WorkingTrees",

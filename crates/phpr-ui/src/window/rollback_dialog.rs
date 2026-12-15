@@ -123,7 +123,7 @@ impl MainWindow {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 // Whatever was restored or removed, the editors must show the disk.
-                for editor in this.tabs.iter().cloned().collect::<Vec<_>>() {
+                for editor in this.tabs.all().cloned().collect::<Vec<_>>() {
                     let open = editor
                         .read(cx)
                         .path()

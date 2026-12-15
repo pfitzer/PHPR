@@ -69,9 +69,10 @@ impl MainWindow {
             return;
         }
         // An edited preview tab is kept.
-        let index = self.tabs.iter().position(|open| open == editor);
-        if let Some(index) = index {
-            self.tabs.set_preview(index, false);
+        if let Some((group, index)) = self.tabs.find(|open| open == editor)
+            && let Some(tabs) = self.tabs.group_mut(group)
+        {
+            tabs.set_preview(index, false);
         }
         let Some(place) = place_of(editor.read(cx)) else {
             return;
@@ -166,7 +167,7 @@ impl MainWindow {
     /// The text of a line of an open file.
     fn line_of(&self, place: &Place, cx: &Context<Self>) -> String {
         self.tabs
-            .iter()
+            .all()
             .map(|e| e.read(cx))
             .find(|e| e.path() == Some(place.path.as_path()))
             .and_then(|e| e.document().buffer().line_text(place.line).ok())

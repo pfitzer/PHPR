@@ -71,7 +71,7 @@ impl MainWindow {
                 );
             }
         }
-        for editor in self.tabs.iter() {
+        for editor in self.tabs.all() {
             let (path, text) = editor.update(cx, |editor, _| {
                 // The text sent now contains every change so far.
                 editor.take_lsp_changes();
@@ -112,6 +112,15 @@ impl MainWindow {
         if self.intelligence.is_empty() {
             return;
         }
+        // A file open in two groups is one document for the server.
+        let path = editor.read(cx).path().map(Path::to_owned);
+        if path.is_some_and(|path| {
+            self.tabs
+                .all()
+                .any(|other| other != editor && other.read(cx).path() == Some(path.as_path()))
+        }) {
+            return;
+        }
         let (path, text) = editor.update(cx, |editor, _| {
             editor.take_lsp_changes();
             (
@@ -128,6 +137,7 @@ impl MainWindow {
     pub(super) fn sync_changes(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
         let changes = editor.update(cx, |editor, _| editor.take_lsp_changes());
         self.note_changes(editor, &changes, cx);
+        self.sync_siblings(editor, &changes, cx);
         let servers = &self.intelligence;
         let pending = editor.update(cx, |editor, _| {
             if changes.is_empty() || servers.is_empty() {
@@ -145,7 +155,15 @@ impl MainWindow {
     }
 
     /// Tells the server that a document was closed.
-    pub(super) fn sync_close(&self, path: &Path) {
+    pub(super) fn sync_close(&self, path: &Path, cx: &Context<Self>) {
+        // Another group may still show the file.
+        if self
+            .tabs
+            .all()
+            .any(|editor| editor.read(cx).path() == Some(path))
+        {
+            return;
+        }
         self.intelligence.close(path.to_owned());
     }
 
