@@ -241,6 +241,8 @@ pub struct MainWindow {
     focus_after_dialog: bool,
     /// The window is being closed: its handle is gone soon, so it is not asked anything.
     closing: bool,
+    /// The saved tabs and groups stay as they are: they are being restored or closed on purpose.
+    keep_editor_state: bool,
     /// Grows with every opened project, which ends the reading for the previous one.
     git_generation: u64,
     /// The open Find in Files dialog, if any.
@@ -505,6 +507,7 @@ impl MainWindow {
             push_seq: 0,
             focus_after_dialog: false,
             closing: false,
+            keep_editor_state: false,
             git_generation: 0,
             find_dialog: None,
             evaluate_dialog: None,
@@ -1032,6 +1035,18 @@ impl MainWindow {
             }
         };
         let root = project.root().to_string_lossy().into_owned();
+        // The tabs of another project go with it, and come back when it is opened again.
+        let other = self
+            .project_view
+            .read(cx)
+            .project_root()
+            .is_some_and(|old| old != project.root());
+        if other {
+            self.write_editor_state(cx);
+            self.keep_editor_state = true;
+            self.close_all_groups(window, cx);
+            self.keep_editor_state = false;
+        }
         self.project_view
             .update(cx, |view, cx| view.set_project(project, cx));
         self.start_file_index(PathBuf::from(&root), cx);
@@ -1046,6 +1061,7 @@ impl MainWindow {
         self.session.save();
         self.refresh_recent_menu();
         self.update_window_title(window, cx);
+        self.restore_editors(Path::new(&root), window, cx);
         cx.notify();
     }
 
@@ -1261,6 +1277,7 @@ impl MainWindow {
         self.tool_windows.deactivate();
         self.sync_focus(window, cx);
         self.update_window_title(window, cx);
+        self.save_editor_state(cx);
         cx.notify();
     }
 
@@ -1285,6 +1302,7 @@ impl MainWindow {
         self.scroll_to_active_tab();
         self.sync_focus(window, cx);
         self.update_window_title(window, cx);
+        self.save_editor_state(cx);
         cx.notify();
     }
 
@@ -1351,6 +1369,10 @@ impl MainWindow {
 
     /// Everything to do before the window goes away.
     fn shut_down(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // What is open now is what comes back: written before the tabs are let go.
+        if !self.keep_editor_state {
+            self.write_editor_state(cx);
+        }
         self.closing = true;
         crate::shutdown::begin_closing();
         self.save_all_now(cx);

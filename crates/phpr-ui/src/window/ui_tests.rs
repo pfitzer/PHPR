@@ -6150,3 +6150,146 @@ fn the_test_button_runs_the_program_that_is_typed(cx: &mut TestAppContext) {
         result(ui, Tool::Git).is_some_and(|r| r.is_err())
     });
 }
+
+/// The folder `Ui::start` makes for the test `name`, without taking the name.
+fn folder_of_test(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()))
+}
+
+/// The files of the groups, `(group, file name, pinned, active)`, from left to right.
+fn group_files(ui: &Ui) -> Vec<(usize, String, bool, bool)> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        let mut files = Vec::new();
+        for (at, id) in w.tabs.ids().into_iter().enumerate() {
+            let Some(tabs) = w.tabs.group(id) else {
+                continue;
+            };
+            for (index, editor) in tabs.iter().enumerate() {
+                files.push((
+                    at,
+                    editor.read(cx).file_name(),
+                    tabs.is_pinned(index),
+                    tabs.active_index() == Some(index),
+                ));
+            }
+        }
+        files
+    })
+}
+
+#[gpui_kit::test]
+fn the_tabs_and_groups_of_a_project_come_back_and_files_that_are_gone_are_skipped(
+    cx: &mut TestAppContext,
+) {
+    use phpr_settings::{SavedEditors, SavedGroup, SavedLayout, SavedTab};
+
+    let name = "restore tabs";
+    let dir = folder_of_test(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["a.php", "b.php", "c.php"] {
+        std::fs::write(dir.join(file), "<?php\nabcdef\nxyz\n").unwrap();
+    }
+    let tab = |file: &str, pinned: bool| SavedTab {
+        path: dir.join(file).to_string_lossy().into_owned(),
+        pinned,
+        line: 1,
+        column: 3,
+        scroll: 0.0,
+    };
+    let group = |tabs: Vec<SavedTab>, active: usize| SavedGroup { tabs, active };
+    // Three groups: `a` (pinned) and `b` at the left, `c` and a file that is gone at the top
+    // right, and a group below whose only file is gone.
+    let saved = SavedEditors {
+        groups: vec![
+            group(vec![tab("a.php", true), tab("b.php", false)], 1),
+            group(vec![tab("c.php", false), tab("gone.php", false)], 0),
+            group(vec![tab("also-gone.php", false)], 0),
+        ],
+        layout: SavedLayout::Split {
+            vertical: true,
+            first: Box::new(SavedLayout::Group { index: 0 }),
+            second: Box::new(SavedLayout::Split {
+                vertical: false,
+                first: Box::new(SavedLayout::Group { index: 1 }),
+                second: Box::new(SavedLayout::Group { index: 2 }),
+            }),
+        },
+        active_group: 1,
+    };
+    let mut settings = Settings::default();
+    settings
+        .editors
+        .insert(phpr_project::project_key(&dir), saved);
+    let mut ui = Ui::start(cx, name, "<?php\n", settings, true);
+    ui.wait("the restored tabs", |ui| group_files(ui).len() == 3);
+    assert_eq!(
+        group_files(&ui),
+        [
+            (0, "a.php".to_owned(), true, false),
+            (0, "b.php".to_owned(), false, true),
+            (1, "c.php".to_owned(), false, true),
+        ]
+    );
+    // The group of the missing file is gone, and the group that had the focus has it.
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 2);
+    let active = ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().map(|editor| editor.read(cx).file_name())
+    });
+    assert_eq!(active.as_deref(), Some("c.php"));
+    // The caret is where it was.
+    let caret = ui.window.read_with(&ui.cx, |w, cx| {
+        let position = w.active_editor().unwrap().read(cx).caret_position();
+        (position.line, position.column)
+    });
+    assert_eq!(caret, (1, 3));
+    // What was restored is not written over the saved state while it is restored, and a later
+    // change is: both groups are still there.
+    let saved = ui.window.read_with(&ui.cx, |w, _| {
+        w.session.editors(&phpr_project::project_key(&dir))
+    });
+    assert_eq!(saved.map(|s| s.groups.len()), Some(3));
+}
+
+#[gpui_kit::test]
+fn closing_and_opening_a_project_brings_back_its_groups(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "reopen project", "<?php\n", Settings::default(), true);
+    let root = ui.dir.clone();
+    let window = ui.window.clone();
+    open_tabs(&mut ui, &["a.php", "b.php"]);
+    // `b` is shown in a second group, and `a` is pinned.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.split_editor(true, w, cx)));
+    ui.wait("the second group", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tabs.all().count() == 3)
+    });
+    let first = ui.window.read_with(&ui.cx, |w, _| w.tabs.ids()[0]);
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.focus_group(first, w, cx);
+            this.activate_tab(0, w, cx);
+            this.toggle_pin_active_tab(cx);
+        });
+    });
+    let before = group_files(&ui);
+    assert_eq!(before.len(), 3);
+    // Close the project: the tabs go, the state stays.
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| {
+            w.perform(&phpr_keymap::ActionId::new("CloseProject"), handle, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    assert!(group_files(&ui).is_empty());
+    let key = phpr_project::project_key(&root);
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.editors(&key))
+        .expect("the tabs were remembered");
+    assert_eq!(saved.groups.len(), 2);
+    // Open it again.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_project(&root, w, cx)));
+    ui.wait("the tabs again", |ui| group_files(ui).len() == 3);
+    assert_eq!(group_files(&ui), before);
+}

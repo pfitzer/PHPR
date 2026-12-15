@@ -633,6 +633,7 @@ impl MainWindow {
             "PinActiveEditorTab" => {
                 self.tabs.toggle_pin(index);
                 self.scroll_to_active_tab();
+                self.save_editor_state(cx);
             }
             "KeepTabOpen" => self.tabs.set_preview(index, false),
             "SplitVertically" | "SplitHorizontally" | "MoveTabRight" | "MoveTabDown" => {

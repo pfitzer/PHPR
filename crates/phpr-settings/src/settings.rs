@@ -281,6 +281,70 @@ pub struct GitSettings {
     pub projects: BTreeMap<String, String>,
 }
 
+/// A file open in an editor group, as it is restored.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTab {
+    /// The file.
+    pub path: String,
+    /// The tab is pinned.
+    pub pinned: bool,
+    /// The line of the caret, from 0.
+    pub line: usize,
+    /// The column of the caret in chars, from 0.
+    pub column: usize,
+    /// How far the editor is scrolled, in pixels.
+    pub scroll: f32,
+}
+
+/// The tabs of one editor group.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedGroup {
+    /// The tabs from left to right.
+    pub tabs: Vec<SavedTab>,
+    /// The index of the active tab.
+    pub active: usize,
+}
+
+/// How the editor groups are arranged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SavedLayout {
+    /// One group, by its index in [`SavedEditors::groups`].
+    Group {
+        /// The index.
+        index: usize,
+    },
+    /// Two parts, side by side (`vertical`) or one above the other.
+    Split {
+        /// The parts are side by side.
+        vertical: bool,
+        /// The left or upper part.
+        first: Box<SavedLayout>,
+        /// The right or lower part.
+        second: Box<SavedLayout>,
+    },
+}
+
+impl Default for SavedLayout {
+    fn default() -> Self {
+        SavedLayout::Group { index: 0 }
+    }
+}
+
+/// The open tabs of a project and how its editor groups are arranged.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedEditors {
+    /// The groups, left to right and top to bottom.
+    pub groups: Vec<SavedGroup>,
+    /// How they are arranged.
+    pub layout: SavedLayout,
+    /// The index of the group that had the focus.
+    pub active_group: usize,
+}
+
 /// PHP (`Settings | PHP`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -351,6 +415,8 @@ pub struct Settings {
     pub trusted_projects: Vec<String>,
     /// The folded header lines per file.
     pub folds: BTreeMap<String, Vec<usize>>,
+    /// The open tabs and editor groups per project (by `phpr_project::project_key`).
+    pub editors: BTreeMap<String, SavedEditors>,
     /// Bookmarks of all projects.
     pub bookmarks: Vec<Bookmark>,
     /// Line breakpoints of all projects.
@@ -384,6 +450,7 @@ impl Default for Settings {
             php: PhpSettings::default(),
             trusted_projects: Vec::new(),
             folds: BTreeMap::new(),
+            editors: BTreeMap::new(),
             bookmarks: Vec::new(),
             breakpoints: Vec::new(),
             watches: BTreeMap::new(),
@@ -572,6 +639,44 @@ mod tests {
         // A file without the section, as every settings file before it, still reads.
         let old: Settings = serde_json::from_str(r#"{"git":{"path":"git"}}"#).unwrap();
         assert_eq!(old.php, PhpSettings::default());
+    }
+
+    #[test]
+    fn the_open_tabs_of_a_project_are_saved_and_an_old_file_still_reads() {
+        let mut settings = Settings::default();
+        assert!(settings.editors.is_empty());
+        let editors = SavedEditors {
+            groups: vec![
+                SavedGroup {
+                    tabs: vec![SavedTab {
+                        path: "/p/a.php".to_owned(),
+                        pinned: true,
+                        line: 4,
+                        column: 2,
+                        scroll: 120.5,
+                    }],
+                    active: 0,
+                },
+                SavedGroup::default(),
+            ],
+            layout: SavedLayout::Split {
+                vertical: false,
+                first: Box::new(SavedLayout::Group { index: 0 }),
+                second: Box::new(SavedLayout::Group { index: 1 }),
+            },
+            active_group: 1,
+        };
+        settings.editors.insert("c:/p".to_owned(), editors.clone());
+        let json = serde_json::to_string(&settings).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.editors.get("c:/p"), Some(&editors));
+        // Missing fields have defaults, and a file from before has no tabs.
+        let partial: SavedEditors =
+            serde_json::from_str(r#"{"groups":[{"tabs":[{"path":"/a"}]}]}"#).unwrap();
+        assert_eq!(partial.groups[0].tabs[0].line, 0);
+        assert_eq!(partial.layout, SavedLayout::Group { index: 0 });
+        let old: Settings = serde_json::from_str(r#"{"git":{"path":"git"}}"#).unwrap();
+        assert!(old.editors.is_empty());
     }
 
     #[test]

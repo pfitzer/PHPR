@@ -78,6 +78,20 @@ impl Layout {
     }
 }
 
+/// The arrangement of the groups without their ids: the groups are numbered from left to right and
+/// top to bottom. It is what is saved, and what [`EditorGroups::rebuild`] makes again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// The group with this number.
+    Group(usize),
+    /// Two parts, side by side (`vertical`) or one above the other.
+    Split {
+        vertical: bool,
+        first: Box<Shape>,
+        second: Box<Shape>,
+    },
+}
+
 #[derive(Debug)]
 struct Group<T> {
     id: GroupId,
@@ -118,6 +132,73 @@ impl<T> EditorGroups<T> {
     /// The arrangement of the groups.
     pub(crate) fn layout(&self) -> &Layout {
         &self.layout
+    }
+
+    /// The arrangement, with the groups numbered as [`ids`](Self::ids) lists them.
+    pub(crate) fn shape(&self) -> Shape {
+        fn of(layout: &Layout, next: &mut usize) -> Shape {
+            match layout {
+                Layout::Group(_) => {
+                    *next += 1;
+                    Shape::Group(*next - 1)
+                }
+                Layout::Split {
+                    vertical,
+                    first,
+                    second,
+                } => {
+                    let first = Box::new(of(first, next));
+                    let second = Box::new(of(second, next));
+                    Shape::Split {
+                        vertical: *vertical,
+                        first,
+                        second,
+                    }
+                }
+            }
+        }
+        of(&self.layout, &mut 0)
+    }
+
+    /// Arranges empty groups as `shape` says, starting from the one group there is. Returns the
+    /// id of every group by its number. Only for a new `EditorGroups`.
+    pub(crate) fn rebuild(&mut self, shape: &Shape) -> Vec<GroupId> {
+        fn count(shape: &Shape) -> usize {
+            match shape {
+                Shape::Group(index) => index + 1,
+                Shape::Split { first, second, .. } => count(first).max(count(second)),
+            }
+        }
+        fn build<T>(
+            groups: &mut EditorGroups<T>,
+            shape: &Shape,
+            group: GroupId,
+            ids: &mut [Option<GroupId>],
+        ) {
+            match shape {
+                Shape::Group(index) => {
+                    if let Some(slot) = ids.get_mut(*index) {
+                        *slot = Some(group);
+                    }
+                }
+                Shape::Split {
+                    vertical,
+                    first,
+                    second,
+                } => {
+                    // The group is split, and each part is built in one of the two.
+                    groups.set_active(group);
+                    let other = groups.split(*vertical);
+                    build(groups, first, group, ids);
+                    build(groups, second, other, ids);
+                }
+            }
+        }
+        let first = self.active_id();
+        let mut ids = vec![None; count(shape)];
+        build(self, shape, first, &mut ids);
+        self.set_active(first);
+        ids.into_iter().flatten().collect()
     }
 
     /// The groups from left to right and top to bottom.
@@ -385,6 +466,61 @@ mod tests {
         assert!(groups.remove_if_empty(1));
         assert_eq!(groups.ids(), [right]);
         assert_eq!(groups.active_id(), right);
+    }
+
+    #[test]
+    fn the_shape_is_numbered_from_left_to_right_and_top_to_bottom() {
+        let mut groups: EditorGroups<&str> = EditorGroups::new();
+        assert_eq!(groups.shape(), Shape::Group(0));
+        groups.split(true);
+        groups.split(false);
+        assert_eq!(
+            groups.shape(),
+            Shape::Split {
+                vertical: true,
+                first: Box::new(Shape::Group(0)),
+                second: Box::new(Shape::Split {
+                    vertical: false,
+                    first: Box::new(Shape::Group(1)),
+                    second: Box::new(Shape::Group(2)),
+                }),
+            }
+        );
+    }
+
+    #[test]
+    fn a_shape_is_built_again_the_way_it_was() {
+        // A split inside the first part, and one inside the second.
+        let mut original: EditorGroups<&str> = EditorGroups::new();
+        original.split(true);
+        let right = original.active_id();
+        original.set_active(1);
+        original.split(false);
+        original.set_active(right);
+        original.split(false);
+        original.split(true);
+        let shape = original.shape();
+        assert_eq!(original.group_count(), 5);
+
+        let mut rebuilt: EditorGroups<&str> = EditorGroups::new();
+        let ids = rebuilt.rebuild(&shape);
+        assert_eq!(ids.len(), 5);
+        assert_eq!(rebuilt.shape(), shape);
+        // The numbers are the order of the layout.
+        assert_eq!(ids, rebuilt.ids());
+        assert_eq!(
+            rebuilt.active_id(),
+            ids[0],
+            "the first group is the active one"
+        );
+    }
+
+    #[test]
+    fn a_single_group_is_built_as_it_is() {
+        let mut groups: EditorGroups<&str> = EditorGroups::new();
+        let ids = groups.rebuild(&Shape::Group(0));
+        assert_eq!(ids, [1]);
+        assert_eq!(groups.group_count(), 1);
     }
 
     #[test]

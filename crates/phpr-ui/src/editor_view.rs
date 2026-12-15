@@ -466,6 +466,30 @@ impl EditorView {
             .map(|(_, tint)| *tint)
     }
 
+    /// How far the editor is scrolled, in pixels.
+    pub(crate) fn scroll_top(&self) -> f32 {
+        self.scroll_top
+    }
+
+    /// Puts the caret and the scroll position as they were saved. The caret is not brought into
+    /// view: the scroll position says what was in view.
+    pub(crate) fn restore_view(
+        &mut self,
+        line: usize,
+        column: usize,
+        scroll_top: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let last = self.document.buffer().len_lines().saturating_sub(1);
+        let result = self
+            .document
+            .set_caret_at(Position::new(line.min(last), column));
+        self.report(result);
+        self.goal_column = None;
+        self.scroll_top = scroll_top.max(0.0);
+        cx.notify();
+    }
+
     /// Scrolls so that this pixel offset is at the top.
     pub(crate) fn set_scroll_top(&mut self, top: f32, cx: &mut Context<Self>) {
         let total = self.rows().len();
