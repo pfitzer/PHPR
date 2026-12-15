@@ -327,6 +327,7 @@ impl MainWindow {
             || self.mappings_dialog.is_some()
             || self.trust_dialog.is_some()
             || self.clone_dialog.is_some()
+            || self.new_project_dialog.is_some()
             || self.context_menu.is_some();
         if overlay || !self.welcome_visible(cx) {
             return false;
@@ -415,6 +416,26 @@ impl MainWindow {
                 color(ui.foreground),
             ))
             .child("Open");
+        let new_project = div()
+            .id("welcome-new-project")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .h(px(34.0))
+            .px(px(12.0))
+            .rounded(px(6.0))
+            .bg(color(ui.hover_background))
+            .hover(|style| style.bg(color(ui.pressed_background)))
+            .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                this.open_new_project_dialog(window, cx);
+            }))
+            .child(icon(
+                IconName::FileCode,
+                SMALL_ICON_SIZE,
+                color(ui.foreground),
+            ))
+            .child("New Project");
         let clone = div()
             .id("welcome-clone")
             .flex()
@@ -577,6 +598,7 @@ impl MainWindow {
                     .gap(px(8.0))
                     .px(px(12.0))
                     .pb(px(12.0))
+                    .child(new_project)
                     .child(open)
                     .child(clone),
             )
