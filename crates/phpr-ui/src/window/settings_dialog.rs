@@ -405,7 +405,9 @@ impl MainWindow {
     fn settings_field(&self, field: &TextField, active: bool, placeholder: &str) -> AnyElement {
         let ui = &self.theme.ui;
         let (before, selected, after) = field.split3();
+        let selector = format!("settings-field-{placeholder}");
         let mut input = div()
+            .debug_selector(move || selector)
             .flex()
             .flex_row()
             .items_center()
@@ -536,11 +538,23 @@ impl MainWindow {
                             .h(px(14.0))
                             .rounded(px(7.0))
                             .border_1()
-                            .border_color(color(ui.popup_border))
+                            .flex_none()
+                            .border_color(color(if on {
+                                ui.tab_selected_underline
+                            } else {
+                                ui.popup_border
+                            }))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(if on { "\u{25cf}" } else { "" }),
+                            // The dot is a circle of its own, not a text glyph.
+                            .children(on.then(|| {
+                                div()
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded(px(3.0))
+                                    .bg(color(ui.tab_selected_underline))
+                            })),
                     )
                     .child(SharedString::from(label))
             };
@@ -720,7 +734,18 @@ impl MainWindow {
             .p(px(10.0))
             .border_r_1()
             .border_color(color(ui.border))
-            .child(self.settings_field(&dialog.search, dialog.focus == Focus::Search, "Search"))
+            // In a row: the field grows to the width, not to the height of the column.
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .child(self.settings_field(
+                        &dialog.search,
+                        dialog.focus == Focus::Search,
+                        "Search",
+                    )),
+            )
             .child(tree);
         let buttons = div()
             .flex()
