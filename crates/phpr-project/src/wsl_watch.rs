@@ -18,6 +18,8 @@ pub const HELPER_BINARY_NAME: &str = "phpr-wsl-watch-linux-x86_64";
 pub(crate) enum Report {
     Ready,
     Changed(PathBuf),
+    /// No more directories can be watched.
+    LimitReached,
 }
 
 /// What to tell the helper.
@@ -47,6 +49,7 @@ fn binary() -> Option<PathBuf> {
 fn parse(record: &[u8], project: &WslPath) -> Option<Report> {
     match record.split_first()? {
         (b'r', _) => Some(Report::Ready),
+        (b'l', _) => Some(Report::LimitReached),
         (b'c', path) => project
             .to_windows(std::str::from_utf8(path).ok()?)
             .map(Report::Changed),
@@ -170,6 +173,7 @@ mod tests {
     fn reports_come_back_as_windows_paths() {
         let project = WslPath::parse(Path::new("//wsl.localhost/Ubuntu/home/u")).unwrap();
         assert_eq!(parse(b"r", &project), Some(Report::Ready));
+        assert_eq!(parse(b"l", &project), Some(Report::LimitReached));
         assert_eq!(
             parse(b"c/home/u/a.php", &project),
             project.to_windows("/home/u/a.php").map(Report::Changed)

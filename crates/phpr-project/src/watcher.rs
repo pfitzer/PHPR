@@ -136,7 +136,7 @@ impl ProjectWatcher {
         if let Source::Wsl { incoming, .. } = &self.source {
             paths.extend(incoming.try_iter().filter_map(|report| match report {
                 Report::Changed(path) => Some(path),
-                Report::Ready => None,
+                Report::Ready | Report::LimitReached => None,
             }));
         }
         for path in paths {

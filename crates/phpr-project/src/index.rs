@@ -9,9 +9,8 @@ use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use notify::{RecursiveMode, Watcher};
-
 use crate::ignore_rules::IgnoreRules;
+use crate::local_watch::{self, LocalWatch};
 use crate::location::{Location, WslPath};
 use crate::matcher::{Match, Pattern};
 use crate::vfs::{EntryKind, OsFs, Vfs};
@@ -50,6 +49,8 @@ struct Shared {
     files: RwLock<Vec<IndexedFile>>,
     ready: AtomicBool,
     stop: AtomicBool,
+    /// The platform cannot watch more directories, so changes may be missed.
+    watch_limit: Arc<AtomicBool>,
 }
 
 /// The index. Dropping it stops the background thread.
@@ -71,6 +72,7 @@ impl FileIndex {
             files: RwLock::new(Vec::new()),
             ready: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            watch_limit: Arc::new(AtomicBool::new(false)),
         });
         let worker = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
@@ -84,6 +86,12 @@ impl FileIndex {
     /// Whether the first scan is done.
     pub fn is_ready(&self) -> bool {
         self.shared.ready.load(Ordering::Acquire)
+    }
+
+    /// Whether the platform could not watch all directories (on Linux the limit of inotify
+    /// watches, `fs.inotify.max_user_watches`): the index may miss changes then.
+    pub fn watch_limit_reached(&self) -> bool {
+        self.shared.watch_limit.load(Ordering::Acquire)
     }
 
     /// The number of indexed files so far.
@@ -166,12 +174,10 @@ fn run(shared: &Shared, root: &Path, vfs: &dyn Vfs, watch: bool) {
     // Watching starts before the scan, so that nothing that changes while it runs is missed.
     // Windows cannot watch the share of a distribution; a helper inside it does.
     let started = watch.then(|| match Location::of(root) {
-        Location::Wsl(project) => {
-            watch_wsl(&project, root).map(|(helper, events)| (Source::Wsl(helper), events))
-        }
-        Location::Local => {
-            watch_local(root).map(|(watcher, events)| (Source::Local(watcher), events))
-        }
+        Location::Wsl(project) => watch_wsl(&project, root, &shared.watch_limit)
+            .map(|(helper, events)| (Source::Wsl(helper), events)),
+        Location::Local => local_watch::start(root, &shared.watch_limit)
+            .map(|(watcher, events)| (Source::Local(watcher), events)),
     });
     let mut found = Vec::new();
     scan_directory(vfs, root, root, &IgnoreRules::none(), 0, &mut found);
@@ -205,50 +211,32 @@ fn run(shared: &Shared, root: &Path, vfs: &dyn Vfs, watch: bool) {
 
 /// What keeps the events coming.
 enum Source {
-    Local(#[expect(dead_code, reason = "held to keep watching")] notify::RecommendedWatcher),
+    Local(#[expect(dead_code, reason = "held to keep watching")] LocalWatch),
     Wsl(#[expect(dead_code, reason = "held to keep watching")] Helper),
 }
 
-fn watch_local(root: &Path) -> Option<(notify::RecommendedWatcher, Receiver<PathBuf>)> {
-    let (sender, receiver) = channel::<PathBuf>();
-    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        // Opening a file or directory is reported on Linux; reading changes nothing, and
-        // following it would read again, forever.
-        if let Ok(event) = event
-            && !event.kind.is_access()
-        {
-            for path in event.paths {
-                // The index is gone when nobody receives.
-                let _ = sender.send(path);
-            }
-        }
-    });
-    let started = watcher.and_then(|mut watcher| {
-        watcher.watch(root, RecursiveMode::Recursive)?;
-        Ok(watcher)
-    });
-    match started {
-        Ok(watcher) => Some((watcher, receiver)),
-        Err(err) => {
-            tracing::warn!(%err, "the file index will not follow changes");
-            None
-        }
-    }
-}
-
-fn watch_wsl(project: &WslPath, root: &Path) -> Option<(Helper, Receiver<PathBuf>)> {
+fn watch_wsl(
+    project: &WslPath,
+    root: &Path,
+    limit: &Arc<AtomicBool>,
+) -> Option<(Helper, Receiver<PathBuf>)> {
     let (reports, incoming) = channel::<Report>();
     let helper = Helper::start(project, reports)?;
     helper.send(&Watch::Tree(root));
     let (sender, receiver) = channel::<PathBuf>();
+    let limit = Arc::clone(limit);
     std::thread::Builder::new()
         .name("phpr-index-wsl".to_owned())
         .spawn(move || {
             for report in incoming {
-                if let Report::Changed(path) = report
-                    && sender.send(path).is_err()
-                {
-                    break;
+                match report {
+                    Report::Changed(path) => {
+                        if sender.send(path).is_err() {
+                            break;
+                        }
+                    }
+                    Report::LimitReached => limit.store(true, Ordering::Release),
+                    Report::Ready => {}
                 }
             }
         })
