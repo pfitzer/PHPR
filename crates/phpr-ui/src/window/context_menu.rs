@@ -382,6 +382,11 @@ fn tab_menu() -> MainMenu {
                 MenuItem::Separator,
                 copy_reference_menu(),
                 MenuItem::Separator,
+                action("SplitVertically"),
+                action("MoveTabRight"),
+                action("SplitHorizontally"),
+                action("MoveTabDown"),
+                MenuItem::Separator,
                 action("PinActiveEditorTab"),
                 action("KeepTabOpen"),
                 MenuItem::Separator,
@@ -572,6 +577,11 @@ impl MainWindow {
                 .is_none_or(|path| WslPath::parse(path).is_none()),
         );
         off("KeepTabOpen", !self.tabs.is_preview(index));
+        // Moving the only tab of a group would leave the group empty.
+        off("MoveTabRight", self.tabs.len() < 2);
+        off("MoveTabDown", self.tabs.len() < 2);
+        off("SplitVertically", path.is_none());
+        off("SplitHorizontally", path.is_none());
         off("RenameFile", path.is_none());
         off("RevealIn", path.is_none());
         off("Terminal.OpenInTerminal", path.is_none());
@@ -625,6 +635,16 @@ impl MainWindow {
                 self.scroll_to_active_tab();
             }
             "KeepTabOpen" => self.tabs.set_preview(index, false),
+            "SplitVertically" | "SplitHorizontally" | "MoveTabRight" | "MoveTabDown" => {
+                // The entry is for the tab it was opened for.
+                self.activate_tab(index, window, cx);
+                let vertical = matches!(action, "SplitVertically" | "MoveTabRight");
+                if action.starts_with("Move") {
+                    self.move_tab_to_split(vertical, window, cx);
+                } else {
+                    self.split_editor(vertical, window, cx);
+                }
+            }
             "ShowBookmarks" => self.open_bookmarks(window, cx),
             "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" | "PHPR.CopyWslPath" => {
                 let root = self.project_view.read(cx).project_root();

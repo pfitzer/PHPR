@@ -9,6 +9,7 @@ use gpui_kit::gpui::{
 };
 
 use super::{MainWindow, color};
+use crate::editor_groups::GroupId;
 use crate::icons::FileKind;
 use crate::metrics;
 use crate::tabs::CloseSet;
@@ -101,7 +102,8 @@ impl MainWindow {
 
     pub(super) fn scroll_to_active_tab(&self) {
         if let Some(index) = self.tabs.active_index() {
-            self.tab_scroll.scroll_to_item(index);
+            self.tab_scroll_of(self.tabs.active_id())
+                .scroll_to_item(index);
         }
     }
 
@@ -246,6 +248,7 @@ impl MainWindow {
 
     fn tab(
         &self,
+        group: GroupId,
         index: usize,
         title: String,
         kind: FileKind,
@@ -253,12 +256,13 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let ui = &self.theme.ui;
-        let selected = self.tabs.active_index() == Some(index);
-        let pinned = self.tabs.is_pinned(index);
-        let preview = self.tabs.is_preview(index);
+        let tabs = self.tabs.group(group);
+        let selected = tabs.is_some_and(|tabs| tabs.active_index() == Some(index));
+        let pinned = tabs.is_some_and(|tabs| tabs.is_pinned(index));
+        let preview = tabs.is_some_and(|tabs| tabs.is_preview(index));
         let hover = color(ui.tab_hover_background);
         let hover_close = color(ui.hover_background);
-        let group = SharedString::from(format!("tab-group-{index}"));
+        let hover_group = SharedString::from(format!("tab-group-{group}-{index}"));
         let dragged = (
             SharedString::from(title.clone()),
             color(ui.tab_selected_background),
@@ -266,13 +270,14 @@ impl MainWindow {
         );
         // The close button shows on the selected tab and on hover; a pinned tab shows its pin.
         let mut close = div()
-            .id(SharedString::from(format!("close-{index}")))
+            .id(SharedString::from(format!("close-{group}-{index}")))
             .px(px(4.0))
             .rounded(px(4.0))
             .hover(move |style| style.bg(hover_close))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                    this.tabs.set_active(group);
                     if this.tabs.is_pinned(index) {
                         this.tabs.toggle_pin(index);
                         cx.notify();
@@ -286,11 +291,11 @@ impl MainWindow {
         if !selected && !pinned {
             close = close
                 .invisible()
-                .group_hover(group.clone(), |style| style.visible());
+                .group_hover(hover_group.clone(), |style| style.visible());
         }
         let mut tab = div()
-            .id(SharedString::from(format!("tab-{index}")))
-            .group(group)
+            .id(SharedString::from(format!("tab-{group}-{index}")))
+            .group(hover_group)
             .flex()
             .flex_row()
             .flex_none()
@@ -304,6 +309,7 @@ impl MainWindow {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.tabs.set_active(group);
                     // A double click keeps a preview tab.
                     if event.click_count >= 2 {
                         this.tabs.set_preview(index, false);
@@ -314,17 +320,19 @@ impl MainWindow {
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                    this.tabs.set_active(group);
                     this.close_tab(index, window, cx);
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    this.tabs.set_active(group);
                     this.open_tab_menu(index, event.position, cx);
                     cx.stop_propagation();
                 }),
             )
-            .on_drag(index, move |_, _offset, _window, cx| {
+            .on_drag((group, index), move |_, _offset, _window, cx| {
                 let (title, background, foreground) = dragged.clone();
                 cx.new(|_| DraggedTab {
                     title,
@@ -332,11 +340,17 @@ impl MainWindow {
                     foreground,
                 })
             })
-            .on_drop(cx.listener(move |this, from: &usize, window, cx| {
-                if let Some(to) = this.tabs.move_to(*from, index) {
-                    this.activate_tab(to, window, cx);
-                }
-            }))
+            .on_drop(
+                cx.listener(move |this, from: &(GroupId, usize), window, cx| {
+                    // Tabs are reordered within their group.
+                    if from.0 == group {
+                        this.tabs.set_active(group);
+                        if let Some(to) = this.tabs.move_to(from.1, index) {
+                            this.activate_tab(to, window, cx);
+                        }
+                    }
+                }),
+            )
             .child(kind.icon(self.theme.dark))
             .child({
                 // The title of a preview tab is in italics.
@@ -363,10 +377,16 @@ impl MainWindow {
     }
 
     /// The row of tabs; it scrolls sideways when they do not fit.
-    pub(super) fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn tab_bar(
+        &self,
+        group: GroupId,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let titles: Vec<(String, FileKind, Option<FileStatus>)> = self
             .tabs
-            .iter()
+            .group(group)
+            .into_iter()
+            .flat_map(crate::tabs::Tabs::iter)
             .map(|e| {
                 let editor = e.read(cx);
                 let kind = editor.path().map_or(FileKind::Other, FileKind::of_file);
@@ -380,18 +400,18 @@ impl MainWindow {
         let tabs: Vec<_> = titles
             .into_iter()
             .enumerate()
-            .map(|(index, (title, kind, status))| self.tab(index, title, kind, status, cx))
+            .map(|(index, (title, kind, status))| self.tab(group, index, title, kind, status, cx))
             .collect();
         let ui = &self.theme.ui;
         div()
-            .id("editor-tabs")
+            .id(SharedString::from(format!("editor-tabs-{group}")))
             .flex()
             .flex_row()
             .flex_none()
             .w_full()
             .h(px(metrics::TAB_BAR_HEIGHT))
             .overflow_x_scroll()
-            .track_scroll(&self.tab_scroll)
+            .track_scroll(&self.tab_scroll_of(group))
             .bg(color(ui.tab_bar_background))
             .border_b_1()
             .border_color(color(ui.tab_border))

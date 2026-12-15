@@ -65,9 +65,45 @@ activate the tab.
 | Open In > Explorer, Terminal | `RevealIn`, `Terminal.OpenInTerminal` | the terminal opens in the file's folder |
 | Rename File... | `RenameFile` | the dialog of the Project view (see `project-view.md`, #155) |
 
+## Editor groups (#160)
+
+Reference: the group `EditorTabPopupMenu` and the texts of `ActionsBundle` read from the installed
+PhpStorm 2026.3 (action ids `SplitVertically`, `SplitHorizontally`, `MoveTabRight`, `MoveTabDown`,
+`NextSplitter`, `PrevSplitter`); the entries seen in the maintainer's PhpStorm (`Split Right`,
+`Split Down`). Not compared on screen with a running PhpStorm.
+
+- The tab menu has `Split Right`, `Split and Move Right`, `Split Down` and `Split and Move Down`
+  after `Copy Path/Reference...`, as PhpStorm orders them. The same entries are in `Window | Editor
+  Tabs`. They act on the tab the menu was opened for.
+- `Split Right`/`Split Down` open the file of the tab in a new group to the right of or below the
+  group. The new group is active. Splits nest (a group can be split again, in either direction); the
+  groups share the space equally, with a 1 px divider.
+- `Split and Move ...` moves the tab itself to the new group, and is greyed out when the group has
+  only that tab.
+- Each group has its own tab bar and tabs (pinning, preview, closing, scrolling, drag to reorder
+  within the group). The search bar, the status bar and the window title follow the active group.
+  A click in a group makes it active; `Go to Next Splitter` and `Go to Previous Splitter` step
+  through the groups (wrapping around).
+- Closing the last tab of a group removes the group and gives its space to the neighbor. The last
+  group stays and shows the empty hint.
+- Opening a file that is open in another group shows it there instead of opening a second tab.
+- **One file in two groups:** each view has its own caret, scroll position and folds. A change made
+  in one is applied to the other at once (the same edit; the carets of the other view keep their
+  place in the text; folds, bookmark and breakpoint marks in the gutter of the other view were not
+  checked); the
+  view that was edited is the one that saves. The language server sees one document. The other view
+  is not marked as unsaved, so the dot shows on the tab that was edited. Undo is per view: undoing
+  in the second view undoes what the first one typed too, as a change of the text, which the first
+  one follows. PhpStorm shares one document and one undo history.
+
+Not there yet: restoring the groups (tabs are not restored at all yet), `Unsplit`, `Unsplit All`,
+`Change Splitter Orientation`, `Stretch Editor to ...`, `Move to Opposite Group`, `Open in Opposite
+Group`, dragging tabs between groups or to the edge of the editor area, resizing groups with the
+divider, and a shared undo history.
+
 ## Known deviations
 
-- The tab menu lacks `Split Right/Down` (no splits), `Open Tab in
+- The tab menu lacks `Open Tab in
   New Window`, `Configure Editor Tabs...`, `Override File Type`, `Run`/`Debug`, `Local History`,
   `Git` and plugin entries.
 - `Copy Path/Reference...` is a submenu here; PhpStorm opens a chooser with more entries (`Path
@@ -76,7 +112,7 @@ activate the tab.
 - No tab limit.
 - No overflow drop-down, only scrolling.
 - The switcher lists only open files, no tool windows and no recently closed files.
-- No `Reopen Closed Tab`, no split editors.
+- No `Reopen Closed Tab`.
 - The ticket asked to ask before closing a modified tab; PHPR follows PhpStorm and saves instead.
 
 ## Tests

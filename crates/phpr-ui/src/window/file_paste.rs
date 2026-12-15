@@ -109,7 +109,7 @@ impl MainWindow {
         let mode = if cut { Transfer::Move } else { Transfer::Copy };
         // What is written should be what the editors show.
         if cut {
-            for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+            for editor in self.tabs.all().cloned().collect::<Vec<_>>() {
                 if editor
                     .read(cx)
                     .path()

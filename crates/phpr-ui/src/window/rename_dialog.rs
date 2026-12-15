@@ -244,7 +244,7 @@ impl MainWindow {
         dialog.working = true;
         dialog.problem = None;
         // What is written to the new place should be what the editors show (a copy is of the file).
-        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+        for editor in self.tabs.all().cloned().collect::<Vec<_>>() {
             if editor.read(cx).path().is_some_and(|p| p.starts_with(&path)) {
                 editor.update(cx, |editor, _cx| editor.save_now());
             }
@@ -308,7 +308,7 @@ impl MainWindow {
             })
             .collect();
         for (editor, old, new) in &moved {
-            self.sync_close(old);
+            self.sync_close(old, cx);
             editor.update(cx, |editor, cx| editor.set_path(new.clone(), cx));
             self.sync_open(editor, cx);
         }

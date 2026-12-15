@@ -37,6 +37,7 @@ mod delete_dialog;
 mod file_paste;
 mod git_status;
 mod git_tabs;
+mod groups;
 mod intelligence;
 mod menu_bar;
 mod merge_dialog;
@@ -73,6 +74,7 @@ use crate::commit_view::{CommitView, CommitViewEvent};
 use crate::console_view::ConsoleView;
 use crate::debug_view::DebugView;
 use crate::diff_view::{DiffView, DiffViewEvent};
+use crate::editor_groups::{EditorGroups, GroupId, Layout};
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::evaluate_dialog::EvaluateDialog;
 use crate::find_dialog::{FindDialog, FindDialogEvent, FindMode, FindRequest};
@@ -86,7 +88,7 @@ use crate::project_view::{ProjectView, ProjectViewEvent};
 use crate::search_bar::SearchBar;
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
-use crate::tabs::{CloseSet, Tabs};
+use crate::tabs::CloseSet;
 use crate::theme::{Color, Theme, ThemeKind};
 use crate::tool_window::{self, Anchor, ToolWindowViews, ToolWindows};
 
@@ -125,10 +127,11 @@ pub struct MainWindow {
     theme: Theme,
     kind: ThemeKind,
     /// The open files, one editor each.
-    tabs: Tabs<Entity<EditorView>>,
+    tabs: EditorGroups<Entity<EditorView>>,
     /// The Welcome screen: the search text and the selected row.
     welcome: welcome::WelcomeState,
-    tab_scroll: ScrollHandle,
+    /// The scroll position of the tab bar of every editor group.
+    tab_scrolls: HashMap<GroupId, ScrollHandle>,
     switcher: Option<tab_bar::Switcher>,
     /// The navigation history.
     places: crate::places::History,
@@ -435,8 +438,8 @@ impl MainWindow {
             client_decorations_for_test: false,
             theme,
             kind,
-            tabs: Tabs::new(),
-            tab_scroll: ScrollHandle::new(),
+            tabs: EditorGroups::new(),
+            tab_scrolls: HashMap::new(),
             switcher: None,
             paste_history: None,
             places: crate::places::History::default(),
@@ -950,7 +953,7 @@ impl MainWindow {
 
     /// Saves every file with unsaved changes before the application ends.
     fn save_all_now(&mut self, cx: &mut Context<Self>) {
-        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+        for editor in self.tabs.all().cloned().collect::<Vec<_>>() {
             if editor
                 .read(cx)
                 .path()
@@ -964,7 +967,7 @@ impl MainWindow {
 
     /// Saves every file with unsaved changes (`Save All`).
     fn save_all(&mut self, cx: &mut Context<Self>) {
-        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+        for editor in self.tabs.all().cloned().collect::<Vec<_>>() {
             if editor
                 .read(cx)
                 .path()
@@ -978,7 +981,7 @@ impl MainWindow {
 
     /// Saves like PhpStorm's automatic save: files that changed on disk are left alone.
     fn autosave_all(&mut self, cx: &mut Context<Self>) {
-        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+        for editor in self.tabs.all().cloned().collect::<Vec<_>>() {
             if editor
                 .read(cx)
                 .path()
@@ -1096,10 +1099,11 @@ impl MainWindow {
         self.diff = None;
         let existing = self
             .tabs
-            .iter()
-            .position(|editor| editor.read(cx).path() == Some(path));
+            .find(|editor| editor.read(cx).path() == Some(path));
         match existing {
-            Some(index) => {
+            Some((group, index)) => {
+                // A file that is open in another group is shown there.
+                self.tabs.set_active(group);
                 // Opening a preview for good keeps it.
                 if !preview {
                     self.tabs.set_preview(index, false);
@@ -1222,7 +1226,7 @@ impl MainWindow {
         };
         if let Some(editor) = self
             .tabs
-            .iter()
+            .all()
             .find(|editor| editor.read(cx).path() == Some(path.as_path()))
         {
             editor.update(cx, |editor, cx| editor.goto(line, column, cx));
@@ -1269,8 +1273,10 @@ impl MainWindow {
         };
         closing.update(cx, |editor, cx| editor.save(cx));
         if let Some(path) = closing.read(cx).path() {
-            self.sync_close(path);
+            self.sync_close(path, cx);
         }
+        // The last tab of a group takes the group with it.
+        self.drop_group_if_empty();
         self.scroll_to_active_tab();
         self.sync_focus(window, cx);
         self.update_window_title(window, cx);
@@ -1307,7 +1313,7 @@ impl MainWindow {
             tracing::warn!(%err, "failed to update a View toggle");
         }
         self.session.set_editor_settings(settings);
-        for editor in self.tabs.iter().cloned().collect::<Vec<_>>() {
+        for editor in self.tabs.all().cloned().collect::<Vec<_>>() {
             editor.update(cx, |editor, cx| editor.set_appearance(settings, cx));
         }
     }
@@ -1671,6 +1677,12 @@ impl MainWindow {
                 "CloseProject" => self.close_project(window, cx),
                 "Vcs.Push" => self.open_push_dialog(window, cx),
                 "Git.Branches" => self.open_branch_menu(window, cx),
+                "SplitVertically" => self.split_editor(true, window, cx),
+                "SplitHorizontally" => self.split_editor(false, window, cx),
+                "MoveTabRight" => self.move_tab_to_split(true, window, cx),
+                "MoveTabDown" => self.move_tab_to_split(false, window, cx),
+                "NextSplitter" => self.step_group(true, window, cx),
+                "PrevSplitter" => self.step_group(false, window, cx),
                 "Git.Stash" => self.open_stash_dialog(window, cx),
                 "Git.Show.Stash" => self.show_stash(window, cx),
                 "Git.Show.WorkingTrees" => self.show_worktrees(window, cx),
@@ -2100,6 +2112,55 @@ impl MainWindow {
     }
 
     fn editor_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let layout = self.tabs.layout().clone();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(self.layout_view(&layout, cx))
+    }
+
+    /// The groups of the editor area as the layout arranges them.
+    fn layout_view(&self, layout: &Layout, cx: &mut Context<Self>) -> AnyElement {
+        match layout {
+            Layout::Group(id) => self.group_view(*id, cx),
+            Layout::Split {
+                vertical,
+                first,
+                second,
+            } => {
+                let divider = div().flex_none().bg(color(self.theme.ui.border));
+                let divider = if *vertical {
+                    divider.w(px(1.0)).h_full()
+                } else {
+                    divider.h(px(1.0)).w_full()
+                };
+                let part = |layout: &Layout, cx: &mut Context<Self>| {
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .child(self.layout_view(layout, cx))
+                };
+                let split = div().flex().flex_1().min_w(px(0.0)).min_h(px(0.0));
+                let split = if *vertical {
+                    split.flex_row()
+                } else {
+                    split.flex_col()
+                };
+                split
+                    .child(part(first, cx))
+                    .child(divider)
+                    .child(part(second, cx))
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// One group: its tab bar and the editor of its active tab.
+    fn group_view(&self, id: GroupId, cx: &mut Context<Self>) -> AnyElement {
         let ui = &self.theme.ui;
         let editor = &self.theme.editor;
         let body = div()
@@ -2109,7 +2170,8 @@ impl MainWindow {
             .text_color(color(editor.foreground))
             .font_family(EDITOR_FONT)
             .text_size(px(f32::from(self.session.editor_settings().font_size)));
-        let body = match self.active_editor() {
+        let active = self.tabs.group(id).and_then(crate::tabs::Tabs::active);
+        let body = match active {
             Some(active) => body.child(active.clone()),
             None => body
                 .flex()
@@ -2118,14 +2180,25 @@ impl MainWindow {
                 .text_color(color(ui.menu_disabled_foreground))
                 .child("Open a file from the Project tool window"),
         };
+        // The search bar belongs to the group that has the focus.
+        let search = (self.tabs.active_id() == id)
+            .then(|| self.active_search_bar(cx).cloned())
+            .flatten();
         div()
+            .id(SharedString::from(format!("editor-group-{id}")))
             .flex()
             .flex_col()
             .flex_1()
             .min_w(px(0.0))
-            .child(self.tab_bar(cx))
-            .children(self.active_search_bar(cx).cloned())
+            .min_h(px(0.0))
+            // A click anywhere in the group makes it the active one.
+            .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                this.focus_group(id, window, cx);
+            }))
+            .child(self.tab_bar(id, cx))
+            .children(search)
             .child(body)
+            .into_any_element()
     }
 
     fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {

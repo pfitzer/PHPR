@@ -3417,6 +3417,10 @@ fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut Test
             "CloseAllEditorsButActive",
             "CloseAllEditors",
             "CloseAllUnmodifiedEditors",
+            "SplitVertically",
+            "MoveTabRight",
+            "SplitHorizontally",
+            "MoveTabDown",
             "PinActiveEditorTab",
             "KeepTabOpen",
             "RenameFile",
@@ -3428,7 +3432,9 @@ fn the_tab_menu_lists_phpstorms_entries_and_words_them_for_the_tab(cx: &mut Test
         [
             "CloseAllEditorsButActive",
             "PHPR.CopyWslPath",
-            "KeepTabOpen"
+            "KeepTabOpen",
+            "MoveTabRight",
+            "MoveTabDown",
         ]
     );
     ui.keys("escape");
@@ -5552,4 +5558,153 @@ fn the_members_after_an_arrow_are_listed_as_phpstorm_does(cx: &mut TestAppContex
         });
     });
     assert_eq!(shown(&ui)[0], "owner");
+}
+
+/// The text of the active tab of each editor group, from left to right and top to bottom.
+fn group_texts(ui: &Ui) -> Vec<String> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.tabs
+            .ids()
+            .into_iter()
+            .filter_map(|id| w.tabs.group(id)?.active())
+            .map(|editor| editor.read(cx).document().buffer().text())
+            .collect()
+    })
+}
+
+fn split_active_editor(ui: &mut Ui, vertical: bool) {
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.split_editor(vertical, w, cx)));
+}
+
+#[gpui_kit::test]
+fn splitting_opens_the_file_in_a_new_group_and_both_views_follow_each_other(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::open(cx, "split sync", "<?php\nabc\n");
+    split_active_editor(&mut ui, true);
+    ui.wait("the second group", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tabs.group_count() == 2)
+    });
+    ui.wait("the file in both groups", |ui| {
+        group_texts(ui).len() == 2
+            && ui
+                .window
+                .read_with(&ui.cx, |w, _| w.tabs.all().count() == 2)
+    });
+    // The new group is the active one: typing goes there and shows in the first view as well.
+    ui.keys("ctrl-end");
+    ui.type_text("XY");
+    assert_eq!(group_texts(&ui), ["<?php\nabc\nXY", "<?php\nabc\nXY"]);
+    // Editing in the first group works the other way round.
+    let first = ui.window.read_with(&ui.cx, |w, _| w.tabs.ids()[0]);
+    ui.cx.update(|w, cx| {
+        ui.window
+            .clone()
+            .update(cx, |this, cx| this.focus_group(first, w, cx))
+    });
+    ui.keys("ctrl-home");
+    ui.type_text("1");
+    assert_eq!(group_texts(&ui), ["1<?php\nabc\nXY", "1<?php\nabc\nXY"]);
+    // The carets stayed where each view had them: the second view's caret is at the end.
+    let carets = ui.window.read_with(&ui.cx, |w, cx| {
+        w.tabs
+            .all()
+            .map(|editor| editor.read(cx).caret_position().line)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(carets, [0, 2]);
+    // The view that was not edited is not unsaved; the edited one is, until it is saved.
+    let modified = ui.window.read_with(&ui.cx, |w, cx| {
+        w.tabs
+            .all()
+            .map(|editor| editor.read(cx).is_modified())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(modified, [true, false]);
+    ui.keys("ctrl-s");
+    ui.wait("the saved file", |ui| {
+        std::fs::read_to_string(ui.dir.join("test.php")).is_ok_and(|text| text == "1<?php\nabc\nXY")
+    });
+}
+
+#[gpui_kit::test]
+fn closing_the_last_tab_of_a_group_removes_the_group(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "split close", "<?php\n");
+    split_active_editor(&mut ui, false);
+    ui.wait("the second group", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tabs.group_count() == 2)
+    });
+    ui.wait("the file in both groups", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tabs.all().count() == 2)
+    });
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.close_tab(0, w, cx)));
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 1);
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.all().count()), 1);
+    // The other view is still there and is the active one.
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.active_editor().is_some())
+    );
+}
+
+#[gpui_kit::test]
+fn a_tab_can_be_moved_into_a_new_group_and_a_file_open_elsewhere_is_shown_there(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::start(cx, "split move", "<?php\n", Settings::default(), true);
+    open_tabs(&mut ui, &["a.php", "b.php"]);
+    let window = ui.window.clone();
+    // The active tab goes to a group of its own, to the right.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.move_tab_to_split(true, w, cx)));
+    let names = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.tabs
+                .ids()
+                .into_iter()
+                .map(|id| {
+                    w.tabs
+                        .group(id)
+                        .map(|tabs| {
+                            tabs.iter()
+                                .map(|editor| editor.read(cx).file_name())
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = names(&ui);
+    assert_eq!(before, [vec!["a.php"], vec!["b.php"]]);
+    // Opening a file that is open in the other group activates it there.
+    let in_first = before[0][0].clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            let path = this
+                .project_view
+                .read(cx)
+                .project_root()
+                .unwrap()
+                .join(&in_first);
+            this.open_file(&path, w, cx);
+        });
+    });
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 2);
+    let active = ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor().map(|editor| editor.read(cx).file_name())
+    });
+    assert_eq!(active, Some(in_first));
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.active_id()), 1);
+    // Going to the next group wraps around.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.step_group(true, w, cx)));
+    assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.active_id()), 2);
 }

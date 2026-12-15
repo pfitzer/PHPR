@@ -1750,6 +1750,74 @@ impl EditorView {
         }
     }
 
+    /// Applies changes made to the same file in another view: the text is the same afterwards,
+    /// the carets stay where they were in the text, and the view counts as saved (the view that
+    /// was edited writes the file). Returns whether the text has the length `expected` (bytes)
+    /// now; if not, the views differ and [`Self::replace_all_text`] is needed.
+    pub(crate) fn apply_remote_changes(
+        &mut self,
+        changes: &[phpr_editor::TextChange],
+        expected: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        for change in changes {
+            let phpr_editor::TextChange::Replace {
+                start, end, text, ..
+            } = change
+            else {
+                return false;
+            };
+            let buffer = self.document.buffer();
+            if start > end || *end > buffer.len_bytes() {
+                return false;
+            }
+            let (from, to) = (buffer.byte_to_char(*start), buffer.byte_to_char(*end));
+            let inserted = text.chars().count();
+            // Offsets after the change keep their place in the text.
+            let moved = |offset: usize| {
+                if offset <= from {
+                    offset
+                } else if offset >= to {
+                    offset + inserted - (to - from)
+                } else {
+                    from + inserted
+                }
+            };
+            let selections = self.document.selections().clone();
+            let mapped: Vec<_> = selections
+                .iter()
+                .map(|selection| {
+                    phpr_editor::Selection::new(moved(selection.anchor), moved(selection.head))
+                })
+                .collect();
+            let primary = selections.primary_index();
+            let result = self.document.replace_ranges(vec![(from..to, text.clone())]);
+            self.document
+                .set_selections(phpr_editor::Selections::new(mapped, primary));
+            self.edited(result, cx);
+        }
+        self.finish_remote_change();
+        self.document.buffer().len_bytes() == expected
+    }
+
+    /// Takes over the text of another view of the file, as a whole.
+    pub(crate) fn replace_all_text(&mut self, text: String, cx: &mut Context<Self>) {
+        let selections = self.document.selections().clone();
+        let length = self.document.buffer().len_chars();
+        let result = self.document.replace_ranges(vec![(0..length, text)]);
+        self.document.set_selections(selections);
+        self.edited(result, cx);
+        self.finish_remote_change();
+    }
+
+    /// What every change made in another view has in common: the language server is told by the
+    /// view that was edited, the view does not jump to its caret, and it counts as saved.
+    fn finish_remote_change(&mut self) {
+        self.lsp_changes.clear();
+        self.reveal_caret = false;
+        self.document.mark_saved();
+    }
+
     /// Replaces the text with the file's current content. The replacement is an undo step, so a
     /// reload over unsaved changes can be undone.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
