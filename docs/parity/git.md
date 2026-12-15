@@ -1,4 +1,4 @@
-# Git (#168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
+# Git (#176, #168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
 
 ## Reference
 
@@ -133,7 +133,7 @@ rejected push.
 Reference: the maintainer's PhpStorm (Git tool window, tab `Console`; errors in red).
 
 - `Alt+9` shows the Git tool window; its only tab so far is `Console` (`Log` is #175,
-  `Worktrees` #176).
+  `Worktrees` is #176, see below).
 - Commands that change something or talk to a remote (add, commit, reset, push) are listed as
   `HH:MM:SS.mmm: [directory] git arguments`, followed by their output, as it appears. In WSL the
   line names the git found in the shell's environment. Status and content reads are not listed.
@@ -345,6 +345,34 @@ Not compared with PhpStorm side by side.
 Not there: the `Unstash Changes...` dialog (`Git.Unstash`) with `As new branch` and `Reinstate
 index` (the library supports both), `Stash Silently`, the diff preview of a stash file, and the
 untracked files of a stash in its file list.
+
+## Worktrees (#176)
+
+Reference: the screenshot described in the ticket (a list of worktrees, each with its name and
+below it the branch or `<detached>`, the current one bold with a check mark, a toolbar with add,
+refresh, delete and prune), and the texts and action ids of the installed PhpStorm
+(`Git.Show.WorkingTrees` `Worktrees...`, `Git.CreateNewWorkingTree` `New Worktree...`,
+`Git.WorkingTrees.Open`, `.Remove`, `.Prune`, `.Refresh`). Not compared with PhpStorm side by side.
+
+- `Git | Worktrees...` and the tab `Worktrees` (next to `Stash`) list the worktrees: name, the
+  branch under it (`<detached>` without one), the current one bold with a check mark, and the notes
+  `Main worktree`, `Locked` and `Prunable` on the right. `No linked worktrees` when there is only
+  the main one. `Up`/`Down` move, `Enter` or a double click is `Open Worktree`, `Delete` is
+  `Delete...`.
+- `Add` and `Git | New Worktree...`: the dialog `New Worktree` with `Branch:` and `Path:` and
+  `Create new branch` (`Alt+N`; off checks out an existing branch). The path follows the branch
+  (`<folder of the repository>-<branch>` next to it) until it is typed. `Enter` creates.
+- `Open Worktree` opens the folder as the project (the trust question comes first).
+- `Delete...` asks `Delete worktree at `path`?`. If git refuses because the worktree has changes
+  or files it does not know, the dialog shows what git said and the button becomes `Delete
+  Anyway`; nothing is discarded before that second answer. The main worktree and the one that is
+  open are never deleted.
+- `Prune` asks `Remove Git records for missing worktrees: ...?`, or says `No worktrees to prune`.
+- A repository in WSL shows the paths as `\\wsl.localhost\...`; git gets the Linux form.
+
+Not there: `Lock`/`Unlock`, `Open Review`, deleting several worktrees at once, the question to
+close the project first (the open worktree is refused instead), choosing a start point for a new
+branch, and copying settings into a new worktree.
 
 ## Log (#175)
 

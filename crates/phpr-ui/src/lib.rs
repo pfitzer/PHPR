@@ -40,6 +40,7 @@ mod text_field;
 mod theme;
 mod tool_window;
 mod window;
+mod worktrees_view;
 
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

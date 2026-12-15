@@ -447,6 +447,9 @@
         "Git.Stash",
         "Git.Show.Stash",
         "-",
+        "Git.CreateNewWorkingTree",
+        "Git.Show.WorkingTrees",
+        "-",
         "Vcs.ShowTabbedFileHistory",
         "Annotate"
       ]

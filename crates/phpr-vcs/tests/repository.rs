@@ -1414,3 +1414,78 @@ fn a_part_of_a_file_the_last_commit_does_not_have_is_refused() {
         b"1\n"
     );
 }
+
+#[test]
+fn adding_listing_removing_and_pruning_worktrees() {
+    let folder = Folder::new("worktrees");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write("a.php", "1\n");
+    folder.git(&["add", "."]);
+    folder.git(&["commit", "-q", "-m", "first"]);
+    let repository = open(&folder.0).unwrap();
+    let only = repository.worktrees().unwrap();
+    assert_eq!(only.len(), 1);
+    assert!(only[0].main && only[0].current);
+    assert_eq!(only[0].branch.as_deref(), Some("main"));
+
+    let other = folder
+        .0
+        .with_file_name(format!("phpr vcs worktree other {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&other);
+    let new = phpr_vcs::NewWorktree {
+        path: other.clone(),
+        branch: "topic".to_owned(),
+        create: true,
+        start: None,
+    };
+    repository.add_worktree(&new).unwrap();
+    assert!(other.join("a.php").is_file());
+    let list = repository.worktrees().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1].branch.as_deref(), Some("topic"));
+    assert!(!list[1].main && !list[1].current);
+
+    // A branch that is checked out in a worktree cannot be used a second time; bad input is
+    // refused before git runs.
+    let again = phpr_vcs::NewWorktree {
+        path: other.with_extension("again"),
+        create: false,
+        ..new.clone()
+    };
+    assert!(repository.add_worktree(&again).is_err());
+    for branch in ["", "-x"] {
+        let bad = phpr_vcs::NewWorktree {
+            branch: branch.to_owned(),
+            ..new.clone()
+        };
+        assert!(repository.add_worktree(&bad).is_err(), "{branch:?}");
+    }
+
+    // The main worktree and the open one stay; a worktree with changes needs `force`.
+    let refused = repository.remove_worktree(&only[0].path, true).unwrap_err();
+    assert!(refused.to_string().contains("main worktree"), "{refused}");
+    std::fs::write(other.join("untracked.php"), "x\n").unwrap();
+    assert!(repository.remove_worktree(&other, false).is_err());
+    assert!(other.exists(), "nothing was discarded");
+    repository.remove_worktree(&other, true).unwrap();
+    assert!(!other.exists());
+    assert_eq!(repository.worktrees().unwrap().len(), 1);
+
+    // A worktree whose folder is gone is prunable.
+    let gone = folder
+        .0
+        .with_file_name(format!("phpr vcs worktree gone {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&gone);
+    let second = phpr_vcs::NewWorktree {
+        path: gone.clone(),
+        branch: "other".to_owned(),
+        create: true,
+        start: Some("main".to_owned()),
+    };
+    repository.add_worktree(&second).unwrap();
+    std::fs::remove_dir_all(&gone).unwrap();
+    let list = repository.worktrees().unwrap();
+    assert!(list.iter().any(|tree| tree.prunable.is_some()), "{list:?}");
+    repository.prune_worktrees().unwrap();
+    assert_eq!(repository.worktrees().unwrap().len(), 1);
+}
