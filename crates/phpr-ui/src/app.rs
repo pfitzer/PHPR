@@ -76,6 +76,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         crate::window::TRUST_CONTEXT,
         crate::window::PUSH_CONTEXT,
         crate::window::CLONE_CONTEXT,
+        crate::window::NEW_PROJECT_CONTEXT,
     ];
     for context in contexts {
         cx.bind_keys(
