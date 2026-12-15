@@ -38,7 +38,8 @@ Later answers stay around a millisecond. PHPR says that it is waiting (#77), but
 
 - Go to declaration on a trait alias (`greet as protected traitGreet`): PhpStorm goes to the alias
   in the `use` block, the backend to the trait method (listed in `fixture_gaps.json`).
-- Completion order differs for magic members, see below.
+- Completion order of members: PHPR orders them itself after `->` (#96), see below. The rule is
+  derived from one measured case.
 
 ## PhpStorm comparison
 
@@ -50,7 +51,27 @@ classes), 2026-12-03; details in #69.
 | 19 of 20 go to declaration | the expected target | same |
 | `def-trait-alias` | `Aliased.php`, the alias declaration | `Greets.php`, the method (**gap**) |
 | completion after `first()->`, `find(1)->`, `$item->`, `send('a')->` | expected member first (only member) | member present |
-| completion after `$model->` | `creator`, `owner`, `greet` | `owner`, `creator`, `greet`, then `__call`, `__get` (**order differs**) |
+| completion after `$model->` | `creator()`, `owner`, `greet()`, no magic methods | the same since #96 (the server answers `owner`, `creator()`, `greet()`, `__call`, `__get`) |
+
+### Member order after `->` (#96)
+
+The server sorts properties before methods and lists `__call` and `__get`. PHPR re-ranks the list
+after `->` and `?->` (`crates/phpr-ui/src/completion.rs`, `order_members`):
+
+- Members of the class that comes first in the server's answer stay first, then those of the next
+  class or trait; within one class they are ordered by name, ignoring case, property or method. A
+  PHPDoc `@method` or `@property` member stands among the others.
+- Magic methods (`__call`, `__get`, ...) are not offered, unless the typed text starts with `_`.
+- Other lists (after `::`, plain words, `new`) keep the order of the server.
+
+Evidence: **one case**, the three questions 16-18 above (PhpStorm 2026.3). They fit this rule,
+and "properties before methods", "alphabetical over all classes" and "magic members first" do not
+(`owner`, a property, comes after the method `creator()`; `greet()` comes after both although
+`greet` sorts before `owner`). Not measured, so unknown: the order of inherited members across
+several parent classes and interfaces, of static members after `::`, whether PhpStorm shows magic
+methods for a prefix such as `_` (assumed), and the influence of its machine learning ranking
+(`PhpCompletionMLRanking`), which may order differently in other contexts. The fixture runner
+still only checks that the label is present.
 
 The runner only checks that the expected completion label is in the top 20, not its position. The
 expected answer of `def-trait-alias` is PhpStorm's.
