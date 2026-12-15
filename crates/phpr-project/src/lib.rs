@@ -12,6 +12,7 @@ mod error;
 mod file;
 mod ignore_rules;
 mod index;
+mod local_watch;
 mod location;
 mod matcher;
 mod move_file;

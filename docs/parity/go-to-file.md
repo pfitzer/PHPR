@@ -17,7 +17,7 @@ Reference: PhpStorm 2026.3 `Navigate | Go to File...` (`GotoFile`, `Ctrl+Shift+N
 | Highlighting | Matched characters emphasized | Matched characters of the name are bold and colored |
 | Keys | Up/Down, Page Up/Down, Enter, Escape | same; `Ctrl+Backspace`, `Ctrl+Left`, Home/End, `Ctrl+V`/`Ctrl+C`/`Ctrl+A` in the field; a click on a row opens it, a click outside closes the popup |
 | Files | All project files, non-project items on request | All files of the open project below the root that no `.gitignore` rule ignores (`.git` is never indexed) |
-| Index | Built in the background, kept current | Scanned on a background thread when the project opens ("Indexing the project..." until done); a recursive file watcher updates the index (new, removed and renamed files and directories, in directories that are not ignored) |
+| Index | Built in the background, kept current | Scanned on a background thread when the project opens ("Indexing the project..." until done); a file watcher updates the index (new, removed and renamed files and directories). It watches the directories that are not ignored one by one and the ones that appear later, so `node_modules`, `vendor` (if ignored) and the like use no watches of the platform. When the platform cannot watch more directories (Linux: `fs.inotify.max_user_watches`), the status bar says so (#146); PhpStorm shows a notification with a link to instructions |
 
 ## Performance
 

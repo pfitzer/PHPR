@@ -4,8 +4,8 @@
 //!
 //! Both directions are records ending in a NUL byte. Commands: `+<dir>` watches one directory,
 //! `*<dir>` watches a tree without its ignored directories, `-<dir>` stops watching a directory.
-//! Answers: `r` once a `*` command is in place, and `c<path>` for an entry that appeared,
-//! vanished or was renamed.
+//! Answers: `r` once a `*` command is in place, `c<path>` for an entry that appeared,
+//! vanished or was renamed, and `l` when the platform cannot watch more directories.
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -55,15 +55,56 @@ fn rules_above(root: &Path, dir: &Path) -> Option<IgnoreRules> {
     Some(rules)
 }
 
-struct State {
+/// Whether the platform said that no more directories can be watched (on Linux the limit of
+/// inotify watches, `fs.inotify.max_user_watches`).
+pub(crate) fn is_limit(err: &notify::Error) -> bool {
+    matches!(err.kind, notify::ErrorKind::MaxFilesWatch)
+}
+
+/// The directories of trees that are watched one by one, without the ignored ones: a recursive
+/// watch would use one watch of the platform for every directory below the root, also for
+/// `node_modules` and `vendor`.
+pub(crate) struct State {
     watcher: RecommendedWatcher,
     /// Every watched directory.
     watched: HashSet<PathBuf>,
     /// The roots of the trees.
     trees: Vec<PathBuf>,
+    /// A directory could not be watched because the limit is reached.
+    limit: bool,
+    /// The limit was told to whoever asked.
+    limit_told: bool,
 }
 
 impl State {
+    pub(crate) fn new(watcher: RecommendedWatcher) -> State {
+        State {
+            watcher,
+            watched: HashSet::new(),
+            trees: Vec::new(),
+            limit: false,
+            limit_told: false,
+        }
+    }
+
+    /// Watches the tree below `root`, without its ignored directories.
+    pub(crate) fn watch_tree(&mut self, root: &Path) {
+        self.watch_below(root, &IgnoreRules::none(), true, 0);
+        self.trees.push(root.to_owned());
+    }
+
+    /// Whether the limit of watches was reached.
+    pub(crate) fn limit_reached(&self) -> bool {
+        self.limit
+    }
+
+    /// Whether the limit was reached and this was not asked before.
+    fn new_limit(&mut self) -> bool {
+        let new = self.limit && !self.limit_told;
+        self.limit_told |= self.limit;
+        new
+    }
+
     fn watch(&mut self, dir: &Path) {
         if self.watched.contains(dir) {
             return;
@@ -72,7 +113,13 @@ impl State {
             Ok(()) => {
                 self.watched.insert(dir.to_owned());
             }
-            // It may just have been deleted, or the limit of watches is reached.
+            Err(err) if is_limit(&err) => {
+                if !self.limit {
+                    tracing::warn!(%err, dir = %dir.display(), "no more directories can be watched");
+                }
+                self.limit = true;
+            }
+            // It may just have been deleted.
             Err(err) => tracing::debug!(%err, dir = %dir.display(), "cannot watch"),
         }
     }
@@ -118,8 +165,10 @@ impl State {
         match verb {
             Some('+') => self.watch(&dir),
             Some('*') => {
-                self.watch_below(&dir, &IgnoreRules::none(), true, 0);
-                self.trees.push(dir);
+                self.watch_tree(&dir);
+                if self.new_limit() {
+                    output.write_all(b"l\0")?;
+                }
                 output.write_all(b"r\0")?;
                 output.flush()?;
             }
@@ -132,23 +181,35 @@ impl State {
         Ok(())
     }
 
-    fn event(&mut self, event: notify::Event, output: &mut impl Write) -> std::io::Result<()> {
+    /// The entries whose directory listing an event changes. Directories that appeared are
+    /// watched, and the watches below removed ones are forgotten.
+    pub(crate) fn changed(&mut self, event: notify::Event) -> Vec<PathBuf> {
         // Events were lost: report the roots, so that they are listed again.
         let paths = if event.need_rescan() {
             self.trees.clone()
         } else if changes_listing(event.kind) {
             event.paths
         } else {
-            return Ok(());
+            return Vec::new();
         };
-        for path in paths {
+        for path in &paths {
             if path.is_dir() {
-                self.follow_new_directory(&path);
+                self.follow_new_directory(path);
             } else if !path.exists() {
                 // Forget what was below a removed or renamed directory.
                 self.watched
-                    .retain(|dir| !dir.starts_with(&path) || dir.exists());
+                    .retain(|dir| !dir.starts_with(path) || dir.exists());
             }
+        }
+        paths
+    }
+
+    fn event(&mut self, event: notify::Event, output: &mut impl Write) -> std::io::Result<()> {
+        let paths = self.changed(event);
+        if self.new_limit() {
+            output.write_all(b"l\0")?;
+        }
+        for path in paths {
             if let Some(text) = path.to_str() {
                 output.write_all(b"c")?;
                 output.write_all(text.as_bytes())?;
@@ -210,12 +271,7 @@ pub fn serve(input: impl Read + Send + 'static, output: impl Write) -> std::io::
     thread::Builder::new()
         .name("phpr-watch-input".to_owned())
         .spawn(move || read_commands(input, &sender))?;
-    let state = State {
-        watcher,
-        watched: HashSet::new(),
-        trees: Vec::new(),
-    };
-    run(state, messages, output)
+    run(State::new(watcher), messages, output)
 }
 
 #[cfg(test)]
@@ -223,6 +279,105 @@ mod tests {
     use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, RemoveKind, RenameMode};
 
     use super::*;
+
+    /// A temporary project with source folders and ignored ones that hold many more.
+    fn project(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("phpr-tree-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in [
+            "src/a",
+            "src/b",
+            "node_modules/x/y/z",
+            "vendor/v/w",
+            "build/out",
+            ".git/objects",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), "node_modules/\nbuild/\n").unwrap();
+        root
+    }
+
+    fn state() -> State {
+        State::new(notify::recommended_watcher(|_| {}).unwrap())
+    }
+
+    #[test]
+    fn ignored_and_hidden_directories_use_no_watches() {
+        let root = project("watches");
+        let mut state = state();
+        state.watch_tree(&root);
+        let mut watched: Vec<String> = state
+            .watched
+            .iter()
+            .map(|dir| {
+                dir.strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        watched.sort();
+        // `vendor` is not in the `.gitignore` here, so it is watched; the others are not.
+        assert_eq!(
+            watched,
+            [
+                "",
+                "src",
+                "src/a",
+                "src/b",
+                "vendor",
+                "vendor/v",
+                "vendor/v/w"
+            ]
+        );
+        assert!(!state.limit_reached());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_directory_that_appears_is_watched_unless_it_is_ignored() {
+        let root = project("appears");
+        let mut state = state();
+        state.watch_tree(&root);
+        std::fs::create_dir_all(root.join("src/new/deeper")).unwrap();
+        std::fs::create_dir_all(root.join("build/new")).unwrap();
+        let created = |path: PathBuf| notify::Event {
+            kind: EventKind::Create(notify::event::CreateKind::Folder),
+            paths: vec![path],
+            attrs: notify::event::EventAttributes::new(),
+        };
+        let paths = state.changed(created(root.join("src/new")));
+        assert_eq!(paths, [root.join("src/new")]);
+        state.changed(created(root.join("build/new")));
+        assert!(state.watched.contains(&root.join("src/new")));
+        assert!(state.watched.contains(&root.join("src/new/deeper")));
+        assert!(!state.watched.contains(&root.join("build/new")));
+        // Removing it forgets the watches below.
+        std::fs::remove_dir_all(root.join("src/new")).unwrap();
+        let removed = notify::Event {
+            kind: EventKind::Remove(RemoveKind::Folder),
+            paths: vec![root.join("src/new")],
+            attrs: notify::event::EventAttributes::new(),
+        };
+        state.changed(removed);
+        assert!(!state.watched.contains(&root.join("src/new/deeper")));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_limit_of_watches_is_told_once() {
+        assert!(is_limit(&notify::Error::new(
+            notify::ErrorKind::MaxFilesWatch
+        )));
+        assert!(!is_limit(&notify::Error::generic("other")));
+        let mut state = state();
+        assert!(!state.new_limit());
+        state.limit = true;
+        assert!(state.new_limit());
+        assert!(!state.new_limit());
+        assert!(state.limit_reached());
+    }
 
     #[test]
     fn only_entries_coming_and_going_change_a_listing() {

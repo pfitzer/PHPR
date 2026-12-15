@@ -23,6 +23,12 @@ use phpr_project::{
 };
 use phpr_settings::LayoutState;
 
+/// How often the file index is asked whether the platform could not watch every directory.
+const WATCH_LIMIT_CHECK: Duration = Duration::from_secs(3);
+
+/// What the status bar says when it could not (on Linux: the inotify watch limit).
+const WATCH_LIMIT_MESSAGE: &str = "Not every folder can be watched for changes: the limit of file watches is reached. Raise fs.inotify.max_user_watches and reopen the project";
+
 mod branch_menu;
 mod clone_dialog;
 mod context_menu;
@@ -1047,6 +1053,19 @@ impl MainWindow {
                     .await;
             }
             this.update(cx, |this, cx| this.refresh_popup(cx)).ok();
+            // The platform may not watch all directories (on Linux, `fs.inotify.max_user_watches`
+            // is reached while directories appear). The window is the one other holder of the
+            // index; when it has another one, this project is closed.
+            while Arc::strong_count(&index) > 1 {
+                if index.watch_limit_reached() {
+                    this.update(cx, |this, cx| {
+                        this.show_message(WATCH_LIMIT_MESSAGE.to_owned(), cx);
+                    })
+                    .ok();
+                    break;
+                }
+                cx.background_executor().timer(WATCH_LIMIT_CHECK).await;
+            }
         })
         .detach();
     }
