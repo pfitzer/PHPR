@@ -10,6 +10,7 @@ use gpui_kit::gpui::{
 use super::{MainWindow, color};
 use crate::history_view::HistoryView;
 use crate::log_view::LogView;
+use crate::stash_view::StashView;
 
 /// A tab other than the console.
 pub(super) struct HistoryTab {
@@ -26,6 +27,9 @@ pub(super) struct GitTabs {
     /// The log of the repository, made when it is first shown.
     pub(super) log: Option<Entity<LogView>>,
     log_active: bool,
+    /// The stashes of the repository, made when first shown.
+    pub(super) stash: Option<Entity<StashView>>,
+    stash_active: bool,
     /// The commit `HEAD` had when the log was read; the log is read again when it moves.
     pub(super) head: Option<String>,
 }
@@ -48,6 +52,11 @@ impl GitTabs {
         {
             return Some(log.read(cx).focus_handle(cx));
         }
+        if self.stash_active
+            && let Some(stash) = &self.stash
+        {
+            return Some(stash.read(cx).focus_handle(cx));
+        }
         self.active_view()
             .map(|view| view.read(cx).focus_handle(cx))
     }
@@ -56,12 +65,19 @@ impl GitTabs {
     pub(super) fn drop_log(&mut self) {
         self.log = None;
         self.log_active = false;
+        self.stash = None;
+        self.stash_active = false;
         self.head = None;
     }
 
     #[cfg(test)]
     pub(super) fn log_view(&self) -> Option<&Entity<LogView>> {
         self.log.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn stash_view(&self) -> Option<&Entity<StashView>> {
+        self.stash.as_ref()
     }
 
     #[cfg(test)]
@@ -106,6 +122,7 @@ impl MainWindow {
         };
         self.git_tabs.active = Some(index);
         self.git_tabs.log_active = false;
+        self.git_tabs.stash_active = false;
         self.sync_git_view(cx);
         self.change_tool_windows(window, cx, |tool_windows| {
             tool_windows.show("Git");
@@ -120,15 +137,22 @@ impl MainWindow {
             .log
             .clone()
             .filter(|_| self.git_tabs.log_active);
+        let stash = self
+            .git_tabs
+            .stash
+            .clone()
+            .filter(|_| self.git_tabs.stash_active);
         let view = match (
             log,
+            stash,
             self.git_tabs
                 .active
                 .and_then(|i| self.git_tabs.histories.get(i)),
         ) {
-            (Some(log), _) => log.into(),
-            (None, Some(tab)) => tab.view.clone().into(),
-            (None, None) => self.console_view.clone().into(),
+            (Some(log), _, _) => log.into(),
+            (None, Some(stash), _) => stash.into(),
+            (None, None, Some(tab)) => tab.view.clone().into(),
+            (None, None, None) => self.console_view.clone().into(),
         };
         self.tool_windows.set_view("Git", Some(view));
         let _ = cx;
@@ -137,6 +161,7 @@ impl MainWindow {
     fn select_git_tab(&mut self, tab: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.git_tabs.active = tab;
         self.git_tabs.log_active = false;
+        self.git_tabs.stash_active = false;
         self.sync_git_view(cx);
         self.sync_focus(window, cx);
         cx.notify();
@@ -153,12 +178,37 @@ impl MainWindow {
             self.git_tabs.log = Some(cx.new(|cx| LogView::new(theme, syntax, repository, cx)));
         }
         self.git_tabs.log_active = true;
+        self.git_tabs.stash_active = false;
         self.git_tabs.active = None;
         self.sync_git_view(cx);
         self.change_tool_windows(window, cx, |tool_windows| {
             tool_windows.show("Git");
             tool_windows.activate("Git");
         });
+    }
+
+    /// Shows the `Stash` tab; its list is read again when it is shown.
+    pub(super) fn show_stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository.clone() else {
+            self.show_message("There is no Git repository".to_owned(), cx);
+            return;
+        };
+        match self.git_tabs.stash.clone() {
+            Some(stash) => stash.update(cx, |stash, cx| stash.reload(cx)),
+            None => {
+                let theme = self.theme.clone();
+                self.git_tabs.stash = Some(cx.new(|cx| StashView::new(theme, repository, cx)));
+            }
+        }
+        self.git_tabs.stash_active = true;
+        self.git_tabs.log_active = false;
+        self.git_tabs.active = None;
+        self.sync_git_view(cx);
+        self.change_tool_windows(window, cx, |tool_windows| {
+            tool_windows.show("Git");
+            tool_windows.activate("Git");
+        });
+        self.sync_focus(window, cx);
     }
 
     /// A click on an annotation: the commit is selected in the log.
@@ -210,13 +260,25 @@ impl MainWindow {
             }
             tab
         };
-        let console_active = self.git_tabs.active.is_none() && !self.git_tabs.log_active;
+        let console_active = self.git_tabs.active.is_none()
+            && !self.git_tabs.log_active
+            && !self.git_tabs.stash_active;
         let mut header = div().flex().flex_row().items_center().gap(px(4.0));
         if self.repository.is_some() {
             header = header.child(
                 tab("git-log".into(), "Log".to_owned(), self.git_tabs.log_active).on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| this.show_log(window, cx)),
                 ),
+            );
+            header = header.child(
+                tab(
+                    "git-stash".into(),
+                    "Stash".to_owned(),
+                    self.git_tabs.stash_active,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.show_stash(window, cx);
+                })),
             );
         }
         let mut header = header.child(

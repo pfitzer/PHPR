@@ -364,6 +364,18 @@
       ]
     },
     {
+      "id": "Git.Stash",
+      "group": "Git",
+      "text": "Stash Changes\u2026",
+      "description": ""
+    },
+    {
+      "id": "Git.Show.Stash",
+      "group": "Git",
+      "text": "Show Git Stash",
+      "description": ""
+    },
+    {
       "id": "Git.Branches",
       "group": "Git",
       "text": "_Branches…",
