@@ -1,4 +1,4 @@
-# Git (#169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
+# Git (#168, #169, #125, #161, #126, #127, #128, #167, #174, #166, #129, #190, #191, #195, #192, #193, #194, #175)
 
 ## Reference
 
@@ -78,8 +78,30 @@ Reference: the maintainer's PhpStorm (layout in ticket #128). `Alt+0` shows the 
   nix); status and file contents are read without the shell, to stay fast.
 - Merge conflicts cannot be checked; during a merge git refuses to commit only some files.
 
-Not there: parts of a file (#168), message
+Not there: message
 history, commit checks, folders as groups, a resizable message field.
+
+## Commit parts of a file (#168)
+
+Reference: PhpStorm's partial commit, where the diff of a file opened from the Commit window has a
+checkbox per change block. Not compared with PhpStorm side by side.
+
+- The diff opened from the Commit window (`Ctrl+D`) shows a checkbox in front of every block of
+  changes (side by side and unified). `Space` toggles the block last jumped to (`F7`). The toolbar
+  says `2 of 3 changes in the commit`.
+- `Commit` commits the checked files; a file with blocks left out is committed with the chosen
+  blocks only. The work tree keeps all changes, so the blocks left out stay in the Commit window as
+  changes of the file. The choice is used up by the commit.
+- It is made in a temporary index, so hooks see exactly what is committed and what else the user
+  staged stays staged. The index of the committed paths follows the commit; what the user had
+  staged of a file committed in parts is not kept.
+- Only for files of the last commit that are changed (not new, deleted or renamed) and shown
+  against the file on disk. The choice is kept for the file as it was then: if it changes before
+  the commit, the commit says so and the diff has to be opened again.
+- `Amend` and a merge in progress refuse parts of a file.
+
+Not there: a marker in the Commit window's list for files committed in parts, choosing single
+lines, and parts of new files.
 
 ## Amend and push (#167)
 

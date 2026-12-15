@@ -30,8 +30,8 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 pub use buffer::{Buffer, Position};
 pub use carets::GridPoint;
 pub use changes::{
-    ChangeKind, DiffRow, Hunk, diff_rows, line_changes, replaced_text, rollback, unified_rows,
-    whitespace_lines,
+    ChangeKind, DiffRow, Hunk, diff_rows, line_changes, partial_text, replaced_text, rollback,
+    unified_rows, whitespace_lines,
 };
 pub use comment::CommentLanguage;
 pub use document::{Document, TextChange};

@@ -291,11 +291,12 @@ impl Git {
             _ => {
                 let mut command = Command::new(&self.program);
                 command.arg("-C").arg(&self.directory).args(args);
-                command.envs(variables.iter().copied());
                 // Set when PHPR is started from a hook; they would point at that repository.
                 for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
                     command.env_remove(name);
                 }
+                // After them: a caller may set them on purpose.
+                command.envs(variables.iter().copied());
                 command
             }
         };

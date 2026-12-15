@@ -71,6 +71,28 @@ pub fn line_changes(base: &str, text: &str) -> Vec<Hunk> {
     hunks
 }
 
+/// `base` with only the changes of `text` that are `selected` (one entry per [`line_changes`]
+/// hunk, from top to bottom; a missing entry counts as selected). Everything outside the hunks,
+/// and the line endings of the hunks that are left out, are those of `base`.
+#[must_use]
+pub fn partial_text(base: &str, text: &str, selected: &[bool]) -> String {
+    let old: Vec<&str> = base.split('\n').collect();
+    let new: Vec<&str> = text.split('\n').collect();
+    let mut result: Vec<&str> = Vec::with_capacity(old.len().max(new.len()));
+    let mut at = 0;
+    for (index, hunk) in line_changes(base, text).into_iter().enumerate() {
+        result.extend_from_slice(&old[at..hunk.base.start]);
+        if selected.get(index).copied().unwrap_or(true) {
+            result.extend_from_slice(&new[hunk.lines.clone()]);
+        } else {
+            result.extend_from_slice(&old[hunk.base.clone()]);
+        }
+        at = hunk.base.end;
+    }
+    result.extend_from_slice(&old[at..]);
+    result.join("\n")
+}
+
 /// The lines of `text`, in order, that differ from `base` in white space only (indentation,
 /// trailing blanks). PhpStorm marks them in a color of their own.
 #[must_use]
@@ -210,6 +232,40 @@ pub fn rollback(base: &str, text: &str, hunk: &Hunk) -> Option<(Range<usize>, St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_partial_text_takes_the_chosen_changes_only() {
+        let base = "a\nb\nc\nd\ne\n";
+        let text = "a\nB\nc\nd\nE\nf\n";
+        assert_eq!(line_changes(base, text).len(), 2);
+        assert_eq!(partial_text(base, text, &[true, true]), text);
+        assert_eq!(partial_text(base, text, &[false, false]), base);
+        assert_eq!(partial_text(base, text, &[true, false]), "a\nB\nc\nd\ne\n");
+        assert_eq!(
+            partial_text(base, text, &[false, true]),
+            "a\nb\nc\nd\nE\nf\n"
+        );
+        // A missing entry is selected.
+        assert_eq!(partial_text(base, text, &[false]), "a\nb\nc\nd\nE\nf\n");
+    }
+
+    #[test]
+    fn a_partial_text_keeps_the_line_endings_of_the_base() {
+        let base = "a\r\nb\r\nc\r\n";
+        let text = "a\r\nB\r\nc\r\nd\r\n";
+        assert_eq!(
+            partial_text(base, text, &[false, true]),
+            "a\r\nb\r\nc\r\nd\r\n"
+        );
+    }
+
+    #[test]
+    fn a_partial_text_handles_the_first_commit_and_deleted_files() {
+        assert_eq!(partial_text("", "x\n", &[true]), "x\n");
+        assert_eq!(partial_text("", "x\n", &[false]), "");
+        assert_eq!(partial_text("x\ny\n", "", &[true]), "");
+        assert_eq!(partial_text("x\ny\n", "", &[false]), "x\ny\n");
+    }
+
     use super::*;
 
     fn kinds(base: &str, text: &str) -> Vec<(ChangeKind, Range<usize>)> {

@@ -3,6 +3,7 @@
 //! The editor area shows one
 //! [`EditorView`] per open file, the Project tool window shows the file tree of the open project.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -158,6 +159,9 @@ pub struct MainWindow {
     file_op_dialog: Option<rename_dialog::FileOpDialog>,
     /// `Clone Repository`.
     clone_dialog: Option<clone_dialog::CloneDialog>,
+    /// Blocks of files that are left out of the next commit: the file name (path from the root
+    /// of the repository) to the included blocks and the text of the file they were chosen in.
+    partial_commits: HashMap<String, (Vec<bool>, String)>,
     /// `Stash Changes...`.
     stash_dialog: Option<stash_dialog::StashDialog>,
     /// `New Project`.
@@ -444,6 +448,7 @@ impl MainWindow {
             delete_dialog: None,
             file_op_dialog: None,
             clone_dialog: None,
+            partial_commits: HashMap::new(),
             stash_dialog: None,
             new_project_dialog: None,
             file_clipboard: None,
@@ -2028,7 +2033,16 @@ impl MainWindow {
         self.save_all_now(cx);
         let theme = self.theme.clone();
         let syntax = self.kind.syntax_theme();
-        let diff = cx.new(|cx| DiffView::new(theme, syntax, repository, files, index, cx));
+        let chosen: HashMap<String, Vec<bool>> = self
+            .partial_commits
+            .iter()
+            .map(|(name, (included, _))| (name.clone(), included.clone()))
+            .collect();
+        let diff = cx.new(|cx| {
+            let mut view = DiffView::new(theme, syntax, repository, files, index, cx);
+            view.restore_parts(chosen);
+            view
+        });
         cx.subscribe_in(
             &diff,
             window,
@@ -2037,6 +2051,12 @@ impl MainWindow {
                 DiffViewEvent::Edit(path, line) => {
                     this.pending_goto = Some((path.clone(), *line, None));
                     this.open_file(path, window, cx);
+                }
+                DiffViewEvent::Parts(name, chosen) => {
+                    match chosen {
+                        Some(chosen) => this.partial_commits.insert(name.clone(), chosen.clone()),
+                        None => this.partial_commits.remove(name),
+                    };
                 }
             },
         )

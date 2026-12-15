@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{AppContext as _, Context, Window};
-use phpr_vcs::{Change, CommitFile, Entry, EntryKind, Git, GitError, Repository, Status};
+use phpr_vcs::{
+    Change, CommitFile, CommitPart, Entry, EntryKind, Git, GitError, Repository, Status,
+};
 
 use super::MainWindow;
 
@@ -298,14 +300,46 @@ impl MainWindow {
             });
             return;
         };
-        let count = files.len();
+        // Files with blocks left out are committed from the text of the chosen blocks.
+        let (whole, chosen): (Vec<CommitFile>, Vec<CommitFile>) = files
+            .into_iter()
+            .partition(|file| !self.partial_commits.contains_key(&file.path));
+        if amend && !chosen.is_empty() {
+            self.commit.update(cx, |view, cx| {
+                let problem = "Parts of a file cannot be committed with Amend yet".to_owned();
+                view.committed(Err(problem), window, cx);
+            });
+            return;
+        }
+        let parts: Vec<(String, Vec<bool>, String)> = chosen
+            .iter()
+            .filter_map(|file| {
+                let (included, text) = self.partial_commits.get(&file.path)?;
+                Some((file.path.clone(), included.clone(), text.clone()))
+            })
+            .collect();
+        let count = whole.len() + parts.len();
+        let committed_names: Vec<String> = whole
+            .iter()
+            .map(|file| file.path.clone())
+            .chain(parts.iter().map(|part| part.0.clone()))
+            .collect();
+        let files = whole;
+        let root = repository.root().to_owned();
         let generation = self.git_generation;
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    repository
-                        .commit(&files, &message, amend)
-                        .map_err(|err| err.to_string())?;
+                    if parts.is_empty() {
+                        repository
+                            .commit(&files, &message, amend)
+                            .map_err(|err| err.to_string())?;
+                    } else {
+                        let parts = parts_to_commit(&repository, &root, &parts)?;
+                        repository
+                            .commit_with_parts(&files, &parts, &message)
+                            .map_err(|err| err.to_string())?;
+                    }
                     // The list should not show the committed files until the next read.
                     Ok::<_, String>(
                         repository
@@ -321,6 +355,9 @@ impl MainWindow {
                 }
                 let outcome = match result {
                     Ok(read) => {
+                        for name in &committed_names {
+                            this.partial_commits.remove(name);
+                        }
                         if let Some((state, _)) = read {
                             this.set_git_state(state, cx);
                         }
@@ -436,4 +473,35 @@ impl MainWindow {
             .update(cx, |view, cx| view.set_file_statuses(files, cx));
         cx.notify();
     }
+}
+
+/// The text to commit for files whose blocks were chosen: the last commit with the chosen blocks
+/// of the text they were chosen in. A file that changed since then is refused.
+fn parts_to_commit(
+    repository: &Repository,
+    root: &Path,
+    chosen: &[(String, Vec<bool>, String)],
+) -> Result<Vec<CommitPart>, String> {
+    let mut parts = Vec::new();
+    for (name, included, chosen_in) in chosen {
+        let path = name
+            .split('/')
+            .fold(root.to_owned(), |path, part| path.join(part));
+        let on_disk = std::fs::read_to_string(&path).map_err(|err| format!("{name}: {err}"))?;
+        // The editors were saved before; a file that is not as chosen in was changed since.
+        if on_disk != *chosen_in {
+            return Err(format!(
+                "{name} changed after its parts were chosen. Open its diff again."
+            ));
+        }
+        let committed = repository
+            .committed_text(&path)
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| format!("{name} is not UTF-8 text in the last commit"))?;
+        parts.push(CommitPart {
+            path: name.clone(),
+            text: phpr_editor::partial_text(&committed, &on_disk, included),
+        });
+    }
+    Ok(parts)
 }
