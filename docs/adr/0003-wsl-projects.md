@@ -76,7 +76,7 @@ Option 2.
   in the distribution.
 - Project tools (PHP, Composer, PHPUnit, PHPStan) use the PHP interpreter of the distribution, as
   PhpStorm's WSL interpreter does: `php` from the login shell, or a path set in the settings.
-- **Environment managers** (Nix, direnv, devenv) are out of scope for now.
+- **Environment managers** (Nix, direnv, devenv): see "Environments" below (#329).
 - **Docker** interpreters (Compose, DDEV) are a later, separate decision; they can build on the
   same "run a command somewhere else with path mapping" abstraction.
 
@@ -99,6 +99,28 @@ Option 2.
 6. Terminal tool window with the shell of the distribution (needs a terminal emulator; its own
    design decision).
 7. PHP interpreter of the distribution (needed with Run/Test features).
+
+## Environments (#329)
+
+The program of a WSL project is started through the login shell of the distribution and `direnv exec .`
+(`phpr_project::wsl_shell`), as the terminal would. That is all that is needed when `php` comes from a
+`.envrc`, also one that loads a Nix flake or devenv (`use flake . --no-pure-eval`): the check on the
+maintainer's machine (Ubuntu 24.04, Nix and `direnv` installed by Nix, no system PHP) found PHP 8.3.36
+in `php-design-patterns` and PHP 8.5.13 in `erp3000`, both in the Nix store, in about one second once the
+environment was built.
+
+- **Supported:** `direnv` with any `.envrc`; a path (or a script) in the settings, per project, per
+  distribution or for all local projects.
+- **A folder that `direnv` has not been told to allow:** the program is not run; PHPR says `Run
+  `direnv allow` in the project folder` (`InterpreterError::Blocked`), not that PHP is missing.
+- **A slow first start:** an environment that is built or downloaded takes minutes. `detect` waits two
+  minutes (`DETECT_LIMIT`), then says that PHP did not answer in time and that the environment keeps
+  loading in the distribution (`InterpreterError::TimedOut`); the next try is fast. The Settings dialog
+  allows one test at a time.
+- **Not supported:** a project with only `nix develop` or `devenv shell` and no `direnv`. Set the path to
+  a script in the distribution that enters the environment and runs `php`, for example
+  `exec nix develop /home/me/app --command php "$@"`; the arguments and the working folder are passed on
+  (tested with a script).
 
 ## Status of the follow-up tickets
 

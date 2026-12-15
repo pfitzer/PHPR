@@ -561,7 +561,11 @@ impl MainWindow {
         let tested = match &executable.result {
             Some(Ok(text)) => Some((text.clone(), false)),
             Some(Err(text)) => Some((text.clone(), true)),
-            None if executable.testing => Some(("Testing...".to_owned(), false)),
+            None if executable.testing => Some((
+                "Testing... (an environment that is loaded for the first time can take minutes)"
+                    .to_owned(),
+                false,
+            )),
             None => None,
         };
         page = page.child(div().text_color(muted).child(title)).child(

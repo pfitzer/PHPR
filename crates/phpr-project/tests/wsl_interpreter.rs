@@ -19,6 +19,10 @@ if [ "$1" = "-r" ]; then
     printf '8.3.99\n%s\n' "$0"
     exit 0
 fi
+if [ "$1" = "--sleep" ]; then
+    sleep 20
+    exit 0
+fi
 pwd
 for argument in "$@"; do
     printf 'arg:%s\n' "$argument"
@@ -164,6 +168,79 @@ fn a_missing_interpreter_is_not_found() {
         Err(InterpreterError::NotFound { program, place }) => {
             assert_eq!(program, "/nonexistent/phpr-php");
             assert!(place.contains(&distro), "{place}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A project whose `php` exists only in a Nix environment loaded by `direnv`, named by
+/// `PHPR_TEST_PHP_PROJECT` (`\\wsl.localhost\<distribution>\...`). The first run may build or
+/// download the environment and take minutes. Prints what it found.
+#[test]
+fn the_php_of_a_nix_project_is_found() {
+    let Ok(project) = std::env::var("PHPR_TEST_PHP_PROJECT") else {
+        eprintln!("skipped: PHPR_TEST_PHP_PROJECT is not set");
+        return;
+    };
+    let interpreter = PhpInterpreter::for_directory(&PathBuf::from(&project), &PhpPaths::default());
+    let started = std::time::Instant::now();
+    let found = interpreter.detect();
+    eprintln!("detect() took {:?}: {found:?}", started.elapsed());
+    let info = found.unwrap();
+    assert!(!info.version.is_empty());
+    assert!(info.binary.starts_with("/nix/store/"), "{}", info.binary);
+}
+
+#[test]
+fn a_slow_start_is_ended_and_said() {
+    let Some(distro) = distro() else { return };
+    let fake = Fake::new(&distro);
+    let interpreter = PhpInterpreter::for_directory(&fake.project(), &fake.paths());
+    let started = std::time::Instant::now();
+    let error = interpreter
+        .run_within(["--sleep"], Some(std::time::Duration::from_secs(1)))
+        .unwrap_err();
+    match error {
+        InterpreterError::TimedOut { place, seconds } => {
+            assert_eq!(seconds, 1);
+            assert!(place.contains(&distro), "{place}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // The wait ended with the limit, not with the program (which sleeps for 20 seconds).
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+/// A folder with an `.envrc` that `direnv` has not been told to allow. Needs `direnv` in the login
+/// shell of the distribution.
+#[test]
+fn an_environment_that_is_not_allowed_is_said() {
+    let Some(distro) = distro() else { return };
+    let login = |script: &str| {
+        Command::new("wsl.exe")
+            .args(["-d", &distro, "--exec", "bash", "-ilc", script])
+            .output()
+            .unwrap()
+    };
+    if !login("command -v direnv").status.success() {
+        eprintln!("skipped: no direnv in the login shell of {distro}");
+        return;
+    }
+    let folder = format!("/tmp/phpr-blocked-{}", std::process::id());
+    inside(
+        &distro,
+        &format!("mkdir -p {folder} && printf 'export PHPR_TEST=1\n' > {folder}/.envrc"),
+        b"",
+    );
+    let project = WslPath::parse(&PathBuf::from(format!(r"\\wsl.localhost\{distro}")))
+        .and_then(|root| root.to_windows(&folder))
+        .unwrap();
+    let interpreter = PhpInterpreter::for_directory(&project, &PhpPaths::default());
+    let found = interpreter.detect();
+    inside(&distro, &format!("rm -rf {folder}"), b"");
+    match found {
+        Err(InterpreterError::Blocked { detail }) => {
+            assert!(detail.contains("is blocked"), "{detail}");
         }
         other => panic!("{other:?}"),
     }

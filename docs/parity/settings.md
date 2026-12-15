@@ -31,6 +31,10 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
 - `Test` runs the program that is typed (for the folder of the project, or a temporary folder
   without one) off the UI thread and shows the answer: `git 2.51.1`, `PHP 8.3.6 (/usr/bin/php)`, or
   why it could not be run (not found, too old, ...). Typing clears the answer.
+  For a PHP that comes from a Nix environment loaded by `direnv` (#329) the answer can take minutes
+  the first time (the dialog says so while it waits); after two minutes it says that PHP did not
+  answer in time and that the environment keeps loading, so that a second `Test` is fast. A project
+  whose `.envrc` is not allowed gets `Run `direnv allow` in the project folder`.
 
 ## Where the paths are stored (#334)
 
@@ -48,5 +52,4 @@ from a file of the project: a cloned repository must not choose a program PHPR s
 - A chooser for the file (`...` button) and `Detect`; the path is typed.
 - Keyboard use of the scope buttons (a click chooses), a `Reset` and the hint `Not saved` while
   the dialog has changes.
-- The note for a blocked `.envrc` of a Nix environment on the PHP page (#329).
 - Changes to the Git path take effect when the project is opened again.
