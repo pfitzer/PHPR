@@ -89,19 +89,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # The runner image can carry a Docker Hub login that is wrong; then every pull fails with
-      # `401 incorrect username or password` and later `429` (#381). Anonymous pulls work.
-      - name: Docker without a stale login
-        run: docker logout || true; rm -f "$HOME/.docker/config.json"
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # The binary, not the container action of cargo-deny: that one builds a Docker image, which
+      # fails when the runner has a wrong Docker Hub login (#381).
+      - uses: taiki-e/install-action@v2
         with:
-          command: check advisories bans licenses sources
+          tool: cargo-deny
+      - run: cargo deny check advisories bans licenses sources
       - name: Language server backend dependencies (backend/)
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          manifest-path: backend/Cargo.toml
-          command: check advisories bans licenses sources
-          arguments: --config deny.toml
+        run: cargo deny --manifest-path backend/Cargo.toml check advisories bans licenses sources --config deny.toml
 
   notices:
     name: Third-party notices
