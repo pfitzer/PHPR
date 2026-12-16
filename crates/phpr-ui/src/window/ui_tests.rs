@@ -1062,7 +1062,13 @@ echo 1;
     // `Run...` lists the configurations; choosing one runs it.
     let before = runs(&ui);
     ui.keys("alt-shift-f10");
-    assert_eq!(popup_titles(&ui), Some(vec!["test.php".to_owned()]));
+    assert_eq!(
+        popup_titles(&ui),
+        Some(vec![
+            "test.php".to_owned(),
+            "Edit Configurations...".to_owned()
+        ])
+    );
     ui.keys("enter");
     assert!(popup_titles(&ui).is_none());
     // The stand-in may end before it is seen running: the count tells a new run.
