@@ -853,6 +853,7 @@ impl MainWindow {
             title: name.to_owned(),
             detail: directory.to_owned(),
             highlights,
+            badge: None,
         }
     }
 
@@ -1737,6 +1738,12 @@ impl MainWindow {
                     self.tool_windows.activate("Commit");
                 }
                 "GotoFile" => self.open_go_to_file(window, cx),
+                "GotoClass" => {
+                    self.open_search_everywhere(crate::search_everywhere::Tab::Classes, window, cx);
+                }
+                "GotoSymbol" => {
+                    self.open_search_everywhere(crate::search_everywhere::Tab::Symbols, window, cx);
+                }
                 "GotoDeclaration" => {
                     if let Some(editor) = self.active_editor().cloned() {
                         self.go_to_declaration(&editor, None, window, cx);

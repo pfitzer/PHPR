@@ -16,7 +16,7 @@ use gpui_kit::gpui::{
 
 use crate::metrics;
 use crate::text_field::{FieldKey, TextField};
-use crate::theme::Theme;
+use crate::theme::{Color, Theme};
 use crate::window::color;
 
 /// Rows shown at most before the list scrolls.
@@ -34,6 +34,8 @@ pub(crate) struct PopupItem {
     pub(crate) detail: String,
     /// Char positions in `title` to emphasize (the matched characters).
     pub(crate) highlights: Vec<usize>,
+    /// A letter and its color (`0xRRGGBB`) before the title, the kind of the entry.
+    pub(crate) badge: Option<(char, u32)>,
 }
 
 /// What the popup tells its owner.
@@ -225,8 +227,19 @@ impl PopupList {
                     cx.emit(PopupEvent::Confirmed(index));
                     cx.stop_propagation();
                 }),
-            )
-            .child(self.title_element(item, index == self.selected));
+            );
+        if let Some((letter, rgb)) = item.badge {
+            row = row.child(
+                div()
+                    .flex_none()
+                    .w(px(16.0))
+                    .text_center()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(color(Color::rgb(rgb)))
+                    .child(letter.to_string()),
+            );
+        }
+        row = row.child(self.title_element(item, index == self.selected));
         if !item.detail.is_empty() {
             row = row.child(
                 div()

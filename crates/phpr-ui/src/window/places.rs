@@ -185,6 +185,7 @@ impl MainWindow {
             ),
             detail: self.line_of(place, cx),
             highlights: Vec::new(),
+            badge: None,
         }
     }
 
@@ -297,6 +298,7 @@ impl MainWindow {
                 title,
                 detail: String::new(),
                 highlights: Vec::new(),
+                badge: None,
             }]
         };
         let (items, status) = match &mut self.place_popup {
