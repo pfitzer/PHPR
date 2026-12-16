@@ -41,6 +41,11 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
   answer in time and that the environment keeps loading, so that a second `Test` is fast. A project
   whose `.envrc` is not allowed gets `Run `direnv allow` in the project folder`.
 
+- `Test` for `git` waits 30 seconds at most. A program whose name says it opens a terminal window
+  (`git-bash.exe`, `git-cmd.exe`, `bash.exe`: the launchers of Git for Windows, which are not `git`)
+  is not started: the answer says to choose `git.exe` in the folder `cmd` or `bin` instead; the `...`
+  button says so as soon as such a file is chosen.
+
 ## Where the paths are stored (#334)
 
 In `settings.json`: `git.path`, `git.wsl_paths.<distribution>`, `git.projects.<key>` and the same

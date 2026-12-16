@@ -260,14 +260,62 @@ fn effect_text(tool: Tool, paths: &ExecutablePaths, directory: Option<&Path>) ->
     }
 }
 
+/// How long `Test` waits for `git`: it answers at once; a program that opens a window instead
+/// (the launcher of Git Bash) never does.
+const GIT_TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The programs of a Git installation that look like `git` but open a terminal window.
+const GIT_LAUNCHERS: [&str; 3] = ["git-bash.exe", "git-cmd.exe", "bash.exe"];
+
+/// Why a program cannot be the `git` of PHPR when its name says it is a launcher of a terminal.
+fn launcher_message(program: &str) -> Option<String> {
+    let name = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    GIT_LAUNCHERS.contains(&name.as_str()).then(|| {
+        format!(
+            "`{name}` opens a terminal window and is not git: choose `git.exe` in the folder `cmd` or `bin` of the Git installation"
+        )
+    })
+}
+
+/// The result of `f`, or `None` if it takes longer than `limit`. `f` goes on in its thread.
+fn within<T: Send + 'static>(
+    limit: std::time::Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // The receiver is gone after the limit.
+        let _ = sender.send(f());
+    });
+    receiver.recv_timeout(limit).ok()
+}
+
 /// What `Test` found.
 fn test_tool(tool: Tool, paths: &ExecutablePaths, directory: &Path) -> Result<String, String> {
     match tool {
         Tool::Git => {
-            let git = Git::for_directory(directory, paths, &[directory.to_owned()])
-                .map_err(|err| err.to_string())?;
-            let version = git.version().map_err(|err| err.to_string())?;
-            Ok(format!("git {version}"))
+            if let Some(program) = paths.choose(directory).program
+                && let Some(message) = launcher_message(&program)
+            {
+                return Err(message);
+            }
+            let (paths, directory) = (paths.clone(), directory.to_owned());
+            within(GIT_TEST_LIMIT, move || {
+                let git = Git::for_directory(&directory, &paths, std::slice::from_ref(&directory))
+                    .map_err(|err| err.to_string())?;
+                let version = git.version().map_err(|err| err.to_string())?;
+                Ok(format!("git {version}"))
+            })
+            .unwrap_or_else(|| {
+                Err(format!(
+                    "git did not answer within {} seconds: is it a program that opens a window?",
+                    GIT_TEST_LIMIT.as_secs()
+                ))
+            })
         }
         Tool::Php => {
             let info = PhpInterpreter::for_directory(directory, paths)
@@ -377,8 +425,12 @@ impl MainWindow {
         let executable = dialog.executable(tool);
         match text {
             Ok(text) => {
+                // A launcher of a terminal is taken, as typed would be, and the reason is said.
+                executable.result = (tool == Tool::Git)
+                    .then(|| launcher_message(&text))
+                    .flatten()
+                    .map(Err);
                 *executable.field_mut() = TextField::with_text(&text);
-                executable.result = None;
             }
             Err(message) => executable.result = Some(Err(message)),
         }
@@ -908,6 +960,39 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launchers_of_a_terminal_are_not_git() {
+        for program in [
+            "git-bash.exe",
+            "GIT-BASH.EXE",
+            r"C:\Program Files\Git\git-bash.exe",
+            "/c/Program Files/Git/git-cmd.exe",
+        ] {
+            let message = launcher_message(program).unwrap_or_default();
+            assert!(message.contains("not git"), "{program}: {message}");
+        }
+        for program in [
+            "git",
+            r"C:\Program Files\Git\cmd\git.exe",
+            "/usr/bin/git",
+            "git-bash-wrapper",
+        ] {
+            assert_eq!(launcher_message(program), None, "{program}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_does_not_answer_is_given_up_on() {
+        use std::time::{Duration, Instant};
+        assert_eq!(within(Duration::from_secs(5), || 7), Some(7));
+        let started = Instant::now();
+        let slow = within(Duration::from_millis(100), || {
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        assert_eq!(slow, None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
 
     #[test]
     fn a_chosen_file_is_taken_as_it_is_for_a_local_project() {
