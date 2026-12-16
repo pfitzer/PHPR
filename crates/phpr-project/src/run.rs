@@ -91,6 +91,22 @@ impl Drop for RunningProcess {
     }
 }
 
+/// The options that make Xdebug connect to a listener at `host` and `port` for one run of a
+/// script, whatever the `php.ini` says: they go to `php` in front of the script.
+#[must_use]
+pub fn xdebug_options(host: &str, port: u16) -> Vec<OsString> {
+    [
+        "-dxdebug.mode=debug".to_owned(),
+        "-dxdebug.start_with_request=yes".to_owned(),
+        "-dxdebug.discover_client_host=0".to_owned(),
+        format!("-dxdebug.client_host={host}"),
+        format!("-dxdebug.client_port={port}"),
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect()
+}
+
 /// Splits `text` into arguments as a shell does for quotes: words are separated by white space,
 /// `'...'` and `"..."` keep it together, and a backslash in double quotes escapes `"` and `\`.
 /// An unclosed quote runs to the end.
@@ -339,6 +355,27 @@ mod tests {
         assert_eq!(split_arguments("'unclosed one"), ["unclosed one"]);
         assert!(split_arguments("   ").is_empty());
         assert!(split_arguments("").is_empty());
+    }
+
+    #[test]
+    fn the_xdebug_options_name_the_listener_and_come_as_php_options() {
+        let options = xdebug_options("172.19.48.1", 9003);
+        let text: Vec<String> = options
+            .iter()
+            .map(|option| option.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            text.iter().all(|option| option.starts_with("-d")),
+            "{text:?}"
+        );
+        for expected in [
+            "-dxdebug.mode=debug",
+            "-dxdebug.start_with_request=yes",
+            "-dxdebug.client_host=172.19.48.1",
+            "-dxdebug.client_port=9003",
+        ] {
+            assert!(text.iter().any(|option| option == expected), "{expected}");
+        }
     }
 
     #[test]

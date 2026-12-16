@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::gpui::{AppContext as _, Context, Window};
 use phpr_debug::Mapping;
 use phpr_project::wsl_shell::windows_host;
-use phpr_project::{PhpInterpreter, WslPath, split_arguments};
+use phpr_project::{PhpInterpreter, WslPath, split_arguments, xdebug_options};
 use phpr_settings::{RunConfiguration, RunConfigurations};
 
 use super::MainWindow;
@@ -47,20 +47,6 @@ pub(super) fn script_path(configuration: &RunConfiguration, working: &Path) -> O
     } else {
         working.join(path)
     })
-}
-
-/// The options that make Xdebug connect to PHPR for this one run, whatever the `php.ini` says.
-pub(super) fn xdebug_options(host: &str, port: u16) -> Vec<OsString> {
-    [
-        "-dxdebug.mode=debug".to_owned(),
-        "-dxdebug.start_with_request=yes".to_owned(),
-        "-dxdebug.discover_client_host=0".to_owned(),
-        format!("-dxdebug.client_host={host}"),
-        format!("-dxdebug.client_port={port}"),
-    ]
-    .into_iter()
-    .map(OsString::from)
-    .collect()
 }
 
 /// A folder as the debugger of the same machine or distribution names it: the Linux path for a
@@ -460,27 +446,6 @@ mod tests {
         let absolute = std::env::temp_dir();
         configuration.working_directory = absolute.display().to_string();
         assert_eq!(working_folder(&configuration, project), absolute);
-    }
-
-    #[test]
-    fn the_xdebug_options_name_the_listener_and_come_as_php_options() {
-        let options = xdebug_options("172.19.48.1", 9003);
-        let text: Vec<String> = options
-            .iter()
-            .map(|option| option.to_string_lossy().into_owned())
-            .collect();
-        assert!(
-            text.iter().all(|option| option.starts_with("-d")),
-            "{text:?}"
-        );
-        for expected in [
-            "-dxdebug.mode=debug",
-            "-dxdebug.start_with_request=yes",
-            "-dxdebug.client_host=172.19.48.1",
-            "-dxdebug.client_port=9003",
-        ] {
-            assert!(text.iter().any(|option| option == expected), "{expected}");
-        }
     }
 
     #[test]
