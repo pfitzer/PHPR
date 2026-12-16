@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_project::{ExecutablePaths, Location, PhpInterpreter, Source};
 use phpr_vcs::Git;
@@ -193,10 +193,36 @@ impl SettingsDialog {
         *executable.field_mut() = TextField::with_text(text);
     }
 
+    /// The text in the path field of a tool for the scope that is set.
+    #[cfg(test)]
+    pub(super) fn path_text(&self, tool: Tool) -> String {
+        match tool {
+            Tool::Git => self.git.field().text(),
+            Tool::Php => self.php.field().text(),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn set_reopen(&mut self, reopen: bool) {
         self.reopen = reopen;
     }
+}
+
+/// The text for the path field from the file the chooser returned: for a project in a WSL
+/// distribution the Linux path of a file in it, else the path as it is.
+///
+/// # Errors
+/// The message for a file that a project in WSL cannot use: one outside its distribution.
+fn chosen_executable(chosen: &Path, project: Option<&Path>) -> Result<String, String> {
+    if let Some(Location::Wsl(wsl)) = project.map(Location::of) {
+        return wsl.to_linux(chosen).ok_or_else(|| {
+            format!(
+                "Choose a file inside the WSL distribution {}: a program of Windows cannot run there",
+                wsl.distro()
+            )
+        });
+    }
+    Ok(chosen.to_string_lossy().into_owned())
 }
 
 /// What a tool is called in the texts.
@@ -234,14 +260,62 @@ fn effect_text(tool: Tool, paths: &ExecutablePaths, directory: Option<&Path>) ->
     }
 }
 
+/// How long `Test` waits for `git`: it answers at once; a program that opens a window instead
+/// (the launcher of Git Bash) never does.
+const GIT_TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The programs of a Git installation that look like `git` but open a terminal window.
+const GIT_LAUNCHERS: [&str; 3] = ["git-bash.exe", "git-cmd.exe", "bash.exe"];
+
+/// Why a program cannot be the `git` of PHPR when its name says it is a launcher of a terminal.
+fn launcher_message(program: &str) -> Option<String> {
+    let name = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    GIT_LAUNCHERS.contains(&name.as_str()).then(|| {
+        format!(
+            "`{name}` opens a terminal window and is not git: choose `git.exe` in the folder `cmd` or `bin` of the Git installation"
+        )
+    })
+}
+
+/// The result of `f`, or `None` if it takes longer than `limit`. `f` goes on in its thread.
+fn within<T: Send + 'static>(
+    limit: std::time::Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // The receiver is gone after the limit.
+        let _ = sender.send(f());
+    });
+    receiver.recv_timeout(limit).ok()
+}
+
 /// What `Test` found.
 fn test_tool(tool: Tool, paths: &ExecutablePaths, directory: &Path) -> Result<String, String> {
     match tool {
         Tool::Git => {
-            let git = Git::for_directory(directory, paths, &[directory.to_owned()])
-                .map_err(|err| err.to_string())?;
-            let version = git.version().map_err(|err| err.to_string())?;
-            Ok(format!("git {version}"))
+            if let Some(program) = paths.choose(directory).program
+                && let Some(message) = launcher_message(&program)
+            {
+                return Err(message);
+            }
+            let (paths, directory) = (paths.clone(), directory.to_owned());
+            within(GIT_TEST_LIMIT, move || {
+                let git = Git::for_directory(&directory, &paths, std::slice::from_ref(&directory))
+                    .map_err(|err| err.to_string())?;
+                let version = git.version().map_err(|err| err.to_string())?;
+                Ok(format!("git {version}"))
+            })
+            .unwrap_or_else(|| {
+                Err(format!(
+                    "git did not answer within {} seconds: is it a program that opens a window?",
+                    GIT_TEST_LIMIT.as_secs()
+                ))
+            })
         }
         Tool::Php => {
             let info = PhpInterpreter::for_directory(directory, paths)
@@ -306,6 +380,62 @@ impl MainWindow {
     pub(super) fn confirm_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_settings();
         self.close_settings_dialog(window, cx);
+    }
+
+    /// The button at the end of the path: the file chooser of the system; the file chosen goes
+    /// into the field of the scope that is set.
+    pub(super) fn browse_settings_tool(
+        &mut self,
+        tool: Tool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_dialog.is_none() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = match paths.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(err)) => {
+                    tracing::error!(%err, "the file dialog failed");
+                    None
+                }
+            };
+            if let Some(path) = chosen {
+                this.update(cx, |this, cx| this.set_chosen_path(tool, &path, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Puts a file of the chooser into the path field of a tool, or says why it cannot be used.
+    pub(super) fn set_chosen_path(&mut self, tool: Tool, chosen: &Path, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let text = chosen_executable(chosen, dialog.project.as_deref());
+        let executable = dialog.executable(tool);
+        match text {
+            Ok(text) => {
+                // A launcher of a terminal is taken, as typed would be, and the reason is said.
+                executable.result = (tool == Tool::Git)
+                    .then(|| launcher_message(&text))
+                    .flatten()
+                    .map(Err);
+                *executable.field_mut() = TextField::with_text(&text);
+            }
+            Err(message) => executable.result = Some(Err(message)),
+        }
+        dialog.focus = Focus::Page;
+        cx.notify();
     }
 
     /// `Test`: tries the program that is set, with what is typed, off the UI thread.
@@ -499,7 +629,7 @@ impl MainWindow {
             Tool::Php => (
                 "PHP",
                 "CLI Interpreter:",
-                "Used by the features that run PHP (Run and Test, not there yet).",
+                "Used to run PHP scripts (Run, Shift+F10).",
             ),
         };
         let mut page = div()
@@ -593,6 +723,12 @@ impl MainWindow {
                     dialog.focus == Focus::Page,
                     &format!("empty: {} as it is found", tool_name(tool)),
                 ))
+                .child(
+                    self.settings_button("settings-browse", "...", false, true)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.browse_settings_tool(tool, window, cx);
+                        })),
+                )
                 .child(
                     self.settings_button("settings-test", "Test", false, !executable.testing)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -824,6 +960,70 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launchers_of_a_terminal_are_not_git() {
+        for program in [
+            "git-bash.exe",
+            "GIT-BASH.EXE",
+            r"C:\Program Files\Git\git-bash.exe",
+            "/c/Program Files/Git/git-cmd.exe",
+        ] {
+            let message = launcher_message(program).unwrap_or_default();
+            assert!(message.contains("not git"), "{program}: {message}");
+        }
+        for program in [
+            "git",
+            r"C:\Program Files\Git\cmd\git.exe",
+            "/usr/bin/git",
+            "git-bash-wrapper",
+        ] {
+            assert_eq!(launcher_message(program), None, "{program}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_does_not_answer_is_given_up_on() {
+        use std::time::{Duration, Instant};
+        assert_eq!(within(Duration::from_secs(5), || 7), Some(7));
+        let started = Instant::now();
+        let slow = within(Duration::from_millis(100), || {
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        assert_eq!(slow, None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_chosen_file_is_taken_as_it_is_for_a_local_project() {
+        let chosen = Path::new(r"C:\php\php.exe");
+        assert_eq!(
+            chosen_executable(chosen, Some(Path::new(r"C:\work\app"))).as_deref(),
+            Ok(r"C:\php\php.exe")
+        );
+        assert_eq!(
+            chosen_executable(chosen, None).as_deref(),
+            Ok(r"C:\php\php.exe")
+        );
+    }
+
+    #[test]
+    fn a_chosen_file_of_the_distribution_becomes_its_linux_path() {
+        let project = Path::new(r"\\wsl.localhost\Ubuntu\home\me\erp");
+        let chosen = Path::new(r"\\wsl.localhost\Ubuntu\usr\bin\php");
+        assert_eq!(
+            chosen_executable(chosen, Some(project)).as_deref(),
+            Ok("/usr/bin/php")
+        );
+        // A program of Windows, or of another distribution, cannot run in this one.
+        for other in [
+            Path::new(r"C:\php\php.exe"),
+            Path::new(r"\\wsl.localhost\Debian\usr\bin\php"),
+        ] {
+            let message = chosen_executable(other, Some(project)).unwrap_err();
+            assert!(message.contains("WSL distribution Ubuntu"), "{message}");
+        }
+    }
 
     #[test]
     fn what_is_in_effect_is_said_for_every_source() {

@@ -18,9 +18,14 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
   `PHP`. The search matches the names and what is on a page (`reopen`, `executable`, ...).
 - `System Settings`: `Reopen projects on startup` (`reopen_last_project`); click or `Space`. Takes
   effect at the next start.
-- `Git`: `Path to Git executable:` and `Test`.
-- `PHP`: `CLI Interpreter:` and `Test`. Nothing runs PHP yet, so the setting has no effect on the
-  window so far.
+- `Git`: `Path to Git executable:`, `...` and `Test`.
+- `PHP`: `CLI Interpreter:`, `...` and `Test`. The interpreter runs scripts (`Run`,
+  `docs/parity/run.md`).
+- `...` (#372) opens the file chooser of the system (one file); the file goes into the field of the
+  scope that is set, as if it were typed. For a project in a WSL distribution a file of that
+  distribution becomes its Linux path (`\\wsl.localhost\Ubuntu\usr\bin\php` gives `/usr/bin/php`);
+  a file of Windows or of another distribution is refused with a message in the place of the
+  answer of `Test`, because the program has to run in the distribution.
 - With a project open, `Git` and `PHP` ask for whom the path is set: `This project`, or `All
   projects in <distribution>` (a project in WSL) / `All local projects`. Each has its own value; an
   empty one removes the setting. Without a project (the Welcome screen) only the second exists, and
@@ -36,6 +41,11 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
   answer in time and that the environment keeps loading, so that a second `Test` is fast. A project
   whose `.envrc` is not allowed gets `Run `direnv allow` in the project folder`.
 
+- `Test` for `git` waits 30 seconds at most. A program whose name says it opens a terminal window
+  (`git-bash.exe`, `git-cmd.exe`, `bash.exe`: the launchers of Git for Windows, which are not `git`)
+  is not started: the answer says to choose `git.exe` in the folder `cmd` or `bin` instead; the `...`
+  button says so as soon as such a file is chosen.
+
 ## Where the paths are stored (#334)
 
 In `settings.json`: `git.path`, `git.wsl_paths.<distribution>`, `git.projects.<key>` and the same
@@ -49,7 +59,8 @@ from a file of the project: a cloned repository must not choose a program PHPR s
 
 - Other pages (editor, keymap, themes, plugins, `Languages & Frameworks`), a list of several PHP
   interpreters with names, and the check of `php.ini`, Composer and the language level.
-- A chooser for the file (`...` button) and `Detect`; the path is typed.
+- `Detect`. The chooser does not start in the folder of the path in the field (the platform
+  interface has no starting folder).
 - Keyboard use of the scope buttons (a click chooses), a `Reset` and the hint `Not saved` while
   the dialog has changes.
 - Changes to the Git path take effect when the project is opened again.
