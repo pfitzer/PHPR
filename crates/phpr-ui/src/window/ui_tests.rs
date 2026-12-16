@@ -6640,6 +6640,37 @@ fn open_settings(ui: &mut Ui) {
 }
 
 #[gpui_kit::test]
+fn a_file_chosen_with_the_browse_button_is_the_path_of_the_tool(cx: &mut TestAppContext) {
+    use crate::session::Tool;
+
+    let mut ui = Ui::start(cx, "settings browse", "one\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let chosen = std::env::temp_dir().join("php-chosen").join("php");
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            dialog.type_path(Tool::Php, true, "");
+            w.set_chosen_path(Tool::Php, &chosen, cx);
+        });
+    });
+    let shown = ui.window.read_with(&ui.cx, |w, _| {
+        w.settings_dialog.as_ref().unwrap().path_text(Tool::Php)
+    });
+    assert_eq!(shown, chosen.to_string_lossy());
+    // `OK` keeps it for the project, like a typed one.
+    ui.keys("enter");
+    let key = phpr_project::project_key(&ui.dir);
+    let stored = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.executables(Tool::Php));
+    assert_eq!(
+        stored.projects.get(&key).map(String::as_str),
+        Some(chosen.to_string_lossy().as_ref())
+    );
+}
+
+#[gpui_kit::test]
 fn the_settings_dialog_stores_the_paths_per_project_and_everywhere(cx: &mut TestAppContext) {
     use crate::session::Tool;
 

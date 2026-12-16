@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_project::{ExecutablePaths, Location, PhpInterpreter, Source};
 use phpr_vcs::Git;
@@ -193,10 +193,36 @@ impl SettingsDialog {
         *executable.field_mut() = TextField::with_text(text);
     }
 
+    /// The text in the path field of a tool for the scope that is set.
+    #[cfg(test)]
+    pub(super) fn path_text(&self, tool: Tool) -> String {
+        match tool {
+            Tool::Git => self.git.field().text(),
+            Tool::Php => self.php.field().text(),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn set_reopen(&mut self, reopen: bool) {
         self.reopen = reopen;
     }
+}
+
+/// The text for the path field from the file the chooser returned: for a project in a WSL
+/// distribution the Linux path of a file in it, else the path as it is.
+///
+/// # Errors
+/// The message for a file that a project in WSL cannot use: one outside its distribution.
+fn chosen_executable(chosen: &Path, project: Option<&Path>) -> Result<String, String> {
+    if let Some(Location::Wsl(wsl)) = project.map(Location::of) {
+        return wsl.to_linux(chosen).ok_or_else(|| {
+            format!(
+                "Choose a file inside the WSL distribution {}: a program of Windows cannot run there",
+                wsl.distro()
+            )
+        });
+    }
+    Ok(chosen.to_string_lossy().into_owned())
 }
 
 /// What a tool is called in the texts.
@@ -306,6 +332,58 @@ impl MainWindow {
     pub(super) fn confirm_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_settings();
         self.close_settings_dialog(window, cx);
+    }
+
+    /// The button at the end of the path: the file chooser of the system; the file chosen goes
+    /// into the field of the scope that is set.
+    pub(super) fn browse_settings_tool(
+        &mut self,
+        tool: Tool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_dialog.is_none() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = match paths.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(err)) => {
+                    tracing::error!(%err, "the file dialog failed");
+                    None
+                }
+            };
+            if let Some(path) = chosen {
+                this.update(cx, |this, cx| this.set_chosen_path(tool, &path, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Puts a file of the chooser into the path field of a tool, or says why it cannot be used.
+    pub(super) fn set_chosen_path(&mut self, tool: Tool, chosen: &Path, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let text = chosen_executable(chosen, dialog.project.as_deref());
+        let executable = dialog.executable(tool);
+        match text {
+            Ok(text) => {
+                *executable.field_mut() = TextField::with_text(&text);
+                executable.result = None;
+            }
+            Err(message) => executable.result = Some(Err(message)),
+        }
+        dialog.focus = Focus::Page;
+        cx.notify();
     }
 
     /// `Test`: tries the program that is set, with what is typed, off the UI thread.
@@ -499,7 +577,7 @@ impl MainWindow {
             Tool::Php => (
                 "PHP",
                 "CLI Interpreter:",
-                "Used by the features that run PHP (Run and Test, not there yet).",
+                "Used to run PHP scripts (Run, Shift+F10).",
             ),
         };
         let mut page = div()
@@ -593,6 +671,12 @@ impl MainWindow {
                     dialog.focus == Focus::Page,
                     &format!("empty: {} as it is found", tool_name(tool)),
                 ))
+                .child(
+                    self.settings_button("settings-browse", "...", false, true)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.browse_settings_tool(tool, window, cx);
+                        })),
+                )
                 .child(
                     self.settings_button("settings-test", "Test", false, !executable.testing)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -824,6 +908,37 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_file_is_taken_as_it_is_for_a_local_project() {
+        let chosen = Path::new(r"C:\php\php.exe");
+        assert_eq!(
+            chosen_executable(chosen, Some(Path::new(r"C:\work\app"))).as_deref(),
+            Ok(r"C:\php\php.exe")
+        );
+        assert_eq!(
+            chosen_executable(chosen, None).as_deref(),
+            Ok(r"C:\php\php.exe")
+        );
+    }
+
+    #[test]
+    fn a_chosen_file_of_the_distribution_becomes_its_linux_path() {
+        let project = Path::new(r"\\wsl.localhost\Ubuntu\home\me\erp");
+        let chosen = Path::new(r"\\wsl.localhost\Ubuntu\usr\bin\php");
+        assert_eq!(
+            chosen_executable(chosen, Some(project)).as_deref(),
+            Ok("/usr/bin/php")
+        );
+        // A program of Windows, or of another distribution, cannot run in this one.
+        for other in [
+            Path::new(r"C:\php\php.exe"),
+            Path::new(r"\\wsl.localhost\Debian\usr\bin\php"),
+        ] {
+            let message = chosen_executable(other, Some(project)).unwrap_err();
+            assert!(message.contains("WSL distribution Ubuntu"), "{message}");
+        }
+    }
 
     #[test]
     fn what_is_in_effect_is_said_for_every_source() {
