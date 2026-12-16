@@ -10,6 +10,7 @@ pub mod capabilities;
 pub mod client;
 pub mod completion;
 pub mod connection;
+pub mod diagnostics;
 pub mod error;
 mod framing;
 pub mod handle;
@@ -26,9 +27,11 @@ pub use capabilities::{ServerCapabilities, SyncKind, client_capabilities};
 pub use client::LanguageClient;
 pub use completion::{AdditionalEdit, CompletionItem, CompletionList};
 pub use connection::{Connection, Notification, PendingRequest, ResponseError};
+pub use diagnostics::{Diagnostic, FileDiagnostics, Severity};
 pub use error::LspError;
 pub use handle::{
-    CompletionReply, HighlightReply, NavigationReply, ServerHandle, SymbolReply, SymbolRequester,
+    CompletionReply, DiagnosticReply, HighlightReply, NavigationReply, ProjectDiagnosticReply,
+    ServerHandle, SymbolReply, SymbolRequester,
 };
 pub use navigation::{Highlight, Location};
 pub use phpr_project::InstallError;

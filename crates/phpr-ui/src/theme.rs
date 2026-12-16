@@ -190,6 +190,10 @@ pub struct EditorColors {
     pub error: Color,
     /// The places of a symbol marked by `Highlight Usages in File`.
     pub usage_highlight: Color,
+    /// Warnings of the language server: the underline and the mark on the error stripe.
+    pub warning: Color,
+    /// Information and hints of the language server (weak warnings).
+    pub weak_warning: Color,
     /// The right margin line.
     pub right_margin: Color,
     /// Marks of spaces and tabs.

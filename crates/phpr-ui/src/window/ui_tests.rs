@@ -472,6 +472,146 @@ ABC
     assert!(popup_titles(&ui).is_none());
 }
 
+fn problem(line: u32, severity: phpr_lsp::Severity, message: &str) -> phpr_lsp::Diagnostic {
+    phpr_lsp::Diagnostic {
+        line,
+        character: 0,
+        end_line: line,
+        end_character: 3,
+        severity,
+        message: message.to_owned(),
+        code: "unknown_class".to_owned(),
+    }
+}
+
+/// Gives the active editor the problems of a server.
+fn set_problems(ui: &mut Ui, items: &[phpr_lsp::Diagnostic]) {
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            if let Some(editor) = w.active_editor().cloned() {
+                editor.update(cx, |editor, cx| editor.set_problems(items, cx));
+            }
+            w.sync_problems_view(cx);
+        });
+    });
+    ui.cx.run_until_parked();
+}
+
+fn caret_line(ui: &Ui) -> usize {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor()
+            .map_or(0, |editor| editor.read(cx).caret_position().line)
+    })
+}
+
+#[gpui_kit::test]
+fn problems_are_marked_counted_and_visited_with_f2(cx: &mut TestAppContext) {
+    use phpr_lsp::Severity::{Error, Hint, Warning};
+    let mut ui = Ui::open(
+        cx,
+        "problems-f2",
+        "<?php
+foo();
+$a = 1;
+new Bar();
+baz();
+",
+    );
+    set_problems(
+        &mut ui,
+        &[
+            problem(1, Error, "Function foo() not found"),
+            problem(3, Warning, "Class Bar not found"),
+            problem(4, Hint, "A hint"),
+        ],
+    );
+    let (counts, marks) = ui.window.read_with(&ui.cx, |w, cx| {
+        let editor = w.active_editor().unwrap().read(cx);
+        (editor.problem_counts(), editor.stripe_marks())
+    });
+    assert_eq!(counts, (1, 1));
+    let severities: Vec<_> = marks.iter().filter_map(|mark| mark.severity).collect();
+    assert_eq!(severities, [Hint, Warning, Error]);
+    assert_eq!(
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.problem_summary(cx).unwrap_or_default()),
+        "1 error, 1 warning"
+    );
+    // F2 visits errors and warnings, not hints, and wraps around.
+    ui.keys("ctrl-home");
+    ui.keys("f2");
+    assert_eq!(caret_line(&ui), 1);
+    ui.keys("f2");
+    assert_eq!(caret_line(&ui), 3);
+    ui.keys("f2");
+    assert_eq!(caret_line(&ui), 1);
+    ui.keys("shift-f2");
+    assert_eq!(caret_line(&ui), 3);
+}
+
+#[gpui_kit::test]
+fn the_problems_window_lists_the_current_file_and_the_project(cx: &mut TestAppContext) {
+    use phpr_lsp::Severity::{Error, Warning};
+    let mut ui = Ui::open(
+        cx,
+        "problems-window",
+        "<?php
+foo();
+new Bar();
+",
+    );
+    set_problems(
+        &mut ui,
+        &[
+            problem(2, Warning, "Class Bar not found"),
+            problem(1, Error, "Function foo() not found"),
+        ],
+    );
+    let texts = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.problems_view.read(cx).texts())
+    };
+    assert_eq!(
+        texts(&ui),
+        [
+            "Function foo() not found (unknown_class)",
+            "Class Bar not found (unknown_class)"
+        ]
+    );
+    // The project tab lists files with their problems; without a server it says so.
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.problems_view.update(cx, |view, cx| {
+                view.choose_tab(crate::problems_view::ProblemsTab::Project, cx);
+            });
+        });
+    });
+    ui.cx.run_until_parked();
+    assert!(texts(&ui).is_empty());
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.problems_view.update(cx, |view, cx| {
+                view.set_project(
+                    vec![crate::problems_view::FileProblems {
+                        path: PathBuf::from("/p/A.php"),
+                        display: "A.php".to_owned(),
+                        items: vec![crate::problems_view::ProblemItem {
+                            line: 3,
+                            column: 5,
+                            severity: Error,
+                            message: "x".to_owned(),
+                        }],
+                    }],
+                    cx,
+                );
+            });
+        });
+    });
+    assert_eq!(texts(&ui), ["A.php", "x"]);
+}
+
 #[gpui_kit::test]
 fn go_to_class_and_symbol_open_their_tabs(cx: &mut TestAppContext) {
     let mut ui = Ui::open(

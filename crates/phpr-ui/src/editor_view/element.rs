@@ -411,8 +411,22 @@ impl Element for EditorElement {
                     hsla(editor.selection_background),
                 ));
             }
-            // Syntax errors are underlined; a missing token gets a short line.
-            for error in view.syntax_errors() {
+            // Syntax errors and problems of the language server are underlined; a missing token
+            // gets a short line.
+            let underlined = view
+                .syntax_errors()
+                .iter()
+                .map(|range| (range, editor.error))
+                .chain(view.problems().iter().filter_map(|problem| {
+                    let color = match problem.severity {
+                        phpr_lsp::Severity::Error => editor.error,
+                        phpr_lsp::Severity::Warning => editor.warning,
+                        phpr_lsp::Severity::Information => editor.weak_warning,
+                        phpr_lsp::Severity::Hint => return None,
+                    };
+                    Some((&problem.range, color))
+                }));
+            for (error, error_color) in underlined {
                 let end = error.end.max(error.start + 1);
                 if error.start > line_range.end || end <= line_range.start {
                     continue;
@@ -430,7 +444,7 @@ impl Element for EditorElement {
                         ),
                         size(px((v1 - v0) as f32 * char_width), px(1.0)),
                     ),
-                    hsla(editor.error),
+                    hsla(error_color),
                 ));
             }
             // Text composed by the input method is underlined.
@@ -642,10 +656,12 @@ impl Element for EditorElement {
             .into_iter()
             .map(|mark| {
                 let y = view.stripe_y(mark.line, view_height - 3.0);
-                let color = if mark.error {
-                    editor.error
-                } else {
-                    editor.search_match
+                let color = match mark.severity {
+                    Some(phpr_lsp::Severity::Error) => editor.error,
+                    Some(phpr_lsp::Severity::Warning) => editor.warning,
+                    Some(_) => editor.weak_warning,
+                    None if mark.error => editor.error,
+                    None => editor.search_match,
                 };
                 fill(
                     Bounds::new(

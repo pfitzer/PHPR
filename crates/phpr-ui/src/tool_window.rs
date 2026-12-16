@@ -191,6 +191,8 @@ pub struct ToolWindowViews {
     pub terminal: Option<AnyView>,
     /// The Debug window.
     pub debug: Option<AnyView>,
+    /// The Problems window.
+    pub problems: Option<AnyView>,
 }
 
 /// PhpStorm's default tool windows. The windows without a view show their title.
@@ -202,6 +204,7 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         find,
         terminal,
         debug,
+        problems,
     } = views;
     let placeholder = |id, title, anchor, default_size, action| {
         Box::new(PlaceholderToolWindow {
@@ -254,13 +257,14 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
             default_size: metrics::BOTTOM_PANEL_HEIGHT,
             action: Some("ActivateFindToolWindow"),
         }),
-        placeholder(
-            "Problems",
-            "Problems",
-            Anchor::Bottom,
-            metrics::BOTTOM_PANEL_HEIGHT,
-            Some("ActivateProblemsViewToolWindow"),
-        ),
+        Box::new(PlaceholderToolWindow {
+            view: problems,
+            id: "Problems",
+            title: "Problems",
+            anchor: Anchor::Bottom,
+            default_size: metrics::BOTTOM_PANEL_HEIGHT,
+            action: Some("ActivateProblemsViewToolWindow"),
+        }),
         Box::new(PlaceholderToolWindow {
             view: git,
             id: "Git",

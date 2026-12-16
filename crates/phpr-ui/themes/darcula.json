@@ -60,6 +60,8 @@
     "execution_line": "#2D6099",
     "error": "#BC3F3C",
     "usage_highlight": "#344134",
+    "warning": "#BE9117",
+    "weak_warning": "#6F737A",
     "right_margin": "#393939",
     "whitespace": "#505050",
     "matched_brace": "#3B514D"

@@ -39,6 +39,7 @@ mod element;
 mod folds;
 pub(crate) mod highlight;
 mod hovering;
+mod problems;
 mod searching;
 mod usages;
 mod wrapping;
@@ -253,6 +254,9 @@ pub(crate) struct EditorView {
     errors: Vec<Range<usize>>,
     /// The places of the symbol that `Highlight Usages in File` marked, as char ranges.
     usage_highlights: Vec<Range<usize>>,
+    /// The problems of the language server.
+    problems: Vec<problems::Problem>,
+    problem_hover: problems::ProblemHover,
     /// Header lines to fold when the regions are known.
     folds_to_restore: Vec<usize>,
     /// The bracket pair at the caret, as char offsets.
@@ -342,6 +346,15 @@ pub(crate) enum EditorViewEvent {
     },
     /// The mouse left the variable.
     ValueHoverEnded,
+    /// The mouse rests on a problem: show its message there.
+    ProblemHover {
+        /// The message of the problem.
+        message: String,
+        /// Where the mouse is, in window coordinates.
+        at: Point<Pixels>,
+    },
+    /// The mouse left the problem.
+    ProblemHoverEnded,
 }
 
 impl gpui_kit::gpui::EventEmitter<EditorViewEvent> for EditorView {}
@@ -387,6 +400,8 @@ impl EditorView {
             brackets: Vec::new(),
             errors: Vec::new(),
             usage_highlights: Vec::new(),
+            problems: Vec::new(),
+            problem_hover: problems::ProblemHover::default(),
             folds_to_restore: Vec::new(),
             braces: None,
             bookmarked: Vec::new(),
@@ -2177,10 +2192,14 @@ impl Render for EditorView {
             .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                 if !*hovered {
                     this.hover_left(cx);
+                    this.problem_hover_left(cx);
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
                 this.hover_move(event, cx);
+                if event.pressed_button.is_none() {
+                    this.problem_hover_move(event, cx);
+                }
                 this.mouse_move(event, cx);
             }))
             .on_mouse_up(
