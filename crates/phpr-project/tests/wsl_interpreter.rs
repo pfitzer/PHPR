@@ -283,3 +283,14 @@ fn an_environment_that_is_not_allowed_is_said() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn the_distribution_tells_where_windows_is() {
+    let Some(distro) = distro() else { return };
+    // A WSL 2 distribution in the default network mode has a default route to the host.
+    let host = phpr_project::wsl_shell::windows_host(&distro);
+    eprintln!("windows_host({distro}) = {host:?}");
+    if let Some(host) = host {
+        assert!(host.parse::<std::net::IpAddr>().is_ok(), "{host}");
+    }
+}

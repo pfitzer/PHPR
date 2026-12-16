@@ -310,6 +310,8 @@ action that appears in the main menu (345 actions). Actions without a shortcut s
 | `MemberPushDown` | Push Members Down… | – | Refactor |
 | `InvertBoolean` | Invert Boolean… | – | Refactor |
 | `Run` | Run | `shift F10` | Run |
+| `Debug` | Debug | `shift F9` | Run |
+| `DebugClass` | Debug Current File | `control shift F9` | Run |
 | `RunClass` | Run Current File | `control shift F10` | Run |
 | `Rerun` | Rerun | `control F5` | Run |
 | `ChooseRunConfiguration` | Run… | `alt shift F10` | Run |

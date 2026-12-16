@@ -1047,20 +1047,26 @@ echo 1;
         })
     });
     // `Shift+F10` runs the selected configuration again, without a second one.
+    let runs = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.run_view.read(cx).runs())
+    };
+    let first = runs(&ui);
     ui.keys("shift-f10");
-    wait_run(&mut ui, "the second run", |ui| {
-        !run_running(ui) && run_texts(ui).len() > 3
-    });
+    wait_run(&mut ui, "the second run", |ui| runs(ui) == first + 1);
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
     let again = ui
         .window
         .read_with(&ui.cx, |w, _| w.session.run_configurations(&key));
     assert_eq!(again.configurations.len(), 1);
     // `Run...` lists the configurations; choosing one runs it.
+    let before = runs(&ui);
     ui.keys("alt-shift-f10");
     assert_eq!(popup_titles(&ui), Some(vec!["test.php".to_owned()]));
     ui.keys("enter");
     assert!(popup_titles(&ui).is_none());
-    wait_run(&mut ui, "the third run", run_running);
+    // The stand-in may end before it is seen running: the count tells a new run.
+    wait_run(&mut ui, "the third run", |ui| runs(ui) == before + 1);
     wait_run(&mut ui, "its end", |ui| !run_running(ui));
 }
 
@@ -1088,6 +1094,110 @@ fn stop_ends_a_running_script(cx: &mut TestAppContext) {
             .iter()
             .all(|line| !line.contains("PHP Fatal error")),
         "the script did not get to its end"
+    );
+}
+
+#[gpui_kit::test]
+fn debug_starts_listening_and_the_script_with_the_xdebug_options_and_its_connection_needs_no_question(
+    cx: &mut TestAppContext,
+) {
+    let (settings, _) = run_stand_in("debug-run", false);
+    let mut ui = Ui::start(
+        cx,
+        "debug-run",
+        "<?php
+echo 1;
+",
+        settings,
+        true,
+    );
+    open_test_file(&mut ui);
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
+    ui.keys("shift-f9");
+    // PHPR listens now, and the script was started with the port of the listener.
+    let addr = ui.window.read_with(&ui.cx, |w, _| {
+        w.debugging.listener.as_ref().unwrap().local_addr()
+    });
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    let script = ui.dir.join("test.php").display().to_string();
+    let texts = run_texts(&ui);
+    let args = texts
+        .iter()
+        .find(|line| line.starts_with("args:"))
+        .cloned()
+        .unwrap_or_default();
+    assert!(args.contains("-dxdebug.mode=debug"), "{texts:?}");
+    assert!(
+        args.contains(&format!("-dxdebug.client_port={}", addr.port())),
+        "{args}"
+    );
+    assert!(args.contains("-dxdebug.client_host=127.0.0.1"), "{args}");
+    // The options come before the script.
+    let options = args.find("-dxdebug.mode").unwrap();
+    assert!(options < args.find(&script).unwrap(), "{args}");
+
+    // Xdebug of that script connects: no question, the session starts.
+    let uri = phpr_debug::path_to_file_uri(&script.replace(std::path::MAIN_SEPARATOR, "/"));
+    let client = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        let xml = format!(
+            r#"<init xmlns="urn:debugger_protocol_v1" fileuri="{uri}" language="PHP" appid="1"><engine version="3.5.3"><![CDATA[Xdebug]]></engine></init>"#
+        );
+        let mut bytes = format!("{}\0{xml}", xml.len()).into_bytes();
+        bytes.push(0);
+        stream.write_all(&bytes).unwrap();
+        // Keeps the connection until PHPR closes it.
+        let mut sink = [0u8; 1024];
+        while matches!(stream.read(&mut sink), Ok(read) if read > 0) {}
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        ui.cx.executor().advance_clock(Duration::from_millis(60));
+        ui.cx.run_until_parked();
+        let (session, dialog) = ui.window.read_with(&ui.cx, |w, _| {
+            (w.debugging.session.is_some(), w.incoming_dialog.is_some())
+        });
+        assert!(
+            !dialog,
+            "the connection of a script that PHPR started is not asked about"
+        );
+        if session {
+            break;
+        }
+        assert!(Instant::now() < end, "the session did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Ending the debug run ends the session.
+    ui.window
+        .update_in(&mut ui.cx, |w, window, cx| w.toggle_listening(window, cx));
+    ui.window
+        .update_in(&mut ui.cx, |w, _, cx| w.stop_debugging(cx));
+    drop(client);
+}
+
+#[gpui_kit::test]
+fn debug_without_a_trusted_project_or_file_does_not_listen(cx: &mut TestAppContext) {
+    let (settings, _) = run_stand_in("debug-nofile", false);
+    let mut ui = Ui::start(
+        cx,
+        "debug-nofile",
+        "<?php
+",
+        settings,
+        true,
+    );
+    // No file is open: nothing to debug, and nothing listens.
+    ui.keys("ctrl-shift-f9");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.debugging.listener.is_none())
     );
 }
 

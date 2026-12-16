@@ -1848,9 +1848,12 @@ impl MainWindow {
                         self.stop_debugging(cx);
                     }
                 }
-                "Run" => self.run_selected(window, cx),
-                "ChooseRunConfiguration" => self.open_run_chooser(window, cx),
-                "RunClass" => self.run_current_file(window, cx),
+                "Run" => self.run_selected(running::RunMode::Run, window, cx),
+                "Debug" => self.run_selected(running::RunMode::Debug, window, cx),
+                "ChooseRunConfiguration" => self.open_run_chooser(false, window, cx),
+                "ChooseDebugConfiguration" => self.open_run_chooser(true, window, cx),
+                "RunClass" => self.run_current_file(running::RunMode::Run, window, cx),
+                "DebugClass" => self.run_current_file(running::RunMode::Debug, window, cx),
                 "Rerun" => self.rerun(window, cx),
                 "PhprDebugPathMappings" => self.open_mappings_dialog(window, cx),
                 "EvaluateExpression" => self.open_evaluate_dialog(
