@@ -163,3 +163,11 @@ jobs:
       - name: Test the release scripts (the MSI and the ZIP are built from stand-ins)
         shell: bash
         run: scripts/test-package-windows.sh
+
+  linux-package:
+    name: Linux package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the release scripts (the archive and the install script are made from stand-ins)
+        run: scripts/test-package-linux.sh

@@ -31,4 +31,13 @@ Get-FileHash .\PHPR-<version>-windows-x64.msi -Algorithm SHA256
 
 Projects in WSL work with an x86_64 distribution; the language servers for them are in the package.
 
+## Installing (Linux, x86_64)
+
+Unpack `PHPR-<version>-linux-x86_64.tar.gz` and run `./install.sh` in the folder (per user,
+without administrator rights; `./install.sh --uninstall` removes it again). PHPR then starts with
+`phpr` or from the application menu. It needs the libraries of its UI toolkit, on Debian and
+Ubuntu: `sudo apt-get install libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libx11-xcb1
+libxcb1 libfontconfig1 libvulkan1`, and a Vulkan driver for your GPU. Linux is less tested than
+Windows. Check the file with `sha256sum -c` against the checksums below.
+
 ## Changes
