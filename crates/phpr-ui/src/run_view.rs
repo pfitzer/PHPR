@@ -9,15 +9,16 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
+use phpr_project::testing::{Status, TestNode, TestTree, parse_service_message};
 use phpr_project::{OutputStream, PhpInterpreter, RunEvent, RunningProcess};
 
 use crate::icons::{SMALL_ICON_SIZE, icon};
 use crate::metrics;
 use crate::run_output::{Link, links_in};
-use crate::theme::Theme;
+use crate::theme::{Color, Theme};
 use crate::window::color;
 
 /// How often the output of the program is looked at.
@@ -40,6 +41,15 @@ pub(crate) enum RunViewEvent {
     },
     /// The button to run it again was pressed.
     Rerun,
+    /// The button to run the tests that failed again was pressed.
+    RerunFailed,
+    /// A test was opened (double click or `Enter`): its file and the name of its method.
+    OpenTest {
+        /// The file of the test class.
+        path: PathBuf,
+        /// The method, empty for a suite.
+        method: String,
+    },
 }
 
 /// What a line of the output is.
@@ -73,6 +83,70 @@ pub(crate) enum RunStatus {
     Failed,
 }
 
+/// The tree of a test run and what is chosen in it.
+struct TestRun {
+    tree: TestTree,
+    /// The way to the chosen node, if one is chosen.
+    selected: Option<Vec<usize>>,
+    /// The first failure is chosen by itself until the user chooses.
+    chosen_by_user: bool,
+    show_passed: bool,
+    /// The rows that are shown, as of the last frame.
+    rows: Vec<(Vec<usize>, usize)>,
+}
+
+/// The nodes that are shown, with their way and depth: the passed tests only if `show_passed`.
+fn visible_nodes(nodes: &[TestNode], show_passed: bool) -> Vec<(Vec<usize>, usize)> {
+    fn walk(
+        nodes: &[TestNode],
+        prefix: &[usize],
+        depth: usize,
+        show_passed: bool,
+        out: &mut Vec<(Vec<usize>, usize)>,
+    ) {
+        for (index, node) in nodes.iter().enumerate() {
+            if !node.is_suite && node.status == Status::Passed && !show_passed {
+                continue;
+            }
+            let mut path = prefix.to_vec();
+            path.push(index);
+            out.push((path.clone(), depth));
+            walk(&node.children, &path, depth + 1, show_passed, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, &[], 0, show_passed, &mut out);
+    out
+}
+
+/// The node at a way from the top.
+fn node_at<'a>(nodes: &'a [TestNode], path: &[usize]) -> Option<&'a TestNode> {
+    let (first, rest) = path.split_first()?;
+    let mut node = nodes.get(*first)?;
+    for index in rest {
+        node = node.children.get(*index)?;
+    }
+    Some(node)
+}
+
+/// The first test that failed, in the order of the tree.
+fn first_failure(nodes: &[TestNode]) -> Option<Vec<usize>> {
+    fn walk(nodes: &[TestNode], prefix: &[usize]) -> Option<Vec<usize>> {
+        for (index, node) in nodes.iter().enumerate() {
+            let mut path = prefix.to_vec();
+            path.push(index);
+            if !node.is_suite && node.status == Status::Failed {
+                return Some(path);
+            }
+            if let Some(found) = walk(&node.children, &path) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    walk(nodes, &[])
+}
+
 /// The Run view.
 pub(crate) struct RunView {
     theme: Theme,
@@ -84,9 +158,12 @@ pub(crate) struct RunView {
     interpreter: Option<PhpInterpreter>,
     process: Option<RunningProcess>,
     status: RunStatus,
+    /// The tests of a PHPUnit or Pest run, as a tree.
+    tests: Option<TestRun>,
     /// How many runs were shown, started or failed.
     runs: u64,
     scroll: UniformListScrollHandle,
+    test_scroll: UniformListScrollHandle,
 }
 
 impl EventEmitter<RunViewEvent> for RunView {}
@@ -117,8 +194,10 @@ impl RunView {
             interpreter: None,
             process: None,
             status: RunStatus::Idle,
+            tests: None,
             runs: 0,
             scroll: UniformListScrollHandle::new(),
+            test_scroll: UniformListScrollHandle::new(),
         }
     }
 
@@ -132,6 +211,25 @@ impl RunView {
     #[cfg(test)]
     pub(crate) fn runs(&self) -> u64 {
         self.runs
+    }
+
+    /// Whether the run shown is a test run.
+    pub(crate) fn is_test_run(&self) -> bool {
+        self.tests.is_some()
+    }
+
+    /// The names of the methods that failed in the run shown.
+    pub(crate) fn failed_methods(&self) -> Vec<String> {
+        self.tests
+            .as_ref()
+            .map(|run| run.tree.failed_methods())
+            .unwrap_or_default()
+    }
+
+    /// How the tests of the run ended.
+    #[cfg(test)]
+    pub(crate) fn test_counts(&self) -> Option<phpr_project::testing::Counts> {
+        self.tests.as_ref().map(|run| run.tree.counts())
     }
 
     /// Whether a program is running.
@@ -157,8 +255,16 @@ impl RunView {
         command_line: String,
         interpreter: PhpInterpreter,
         process: RunningProcess,
+        tests: bool,
         cx: &mut Context<Self>,
     ) {
+        self.tests = tests.then(|| TestRun {
+            tree: TestTree::default(),
+            selected: None,
+            chosen_by_user: false,
+            show_passed: true,
+            rows: Vec::new(),
+        });
         self.title = title;
         self.lines.clear();
         self.open = None;
@@ -177,6 +283,7 @@ impl RunView {
         self.lines.clear();
         self.open = None;
         self.process = None;
+        self.tests = None;
         self.status = RunStatus::Failed;
         self.runs += 1;
         self.push(Kind::Stderr, &format!("{message}\n"));
@@ -209,6 +316,19 @@ impl RunView {
         }
     }
 
+    /// A line that is complete. In a test run the service messages of the runner go into the tree
+    /// and are not shown as text.
+    fn complete(&mut self, line: RunLine) {
+        if let Some(run) = &mut self.tests
+            && line.kind == Kind::Stdout
+            && let Some(message) = parse_service_message(&line.text)
+        {
+            run.tree.apply(&message);
+            return;
+        }
+        self.lines.push(line);
+    }
+
     /// Adds text to the output: complete lines are kept, the rest waits for its line break.
     fn push(&mut self, kind: Kind, text: &str) {
         for piece in text.split_inclusive('\n') {
@@ -216,7 +336,7 @@ impl RunView {
             if self.open.as_ref().is_some_and(|open| open.kind != kind)
                 && let Some(open) = self.open.take()
             {
-                self.lines.push(open);
+                self.complete(open);
             }
             let mut open = self
                 .open
@@ -227,7 +347,7 @@ impl RunView {
             let whole = format!("{}{}", open.text, piece.trim_end_matches(['\r', '\n']));
             open = self.line_of(kind, whole);
             if piece.ends_with('\n') {
-                self.lines.push(open);
+                self.complete(open);
             } else {
                 self.open = Some(open);
             }
@@ -273,12 +393,18 @@ impl RunView {
             if let Some(open) = self.open.take() {
                 // What is still open at the end is a line of its own.
                 if !self.is_running() {
-                    self.lines.push(open);
+                    self.complete(open);
                 } else {
                     self.open = Some(open);
                 }
             }
-            if !self.lines.is_empty() || self.open.is_some() {
+            if let Some(run) = &mut self.tests
+                && !run.chosen_by_user
+            {
+                // The first failure is chosen until the user chooses something.
+                run.selected = first_failure(&run.tree.roots);
+            }
+            if self.tests.is_none() && (!self.lines.is_empty() || self.open.is_some()) {
                 let last = self.lines.len() + usize::from(self.open.is_some()) - 1;
                 self.scroll
                     .scroll_to_item(last, gpui_kit::gpui::ScrollStrategy::Bottom);
@@ -301,7 +427,7 @@ impl RunView {
 
     fn finish_with(&mut self, status: RunStatus, text: &str) {
         if let Some(open) = self.open.take() {
-            self.lines.push(open);
+            self.complete(open);
         }
         self.push(Kind::Info, &format!("\n{text}\n"));
         self.status = status;
@@ -337,12 +463,17 @@ impl RunView {
     }
 
     fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let line = self.lines.get(index).or(self.open.as_ref());
+        match line {
+            Some(line) => self.render_line(&format!("run-link-{index}"), line, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    /// A line of text with its paths as links; `id` makes the ids of the links unique.
+    fn render_line(&self, id: &str, line: &RunLine, cx: &mut Context<Self>) -> AnyElement {
         let editor = &self.theme.editor;
         let ui = &self.theme.ui;
-        let line = self.lines.get(index).or(self.open.as_ref());
-        let Some(line) = line else {
-            return div().into_any_element();
-        };
         let tint = match line.kind {
             Kind::Stdout => editor.foreground,
             Kind::Stderr => editor.error,
@@ -374,7 +505,7 @@ impl RunView {
             let link_color = color(self.theme.ui.tab_selected_underline);
             row = row.child(
                 div()
-                    .id(SharedString::from(format!("run-link-{index}-{number}")))
+                    .id(SharedString::from(format!("{id}-{number}")))
                     .text_color(link_color)
                     .underline()
                     .cursor_pointer()
@@ -397,22 +528,205 @@ impl RunView {
         }
         row.into_any_element()
     }
+
+    /// The text of the pane at the right of the tree: the chosen test with its message, its stack
+    /// trace and its output; without a choice what the runner itself wrote.
+    fn detail_lines(&self) -> Vec<RunLine> {
+        let Some(run) = &self.tests else {
+            return Vec::new();
+        };
+        let Some(node) = run
+            .selected
+            .as_ref()
+            .and_then(|path| node_at(&run.tree.roots, path))
+        else {
+            return self
+                .lines
+                .iter()
+                .skip(self.lines.len().saturating_sub(300))
+                .cloned()
+                .collect();
+        };
+        let mut lines = Vec::new();
+        let mut add = |this: &Self, kind: Kind, text: &str| {
+            for line in text.lines() {
+                lines.push(this.line_of(kind, line.to_owned()));
+            }
+        };
+        let timing = node
+            .millis
+            .map_or_else(String::new, |millis| format!("  ({millis} ms)"));
+        add(self, Kind::Info, &format!("{}{timing}", node.name));
+        match node.status {
+            Status::Failed => add(self, Kind::Stderr, &node.message),
+            Status::Skipped => add(self, Kind::Info, &node.message),
+            _ => {}
+        }
+        add(self, Kind::Stdout, &node.details);
+        add(self, Kind::Stdout, &node.output);
+        lines
+    }
+
+    fn select_test(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.tests {
+            run.selected = Some(path);
+            run.chosen_by_user = true;
+            cx.notify();
+        }
+    }
+
+    fn open_test(&mut self, path: &[usize], cx: &mut Context<Self>) {
+        let Some(run) = &self.tests else {
+            return;
+        };
+        if let Some((file, method)) =
+            node_at(&run.tree.roots, path).and_then(|n| n.location.clone())
+        {
+            cx.emit(RunViewEvent::OpenTest { path: file, method });
+        }
+    }
+
+    /// Moves the choice in the tree by `delta` rows.
+    fn move_test_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(run) = &self.tests else {
+            return;
+        };
+        let rows = visible_nodes(&run.tree.roots, run.show_passed);
+        if rows.is_empty() {
+            return;
+        }
+        let current = run
+            .selected
+            .as_ref()
+            .and_then(|path| rows.iter().position(|(row, _)| row == path))
+            .unwrap_or(0);
+        let next = current.saturating_add_signed(delta).min(rows.len() - 1);
+        self.select_test(rows[next].0.clone(), cx);
+    }
+
+    fn test_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(run) = &self.tests else {
+            return div().into_any_element();
+        };
+        let ui = &self.theme.ui;
+        let Some((path, depth)) = run.rows.get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let Some(node) = node_at(&run.tree.roots, &path) else {
+            return div().into_any_element();
+        };
+        let tint = match node.status {
+            Status::Passed => Color::rgb(0x0062_B543),
+            Status::Failed => self.theme.editor.error,
+            Status::Skipped => ui.menu_disabled_foreground,
+            Status::Running => ui.tab_selected_underline,
+        };
+        let selected = run.selected.as_ref() == Some(&path);
+        let millis = node
+            .millis
+            .map_or_else(String::new, |millis| format!("{millis} ms"));
+        let target = path.clone();
+        let mut row = div()
+            .id(SharedString::from(format!("test-row-{index}")))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(metrics::TREE_ROW_HEIGHT))
+            .w_full()
+            .pl(px(8.0 + 16.0 * depth as f32))
+            .pr(px(8.0))
+            .whitespace_nowrap()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.select_test(target.clone(), cx);
+                    if event.click_count >= 2 {
+                        this.open_test(&target, cx);
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(8.0))
+                    .rounded(px(4.0))
+                    .bg(color(tint)),
+            )
+            .child(SharedString::from(node.name.clone()));
+        if !millis.is_empty() {
+            row = row.child(
+                div()
+                    .text_color(color(if selected {
+                        ui.selection_foreground
+                    } else {
+                        ui.menu_disabled_foreground
+                    }))
+                    .child(SharedString::from(millis)),
+            );
+        }
+        if selected {
+            row = row
+                .bg(color(ui.selection_background))
+                .text_color(color(ui.selection_foreground));
+        }
+        row.into_any_element()
+    }
+
+    /// A text button of the toolbar of a test run.
+    fn text_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        on: bool,
+    ) -> gpui_kit::gpui::Stateful<gpui_kit::gpui::Div> {
+        let ui = &self.theme.ui;
+        let hover = color(ui.hover_background);
+        let mut button = div()
+            .id(id)
+            .px(px(8.0))
+            .py(px(2.0))
+            .rounded(px(4.0))
+            .child(label);
+        if !enabled {
+            return button.text_color(color(ui.menu_disabled_foreground));
+        }
+        button = button.hover(move |style| style.bg(hover));
+        if on {
+            button = button.bg(color(ui.pressed_background));
+        }
+        button
+    }
 }
 
 impl Render for RunView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = self.theme.ui.clone();
         let running = self.is_running();
-        let status = match &self.status {
-            RunStatus::Idle => "Use Run | Run... (Shift+F10) to run the file".to_owned(),
-            RunStatus::Running => "Running...".to_owned(),
-            RunStatus::Finished(Some(code)) => format!("Exit code {code}"),
-            RunStatus::Finished(None) => "Ended by a signal".to_owned(),
-            RunStatus::Stopped => "Stopped".to_owned(),
-            RunStatus::Failed => "Could not run".to_owned(),
+        let counts = self.tests.as_ref().map(|run| run.tree.counts());
+        let status = match (&self.status, counts) {
+            (RunStatus::Idle, _) => "Use Run | Run... (Shift+F10) to run the file".to_owned(),
+            (RunStatus::Failed, _) => "Could not run".to_owned(),
+            (state, Some(counts)) => {
+                let text = format!(
+                    "{} passed, {} failed, {} skipped",
+                    counts.passed, counts.failed, counts.skipped
+                );
+                match state {
+                    RunStatus::Running => format!("Running... {text}"),
+                    RunStatus::Stopped => format!("Stopped. {text}"),
+                    _ => text,
+                }
+            }
+            (RunStatus::Running, None) => "Running...".to_owned(),
+            (RunStatus::Finished(Some(code)), None) => format!("Exit code {code}"),
+            (RunStatus::Finished(None), None) => "Ended by a signal".to_owned(),
+            (RunStatus::Stopped, None) => "Stopped".to_owned(),
         };
         let can_rerun = self.status != RunStatus::Idle;
-        let toolbar = div()
+        let mut toolbar = div()
             .flex()
             .flex_row()
             .items_center()
@@ -431,7 +745,36 @@ impl Render for RunView {
             .child(
                 self.button("run-stop", IconName::Square, running)
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.stop(cx))),
-            )
+            );
+        if let Some(run) = &self.tests {
+            let failed = counts.is_some_and(|counts| counts.failed > 0);
+            toolbar = toolbar
+                .child(
+                    self.text_button(
+                        "test-rerun-failed",
+                        "Rerun Failed",
+                        failed && !running,
+                        false,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            if !this.is_running() {
+                                cx.emit(RunViewEvent::RerunFailed);
+                            }
+                        },
+                    )),
+                )
+                .child(
+                    self.text_button("test-show-passed", "Show Passed", true, run.show_passed)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            if let Some(run) = &mut this.tests {
+                                run.show_passed = !run.show_passed;
+                                cx.notify();
+                            }
+                        })),
+                );
+        }
+        toolbar = toolbar
             .child(div().ml(px(8.0)).child(self.title.clone()))
             .child(
                 div()
@@ -439,18 +782,14 @@ impl Render for RunView {
                     .text_color(color(ui.menu_disabled_foreground))
                     .child(status),
             );
-        let count = self.lines.len() + usize::from(self.open.is_some());
-        div()
-            .id("run-view")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(color(ui.tree_background))
-            .text_color(color(ui.tree_foreground))
-            .track_focus(&self.focus)
-            .child(toolbar)
-            .child(
-                div().flex_1().min_h(px(0.0)).child(
+        let body = if self.tests.is_some() {
+            self.test_body(window, cx)
+        } else {
+            let count = self.lines.len() + usize::from(self.open.is_some());
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(
                     uniform_list(
                         "run-rows",
                         count,
@@ -462,7 +801,90 @@ impl Render for RunView {
                     )
                     .track_scroll(&self.scroll)
                     .size_full(),
-                ),
+                )
+                .into_any_element()
+        };
+        div()
+            .id("run-view")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(color(ui.tree_background))
+            .text_color(color(ui.tree_foreground))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if this.tests.is_none() || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "up" => this.move_test_selection(-1, cx),
+                    "down" => this.move_test_selection(1, cx),
+                    "enter" => {
+                        let selected = this.tests.as_ref().and_then(|run| run.selected.clone());
+                        if let Some(path) = selected {
+                            this.open_test(&path, cx);
+                        }
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(toolbar)
+            .child(body)
+    }
+}
+
+impl RunView {
+    /// The tree of the tests at the left and what the chosen one says at the right.
+    fn test_body(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let ui = self.theme.ui.clone();
+        if let Some(run) = &mut self.tests {
+            run.rows = visible_nodes(&run.tree.roots, run.show_passed);
+        }
+        let count = self.tests.as_ref().map_or(0, |run| run.rows.len());
+        let detail: Vec<AnyElement> = self
+            .detail_lines()
+            .iter()
+            .enumerate()
+            .map(|(number, line)| self.render_line(&format!("detail-{number}"), line, cx))
+            .collect();
+        div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(
+                div()
+                    .w(px(380.0))
+                    .flex_none()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(color(ui.border))
+                    .child(
+                        uniform_list(
+                            "test-rows",
+                            count,
+                            cx.processor(
+                                move |this: &mut RunView, range: Range<usize>, _window, cx| {
+                                    range
+                                        .map(|index| this.test_row(index, cx))
+                                        .collect::<Vec<_>>()
+                                },
+                            ),
+                        )
+                        .track_scroll(&self.test_scroll)
+                        .size_full(),
+                    ),
             )
+            .child(
+                div()
+                    .id("test-detail")
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .overflow_y_scroll()
+                    .children(detail),
+            )
+            .into_any_element()
     }
 }

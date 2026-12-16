@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{AppContext as _, Context, Window};
 use phpr_debug::Mapping;
+use phpr_project::testing::{Runner, Selection, is_test_file, test_method_at};
 use phpr_project::wsl_shell::windows_host;
 use phpr_project::{PhpInterpreter, WslPath, split_arguments, xdebug_options};
 use phpr_settings::{RunConfiguration, RunConfigurations};
 
 use super::MainWindow;
+use super::symbol_rename::display_name;
 
 /// How a configuration is started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -257,10 +259,7 @@ impl MainWindow {
         let Some((project, _)) = self.run_key(cx) else {
             return;
         };
-        // What is run is what the editors show.
-        self.save_all_now(cx);
         let working = working_folder(configuration, &project);
-        let interpreter = PhpInterpreter::for_directory(&working, &self.session.php_paths());
         let mut arguments = options;
         arguments.extend(arguments_of(configuration, &working));
         let variables: Vec<(String, String)> = configuration
@@ -269,15 +268,41 @@ impl MainWindow {
             .filter(|variable| !variable.name.trim().is_empty())
             .map(|variable| (variable.name.trim().to_owned(), variable.value.clone()))
             .collect();
-        let title = configuration.name.clone();
+        self.spawn(
+            configuration.name.clone(),
+            &working,
+            arguments,
+            &variables,
+            false,
+            window,
+            cx,
+        );
+    }
+
+    /// Starts `php` with `arguments` in `working` and shows the output in the Run window: it runs
+    /// off the UI thread. With `tests` the window shows a tree of the tests.
+    #[allow(clippy::too_many_arguments, reason = "everything a run needs")]
+    fn spawn(
+        &mut self,
+        title: String,
+        working: &Path,
+        arguments: Vec<OsString>,
+        variables: &[(String, String)],
+        tests: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // What is run is what the editors show.
+        self.save_all_now(cx);
+        let interpreter = PhpInterpreter::for_directory(working, &self.session.php_paths());
         let line = command_line(&interpreter, &arguments);
-        let started = interpreter.start(arguments, &variables);
+        let started = interpreter.start(arguments, variables);
         self.change_tool_windows(window, cx, |tool_windows| {
             tool_windows.show("Run");
         });
         match started {
             Ok(process) => self.run_view.update(cx, |view, cx| {
-                view.begin(title, line, interpreter, process, cx)
+                view.begin(title, line, interpreter, process, tests, cx)
             }),
             Err(err) => self
                 .run_view
@@ -328,6 +353,12 @@ impl MainWindow {
             self.show_message("Open a PHP file to run it".to_owned(), cx);
             return;
         };
+        // A test of PHPUnit or Pest runs with its runner, the method at the caret alone.
+        if mode == RunMode::Run && is_test_file(&file) && Runner::detect(&project).is_some() {
+            let selection = self.test_selection(&file, cx);
+            self.start_tests(selection, window, cx);
+            return;
+        }
         let fresh = configuration_for_file(&file, &project);
         let all = self.session.run_configurations(&key);
         let configuration = all
@@ -340,10 +371,121 @@ impl MainWindow {
         self.start_run(&configuration, mode, window, cx);
     }
 
+    /// What to run of a test file: the method at the caret if the caret is in one, else the file.
+    fn test_selection(&self, file: &Path, cx: &Context<Self>) -> Selection {
+        let method = self.active_editor().and_then(|editor| {
+            let editor = editor.read(cx);
+            let text = editor.document().buffer().text();
+            let lines: Vec<&str> = text.lines().collect();
+            test_method_at(&lines, editor.caret_position().line)
+        });
+        match method {
+            Some(name) => Selection::Method {
+                file: file.to_owned(),
+                name,
+            },
+            None => Selection::Path(file.to_owned()),
+        }
+    }
+
+    /// Runs tests with the runner of the project and shows the results as a tree.
+    pub(super) fn start_tests(
+        &mut self,
+        selection: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((project, _)) = self.run_key(cx) else {
+            self.show_message("Open a project to run its tests".to_owned(), cx);
+            return;
+        };
+        if !self.session.is_trusted(&project) {
+            self.show_message(
+                "Trust the project to run its tests (they can do anything you can)".to_owned(),
+                cx,
+            );
+            return;
+        }
+        let Some(runner) = Runner::detect(&project) else {
+            self.show_message(
+                "No PHPUnit or Pest: vendor/bin/phpunit and vendor/bin/pest are missing (composer install)"
+                    .to_owned(),
+                cx,
+            );
+            return;
+        };
+        let what = match &selection {
+            Selection::All => "all tests".to_owned(),
+            Selection::Failed { .. } => "failed tests".to_owned(),
+            Selection::Path(path) => display_name(path),
+            Selection::Method { file, name } => format!("{}::{name}", display_name(file)),
+        };
+        let arguments = runner
+            .arguments(&selection)
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        self.debugging.debug_run = false;
+        self.debugging.launch.clear();
+        self.last_tests = Some(selection);
+        self.spawn(
+            format!("{}: {what}", runner.kind.name()),
+            &project,
+            arguments,
+            &[],
+            true,
+            window,
+            cx,
+        );
+    }
+
+    /// `Run All Tests`: every test of the project.
+    pub(super) fn run_all_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_tests(Selection::All, window, cx);
+    }
+
+    /// `Rerun Failed Tests`: the methods that failed in the run shown.
+    pub(super) fn rerun_failed_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let failed = self.run_view.read(cx).failed_methods();
+        if failed.is_empty() {
+            self.show_message("No failed tests to run again".to_owned(), cx);
+            return;
+        }
+        self.start_tests(Selection::Failed { tests: failed }, window, cx);
+    }
+
+    /// Opens the file of a test at its method.
+    pub(super) fn open_test_method(
+        &mut self,
+        path: &Path,
+        method: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let line = (!method.is_empty())
+            .then(|| phpr_project::read_file(path).ok())
+            .flatten()
+            .and_then(|file| {
+                let needle = format!("function {method}");
+                file.text
+                    .lines()
+                    .position(|line| line.contains(&needle))
+                    .map(|index| index + 1)
+            });
+        self.pending_goto = line.map(|line| (path.to_owned(), line, None));
+        self.open_file(path, window, cx);
+    }
+
     /// `Rerun` (`Ctrl+F5`): the configuration of the last run, as it is saved now.
     pub(super) fn rerun(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tests = self.run_view.read(cx).is_test_run();
         if self.run_view.read(cx).is_running() {
             self.stop_run(cx);
+        }
+        // The same tests again.
+        if tests && let Some(selection) = self.last_tests.clone() {
+            self.start_tests(selection, window, cx);
+            return;
         }
         let mode = if self.debugging.debug_run {
             RunMode::Debug
