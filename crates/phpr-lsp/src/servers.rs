@@ -8,8 +8,8 @@ use phpr_editor::TextChange;
 use phpr_syntax::Language;
 
 use crate::handle::{
-    CompletionReply, DiagnosticReply, HighlightReply, NavigationReply, ProjectDiagnosticReply,
-    ServerHandle, SymbolRequester,
+    CompletionReply, DiagnosticReply, HighlightReply, NavigationReply, PrepareRenameReply,
+    ProjectDiagnosticReply, RenameReply, ServerHandle, SymbolRequester,
 };
 
 /// The kind of server that handles a file.
@@ -153,6 +153,33 @@ impl ServerSet {
     ) -> Option<HighlightReply> {
         let handle = self.for_path(&path)?;
         Some(handle.document_highlights(path, line, character))
+    }
+
+    /// Asks the server of the file whether the symbol at a position can be renamed; `None` if no
+    /// server handles the file.
+    #[must_use]
+    pub fn prepare_rename(
+        &self,
+        path: PathBuf,
+        line: u32,
+        character: u32,
+    ) -> Option<PrepareRenameReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.prepare_rename(path, line, character))
+    }
+
+    /// Asks the server of the file for the changes that rename the symbol at a position; `None`
+    /// if no server handles the file.
+    #[must_use]
+    pub fn rename(
+        &self,
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        new_name: String,
+    ) -> Option<RenameReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.rename(path, line, character, new_name))
     }
 
     /// Asks the server of the file for suggestions; `None` if no server handles the file.

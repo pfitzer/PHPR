@@ -17,6 +17,7 @@ pub mod handle;
 pub mod navigation;
 mod paths;
 pub mod process;
+pub mod rename;
 pub mod server;
 pub mod servers;
 pub mod symbols;
@@ -30,12 +31,15 @@ pub use connection::{Connection, Notification, PendingRequest, ResponseError};
 pub use diagnostics::{Diagnostic, FileDiagnostics, Severity};
 pub use error::LspError;
 pub use handle::{
-    CompletionReply, DiagnosticReply, HighlightReply, NavigationReply, ProjectDiagnosticReply,
-    ServerHandle, SymbolReply, SymbolRequester,
+    CompletionReply, DiagnosticReply, HighlightReply, NavigationReply, PrepareRenameReply,
+    ProjectDiagnosticReply, RenameReply, ServerHandle, SymbolReply, SymbolRequester,
 };
 pub use navigation::{Highlight, Location};
 pub use phpr_project::InstallError;
 pub use process::{ServerCommand, ServerProcess};
+pub use rename::{
+    FileEdits, PrepareRename, TextEdit, TextRange, WorkspaceEdit, apply_edits, char_edits,
+};
 pub use server::{LanguageServer, Launcher};
 pub use servers::{ServerKind, ServerSet};
 pub use symbols::{SymbolKind, WorkspaceSymbol};

@@ -631,6 +631,180 @@ fn go_to_class_and_symbol_open_their_tabs(cx: &mut TestAppContext) {
     }
 }
 
+fn rename_edit(
+    path: &std::path::Path,
+    line: u32,
+    from: u32,
+    to: u32,
+    name: &str,
+) -> phpr_lsp::FileEdits {
+    phpr_lsp::FileEdits {
+        path: path.to_owned(),
+        edits: vec![phpr_lsp::TextEdit {
+            range: phpr_lsp::TextRange {
+                line,
+                character: from,
+                end_line: line,
+                end_character: to,
+            },
+            new_text: name.to_owned(),
+        }],
+    }
+}
+
+/// Opens the dialog of a symbol rename on the active file.
+fn open_symbol_rename(ui: &mut Ui, name: &str) {
+    let window = ui.window.clone();
+    let path = ui.dir.join("test.php");
+    let name = name.to_owned();
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| {
+            w.open_symbol_rename(path, 1, 6, name, handle, cx)
+        });
+    });
+    ui.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_rename_changes_open_and_closed_files_and_one_undo_takes_it_back(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "rename-symbol",
+        "<?php
+class Foo {}
+new Foo();
+",
+    );
+    let other = ui.dir.join("B.php");
+    std::fs::write(&other, "<?php\n$x = new Foo();\n").unwrap();
+    open_symbol_rename(&mut ui, "Foo");
+    let edit = phpr_lsp::WorkspaceEdit {
+        files: vec![
+            // Two replacements in the open file, one in the file that is not open.
+            phpr_lsp::FileEdits {
+                path: ui.dir.join("test.php"),
+                edits: [(1, 6, 9), (2, 4, 7)]
+                    .into_iter()
+                    .flat_map(|(line, from, to)| {
+                        rename_edit(&ui.dir.join("test.php"), line, from, to, "Bar").edits
+                    })
+                    .collect(),
+            },
+            rename_edit(&other, 1, 9, 12, "Bar"),
+        ],
+        unsupported: false,
+    };
+    let window = ui.window.clone();
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| w.apply_rename(edit, handle, cx));
+    });
+    ui.wait("the closed file", |_| {
+        std::fs::read_to_string(&other).is_ok_and(|text| text.contains("Bar"))
+    });
+    ui.cx.run_until_parked();
+    assert_eq!(
+        ui.text(),
+        "<?php
+class Bar {}
+new Bar();
+"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&other).unwrap(),
+        "<?php\n$x = new Bar();\n"
+    );
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.file_op_dialog.is_none())
+    );
+    // One undo step for the whole file.
+    ui.keys("ctrl-z");
+    assert_eq!(
+        ui.text(),
+        "<?php
+class Foo {}
+new Foo();
+"
+    );
+}
+
+#[gpui_kit::test]
+fn a_rename_with_file_operations_or_nothing_to_do_is_refused_in_the_dialog(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::open(
+        cx,
+        "rename-refused",
+        "<?php
+class Foo {}
+",
+    );
+    open_symbol_rename(&mut ui, "Foo");
+    let window = ui.window.clone();
+    let problem = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.file_op_dialog
+                .as_ref()
+                .and_then(|dialog| dialog.problem().map(str::to_owned))
+        })
+    };
+    for edit in [
+        phpr_lsp::WorkspaceEdit {
+            files: vec![],
+            unsupported: true,
+        },
+        phpr_lsp::WorkspaceEdit::default(),
+    ] {
+        ui.cx.update(|handle, cx| {
+            window.update(cx, |w, cx| w.apply_rename(edit, handle, cx));
+        });
+        ui.cx.run_until_parked();
+        assert!(problem(&ui).is_some(), "the dialog says why");
+    }
+    ui.keys("escape");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.file_op_dialog.is_none())
+    );
+}
+
+#[gpui_kit::test]
+fn the_name_of_a_rename_must_be_one_word_and_a_variable_is_shown_without_its_dollar(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::open(
+        cx,
+        "rename-name",
+        "<?php
+$value = 1;
+",
+    );
+    open_symbol_rename(&mut ui, "$value");
+    let shown = ui.window.read_with(&ui.cx, |w, _| {
+        w.file_op_dialog
+            .as_ref()
+            .map(|dialog| dialog.field().text())
+    });
+    assert_eq!(shown.as_deref(), Some("value"));
+    // The old name selected: typing replaces it.
+    ui.type_text("two words");
+    ui.keys("enter");
+    let problem = ui.window.read_with(&ui.cx, |w, _| {
+        w.file_op_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.problem().map(str::to_owned))
+    });
+    assert_eq!(problem.as_deref(), Some("The name must be one word"));
+    // The same name closes the dialog without asking the server.
+    ui.keys("ctrl-a");
+    ui.type_text("value");
+    ui.keys("enter");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.file_op_dialog.is_none())
+    );
+}
+
 #[gpui_kit::test]
 fn show_usages_lists_the_lines_filters_them_and_opens_one(cx: &mut TestAppContext) {
     let mut ui = Ui::open(

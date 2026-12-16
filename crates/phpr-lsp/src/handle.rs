@@ -13,6 +13,7 @@ use crate::completion::CompletionList;
 use crate::diagnostics::{Diagnostic, FileDiagnostics};
 use crate::error::LspError;
 use crate::navigation::{Highlight, Location};
+use crate::rename::{PrepareRename, WorkspaceEdit};
 use crate::server::LanguageServer;
 use crate::symbols::WorkspaceSymbol;
 
@@ -37,6 +38,12 @@ pub type SymbolReply = Receiver<Result<Vec<WorkspaceSymbol>, LspError>>;
 
 /// The answer to a request for the places of a symbol in its document.
 pub type HighlightReply = Receiver<Result<Vec<Highlight>, LspError>>;
+
+/// The answer to the question whether a symbol can be renamed.
+pub type PrepareRenameReply = Receiver<Result<Option<PrepareRename>, LspError>>;
+
+/// The answer to a rename request.
+pub type RenameReply = Receiver<Result<WorkspaceEdit, LspError>>;
 
 /// The answer to a completion request.
 pub type CompletionReply = Receiver<Result<CompletionList, LspError>>;
@@ -101,6 +108,19 @@ enum Command {
         line: u32,
         character: u32,
         reply: Sender<Result<Vec<Highlight>, LspError>>,
+    },
+    PrepareRename {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        reply: Sender<Result<Option<PrepareRename>, LspError>>,
+    },
+    Rename {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        new_name: String,
+        reply: Sender<Result<WorkspaceEdit, LspError>>,
     },
     Completion {
         path: PathBuf,
@@ -264,6 +284,39 @@ impl ServerHandle {
         answer
     }
 
+    /// Asks whether the symbol at a position can be renamed (zero-based line, UTF-16 column).
+    #[must_use]
+    pub fn prepare_rename(&self, path: PathBuf, line: u32, character: u32) -> PrepareRenameReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::PrepareRename {
+            path,
+            line,
+            character,
+            reply,
+        });
+        answer
+    }
+
+    /// Asks for the changes that rename the symbol at a position.
+    #[must_use]
+    pub fn rename(
+        &self,
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        new_name: String,
+    ) -> RenameReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Rename {
+            path,
+            line,
+            character,
+            new_name,
+            reply,
+        });
+        answer
+    }
+
     /// Asks for the suggestions at a position (zero-based line, UTF-16 column).
     #[must_use]
     pub fn completion(&self, path: PathBuf, line: u32, character: u32) -> CompletionReply {
@@ -417,6 +470,29 @@ fn execute(
                 server.document_highlights(&path, line, character, REQUEST_TIMEOUT, || {
                     !closing.load(Ordering::SeqCst)
                 });
+            let _ = reply.send(result);
+        }
+        Command::PrepareRename {
+            path,
+            line,
+            character,
+            reply,
+        } => {
+            let result = server.prepare_rename(&path, line, character, REQUEST_TIMEOUT, || {
+                !closing.load(Ordering::SeqCst)
+            });
+            let _ = reply.send(result);
+        }
+        Command::Rename {
+            path,
+            line,
+            character,
+            new_name,
+            reply,
+        } => {
+            let result = server.rename(&path, line, character, &new_name, REQUEST_TIMEOUT, || {
+                !closing.load(Ordering::SeqCst)
+            });
             let _ = reply.send(result);
         }
         Command::Completion {

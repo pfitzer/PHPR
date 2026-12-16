@@ -55,6 +55,7 @@ mod search;
 mod search_everywhere;
 mod settings_dialog;
 mod stash_dialog;
+mod symbol_rename;
 mod sync_dialog;
 mod tab_bar;
 mod terminal_tabs;
@@ -1805,6 +1806,7 @@ impl MainWindow {
                     self.tool_windows.activate("Commit");
                 }
                 "GotoFile" => self.open_go_to_file(window, cx),
+                "RenameElement" => self.ask_rename_symbol(window, cx),
                 "GotoNextError" => self.go_to_problem(true, cx),
                 "GotoPreviousError" => self.go_to_problem(false, cx),
                 "GotoClass" => {
