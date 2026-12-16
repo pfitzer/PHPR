@@ -12,6 +12,9 @@ use crate::editor_view::EditorView;
 use crate::places::{Place, shift_bookmarks, toggle_bookmark};
 use crate::popup_list::PopupItem;
 
+/// The name that stands for the row `Edit Configurations...` in the list of run configurations.
+const EDIT_CONFIGURATIONS: &str = "\u{0}edit";
+
 /// What the open popup chooses, if it is one of these.
 pub(super) enum PlacePopup {
     /// `Go to Line:Column`.
@@ -27,8 +30,8 @@ pub(super) enum PlacePopup {
     Runs {
         all: Vec<(String, PopupItem)>,
         shown: Vec<String>,
-        /// `Debug...`: the choice is started with the debugger.
-        debug: bool,
+        /// What choosing a row does.
+        choice: super::running::RunChoice,
     },
 }
 
@@ -231,7 +234,7 @@ impl MainWindow {
     /// `Run...` (`Alt+Shift+F10`): the run configurations of the project to choose from.
     pub(super) fn open_run_chooser(
         &mut self,
-        debug: bool,
+        choice: super::running::RunChoice,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -254,12 +257,27 @@ impl MainWindow {
                 (configuration.name.clone(), item)
             })
             .collect();
+        let mut all: Vec<(String, PopupItem)> = all;
+        all.push((
+            EDIT_CONFIGURATIONS.to_owned(),
+            PopupItem {
+                title: "Edit Configurations...".to_owned(),
+                detail: String::new(),
+                highlights: Vec::new(),
+                badge: None,
+            },
+        ));
+        let title = match choice {
+            super::running::RunChoice::Run => "Run",
+            super::running::RunChoice::Debug => "Debug",
+            super::running::RunChoice::Select => "Run/Debug Configurations",
+        };
         let kind = PlacePopup::Runs {
             all,
             shown: Vec::new(),
-            debug,
+            choice,
         };
-        self.open_place_popup(kind, if debug { "Debug" } else { "Run" }, window, cx);
+        self.open_place_popup(kind, title, window, cx);
     }
 
     pub(super) fn open_recent_locations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -455,14 +473,18 @@ impl MainWindow {
                     self.go_to_place(place, window, cx);
                 }
             }
-            Some(PlacePopup::Runs { shown, debug, .. }) => {
+            Some(PlacePopup::Runs { shown, choice, .. }) => {
+                use super::running::{RunChoice, RunMode};
                 if let Some(name) = shown.get(index) {
-                    let mode = if debug {
-                        super::running::RunMode::Debug
+                    if name == EDIT_CONFIGURATIONS {
+                        self.open_run_config_dialog(window, cx);
                     } else {
-                        super::running::RunMode::Run
-                    };
-                    self.run_named(name, mode, window, cx);
+                        match choice {
+                            RunChoice::Run => self.run_named(name, RunMode::Run, window, cx),
+                            RunChoice::Debug => self.run_named(name, RunMode::Debug, window, cx),
+                            RunChoice::Select => self.select_named(name, cx),
+                        }
+                    }
                 }
             }
             None => {}

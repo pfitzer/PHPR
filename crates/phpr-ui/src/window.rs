@@ -50,6 +50,8 @@ mod push_dialog;
 mod recent_menu;
 mod rename_dialog;
 mod rollback_dialog;
+mod run_config_dialog;
+mod run_widget;
 mod running;
 mod search;
 mod search_everywhere;
@@ -184,6 +186,8 @@ pub struct MainWindow {
     stash_dialog: Option<stash_dialog::StashDialog>,
     /// `Settings`.
     settings_dialog: Option<settings_dialog::SettingsDialog>,
+    /// `Run | Edit Configurations...`.
+    run_dialog: Option<run_config_dialog::RunConfigDialog>,
     /// `New Worktree`, `Delete Worktree` and `Prune Worktrees`.
     worktree_dialog: Option<worktree_dialog::WorktreeDialog>,
     /// `New Project`.
@@ -514,6 +518,7 @@ impl MainWindow {
             partial_commits: HashMap::new(),
             stash_dialog: None,
             settings_dialog: None,
+            run_dialog: None,
             worktree_dialog: None,
             new_project_dialog: None,
             file_clipboard: None,
@@ -1470,6 +1475,7 @@ impl MainWindow {
             || self.clone_dialog.is_some()
             || self.stash_dialog.is_some()
             || self.settings_dialog.is_some()
+            || self.run_dialog.is_some()
             || self.worktree_dialog.is_some()
             || self.new_project_dialog.is_some()
             || self.new_element.is_some()
@@ -1726,6 +1732,7 @@ impl MainWindow {
                 || self.clone_dialog.is_some()
                 || self.stash_dialog.is_some()
                 || self.settings_dialog.is_some()
+                || self.run_dialog.is_some()
                 || self.worktree_dialog.is_some()
                 || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
@@ -1757,6 +1764,7 @@ impl MainWindow {
                     None => self.show_message("No log files are written".to_owned(), cx),
                 },
                 "ShowSettings" => self.open_settings_dialog(window, cx),
+                "editRunConfigurations" => self.open_run_config_dialog(window, cx),
                 crate::desktop_entry::ACTION => self.create_desktop_entry(cx),
                 "HideAllWindows" => self.tool_windows.toggle_hide_all(),
                 "HideActiveWindow" => self.tool_windows.hide_active(),
@@ -1850,8 +1858,12 @@ impl MainWindow {
                 }
                 "Run" => self.run_selected(running::RunMode::Run, window, cx),
                 "Debug" => self.run_selected(running::RunMode::Debug, window, cx),
-                "ChooseRunConfiguration" => self.open_run_chooser(false, window, cx),
-                "ChooseDebugConfiguration" => self.open_run_chooser(true, window, cx),
+                "ChooseRunConfiguration" => {
+                    self.open_run_chooser(running::RunChoice::Run, window, cx);
+                }
+                "ChooseDebugConfiguration" => {
+                    self.open_run_chooser(running::RunChoice::Debug, window, cx);
+                }
                 "RunClass" => self.run_current_file(running::RunMode::Run, window, cx),
                 "DebugClass" => self.run_current_file(running::RunMode::Debug, window, cx),
                 "Rerun" => self.rerun(window, cx),
@@ -2547,6 +2559,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.run_dialog_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.worktree_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2755,7 +2771,7 @@ impl Render for MainWindow {
         if self.stash_dialog.is_some() {
             root = root.key_context(STASH_CONTEXT);
         }
-        if self.settings_dialog.is_some() {
+        if self.settings_dialog.is_some() || self.run_dialog.is_some() {
             root = root.key_context(SETTINGS_CONTEXT);
         }
         if self.worktree_dialog.is_some() {
@@ -2775,6 +2791,7 @@ impl Render for MainWindow {
             .children(self.clone_overlay(cx))
             .children(self.stash_overlay(cx))
             .children(self.settings_overlay(cx))
+            .children(self.run_dialog_overlay(cx))
             .children(self.worktree_overlay(cx))
             .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))
