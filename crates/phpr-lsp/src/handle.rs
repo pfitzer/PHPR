@@ -48,6 +48,12 @@ enum Command {
         character: u32,
         reply: Sender<Result<Vec<Location>, LspError>>,
     },
+    References {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        reply: Sender<Result<Vec<Location>, LspError>>,
+    },
     Completion {
         path: PathBuf,
         line: u32,
@@ -124,6 +130,19 @@ impl ServerHandle {
     pub fn definition(&self, path: PathBuf, line: u32, character: u32) -> NavigationReply {
         let (reply, answer) = mpsc::channel();
         self.send(Command::Definition {
+            path,
+            line,
+            character,
+            reply,
+        });
+        answer
+    }
+
+    /// Asks for the usages of the symbol at a position (zero-based line, UTF-16 column).
+    #[must_use]
+    pub fn references(&self, path: PathBuf, line: u32, character: u32) -> NavigationReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::References {
             path,
             line,
             character,
@@ -219,6 +238,17 @@ fn execute(server: &mut LanguageServer, command: Command, closing: &AtomicBool) 
                 !closing.load(Ordering::SeqCst)
             });
             // The receiver is gone if the user moved on.
+            let _ = reply.send(result);
+        }
+        Command::References {
+            path,
+            line,
+            character,
+            reply,
+        } => {
+            let result = server.references(&path, line, character, REQUEST_TIMEOUT, || {
+                !closing.load(Ordering::SeqCst)
+            });
             let _ = reply.send(result);
         }
         Command::Completion {

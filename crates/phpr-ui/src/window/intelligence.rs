@@ -360,6 +360,84 @@ impl MainWindow {
         .detach();
     }
 
+    /// `Find Usages` (`Alt+F7`): where the symbol at the caret is used, in the Find window.
+    pub(super) fn find_usages(
+        &mut self,
+        editor: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_changes(editor, cx);
+        let request = editor.update(cx, |editor, _| {
+            let path = editor.path()?.to_owned();
+            let position = editor.caret_position();
+            let word = editor.word_at(position)?;
+            let name = editor.word_text_at(position)?;
+            let (line, _) = editor.lsp_position(position);
+            Some((path, line, word.start, name))
+        });
+        let Some((path, line, start, name)) = request else {
+            self.show_message("Cannot find usages: no name at the caret".to_owned(), cx);
+            return;
+        };
+        let Some(reply) = self.intelligence.references(path.clone(), line, start) else {
+            self.note_no_server(&path, cx);
+            return;
+        };
+        let seq = self.begin_request(cx);
+        let root = self.project_view.read(cx).project_root();
+        self.find_view.update(cx, |view, cx| {
+            view.fail(format!("Searching for usages of \"{name}\"..."), cx);
+        });
+        self.change_tool_windows(window, cx, |tool_windows| tool_windows.show("Find"));
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move {
+                    let usages = reply.recv_timeout(DECLARATION_TIMEOUT)?;
+                    // The lines are read off the UI thread.
+                    Ok::<_, std::sync::mpsc::RecvTimeoutError>(usages.map(|usages| {
+                        crate::navigation::usages_by_file(
+                            &usages,
+                            |path| phpr_project::read_file(path).ok().map(|file| file.text),
+                            |path| match &root {
+                                Some(root) => path
+                                    .strip_prefix(root)
+                                    .unwrap_or(path)
+                                    .to_string_lossy()
+                                    .replace('\\', "/"),
+                                None => path.to_string_lossy().into_owned(),
+                            },
+                        )
+                    }))
+                })
+                .await;
+            this.update_in(cx, |this, _window, cx| {
+                if this.nav_seq != seq {
+                    return;
+                }
+                this.waiting_nav = None;
+                this.clear_busy(cx);
+                match answer {
+                    Ok(Ok(files)) => {
+                        this.find_view
+                            .update(cx, |view, cx| view.show_usages(&name, files, cx));
+                    }
+                    Ok(Err(err)) => {
+                        tracing::warn!(%err, "Find Usages failed");
+                        this.find_view.update(cx, |view, cx| {
+                            view.fail(format!("Find Usages failed: {err}"), cx)
+                        });
+                    }
+                    Err(_) => this.find_view.update(cx, |view, cx| {
+                        view.fail("The language server did not answer".to_owned(), cx);
+                    }),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn apply_declarations(
         &mut self,
         targets: Vec<Location>,

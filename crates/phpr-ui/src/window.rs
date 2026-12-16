@@ -1742,6 +1742,11 @@ impl MainWindow {
                         self.go_to_declaration(&editor, None, window, cx);
                     }
                 }
+                "FindUsages" => {
+                    if let Some(editor) = self.active_editor().cloned() {
+                        self.find_usages(&editor, window, cx);
+                    }
+                }
                 "PasteMultiple" => self.open_paste_history(cx),
                 "GotoLine" => self.open_go_to_line(window, cx),
                 "Back" => self.navigate_history(false, window, cx),

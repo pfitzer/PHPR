@@ -134,6 +134,28 @@ impl FindView {
         cx.notify();
     }
 
+    /// Shows the usages of a symbol (`Find Usages`) instead of the results of a search.
+    pub(crate) fn show_usages(
+        &mut self,
+        name: &str,
+        files: Vec<FileMatches>,
+        cx: &mut Context<Self>,
+    ) {
+        let usages: usize = files.iter().map(FileMatches::count).sum();
+        self.request = None;
+        self.running = false;
+        self.selected = 0;
+        self.files = files;
+        self.rebuild();
+        self.status = match (usages, self.files.len()) {
+            (0, _) => format!("No usages of \"{name}\" found"),
+            (1, _) => format!("1 usage of \"{name}\" in 1 file"),
+            (n, 1) => format!("{n} usages of \"{name}\" in 1 file"),
+            (n, files) => format!("{n} usages of \"{name}\" in {files} files"),
+        };
+        cx.notify();
+    }
+
     /// Shows a message instead of results (for example an invalid pattern).
     pub(crate) fn fail(&mut self, message: String, cx: &mut Context<Self>) {
         self.running = false;

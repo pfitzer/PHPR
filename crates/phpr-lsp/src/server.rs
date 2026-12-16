@@ -16,7 +16,7 @@ use crate::client::LanguageClient;
 use crate::completion::{CompletionList, parse_completion};
 use crate::connection::{Notification, PendingRequest};
 use crate::error::LspError;
-use crate::navigation::{Location, parse_locations, position_params};
+use crate::navigation::{Location, parse_locations, position_params, references_params};
 use crate::paths::Paths;
 use crate::process::{ServerCommand, ServerProcess};
 use crate::sync::{DocumentSync, Outgoing};
@@ -264,6 +264,34 @@ impl LanguageServer {
         let params = position_params(&uri, line, character);
         let answer = client
             .request("textDocument/definition", params)?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_locations(&answer, |uri| paths.path(uri)))
+    }
+
+    /// The usages of the symbol at a position (without its declaration). Empty if the server
+    /// does not support references.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn references(
+        &mut self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Vec<Location>, LspError> {
+        let paths = self.paths.clone();
+        let Some(uri) = paths.uri(path) else {
+            return Ok(Vec::new());
+        };
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().references {
+            return Ok(Vec::new());
+        }
+        let params = references_params(&uri, line, character);
+        let answer = client
+            .request("textDocument/references", params)?
             .wait_while(timeout, keep_waiting)?;
         Ok(parse_locations(&answer, |uri| paths.path(uri)))
     }

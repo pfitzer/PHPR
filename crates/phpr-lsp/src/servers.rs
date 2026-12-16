@@ -111,6 +111,14 @@ impl ServerSet {
         Some(handle.definition(path, line, character))
     }
 
+    /// Asks the server of the file for the usages of a symbol; `None` if no server handles the
+    /// file.
+    #[must_use]
+    pub fn references(&self, path: PathBuf, line: u32, character: u32) -> Option<NavigationReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.references(path, line, character))
+    }
+
     /// Asks the server of the file for suggestions; `None` if no server handles the file.
     #[must_use]
     pub fn completion(&self, path: PathBuf, line: u32, character: u32) -> Option<CompletionReply> {

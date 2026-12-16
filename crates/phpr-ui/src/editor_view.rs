@@ -613,6 +613,13 @@ impl EditorView {
         Some(convert(range.start)..convert(range.end))
     }
 
+    /// The identifier at `position`.
+    pub(crate) fn word_text_at(&self, position: Position) -> Option<String> {
+        let line = self.line_text(position.line);
+        let range = crate::navigation::identifier_range(&line, position.column)?;
+        Some(line.chars().skip(range.start).take(range.len()).collect())
+    }
+
     /// Moves the caret to a language server position (zero-based line, UTF-16 column).
     pub(crate) fn goto_lsp(&mut self, line: u32, character: u32, cx: &mut Context<Self>) {
         let line = usize::try_from(line).unwrap_or(usize::MAX);
