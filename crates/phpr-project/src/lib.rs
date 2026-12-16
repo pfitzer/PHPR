@@ -21,6 +21,7 @@ mod move_file;
 mod new_file;
 mod run;
 mod search;
+pub mod testing;
 mod tree;
 mod vfs;
 pub mod watch_helper;

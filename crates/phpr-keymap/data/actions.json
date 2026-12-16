@@ -2419,6 +2419,12 @@
       "description": "Run the file in the editor"
     },
     {
+      "id": "PhprRunAllTests",
+      "group": "Run",
+      "text": "Run All Tests",
+      "description": "Run every test of the project with PHPUnit or Pest"
+    },
+    {
       "id": "Rerun",
       "group": "Run",
       "text": "Rerun",
