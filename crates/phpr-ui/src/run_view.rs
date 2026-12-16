@@ -84,6 +84,8 @@ pub(crate) struct RunView {
     interpreter: Option<PhpInterpreter>,
     process: Option<RunningProcess>,
     status: RunStatus,
+    /// How many runs were shown, started or failed.
+    runs: u64,
     scroll: UniformListScrollHandle,
 }
 
@@ -115,6 +117,7 @@ impl RunView {
             interpreter: None,
             process: None,
             status: RunStatus::Idle,
+            runs: 0,
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -123,6 +126,12 @@ impl RunView {
     #[cfg(test)]
     pub(crate) fn status(&self) -> &RunStatus {
         &self.status
+    }
+
+    /// How many runs were shown so far, to tell a new one from the one before.
+    #[cfg(test)]
+    pub(crate) fn runs(&self) -> u64 {
+        self.runs
     }
 
     /// Whether a program is running.
@@ -157,6 +166,7 @@ impl RunView {
         // Dropping the old process ends it.
         self.process = Some(process);
         self.status = RunStatus::Running;
+        self.runs += 1;
         self.push(Kind::Info, &format!("{command_line}\n"));
         cx.notify();
     }
@@ -168,6 +178,7 @@ impl RunView {
         self.open = None;
         self.process = None;
         self.status = RunStatus::Failed;
+        self.runs += 1;
         self.push(Kind::Stderr, &format!("{message}\n"));
         cx.notify();
     }

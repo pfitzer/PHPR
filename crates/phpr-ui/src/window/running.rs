@@ -5,25 +5,89 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use gpui_kit::gpui::{Context, Window};
-use phpr_project::{PhpInterpreter, split_arguments};
+use gpui_kit::gpui::{AppContext as _, Context, Window};
+use phpr_debug::Mapping;
+use phpr_project::wsl_shell::windows_host;
+use phpr_project::{PhpInterpreter, WslPath, split_arguments};
 use phpr_settings::{RunConfiguration, RunConfigurations};
 
 use super::MainWindow;
 
+/// How a configuration is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum RunMode {
+    /// `Run`: the script alone.
+    #[default]
+    Run,
+    /// `Debug`: with Xdebug, which connects to the listener of PHPR.
+    Debug,
+}
+
+/// The script of a configuration, made absolute against the working folder; `None` for a
+/// configuration without one.
+pub(super) fn script_path(configuration: &RunConfiguration, working: &Path) -> Option<PathBuf> {
+    let script = configuration.script.trim();
+    if script.is_empty() {
+        return None;
+    }
+    let path = Path::new(script);
+    Some(if path.is_absolute() {
+        path.to_owned()
+    } else {
+        working.join(path)
+    })
+}
+
+/// The options that make Xdebug connect to PHPR for this one run, whatever the `php.ini` says.
+pub(super) fn xdebug_options(host: &str, port: u16) -> Vec<OsString> {
+    [
+        "-dxdebug.mode=debug".to_owned(),
+        "-dxdebug.start_with_request=yes".to_owned(),
+        "-dxdebug.discover_client_host=0".to_owned(),
+        format!("-dxdebug.client_host={host}"),
+        format!("-dxdebug.client_port={port}"),
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect()
+}
+
+/// A folder as the debugger of the same machine or distribution names it: the Linux path for a
+/// folder in WSL, else the path with forward slashes.
+fn server_path(folder: &Path) -> String {
+    match WslPath::parse(folder) {
+        Some(wsl) => wsl.linux_path().to_owned(),
+        None => folder.to_string_lossy().replace('\\', "/"),
+    }
+}
+
+/// The mappings for a script that PHPR started itself: the project folder and the folder of the
+/// script map to themselves (in WSL to their Linux paths), so that the connection of Xdebug needs
+/// no question and the breakpoints reach the script.
+pub(super) fn launch_mappings(project: &Path, script: Option<&Path>) -> Vec<Mapping> {
+    let mut folders = vec![project.to_owned()];
+    if let Some(folder) = script
+        .and_then(Path::parent)
+        .filter(|folder| !folder.starts_with(project))
+    {
+        folders.push(folder.to_owned());
+    }
+    folders
+        .into_iter()
+        .map(|folder| Mapping {
+            server: server_path(&folder),
+            local: folder,
+        })
+        .collect()
+}
+
 /// The program and the arguments of a configuration: the script (made absolute against the
 /// working folder) and what follows it.
 pub(super) fn arguments_of(configuration: &RunConfiguration, working: &Path) -> Vec<OsString> {
-    let mut arguments = Vec::new();
-    let script = configuration.script.trim();
-    if !script.is_empty() {
-        let path = Path::new(script);
-        arguments.push(if path.is_absolute() {
-            path.as_os_str().to_owned()
-        } else {
-            working.join(path).into_os_string()
-        });
-    }
+    let mut arguments: Vec<OsString> = script_path(configuration, working)
+        .map(PathBuf::into_os_string)
+        .into_iter()
+        .collect();
     arguments.extend(
         split_arguments(&configuration.arguments)
             .into_iter()
@@ -95,11 +159,11 @@ impl MainWindow {
         self.session.save();
     }
 
-    /// Starts a configuration: the program runs off the UI thread and its output streams into the
-    /// Run window, which is shown.
+    /// Starts a configuration, with or without the debugger.
     pub(super) fn start_run(
         &mut self,
         configuration: &RunConfiguration,
+        mode: RunMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -114,11 +178,94 @@ impl MainWindow {
             );
             return;
         }
+        self.debugging.debug_run = mode == RunMode::Debug;
+        match mode {
+            RunMode::Run => {
+                self.debugging.launch.clear();
+                self.launch(configuration, Vec::new(), window, cx);
+            }
+            RunMode::Debug => self.start_debug(configuration, &project, window, cx),
+        }
+    }
+
+    /// `Debug`: listens for Xdebug if PHPR does not yet and starts the script so that it connects.
+    /// For a project in WSL the script reaches Windows by the address of the gateway of the
+    /// distribution, which is asked for first.
+    fn start_debug(
+        &mut self,
+        configuration: &RunConfiguration,
+        project: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_listening() {
+            self.toggle_listening(window, cx);
+        }
+        let Some(port) = self
+            .debugging
+            .listener
+            .as_ref()
+            .map(|listener| listener.local_addr().port())
+        else {
+            return;
+        };
+        let working = working_folder(configuration, project);
+        match WslPath::parse(&working) {
+            Some(wsl) => {
+                let distro = wsl.distro().to_owned();
+                let configuration = configuration.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    let host = cx
+                        .background_spawn(async move { windows_host(&distro) })
+                        .await;
+                    this.update_in(cx, |this, window, cx| {
+                        // Without an answer the loopback address works under mirrored networking.
+                        let host = host.unwrap_or_else(|| "127.0.0.1".to_owned());
+                        this.launch_debug(&configuration, &host, port, window, cx);
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            None => self.launch_debug(configuration, "127.0.0.1", port, window, cx),
+        }
+    }
+
+    fn launch_debug(
+        &mut self,
+        configuration: &RunConfiguration,
+        host: &str,
+        port: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((project, _)) = self.run_key(cx) else {
+            return;
+        };
+        let working = working_folder(configuration, &project);
+        let script = script_path(configuration, &working);
+        self.debugging.launch = launch_mappings(&project, script.as_deref());
+        self.launch(configuration, xdebug_options(host, port), window, cx);
+    }
+
+    /// Starts the program with `options` for PHP in front of the script: it runs off the UI
+    /// thread and its output streams into the Run window, which is shown.
+    fn launch(
+        &mut self,
+        configuration: &RunConfiguration,
+        options: Vec<OsString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((project, _)) = self.run_key(cx) else {
+            return;
+        };
         // What is run is what the editors show.
         self.save_all_now(cx);
         let working = working_folder(configuration, &project);
         let interpreter = PhpInterpreter::for_directory(&working, &self.session.php_paths());
-        let arguments = arguments_of(configuration, &working);
+        let mut arguments = options;
+        arguments.extend(arguments_of(configuration, &working));
         let variables: Vec<(String, String)> = configuration
             .environment
             .iter()
@@ -143,7 +290,12 @@ impl MainWindow {
     }
 
     /// `Run` (`Shift+F10`): the selected configuration, or the current file if there is none.
-    pub(super) fn run_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_selected(
+        &mut self,
+        mode: RunMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((_, key)) = self.run_key(cx) else {
             self.show_message("Open a project to run a script".to_owned(), cx);
             return;
@@ -155,14 +307,19 @@ impl MainWindow {
             .and_then(|name| all.configurations.iter().find(|c| &c.name == name))
             .cloned();
         match selected {
-            Some(configuration) => self.start_run(&configuration, window, cx),
-            None => self.run_current_file(window, cx),
+            Some(configuration) => self.start_run(&configuration, mode, window, cx),
+            None => self.run_current_file(mode, window, cx),
         }
     }
 
     /// `Run Current File` (`Ctrl+Shift+F10`): the file of the editor, as a configuration of its
     /// own that `Run` starts next time. A configuration for the same file keeps its settings.
-    pub(super) fn run_current_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_current_file(
+        &mut self,
+        mode: RunMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((project, key)) = self.run_key(cx) else {
             self.show_message("Open a project to run a script".to_owned(), cx);
             return;
@@ -183,7 +340,7 @@ impl MainWindow {
             .cloned()
             .unwrap_or(fresh);
         self.select_configuration(&key, configuration.clone());
-        self.start_run(&configuration, window, cx);
+        self.start_run(&configuration, mode, window, cx);
     }
 
     /// `Rerun` (`Ctrl+F5`): the configuration of the last run, as it is saved now.
@@ -191,7 +348,12 @@ impl MainWindow {
         if self.run_view.read(cx).is_running() {
             self.stop_run(cx);
         }
-        self.run_selected(window, cx);
+        let mode = if self.debugging.debug_run {
+            RunMode::Debug
+        } else {
+            RunMode::Run
+        };
+        self.run_selected(mode, window, cx);
     }
 
     /// Ends the program in the Run window, if one runs. Returns whether there was one.
@@ -204,7 +366,13 @@ impl MainWindow {
     }
 
     /// Runs the configuration of that name and makes it the selected one.
-    pub(super) fn run_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_named(
+        &mut self,
+        name: &str,
+        mode: RunMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((_, key)) = self.run_key(cx) else {
             return;
         };
@@ -214,7 +382,7 @@ impl MainWindow {
             return;
         };
         self.select_configuration(&key, configuration.clone());
-        self.start_run(&configuration, window, cx);
+        self.start_run(&configuration, mode, window, cx);
     }
 
     /// The run configurations of the project; none without a project.
@@ -269,6 +437,51 @@ mod tests {
         let absolute = std::env::temp_dir();
         configuration.working_directory = absolute.display().to_string();
         assert_eq!(working_folder(&configuration, project), absolute);
+    }
+
+    #[test]
+    fn the_xdebug_options_name_the_listener_and_come_as_php_options() {
+        let options = xdebug_options("172.19.48.1", 9003);
+        let text: Vec<String> = options
+            .iter()
+            .map(|option| option.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            text.iter().all(|option| option.starts_with("-d")),
+            "{text:?}"
+        );
+        for expected in [
+            "-dxdebug.mode=debug",
+            "-dxdebug.start_with_request=yes",
+            "-dxdebug.client_host=172.19.48.1",
+            "-dxdebug.client_port=9003",
+        ] {
+            assert!(text.iter().any(|option| option == expected), "{expected}");
+        }
+    }
+
+    #[test]
+    fn a_started_script_maps_the_project_and_a_folder_outside_it_to_themselves() {
+        let project = Path::new("/p");
+        let inside = launch_mappings(project, Some(Path::new("/p/src/a.php")));
+        assert_eq!(inside.len(), 1);
+        assert_eq!(
+            (inside[0].server.as_str(), inside[0].local.as_path()),
+            ("/p", project)
+        );
+        let outside = launch_mappings(project, Some(Path::new("/x/y/b.php")));
+        assert_eq!(outside.len(), 2);
+        assert_eq!(outside[1].server, "/x/y");
+        assert_eq!(launch_mappings(project, None).len(), 1);
+    }
+
+    #[test]
+    fn a_folder_in_wsl_maps_to_its_linux_path() {
+        let project = Path::new(r"\\wsl.localhost\Ubuntu\home\me\app");
+        let maps = launch_mappings(project, Some(&project.join("bin").join("run.php")));
+        assert_eq!(maps.len(), 1);
+        assert_eq!(maps[0].server, "/home/me/app");
+        assert_eq!(maps[0].local, project);
     }
 
     #[test]

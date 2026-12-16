@@ -20,8 +20,34 @@ the IntelliJ Platform and was **not compared side by side**. Implementation:
 | Paths in the output | Links | `/app/a.php on line 3`, `a.php:12:5`, `#0 /app/b.php(34): f()` and Windows paths are links; a click opens the file at the line. In a WSL project the Linux paths are translated to `\wsl.localhost\...` first |
 | Interpreter | The CLI interpreter of the project | `PhpInterpreter` (Settings | PHP, ADR 0003): the one of the system, or in a WSL project the `php` of the distribution found through the login shell and `direnv` (also a Nix PHP, #329); the script runs in the project folder |
 | Environment | Variables of the configuration | `NAME=value` pairs added to the environment |
+| `Shift+F9` | Debugs the selected configuration | The same: see "Debug" below |
+| `Ctrl+Shift+F9` | Debugs the file in the editor | The same, as `Ctrl+Shift+F10` |
+| `Alt+Shift+F9` | Popup with the configurations to debug | The popup `Debug`, as `Alt+Shift+F10` |
 | Where configurations live | In the project (`.idea`) | In the user's settings per project, not in the repository: a project cannot choose what PHPR starts |
 | Trust | | Only a trusted project runs scripts; otherwise the status bar says so |
+
+## Debug (#369)
+
+`Shift+F9` does what `Shift+F10` does, and also:
+
+- PHPR starts listening for Xdebug if it does not yet (the same listener as `Start Listening for
+  PHP Debug Connections`, port 9003), and the status bar says so.
+- `php` gets the options `-dxdebug.mode=debug -dxdebug.start_with_request=yes
+  -dxdebug.discover_client_host=0 -dxdebug.client_host=<host> -dxdebug.client_port=<port>` in front
+  of the script, so the `php.ini` of the machine does not matter for this run. `<host>` is
+  `127.0.0.1`; for a project in WSL it is the address of the Windows host as the distribution
+  sees it (its default gateway in the default NAT network mode), asked for before the start.
+- The project folder (and the folder of a script outside it) map to themselves, in WSL to their
+  Linux paths, for this run: the connection of the script is accepted without the question
+  `Incoming Connection From Xdebug` and without saving a mapping. A mapping that is saved still
+  comes first.
+- The script stops on the breakpoints of the project; the Debug window shows; the output of the
+  script goes to the Run window, which shows again with `Alt+4`. `Ctrl+F2` ends the script and
+  with it the session. `Ctrl+F5` runs the last configuration again in the same mode.
+
+Needs Xdebug 3 in the `php` that runs the script. For a project in WSL the Windows firewall must
+let the distribution reach port 9003 (ADR 0007); under mirrored networking the address of the
+gateway may be that of the router and `client_host` has to be set in the `php.ini`.
 
 ## Configurations
 
@@ -35,8 +61,8 @@ A configuration is saved in `settings.json` under `run_configurations["<project 
 
 - No `Edit Configurations...` dialog yet (#368): configurations are made by `Run Current File`
   and changed in the settings file.
-- The debugger does not start a configuration yet (`Shift+F9`, #369); `Run | Start Listening for
-  PHP Debug Connections` still waits for an Xdebug client.
+- PhpStorm shows the output of a debugged script in a `Console` tab of the Debug window; here it is
+  in the Run window.
 - No run widget in the header, no `PHP Built-in Web Server` configuration, no console input (the
   script gets an empty standard input), no colors from ANSI escapes, no search in the output.
 - Stop ends the process; for a project in WSL it ends `wsl.exe`, which ends the process of the
