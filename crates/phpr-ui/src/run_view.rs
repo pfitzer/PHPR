@@ -1,0 +1,457 @@
+//! The content of the Run tool window: what a PHP script writes, with the paths in it as links,
+//! and the buttons to run it again and to stop it (`docs/parity/run.md`).
+
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::gpui::{
+    AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
+};
+use phpr_project::{OutputStream, PhpInterpreter, RunEvent, RunningProcess};
+
+use crate::icons::{SMALL_ICON_SIZE, icon};
+use crate::metrics;
+use crate::run_output::{Link, links_in};
+use crate::theme::Theme;
+use crate::window::color;
+
+/// How often the output of the program is looked at.
+const POLL: Duration = Duration::from_millis(30);
+
+/// The most lines that are kept; the oldest go first.
+const MAX_LINES: usize = 50_000;
+
+/// What the view asks the window to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RunViewEvent {
+    /// A path in the output was clicked.
+    Open {
+        /// The file.
+        path: PathBuf,
+        /// The 1-based line.
+        line: usize,
+        /// The 1-based column.
+        column: Option<usize>,
+    },
+    /// The button to run it again was pressed.
+    Rerun,
+}
+
+/// What a line of the output is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Stdout,
+    Stderr,
+    /// What PHPR says (`Process finished with exit code 0`).
+    Info,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RunLine {
+    text: String,
+    kind: Kind,
+    links: Vec<Link>,
+}
+
+/// How the run stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RunStatus {
+    /// Nothing was run yet.
+    Idle,
+    /// The program runs.
+    Running,
+    /// It ended with this code.
+    Finished(Option<i32>),
+    /// It was stopped.
+    Stopped,
+    /// It could not be run.
+    Failed,
+}
+
+/// The Run view.
+pub(crate) struct RunView {
+    theme: Theme,
+    focus: FocusHandle,
+    title: String,
+    lines: Vec<RunLine>,
+    /// The line that is being written, without its line break so far.
+    open: Option<RunLine>,
+    interpreter: Option<PhpInterpreter>,
+    process: Option<RunningProcess>,
+    status: RunStatus,
+    scroll: UniformListScrollHandle,
+}
+
+impl EventEmitter<RunViewEvent> for RunView {}
+
+impl Focusable for RunView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl RunView {
+    pub(crate) fn new(theme: Theme, cx: &mut Context<Self>) -> RunView {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                if this.update(cx, RunView::drain).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        RunView {
+            theme,
+            focus: cx.focus_handle(),
+            title: String::new(),
+            lines: Vec::new(),
+            open: None,
+            interpreter: None,
+            process: None,
+            status: RunStatus::Idle,
+            scroll: UniformListScrollHandle::new(),
+        }
+    }
+
+    /// How the run stands.
+    #[cfg(test)]
+    pub(crate) fn status(&self) -> &RunStatus {
+        &self.status
+    }
+
+    /// Whether a program is running.
+    pub(crate) fn is_running(&self) -> bool {
+        self.status == RunStatus::Running
+    }
+
+    /// The text of the output, line by line, for tests.
+    #[cfg(test)]
+    pub(crate) fn texts(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .chain(self.open.iter())
+            .map(|line| line.text.clone())
+            .collect()
+    }
+
+    /// Starts showing a run: clears the output and takes the process, which an earlier one gives
+    /// way to (it is ended).
+    pub(crate) fn begin(
+        &mut self,
+        title: String,
+        command_line: String,
+        interpreter: PhpInterpreter,
+        process: RunningProcess,
+        cx: &mut Context<Self>,
+    ) {
+        self.title = title;
+        self.lines.clear();
+        self.open = None;
+        self.interpreter = Some(interpreter);
+        // Dropping the old process ends it.
+        self.process = Some(process);
+        self.status = RunStatus::Running;
+        self.push(Kind::Info, &format!("{command_line}\n"));
+        cx.notify();
+    }
+
+    /// Shows that a run could not be started.
+    pub(crate) fn fail(&mut self, title: String, message: &str, cx: &mut Context<Self>) {
+        self.title = title;
+        self.lines.clear();
+        self.open = None;
+        self.process = None;
+        self.status = RunStatus::Failed;
+        self.push(Kind::Stderr, &format!("{message}\n"));
+        cx.notify();
+    }
+
+    /// Ends the program (the Stop button).
+    pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
+        if let Some(process) = &self.process
+            && self.status == RunStatus::Running
+        {
+            process.stop();
+            cx.notify();
+        }
+    }
+
+    fn line_of(&self, kind: Kind, text: String) -> RunLine {
+        let shown = match (&self.interpreter, kind) {
+            (Some(interpreter), Kind::Stdout | Kind::Stderr) => interpreter.local_paths_in(&text),
+            _ => text,
+        };
+        RunLine {
+            links: if kind == Kind::Info {
+                Vec::new()
+            } else {
+                links_in(&shown)
+            },
+            text: shown,
+            kind,
+        }
+    }
+
+    /// Adds text to the output: complete lines are kept, the rest waits for its line break.
+    fn push(&mut self, kind: Kind, text: &str) {
+        for piece in text.split_inclusive('\n') {
+            // A line of the other stream cuts the open one off.
+            if self.open.as_ref().is_some_and(|open| open.kind != kind)
+                && let Some(open) = self.open.take()
+            {
+                self.lines.push(open);
+            }
+            let mut open = self
+                .open
+                .take()
+                .unwrap_or_else(|| self.line_of(kind, String::new()));
+            // The paths are translated and found in the whole line, so that one cut in two pieces
+            // is still a path.
+            let whole = format!("{}{}", open.text, piece.trim_end_matches(['\r', '\n']));
+            open = self.line_of(kind, whole);
+            if piece.ends_with('\n') {
+                self.lines.push(open);
+            } else {
+                self.open = Some(open);
+            }
+        }
+        if self.lines.len() > MAX_LINES {
+            let excess = self.lines.len() - MAX_LINES;
+            self.lines.drain(..excess);
+        }
+    }
+
+    /// Takes over what the program has written.
+    fn drain(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+        while let Some(process) = &self.process {
+            match process.events().try_recv() {
+                Ok(RunEvent::Output { stream, text }) => {
+                    let kind = match stream {
+                        OutputStream::Stdout => Kind::Stdout,
+                        OutputStream::Stderr => Kind::Stderr,
+                    };
+                    self.push(kind, &text);
+                    changed = true;
+                }
+                Ok(RunEvent::Finished { code }) => {
+                    let stopped = process.was_stopped();
+                    self.finish(code, stopped);
+                    changed = true;
+                }
+                Ok(RunEvent::Failed(message)) => {
+                    self.push(Kind::Stderr, &format!("{message}\n"));
+                    self.finish_with(RunStatus::Failed, "Process failed");
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.process = None;
+                    self.status = RunStatus::Idle;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            if let Some(open) = self.open.take() {
+                // What is still open at the end is a line of its own.
+                if !self.is_running() {
+                    self.lines.push(open);
+                } else {
+                    self.open = Some(open);
+                }
+            }
+            if !self.lines.is_empty() || self.open.is_some() {
+                let last = self.lines.len() + usize::from(self.open.is_some()) - 1;
+                self.scroll
+                    .scroll_to_item(last, gpui_kit::gpui::ScrollStrategy::Bottom);
+            }
+            cx.notify();
+        }
+    }
+
+    fn finish(&mut self, code: Option<i32>, stopped: bool) {
+        if stopped {
+            self.finish_with(RunStatus::Stopped, "Process finished (stopped)");
+        } else {
+            let text = match code {
+                Some(code) => format!("Process finished with exit code {code}"),
+                None => "Process finished (ended by a signal)".to_owned(),
+            };
+            self.finish_with(RunStatus::Finished(code), &text);
+        }
+    }
+
+    fn finish_with(&mut self, status: RunStatus, text: &str) {
+        if let Some(open) = self.open.take() {
+            self.lines.push(open);
+        }
+        self.push(Kind::Info, &format!("\n{text}\n"));
+        self.status = status;
+        self.process = None;
+    }
+
+    fn button(
+        &self,
+        id: &'static str,
+        name: IconName,
+        enabled: bool,
+    ) -> gpui_kit::gpui::Stateful<gpui_kit::gpui::Div> {
+        let ui = &self.theme.ui;
+        let hover = color(ui.hover_background);
+        let tint = if enabled {
+            ui.foreground
+        } else {
+            ui.menu_disabled_foreground
+        };
+        let mut button = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(26.0))
+            .h(px(26.0))
+            .rounded(px(4.0))
+            .child(icon(name, SMALL_ICON_SIZE, color(tint)));
+        if enabled {
+            button = button.hover(move |style| style.bg(hover));
+        }
+        button
+    }
+
+    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let editor = &self.theme.editor;
+        let ui = &self.theme.ui;
+        let line = self.lines.get(index).or(self.open.as_ref());
+        let Some(line) = line else {
+            return div().into_any_element();
+        };
+        let tint = match line.kind {
+            Kind::Stdout => editor.foreground,
+            Kind::Stderr => editor.error,
+            Kind::Info => ui.menu_disabled_foreground,
+        };
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(metrics::TREE_ROW_HEIGHT))
+            .px(px(8.0))
+            .whitespace_nowrap()
+            .font_family("JetBrains Mono")
+            .text_color(color(tint));
+        // The text in pieces: plain ones and the links.
+        let chars: Vec<char> = line.text.chars().collect();
+        let piece = |range: Range<usize>| -> SharedString {
+            chars[range.start.min(chars.len())..range.end.min(chars.len())]
+                .iter()
+                .collect::<String>()
+                .into()
+        };
+        let mut at = 0;
+        for (number, link) in line.links.iter().enumerate() {
+            if link.range.start > at {
+                row = row.child(piece(at..link.range.start));
+            }
+            let target = link.clone();
+            let link_color = color(self.theme.ui.tab_selected_underline);
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("run-link-{index}-{number}")))
+                    .text_color(link_color)
+                    .underline()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_this, _event: &MouseDownEvent, _window, cx| {
+                            cx.emit(RunViewEvent::Open {
+                                path: target.path.clone(),
+                                line: target.line,
+                                column: target.column,
+                            });
+                        }),
+                    )
+                    .child(piece(link.range.clone())),
+            );
+            at = link.range.end;
+        }
+        if at < chars.len() || line.links.is_empty() {
+            row = row.child(piece(at..chars.len()));
+        }
+        row.into_any_element()
+    }
+}
+
+impl Render for RunView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ui = self.theme.ui.clone();
+        let running = self.is_running();
+        let status = match &self.status {
+            RunStatus::Idle => "Use Run | Run... (Shift+F10) to run the file".to_owned(),
+            RunStatus::Running => "Running...".to_owned(),
+            RunStatus::Finished(Some(code)) => format!("Exit code {code}"),
+            RunStatus::Finished(None) => "Ended by a signal".to_owned(),
+            RunStatus::Stopped => "Stopped".to_owned(),
+            RunStatus::Failed => "Could not run".to_owned(),
+        };
+        let can_rerun = self.status != RunStatus::Idle;
+        let toolbar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .flex_none()
+            .h(px(30.0))
+            .px(px(8.0))
+            .child(
+                self.button("run-rerun", IconName::RotateCcwClock, can_rerun && !running)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        if this.status != RunStatus::Idle && !this.is_running() {
+                            cx.emit(RunViewEvent::Rerun);
+                        }
+                    })),
+            )
+            .child(
+                self.button("run-stop", IconName::Square, running)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.stop(cx))),
+            )
+            .child(div().ml(px(8.0)).child(self.title.clone()))
+            .child(
+                div()
+                    .ml(px(8.0))
+                    .text_color(color(ui.menu_disabled_foreground))
+                    .child(status),
+            );
+        let count = self.lines.len() + usize::from(self.open.is_some());
+        div()
+            .id("run-view")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(color(ui.tree_background))
+            .text_color(color(ui.tree_foreground))
+            .track_focus(&self.focus)
+            .child(toolbar)
+            .child(
+                div().flex_1().min_h(px(0.0)).child(
+                    uniform_list(
+                        "run-rows",
+                        count,
+                        cx.processor(
+                            move |this: &mut RunView, range: Range<usize>, _window, cx| {
+                                range.map(|index| this.row(index, cx)).collect::<Vec<_>>()
+                            },
+                        ),
+                    )
+                    .track_scroll(&self.scroll)
+                    .size_full(),
+                ),
+            )
+    }
+}

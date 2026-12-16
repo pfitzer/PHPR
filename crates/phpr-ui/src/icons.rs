@@ -94,6 +94,7 @@ pub(crate) fn tool_window_icon(id: &str) -> IconName {
         "Find" => IconName::Search,
         "Problems" => IconName::CircleAlert,
         "Git" => IconName::GitBranch,
+        "Run" => IconName::Play,
         "Debug" => IconName::Bug,
         "Database" => IconName::Database,
         "Notifications" => IconName::Bell,

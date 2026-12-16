@@ -728,6 +728,195 @@ new Foo();
     assert!(marked(&ui).is_empty());
 }
 
+/// A stand-in for `php` in the folder of the test (a batch file on Windows): it prints what it
+/// is run with, a PHP error with the path of the script, and ends with the code 2. With `slow`
+/// it prints one line and then waits.
+fn run_stand_in(name: &str, slow: bool) -> (Settings, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, text) = if cfg!(windows) {
+        let wait = if slow {
+            "ping -n 30 127.0.0.1 > nul\r\n"
+        } else {
+            ""
+        };
+        (
+            "php.cmd",
+            format!(
+                "@echo off\r\necho hello from php\r\necho args:%*\r\n{wait}echo PHP Fatal error:  oops in %1 on line 2\r\necho to stderr 1>&2\r\nexit /b 2\r\n"
+            ),
+        )
+    } else {
+        let wait = if slow { "sleep 30\n" } else { "" };
+        (
+            "php",
+            format!(
+                "#!/bin/sh\necho hello from php\necho \"args:$*\"\n{wait}echo \"PHP Fatal error:  oops in $1 on line 2\"\necho to stderr >&2\nexit 2\n"
+            ),
+        )
+    };
+    let program = dir.join(file);
+    std::fs::write(&program, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut settings = Settings::default();
+    settings.php.path = Some(program.display().to_string());
+    (settings, dir)
+}
+
+/// Like `Ui::wait`, and the clock moves on, so that the Run window looks at the output.
+#[track_caller]
+fn wait_run(ui: &mut Ui, what: &str, done: impl Fn(&Ui) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        ui.cx.executor().advance_clock(Duration::from_millis(50));
+        ui.cx.run_until_parked();
+        if done(ui) {
+            return;
+        }
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn run_texts(ui: &Ui) -> Vec<String> {
+    ui.window
+        .read_with(&ui.cx, |w, cx| w.run_view.read(cx).texts())
+}
+
+fn run_running(ui: &Ui) -> bool {
+    ui.window
+        .read_with(&ui.cx, |w, cx| w.run_view.read(cx).is_running())
+}
+
+fn open_test_file(ui: &mut Ui) {
+    let (window, file) = (ui.window.clone(), ui.dir.join("test.php"));
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&file, w, cx));
+    });
+    ui.wait("the file to open", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.active_editor().is_some())
+    });
+}
+
+#[gpui_kit::test]
+fn run_current_file_shows_the_output_links_the_path_and_saves_the_configuration(
+    cx: &mut TestAppContext,
+) {
+    let (settings, _) = run_stand_in("run-file", false);
+    let mut ui = Ui::start(
+        cx,
+        "run-file",
+        "<?php
+echo 1;
+",
+        settings,
+        true,
+    );
+    open_test_file(&mut ui);
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished with exit code 2"))
+    });
+    let texts = run_texts(&ui);
+    assert!(
+        texts.iter().any(|line| line == "hello from php"),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|line| line.trim() == "to stderr"),
+        "{texts:?}"
+    );
+    // The script was given to php as an absolute path.
+    let script = ui.dir.join("test.php").display().to_string();
+    assert!(
+        texts
+            .iter()
+            .any(|line| line.starts_with("args:") && line.contains(&script)),
+        "{texts:?}"
+    );
+    // The tool window is shown, and the configuration is kept and selected.
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Run"))
+    );
+    let key = ui.dir.to_string_lossy().into_owned();
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.run_configurations(&key));
+    assert_eq!(saved.selected.as_deref(), Some("test.php"));
+    assert_eq!(saved.configurations.len(), 1);
+    assert_eq!(saved.configurations[0].script, "test.php");
+    // A click on the path of the error goes to that line.
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.run_view.update(cx, |_, cx| {
+                cx.emit(crate::run_view::RunViewEvent::Open {
+                    path: ui.dir.join("test.php"),
+                    line: 2,
+                    column: None,
+                });
+            });
+        });
+    });
+    ui.wait("the caret to move to the line", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).caret_position().line == 1)
+        })
+    });
+    // `Shift+F10` runs the selected configuration again, without a second one.
+    ui.keys("shift-f10");
+    wait_run(&mut ui, "the second run", |ui| {
+        !run_running(ui) && run_texts(ui).len() > 3
+    });
+    let again = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.run_configurations(&key));
+    assert_eq!(again.configurations.len(), 1);
+    // `Run...` lists the configurations; choosing one runs it.
+    ui.keys("alt-shift-f10");
+    assert_eq!(popup_titles(&ui), Some(vec!["test.php".to_owned()]));
+    ui.keys("enter");
+    assert!(popup_titles(&ui).is_none());
+    wait_run(&mut ui, "the third run", run_running);
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+}
+
+#[gpui_kit::test]
+fn stop_ends_a_running_script(cx: &mut TestAppContext) {
+    let (settings, _) = run_stand_in("run-stop", true);
+    let mut ui = Ui::start(
+        cx, "run-stop", "<?php
+", settings, true,
+    );
+    open_test_file(&mut ui);
+    ui.keys("shift-f10");
+    wait_run(&mut ui, "the first line of output", |ui| {
+        run_texts(ui).iter().any(|line| line == "hello from php")
+    });
+    assert!(run_running(&ui), "the script waits");
+    ui.keys("ctrl-f2");
+    wait_run(&mut ui, "the end of the run", |ui| !run_running(ui));
+    let status = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.run_view.read(cx).status().clone());
+    assert_eq!(status, crate::run_view::RunStatus::Stopped);
+    assert!(
+        run_texts(&ui)
+            .iter()
+            .all(|line| !line.contains("PHP Fatal error")),
+        "the script did not get to its end"
+    );
+}
+
 #[gpui_kit::test]
 fn find_action_starts_on_the_actions(cx: &mut TestAppContext) {
     let mut ui = Ui::open(

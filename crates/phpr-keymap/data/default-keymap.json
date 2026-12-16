@@ -1262,6 +1262,24 @@
       ]
     },
     {
+      "action": "Run",
+      "shortcuts": [
+        "shift F10"
+      ]
+    },
+    {
+      "action": "RunClass",
+      "shortcuts": [
+        "control shift F10"
+      ]
+    },
+    {
+      "action": "Rerun",
+      "shortcuts": [
+        "control F5"
+      ]
+    },
+    {
       "action": "ChooseRunConfiguration",
       "shortcuts": [
         "alt shift F10"

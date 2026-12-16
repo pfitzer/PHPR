@@ -165,7 +165,8 @@ impl ToolWindow for ProjectToolWindow {
 }
 
 /// The ids of the actions that toggle the built-in tool windows.
-pub(crate) const ACTIVATE_ACTIONS: [&str; 8] = [
+pub(crate) const ACTIVATE_ACTIONS: [&str; 9] = [
+    "ActivateRunToolWindow",
     "ActivateDebugToolWindow",
     "ActivateProjectToolWindow",
     "ActivateCommitToolWindow",
@@ -193,6 +194,8 @@ pub struct ToolWindowViews {
     pub debug: Option<AnyView>,
     /// The Problems window.
     pub problems: Option<AnyView>,
+    /// The Run window.
+    pub run: Option<AnyView>,
 }
 
 /// PhpStorm's default tool windows. The windows without a view show their title.
@@ -205,6 +208,7 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         terminal,
         debug,
         problems,
+        run,
     } = views;
     let placeholder = |id, title, anchor, default_size, action| {
         Box::new(PlaceholderToolWindow {
@@ -240,6 +244,14 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
             anchor: Anchor::Bottom,
             default_size: metrics::BOTTOM_PANEL_HEIGHT,
             action: Some("ActivateTerminalToolWindow"),
+        }),
+        Box::new(PlaceholderToolWindow {
+            view: run,
+            id: "Run",
+            title: "Run",
+            anchor: Anchor::Bottom,
+            default_size: metrics::BOTTOM_PANEL_HEIGHT,
+            action: Some("ActivateRunToolWindow"),
         }),
         Box::new(PlaceholderToolWindow {
             view: debug,

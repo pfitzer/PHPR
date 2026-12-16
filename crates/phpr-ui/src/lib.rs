@@ -32,6 +32,8 @@ mod places;
 mod popup_list;
 mod problems_view;
 mod project_view;
+mod run_output;
+mod run_view;
 mod search_bar;
 mod search_everywhere;
 mod session;

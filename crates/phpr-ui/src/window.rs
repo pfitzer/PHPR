@@ -50,6 +50,7 @@ mod push_dialog;
 mod recent_menu;
 mod rename_dialog;
 mod rollback_dialog;
+mod running;
 mod search;
 mod search_everywhere;
 mod settings_dialog;
@@ -89,6 +90,7 @@ use crate::metrics;
 use crate::popup_list::{PopupEvent, PopupItem, PopupList};
 use crate::problems_view::{ProblemsEvent, ProblemsTab, ProblemsView};
 use crate::project_view::{ProjectView, ProjectViewEvent};
+use crate::run_view::{RunView, RunViewEvent};
 use crate::search_bar::SearchBar;
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
@@ -228,6 +230,8 @@ pub struct MainWindow {
     debug_view: Entity<DebugView>,
     /// The problems of the language server.
     problems_view: Entity<ProblemsView>,
+    /// The output of the script that runs or ran last.
+    run_view: Entity<RunView>,
     /// The message of the problem under the mouse.
     problem_tooltip: Option<problems::ProblemTooltip>,
     /// Identifies the latest wait before the problems are asked for.
@@ -419,6 +423,19 @@ impl MainWindow {
             },
         )
         .detach();
+        let run_view = cx.new(|cx| RunView::new(theme.clone(), cx));
+        cx.subscribe_in(
+            &run_view,
+            window,
+            |this, _view, event, window, cx| match event {
+                RunViewEvent::Open { path, line, column } => {
+                    this.pending_goto = Some((path.clone(), *line, *column));
+                    this.open_file(path, window, cx);
+                }
+                RunViewEvent::Rerun => this.rerun(window, cx),
+            },
+        )
+        .detach();
         let debug_view = cx.new(|cx| DebugView::new(theme.clone(), kind, cx));
         cx.subscribe_in(&debug_view, window, |this, _view, event, window, cx| {
             this.on_debug_view(event.clone(), window, cx);
@@ -462,6 +479,7 @@ impl MainWindow {
             find: Some(find_view.clone().into()),
             debug: Some(debug_view.clone().into()),
             problems: Some(problems_view.clone().into()),
+            run: Some(run_view.clone().into()),
         };
         let mut this = Self {
             move_pending: false,
@@ -519,6 +537,7 @@ impl MainWindow {
             recent_files: Vec::new(),
             find_view,
             problems_view,
+            run_view,
             problem_tooltip: None,
             problems_seq: 0,
             debug_view,
@@ -1536,6 +1555,9 @@ impl MainWindow {
             Focus::ToolWindow if self.tool_windows.active() == Some("Find") => {
                 self.find_view.read(cx).focus_handle(cx)
             }
+            Focus::ToolWindow if self.tool_windows.active() == Some("Run") => {
+                self.run_view.read(cx).focus_handle(cx)
+            }
             Focus::ToolWindow if self.tool_windows.active() == Some("Problems") => {
                 self.problems_view.read(cx).focus_handle(cx)
             }
@@ -1819,7 +1841,15 @@ impl MainWindow {
                 "JumpToLastChange" => self.go_to_last_edit(window, cx),
                 "ToggleLineBreakpoint" => self.toggle_breakpoint_here(cx),
                 "Resume" => self.resume_debugging(cx),
-                "Stop" => self.stop_debugging(cx),
+                "Stop" => {
+                    if !self.stop_run(cx) {
+                        self.stop_debugging(cx);
+                    }
+                }
+                "Run" => self.run_selected(window, cx),
+                "ChooseRunConfiguration" => self.open_run_chooser(window, cx),
+                "RunClass" => self.run_current_file(window, cx),
+                "Rerun" => self.rerun(window, cx),
                 "PhprDebugPathMappings" => self.open_mappings_dialog(window, cx),
                 "EvaluateExpression" => self.open_evaluate_dialog(
                     crate::evaluate_dialog::EvaluateMode::Evaluate,
