@@ -6,14 +6,17 @@
 
 Works: the main window with the Darcula and IntelliJ Light themes, the Welcome screen with the
 recent projects and `Clone Repository`, the Project view, the editor
-(carets, folding, find and replace, smart typing), PHP, JS/TS and web completion and Go to
-Declaration, Git (status, commit, push, pull, merge, conflicts, history, blame, rollback), the
-terminal, projects in WSL, and a first step of the Xdebug debugger. The details, with every
-difference from PhpStorm, are in [docs/parity](https://github.com/pfitzer/PHPR/tree/main/docs/parity).
+(carets, folding, find and replace, smart typing), PHP, JS/TS and web completion, Go to
+Declaration, Find Usages, Show Usages and Highlight Usages, Go to Class and Symbol, Rename of PHP
+symbols, the Problems window with the errors of the language server, Git (status, commit, push,
+pull, merge, conflicts, history, blame, rollback, stash, worktrees), the terminal, projects in WSL,
+the Settings dialog, running PHP scripts with run configurations and the Run window, and the
+Xdebug debugger, also started from a run configuration. The details, with every difference from
+PhpStorm, are in [docs/parity](https://github.com/pfitzer/PHPR/tree/main/docs/parity).
 
-Not there yet: Find Usages, refactorings, inspections and the Problems view, Go to Class and
-Symbol, run configurations and testing, a settings dialog, the commit graph, stash and worktrees,
-Docker interpreters. Much of what exists has not been compared with PhpStorm side by side. See the
+Not there yet: refactorings other than Rename, the inspections of the IDE (only what the language
+server finds is shown), testing, the commit graph, Docker interpreters. Much of what exists has not
+been compared with PhpStorm side by side. See the
 [README](https://github.com/pfitzer/PHPR#not-there-yet).
 
 ## Installing (Windows 10 or 11, 64 bit)

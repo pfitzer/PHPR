@@ -4,6 +4,51 @@ All notable changes to PHPR, generated from the Conventional Commits with
 [git-cliff](https://git-cliff.org). Versions follow [Semantic Versioning](https://semver.org);
 see `docs/releasing.md`.
 
+## [0.2.0-alpha.1] - 2026-12-16
+
+### Features
+
+- **vcs:** Commit parts of a file ([#168](https://github.com/pfitzer/PHPR/issues/168))
+- **vcs:** Add the Stash tab and Stash Changes dialog ([#169](https://github.com/pfitzer/PHPR/issues/169))
+- **project:** Choose where the code runs in the New Project dialog ([#88](https://github.com/pfitzer/PHPR/issues/88))
+- **vcs:** Add the Worktrees tab of the Git tool window ([#176](https://github.com/pfitzer/PHPR/issues/176))
+- **syntax:** Highlight JSON and XML ([#319](https://github.com/pfitzer/PHPR/issues/319))
+- **ui:** Split the editor right and down into groups ([#160](https://github.com/pfitzer/PHPR/issues/160))
+- **project:** Use the PHP interpreter of the WSL distribution ([#91](https://github.com/pfitzer/PHPR/issues/91))
+- **vcs:** Draw the commit graph in the Git Log tab ([#204](https://github.com/pfitzer/PHPR/issues/204))
+- **vcs:** Add the branch tree and filters to the Git Log tab ([#205](https://github.com/pfitzer/PHPR/issues/205))
+- **ui:** Add the Settings dialog with Git, PHP and System Settings (#330, #334)
+- **project:** Find PHP in Nix environments of WSL projects ([#329](https://github.com/pfitzer/PHPR/issues/329))
+- **ui:** Restore the open tabs and editor groups of a project ([#324](https://github.com/pfitzer/PHPR/issues/324))
+- **ui:** Add Unsplit, Unsplit All and Change Splitter Orientation ([#325](https://github.com/pfitzer/PHPR/issues/325))
+- **ui:** Add Find Usages in the Find window ([#343](https://github.com/pfitzer/PHPR/issues/343))
+- **ui:** Show PHP diagnostics in the editor and the Problems window ([#345](https://github.com/pfitzer/PHPR/issues/345))
+- **ui:** Add Go to Class and Go to Symbol ([#344](https://github.com/pfitzer/PHPR/issues/344))
+- **ui:** Add the Rename refactoring for PHP symbols ([#346](https://github.com/pfitzer/PHPR/issues/346))
+- **ui:** Add Show Usages and Highlight Usages in File ([#343](https://github.com/pfitzer/PHPR/issues/343))
+- **build:** Add a Linux package to the release pipeline ([#149](https://github.com/pfitzer/PHPR/issues/149))
+- **ui:** Run PHP scripts with run configurations and a Run window ([#352](https://github.com/pfitzer/PHPR/issues/352))
+- **ui:** Add a Browse button to the executable path fields in Settings ([#372](https://github.com/pfitzer/PHPR/issues/372))
+- **ui:** Start run configurations with the debugger ([#369](https://github.com/pfitzer/PHPR/issues/369))
+- **ui:** Add the run widget and the Edit Configurations dialog ([#368](https://github.com/pfitzer/PHPR/issues/368))
+
+### Bug fixes
+
+- **vcs:** Find the open worktree through git, not by comparing paths ([#176](https://github.com/pfitzer/PHPR/issues/176))
+- **editor:** List the members after an arrow as PhpStorm does ([#96](https://github.com/pfitzer/PHPR/issues/96))
+- **project:** Do not watch ignored directories for the file index ([#146](https://github.com/pfitzer/PHPR/issues/146))
+- **vcs:** Give the Log details half the width and a divider ([#332](https://github.com/pfitzer/PHPR/issues/332))
+- **ui:** Keep the search field of the Settings dialog one line high ([#357](https://github.com/pfitzer/PHPR/issues/357))
+- **project:** Do not wait for children that hold the pipes of an ended script ([#352](https://github.com/pfitzer/PHPR/issues/352))
+- **ui:** Do not hang on a launcher of Git Bash in Settings ([#372](https://github.com/pfitzer/PHPR/issues/372))
+
+### Maintenance
+
+- **vcs:** Set a git identity in the partial commit UI test ([#168](https://github.com/pfitzer/PHPR/issues/168))
+- Merge main into feat/169-stash-tab ([#169](https://github.com/pfitzer/PHPR/issues/169))
+- Merge main into feat/168-commit-parts-of-a-file ([#168](https://github.com/pfitzer/PHPR/issues/168))
+- **ui:** Tell a new run from the one before by a count ([#352](https://github.com/pfitzer/PHPR/issues/352))
+- **ui:** The list of run configurations ends with Edit Configurations ([#368](https://github.com/pfitzer/PHPR/issues/368))
 ## [0.1.1-alpha.1] - 2026-12-14
 
 ### Features
@@ -30,6 +75,7 @@ see `docs/releasing.md`.
 - **ui:** Give each variant of the tree-follows-tabs test its own folder ([#290](https://github.com/pfitzer/PHPR/issues/290))
 - **ui:** Take the folder name of a UNC path only on Windows ([#287](https://github.com/pfitzer/PHPR/issues/287))
 - **vcs:** Compare the cloned file without its line endings ([#288](https://github.com/pfitzer/PHPR/issues/288))
+- **release:** Prepare 0.1.1-alpha.1 ([#296](https://github.com/pfitzer/PHPR/issues/296))
 ## [0.1.0-alpha.1] - 2026-12-13
 
 ### Features
@@ -214,6 +260,7 @@ see `docs/releasing.md`.
 - **release:** Make the release scripts executable ([#21](https://github.com/pfitzer/PHPR/issues/21))
 - **release:** Install the MSI per user without administrator rights ([#278](https://github.com/pfitzer/PHPR/issues/278))
 - **release:** Prepare 0.1.0-alpha.1 ([#231](https://github.com/pfitzer/PHPR/issues/231))
+[0.2.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.1.1-alpha.1...v0.2.0-alpha.1
 [0.1.1-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.1.0-alpha.1...v0.1.1-alpha.1
 [0.1.0-alpha.1]: https://github.com/pfitzer/PHPR/releases/tag/v0.1.0-alpha.1
 
