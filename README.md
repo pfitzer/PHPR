@@ -16,7 +16,7 @@ native, fast code base.
 > are still missing (see [Not there yet](#not-there-yet)): only a basic debugger (see below), no refactorings, no run
 > configurations, limited Git history. Windows is the primary platform and the only one that is
 > tested regularly; Linux builds exist but are less tested, and macOS is not supported yet. The
-> [releases](https://github.com/pfitzer/PHPR/releases) have an unsigned Windows installer; or build from source (see below). Do not use it for work you cannot lose; it saves
+> [releases](https://github.com/pfitzer/PHPR/releases) have an unsigned Windows installer and a Linux archive (`tar.gz` with an install script); or build from source (see below). Do not use it for work you cannot lose; it saves
 > files, so keep backups and version control. Follow the
 > [roadmap epics](https://github.com/pfitzer/PHPR/issues?q=is%3Aissue+label%3Aepic) for progress.
 
@@ -140,7 +140,7 @@ PHPR is a Cargo workspace:
 
 Design decisions are recorded as [ADRs](docs/adr/), PhpStorm reference behavior in
 [docs/parity](docs/parity/), and performance numbers in [docs/benchmarks](docs/benchmarks/).
-Releases (a Windows installer and a ZIP from every version tag) are described in
+Releases (a Windows installer, a ZIP and a Linux `tar.gz` from every version tag) are described in
 [docs/releasing.md](docs/releasing.md); the changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing

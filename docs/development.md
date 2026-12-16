@@ -88,6 +88,10 @@ The UI (GPUI) needs system packages on Linux. CI installs them; locally on Debia
 sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \n  libxcb1-dev libfontconfig-dev libvulkan-dev libasound2-dev libssl-dev
 ```
 
+The Linux archive of a release needs the same libraries on the machine that runs it (the packages
+without `-dev`: `libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libx11-xcb1 libxcb1
+libfontconfig1 libvulkan1`, and a Vulkan driver for the GPU); the release notes say so.
+
 Windows needs only the MSVC build tools. macOS is not supported by CI yet (see below).
 
 macOS is not part of the CI matrix for now: the hosted macOS runners queued for a long time. Add a

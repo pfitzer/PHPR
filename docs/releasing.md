@@ -1,6 +1,6 @@
 # Releasing
 
-How a release of PHPR is made (ticket #21, ADR 0008).
+How a release of PHPR is made (tickets #21 and #149, ADR 0008 and 0009).
 
 ## Versions
 
@@ -41,6 +41,12 @@ The workflow fails if the tag is not `v` plus the version in `Cargo.toml`.
 
 - **Linux builds for WSL projects** on `ubuntu-latest`: `scripts/backend.sh linux` (the static
   language server and file watcher; needs Docker).
+- **Linux package** on `ubuntu-22.04` (the oldest hosted runner, for the glibc): `cargo build
+  --release`, `scripts/typescript.sh install`, the static language server from the job above, then
+  `scripts/package-linux.sh`. It makes `PHPR-<version>-linux-x86_64.tar.gz` (the program, the
+  language servers, the notices, the desktop entry and icon, and `install.sh`), checks that the
+  libraries are found, that the backend starts and that the install script works, and passes the
+  archive and `SHA256SUMS-linux.txt` on.
 - **Windows packages** on `windows-latest`: `cargo build --release`, `scripts/backend.sh install`,
   `scripts/typescript.sh install` and `linux`, then `scripts/package-windows.sh`. It stages all of
   it with the notices and the license, and makes
@@ -49,7 +55,8 @@ The workflow fails if the tag is not `v` plus the version in `Cargo.toml`.
     upgrade of an older version),
   - `PHPR-<version>-windows-x64.zip`: the same files without installing,
   - `SHA256SUMS.txt`.
-- **Publish**: `gh release create` with the notes from `git cliff --latest` and the checksums.
+- **Publish**: `gh release create` with the Windows and Linux packages, the notes from `git cliff
+  --latest` and one list of checksums.
 
 The same workflow runs for a pull request that changes the pipeline and when started by hand
 (*Actions → Release → Run workflow*); then it stops after the packages, which are artifacts of the
@@ -67,9 +74,19 @@ scripts/package-windows.sh          # target/package/dist
 scripts/test-package-windows.sh     # the scripts with stand-in files, as CI runs it
 ```
 
+For the Linux package (on Linux, or in WSL):
+
+```
+cargo build --release --locked -p phpr-app
+scripts/backend.sh linux            # Docker, for the static language server
+scripts/typescript.sh install
+scripts/package-linux.sh            # target/package-linux/dist
+scripts/test-package-linux.sh       # the scripts with stand-in files, as CI runs it
+```
+
 ## Not there yet
 
 - Code signing (#266): the installer is unsigned, so SmartScreen warns ("More info", then "Run
   anyway"). Say so in the notes of a pre-release (#231).
-- Auto-update, a Linux package and macOS builds.
+- Auto-update, other Linux formats (Snap, AppImage, `.deb`, `.rpm`: ADR 0009) and macOS builds.
 - The application icon in `phpr.exe` itself; the shortcut and the installer have it.
