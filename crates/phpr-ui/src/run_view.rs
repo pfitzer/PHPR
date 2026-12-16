@@ -12,7 +12,7 @@ use gpui_kit::gpui::{
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
-use phpr_project::testing::{Counts, Status, TestNode, TestTree, parse_service_message};
+use phpr_project::testing::{Status, TestNode, TestTree, parse_service_message};
 use phpr_project::{OutputStream, PhpInterpreter, RunEvent, RunningProcess};
 
 use crate::icons::{SMALL_ICON_SIZE, icon};
@@ -228,7 +228,7 @@ impl RunView {
 
     /// How the tests of the run ended.
     #[cfg(test)]
-    pub(crate) fn test_counts(&self) -> Option<Counts> {
+    pub(crate) fn test_counts(&self) -> Option<phpr_project::testing::Counts> {
         self.tests.as_ref().map(|run| run.tree.counts())
     }
 
