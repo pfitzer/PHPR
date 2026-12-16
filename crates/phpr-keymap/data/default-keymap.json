@@ -489,6 +489,12 @@
       ]
     },
     {
+      "action": "HighlightUsagesInFile",
+      "shortcuts": [
+        "control shift F7"
+      ]
+    },
+    {
       "action": "FindUsages",
       "shortcuts": [
         "alt F7"

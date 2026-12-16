@@ -42,6 +42,7 @@ mod hovering;
 mod problems;
 mod renaming;
 mod searching;
+mod usages;
 mod wrapping;
 
 use element::EditorElement;
@@ -252,6 +253,8 @@ pub(crate) struct EditorView {
     brackets: Vec<(usize, usize)>,
     /// The char ranges with syntax errors.
     errors: Vec<Range<usize>>,
+    /// The places of the symbol that `Highlight Usages in File` marked, as char ranges.
+    usage_highlights: Vec<Range<usize>>,
     /// The problems of the language server.
     problems: Vec<problems::Problem>,
     problem_hover: problems::ProblemHover,
@@ -397,6 +400,7 @@ impl EditorView {
             analysis_revision: 0,
             brackets: Vec::new(),
             errors: Vec::new(),
+            usage_highlights: Vec::new(),
             problems: Vec::new(),
             problem_hover: problems::ProblemHover::default(),
             folds_to_restore: Vec::new(),
@@ -898,6 +902,7 @@ impl EditorView {
     /// Called after every change of the text.
     fn text_changed(&mut self, cx: &mut Context<Self>) {
         self.refresh_search();
+        self.usage_highlights.clear();
         self.goal_column = None;
         self.extensions.clear();
         self.sync_syntax();
@@ -2224,7 +2229,7 @@ impl Render for EditorView {
                 if this.completion.is_some() {
                     this.close_completion(cx);
                     cx.stop_propagation();
-                } else if this.close_change_popup(cx) {
+                } else if this.close_change_popup(cx) || this.clear_usage_highlights(cx) {
                     cx.stop_propagation();
                 } else if this.document.escape() {
                     this.activity(cx);

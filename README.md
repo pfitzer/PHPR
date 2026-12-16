@@ -60,7 +60,8 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
 - **PHP intelligence** through the bundled language server: code completion with `use` imports
   (`Ctrl+Space`), Go to Declaration (`Ctrl+B`, `Ctrl+Click`) and
-  [Find Usages](docs/parity/find-usages.md) (`Alt+F7`); the same for JavaScript and
+  [Find Usages](docs/parity/find-usages.md) (`Alt+F7`), Show Usages (`Ctrl+Alt+F7`) and
+  Highlight Usages in File (`Ctrl+Shift+F7`); the same for JavaScript and
   TypeScript files through the native TypeScript 7 server in trusted projects
   ([docs/typescript.md](docs/typescript.md)).
   HTML and CSS files (and `<style>` blocks and `style=""` attributes) complete tags, attributes,
@@ -87,7 +88,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 
 ## Not there yet
 
-Among others: the Show Usages popup and highlighting of usages, refactorings other than Rename, inspections of the IDE (the Problems window shows what the language server finds),
+Among others: refactorings other than Rename, inspections of the IDE (the Problems window shows what the language server finds),
 the commit graph, running and testing, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.

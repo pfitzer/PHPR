@@ -188,6 +188,8 @@ pub struct EditorColors {
     pub indent_guide: Color,
     /// Syntax errors: the underline and the mark on the error stripe.
     pub error: Color,
+    /// The places of a symbol marked by `Highlight Usages in File`.
+    pub usage_highlight: Color,
     /// Warnings of the language server: the underline and the mark on the error stripe.
     pub warning: Color,
     /// Information and hints of the language server (weak warnings).

@@ -12,7 +12,7 @@ use phpr_editor::TextChange;
 use crate::completion::CompletionList;
 use crate::diagnostics::{Diagnostic, FileDiagnostics};
 use crate::error::LspError;
-use crate::navigation::Location;
+use crate::navigation::{Highlight, Location};
 use crate::rename::{PrepareRename, WorkspaceEdit};
 use crate::server::LanguageServer;
 use crate::symbols::WorkspaceSymbol;
@@ -35,6 +35,9 @@ pub type DiagnosticReply = Receiver<Result<Option<Vec<Diagnostic>>, LspError>>;
 pub type ProjectDiagnosticReply = Receiver<Result<Vec<FileDiagnostics>, LspError>>;
 /// The answer to a workspace symbol request.
 pub type SymbolReply = Receiver<Result<Vec<WorkspaceSymbol>, LspError>>;
+
+/// The answer to a request for the places of a symbol in its document.
+pub type HighlightReply = Receiver<Result<Vec<Highlight>, LspError>>;
 
 /// The answer to the question whether a symbol can be renamed.
 pub type PrepareRenameReply = Receiver<Result<Option<PrepareRename>, LspError>>;
@@ -99,6 +102,12 @@ enum Command {
         line: u32,
         character: u32,
         reply: Sender<Result<Vec<Location>, LspError>>,
+    },
+    Highlights {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        reply: Sender<Result<Vec<Highlight>, LspError>>,
     },
     PrepareRename {
         path: PathBuf,
@@ -259,6 +268,20 @@ impl ServerHandle {
             commands: self.commands.clone(),
             generation: Arc::clone(&self.symbol_generation),
         }
+    }
+
+    /// Asks where the symbol at a position occurs in its document (zero-based line, UTF-16
+    /// column).
+    #[must_use]
+    pub fn document_highlights(&self, path: PathBuf, line: u32, character: u32) -> HighlightReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Highlights {
+            path,
+            line,
+            character,
+            reply,
+        });
+        answer
     }
 
     /// Asks whether the symbol at a position can be renamed (zero-based line, UTF-16 column).
@@ -435,6 +458,18 @@ fn execute(
                 Err(LspError::Cancelled) if !current() => Ok(Vec::new()),
                 result => result,
             };
+            let _ = reply.send(result);
+        }
+        Command::Highlights {
+            path,
+            line,
+            character,
+            reply,
+        } => {
+            let result =
+                server.document_highlights(&path, line, character, REQUEST_TIMEOUT, || {
+                    !closing.load(Ordering::SeqCst)
+                });
             let _ = reply.send(result);
         }
         Command::PrepareRename {

@@ -104,6 +104,7 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                             "textDocumentSync": {"openClose": true, "change": sync_kind},
                             "definitionProvider": true,
                             "renameProvider": {"prepareProvider": true},
+                            "documentHighlightProvider": true,
                             "diagnosticProvider": {"workspaceDiagnostics": true},
                             "workspaceSymbolProvider": true,
                         }}}),
@@ -145,6 +146,14 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                             "location": {"uri": "file:///project/Foo.php",
                                 "range": {"start": {"line": 4, "character": 6},
                                           "end": {"line": 4, "character": 9}}}}]}),
+                    ),
+                    "textDocument/documentHighlight" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": [
+                            {"range": {"start": message["params"]["position"],
+                                       "end": message["params"]["position"]}, "kind": 1},
+                            {"range": {"start": {"line": 9, "character": 2},
+                                       "end": {"line": 9, "character": 5}}, "kind": 2}]}),
                     ),
                     "textDocument/prepareRename" if message["params"]["position"]["line"] == 0 => {
                         write_message(
@@ -415,6 +424,53 @@ fn a_newer_symbol_query_drops_the_answer_of_an_older_one() {
     let symbols = current.recv_timeout(WAIT).unwrap().unwrap();
     assert_eq!(symbols[0].name, "Bar");
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn the_handle_asks_for_the_highlights_of_a_symbol() {
+    let log = Arc::new(Log::default());
+    let handle = ServerHandle::spawn(server(&log, 2)).unwrap();
+    let found = handle
+        .document_highlights(PathBuf::from("/project/a.php"), 3, 7)
+        .recv_timeout(WAIT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!((found[0].line, found[0].character), (3, 7));
+    assert_eq!((found[1].line, found[1].end_character), (9, 5));
+}
+
+/// With a real backend (see above): the occurrences of a class in one file.
+#[test]
+fn real_backend_highlights_the_usages_of_a_class_in_a_file() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-highlight-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("A.php");
+    let text = "<?php
+class Foo {}
+$a = new Foo();
+$b = new Foo();
+";
+    std::fs::write(&file, text).unwrap();
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&file, text).unwrap();
+    let mut found = Vec::new();
+    for _ in 0..40 {
+        found = server
+            .document_highlights(&file, 1, 7, WAIT, || true)
+            .unwrap_or_default();
+        if found.len() >= 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+    let lines: Vec<u32> = found.iter().map(|h| h.line).collect();
+    assert_eq!(lines, [1, 2, 3], "{found:?}");
 }
 
 #[test]

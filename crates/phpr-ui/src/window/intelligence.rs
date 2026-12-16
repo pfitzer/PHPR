@@ -362,6 +362,142 @@ impl MainWindow {
         .detach();
     }
 
+    /// `Show Usages` (`Ctrl+Alt+F7`): where the symbol at the caret is used, in a popup.
+    pub(super) fn show_usages(
+        &mut self,
+        editor: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.popup.is_some() || self.find_dialog.is_some() {
+            return;
+        }
+        self.sync_changes(editor, cx);
+        let request = editor.update(cx, |editor, _| {
+            let path = editor.path()?.to_owned();
+            let position = editor.caret_position();
+            let word = editor.word_at(position)?;
+            let name = editor.word_text_at(position)?;
+            let (line, _) = editor.lsp_position(position);
+            Some((path, line, word.start, name))
+        });
+        let Some((path, line, start, name)) = request else {
+            self.show_message("Cannot find usages: no name at the caret".to_owned(), cx);
+            return;
+        };
+        let Some(reply) = self.intelligence.references(path.clone(), line, start) else {
+            self.note_no_server(&path, cx);
+            return;
+        };
+        let seq = self.begin_request(cx);
+        let root = self.project_view.read(cx).project_root();
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move {
+                    let usages = reply.recv_timeout(DECLARATION_TIMEOUT)?;
+                    // The lines are read off the UI thread.
+                    Ok::<_, std::sync::mpsc::RecvTimeoutError>(usages.map(|usages| {
+                        let files = crate::navigation::usages_by_file(
+                            &usages,
+                            |path| phpr_project::read_file(path).ok().map(|file| file.text),
+                            |path| match &root {
+                                Some(root) => path
+                                    .strip_prefix(root)
+                                    .unwrap_or(path)
+                                    .to_string_lossy()
+                                    .replace('\\', "/"),
+                                None => path.to_string_lossy().into_owned(),
+                            },
+                        );
+                        crate::navigation::usage_rows(&files)
+                    }))
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                if this.nav_seq != seq {
+                    return;
+                }
+                this.waiting_nav = None;
+                this.clear_busy(cx);
+                match answer {
+                    Ok(Ok(rows)) if rows.is_empty() => {
+                        this.show_message(format!("No usages of \"{name}\" found"), cx);
+                    }
+                    Ok(Ok(rows)) => {
+                        this.open_usages_popup(&format!("Usages of {name}"), rows, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        tracing::warn!(%err, "Show Usages failed");
+                        this.show_message(format!("Show Usages failed: {err}"), cx);
+                    }
+                    Err(_) => {
+                        this.show_message("The language server did not answer".to_owned(), cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `Highlight Usages in File` (`Ctrl+Shift+F7`): marks the places of the symbol at the caret
+    /// in the editor until `Escape` or the next edit.
+    pub(super) fn highlight_usages(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
+        self.sync_changes(editor, cx);
+        let request = editor.update(cx, |editor, _| {
+            let path = editor.path()?.to_owned();
+            let position = editor.caret_position();
+            editor.word_at(position)?;
+            let (line, character) = editor.lsp_position(position);
+            Some((path, line, character))
+        });
+        let Some((path, line, character)) = request else {
+            self.show_message(
+                "Cannot highlight usages: no name at the caret".to_owned(),
+                cx,
+            );
+            return;
+        };
+        let Some(reply) = self
+            .intelligence
+            .document_highlights(path.clone(), line, character)
+        else {
+            self.note_no_server(&path, cx);
+            return;
+        };
+        let seq = self.begin_request(cx);
+        let editor = editor.clone();
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move { reply.recv_timeout(DECLARATION_TIMEOUT) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.nav_seq != seq {
+                    return;
+                }
+                this.waiting_nav = None;
+                this.clear_busy(cx);
+                match answer {
+                    Ok(Ok(found)) if found.is_empty() => {
+                        this.show_message("No usages found".to_owned(), cx);
+                    }
+                    Ok(Ok(found)) => {
+                        editor.update(cx, |editor, cx| editor.set_usage_highlights(&found, cx));
+                    }
+                    Ok(Err(err)) => {
+                        tracing::warn!(%err, "Highlight Usages failed");
+                        this.show_message(format!("Highlight Usages failed: {err}"), cx);
+                    }
+                    Err(_) => {
+                        this.show_message("The language server did not answer".to_owned(), cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// `Find Usages` (`Alt+F7`): where the symbol at the caret is used, in the Find window.
     pub(super) fn find_usages(
         &mut self,
