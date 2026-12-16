@@ -3,124 +3,90 @@
 [![CI](https://github.com/pfitzer/PHPR/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pfitzer/PHPR/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
-[![Status: alpha](https://img.shields.io/badge/status-alpha-yellow.svg)](#what-works)
-[![Platform: Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)](#building-and-running)
+[![Status: alpha](https://img.shields.io/badge/status-alpha-yellow.svg)](#features)
+[![Platform: Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)](#get-phpr)
 [![Issues](https://img.shields.io/github/issues/pfitzer/PHPR.svg)](https://github.com/pfitzer/PHPR/issues)
 [![AI-assisted contributions welcome](https://img.shields.io/badge/AI--assisted%20contributions-welcome-brightgreen.svg)](#ai-assisted-development)
 
 PHPR is an open source re-implementation of the [PhpStorm](https://www.jetbrains.com/phpstorm/) IDE
-in Rust. The goal is the same look and feel, the same default keymap and the same features, on a
-native, fast code base.
+in Rust: the same look and feel, the same default keymap and the same features, on a native, fast
+code base.
 
-> **Status: alpha.** PHPR can be used to browse, edit, run and debug PHP projects, but large parts
-> of an IDE are still missing (see [Not there yet](#not-there-yet)): most refactorings, quick fixes
-> and the inspections of the IDE, a test runner, Composer. Windows is the primary platform and the
-> only one that is tested regularly; Linux builds exist but are less tested, and macOS is not
-> supported yet. The
-> [releases](https://github.com/pfitzer/PHPR/releases) have an unsigned Windows installer and a Linux archive (`tar.gz` with an install script); or build from source (see below). Do not use it for work you cannot lose; it saves
-> files, so keep backups and version control. Follow the
-> [roadmap epics](https://github.com/pfitzer/PHPR/issues?q=is%3Aissue+label%3Aepic) for progress.
-
-PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpStorm" and "JetBrains"
-are trademarks of JetBrains s.r.o. PHPR does not ship JetBrains logos or icons; its
-[icons](docs/parity/icons.md) are from Lucide. What PHPR takes from PhpStorm and under which terms is listed in
-[docs/jetbrains-references.md](docs/jetbrains-references.md).
+> **Alpha, unsigned.** PHPR can browse, edit, run and debug PHP projects, but large parts of an IDE
+> are still missing (see [Not there yet](#not-there-yet)). Do not use it for work you cannot lose:
+> it saves files, so keep backups and version control.
 
 | Darcula | IntelliJ Light |
 |---|---|
-| ![PHPR with the Darcula theme](docs/images/editor-darcula.png) | ![PHPR with the IntelliJ Light theme](docs/images/editor-light.png) |
+| ![PHPR with the Darcula theme: the Project view and a PHP file](docs/images/editor-darcula.png) | ![PHPR with the IntelliJ Light theme](docs/images/editor-light.png) |
 
-## What works
+![The Problems window lists what the language server found in the file in the editor](docs/images/problems-darcula.png)
 
-Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
+*The run widget in the header, the Project view with the status of Git, and the Problems window
+with two findings of the language server. The pictures are made by
+[`scripts/readme-screenshots.py`](scripts/readme-screenshots.py).*
 
-- **Window:** main menu, tool window stripes, status bar, Darcula and IntelliJ Light.
-- **Projects:** open a folder, Project tree that follows changes on disk, recent project reopened at
-  start, a [Welcome screen](docs/parity/welcome-screen.md) with the recent projects and a search when no project is open, `File | Recent Projects`, `Clone Repository`, [`New Project`](docs/parity/new-project.md) (choose where the code runs, this system or a running WSL distribution, and browse its folders), [editor groups](docs/parity/editor-tabs.md) (`Split Right`, `Split Down`, the same file in two groups stays equal, tabs and groups come back when a project is opened again), a [Settings dialog](docs/parity/settings.md) (`Ctrl+Alt+S`) with the paths of Git and PHP per project, `Rename...` (`Shift+F6`) and `Move...` (`F6`, drag and drop) of files and folders with open tabs following, cut/copy/paste of files (also with Explorer), `Copy Path/Reference...`, and the Project view's header buttons and `⋮` menu (behavior options, sort order, file details, speed search).
-- **Editor:** tabs (pinning, reordering, `Ctrl+Tab` switcher, a context menu with close, copy path and pin, a preview tab for single clicks), undo/redo, autosave, encodings and
-  line endings, syntax highlighting for PHP, JavaScript, TypeScript, HTML, CSS, SCSS, Less, Twig, YAML, JSON and XML ([parity notes](docs/parity/web-highlighting.md)).
-- **Carets and clipboard:** [multiple carets and column selection](docs/parity/multiple-carets.md)
-  (`Alt+Shift+Click`, `Alt+J`), [line-wise paste and paste history](docs/parity/clipboard.md)
-  (`Ctrl+Shift+V`).
-- **View:** [syntax errors on an error stripe](docs/parity/editor-appearance.md), soft wrap, [code folding](docs/parity/folding.md) (also JavaScript, TypeScript, HTML, CSS, YAML; syntax errors too), [indent guides, whitespace marks, right margin
-  and bracket highlighting](docs/parity/editor-appearance.md).
-- **Typing:** paired brackets and quotes, smart Enter and indentation
-  ([rules](docs/parity/smart-typing.md)); duplicate, move, join, comment and other
-  [line actions](docs/parity/line-actions.md).
-- **Search:** [Search Everywhere](docs/parity/search-everywhere.md) (double `Shift`) and Find
-  Action (`Ctrl+Shift+A`), [Find and Replace in the file](docs/parity/find-in-file.md)
-  (`Ctrl+F`/`R`), Go to
-  File (`Ctrl+Shift+N`), [Go to Class and Symbol](docs/parity/go-to-class.md) (`Ctrl+N`,
-  `Ctrl+Alt+Shift+N`), Find and Replace in Files (`Ctrl+Shift+F`/`R`).
-- **Refactoring:** [Rename](docs/parity/rename.md) (`Shift+F6`) of PHP classes, functions,
-  methods, properties, constants and variables in all files of the project.
-- **Run:** [Run configurations and the Run window](docs/parity/run.md): `Shift+F10`,
-  `Ctrl+Shift+F10` (current file), `Ctrl+F5`, `Alt+Shift+F10`; output with clickable paths, also
-  for projects in WSL; `Shift+F9` and `Ctrl+Shift+F9` start the script with the debugger.
-- **Problems:** the errors and warnings of the PHP language server, see
-  [Problems](docs/parity/problems.md): underlines, the error stripe, the `Problems` window
-  (`Alt+6`) for the file and the project, `F2` to the next one.
-- **Navigation:** [Go to Line, Back and Forward, Recent Locations and
-  bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
-- **PHP intelligence** through the bundled language server: code completion with `use` imports
-  (`Ctrl+Space`), Go to Declaration (`Ctrl+B`, `Ctrl+Click`) and
-  [Find Usages](docs/parity/find-usages.md) (`Alt+F7`), Show Usages (`Ctrl+Alt+F7`) and
-  Highlight Usages in File (`Ctrl+Shift+F7`); the same for JavaScript and
-  TypeScript files through the native TypeScript 7 server in trusted projects
-  ([docs/typescript.md](docs/typescript.md)).
-  HTML and CSS files (and `<style>` blocks and `style=""` attributes) complete tags, attributes,
-  properties and values from static data ([parity notes](docs/parity/web-completion.md)).
-- **Git** ([behavior and differences](docs/parity/git.md)): file status colors, the branch and
-  change markers with rollback, committing, pushing, diffs, the history of a file, `Annotate with Git
-  Blame`, the branch popup (switch, create, rename, delete), `Fetch`, `Pull...` and
-  `Update Project` (`Ctrl+T`) with the incoming and outgoing counts in the status bar, the history of
-  commit messages, merge and rebase with `Continue`/`Abort`, resolving conflicts
-  (`Accept Yours`, `Accept Theirs`, a three-column `Merge...` dialog with an editable result), `Rollback...` (`Ctrl+Alt+Z`), committing single blocks of a file (checkboxes in the diff), `Stash Changes...` with a `Stash` tab (pop, apply, drop, clear), a `Worktrees` tab (add, open, delete, prune), the `Log` tab with a commit graph, a tree of branches and tags and filters (text, user, date, paths) (commits of all branches with labels, search by text or hash, the files and the diff of a commit; a click on an annotation jumps to its commit) and a console, with the Git of the system the code is on (WSL: of that
-  distribution).
-- **Trust:** an unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md).
-- **Terminal:** [`Alt+F12`](docs/parity/terminal.md) opens a shell in the project directory; for a
-  project in WSL the shell of its distribution. Several tabs, a menu to choose the shell, `Open in Terminal` in the Project view, a context menu with copy, paste, select all, clear and scrolling, a scrollbar, and the mouse wheel in full screen programs.
-- **Debugging (first step):** [`Ctrl+F8`](docs/parity/debugging.md) or a click at the left edge of the gutter sets a
-  line breakpoint; `Run | Start Listening for PHP Debug Connections` waits for Xdebug on port 9003 and asks about a new connection (`Incoming Connection From Xdebug`, which saves the path mapping); a script
-  that reaches a breakpoint is shown on its line and the Debug window (`Alt+5`) lists the call stack and
-  the variables; `F8`, `F7`, `Shift+F8`, `Alt+F9` step, `F9` resumes and `Ctrl+F2` ends the session. `Alt+F8` or the evaluate bar of the Debug window evaluates an expression, the Watches
-  (saved per project) are trees that can be edited, and resting the mouse on a variable shows its value.
-- **Accessibility:** the editor is [visible to assistive technology](docs/accessibility.md) (not yet
-  tried with a screen reader).
+PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpStorm" and "JetBrains"
+are trademarks of JetBrains s.r.o. PHPR does not ship JetBrains logos or icons; its
+[icons](docs/parity/icons.md) are from Lucide. What PHPR takes from PhpStorm and under which terms is
+listed in [docs/jetbrains-references.md](docs/jetbrains-references.md).
 
-Behavior is documented per feature in [docs/parity](docs/parity/), including where it differs from
-PhpStorm. Much of it has not been compared side by side yet.
+## Contents
+
+[Get PHPR](#get-phpr) · [Features](#features) · [Not there yet](#not-there-yet) ·
+[Build from source](#build-from-source) · [Project layout](#project-layout) ·
+[Contributing](#contributing) · [License](#license)
+
+## Get PHPR
+
+The [releases](https://github.com/pfitzer/PHPR/releases) have a build for each system. They are
+alphas and not signed yet ([#266](https://github.com/pfitzer/PHPR/issues/266)); check the file
+against the checksums in the notes of the release.
+
+| System | Package | How |
+|---|---|---|
+| Windows 10/11, x64 | `PHPR-<version>-windows-x64.msi` or `.zip` | Run the installer (per user, no administrator rights) or unpack the ZIP and start `phpr.exe`. SmartScreen warns about an unsigned program: *More info*, then *Run anyway*. |
+| Linux, x86_64 | `PHPR-<version>-linux-x86_64.tar.gz` | Unpack it and run `./install.sh` (per user; `--uninstall` removes it). Needs the [libraries of the UI toolkit](docs/development.md#system-libraries) and a Vulkan driver. |
+| Windows with projects in WSL | the Windows package | The language servers for the distribution are in the package. |
+| Any | [from source](#build-from-source) | `cargo build --release`. |
+
+Windows is the platform PHPR is developed on and tested on; Linux is less tested. macOS is not
+supported yet.
+
+## Features
+
+Shortcuts are those of PhpStorm's default keymap for Windows and Linux. Behavior is documented per
+feature in [docs/parity](docs/parity/), including where it differs from PhpStorm; much of it has
+not been compared side by side yet.
+
+| Area | What there is |
+|---|---|
+| **Window and projects** | Main menu, tool window stripes, status bar, Darcula and IntelliJ Light. A [Welcome screen](docs/parity/welcome-screen.md) with the recent projects, `Clone Repository` and [`New Project`](docs/parity/new-project.md) (on this system or in a running WSL distribution). A [Settings dialog](docs/parity/settings.md) (`Ctrl+Alt+S`) with the paths of Git and PHP per project. An unknown folder is only opened after [`Trust and Open Project?`](docs/parity/git.md). |
+| **Project view** | A tree that follows changes on disk, the status colors of Git, `Rename...` (`Shift+F6`) and `Move...` (`F6`, drag and drop) with open tabs following, cut/copy/paste of files (also with Explorer), `Copy Path/Reference...`, speed search, the header buttons and the `⋮` menu ([notes](docs/parity/project-view.md)). |
+| **Editor** | [Tabs and editor groups](docs/parity/editor-tabs.md) (pinning, preview tab, `Ctrl+Tab` switcher, `Split Right/Down`, restored with the project), undo/redo, autosave, encodings and line endings. [Multiple carets](docs/parity/multiple-carets.md), [paste history](docs/parity/clipboard.md), [smart typing](docs/parity/smart-typing.md) and [line actions](docs/parity/line-actions.md), [code folding](docs/parity/folding.md), [indent guides, whitespace marks and bracket highlighting](docs/parity/editor-appearance.md). Highlighting for PHP, JavaScript, TypeScript, HTML, CSS, SCSS, Less, Twig, YAML, JSON and XML ([notes](docs/parity/web-highlighting.md)). |
+| **Search and navigation** | [Search Everywhere](docs/parity/search-everywhere.md) (double `Shift`) and Find Action (`Ctrl+Shift+A`), [Find and Replace in the file](docs/parity/find-in-file.md) and [in files](docs/parity/find-in-files.md), Go to File (`Ctrl+Shift+N`), [Go to Class and Symbol](docs/parity/go-to-class.md) (`Ctrl+N`, `Ctrl+Alt+Shift+N`), [Go to Line, Back and Forward, Recent Locations and bookmarks](docs/parity/navigation.md). |
+| **PHP intelligence** | The bundled language server: completion with `use` imports (`Ctrl+Space`), Go to Declaration (`Ctrl+B`), [Find Usages](docs/parity/find-usages.md) (`Alt+F7`), Show Usages (`Ctrl+Alt+F7`), Highlight Usages in File (`Ctrl+Shift+F7`), [Rename](docs/parity/rename.md) (`Shift+F6`) of classes, functions, methods, properties, constants and variables in all files, and the [Problems window](docs/parity/problems.md) (`Alt+6`) with underlines, the error stripe and `F2` to the next one. JavaScript and TypeScript through the native TypeScript 7 server in trusted projects ([notes](docs/typescript.md)); HTML and CSS complete tags, attributes, properties and values from static data ([notes](docs/parity/web-completion.md)). |
+| **Run and debug** | [Run configurations and the Run window](docs/parity/run.md): `Shift+F10`, `Ctrl+Shift+F10` (the current file), `Ctrl+F5`, the run widget in the header and `Run \| Edit Configurations...`; output with clickable paths. [Xdebug](docs/parity/debugging.md): breakpoints (`Ctrl+F8`), listening on port 9003 with `Incoming Connection From Xdebug`, stepping (`F8`, `F7`, `Shift+F8`, `Alt+F9`), the Debug window (`Alt+5`) with call stack, variables and watches, `Alt+F8` to evaluate, the value of a variable under the mouse, and `Shift+F9` / `Ctrl+Shift+F9` to start a configuration with the debugger. |
+| **Git** | [Status colors, change markers with rollback, commit (also single blocks of a file), push, pull, fetch, diffs, the history of a file, `Annotate with Git Blame`, the branch popup, merge and rebase, a three-column conflict resolver, `Rollback...`, `Stash Changes...` with a `Stash` tab, a `Worktrees` tab, and the `Log` tab with a commit graph, a tree of branches and tags, filters, the files and the diff of a commit, and a console](docs/parity/git.md). It uses the Git of the system the code is on (in WSL: of the distribution). |
+| **Terminal and WSL** | [`Alt+F12`](docs/parity/terminal.md): several tabs, a menu to choose the shell, `Open in Terminal`, a context menu. Projects opened through `\\wsl.localhost\...` use the shell, Git, PHP (also in `direnv` and Nix environments), language servers and file watching of their distribution. |
+| **Accessibility** | The editor is [visible to assistive technology](docs/accessibility.md) (not yet tried with a screen reader). |
 
 ## Not there yet
 
 The road ahead, by the open tickets (the epics are
 [here](https://github.com/pfitzer/PHPR/issues?q=is%3Aissue+label%3Aepic)):
 
-- **Editing and intelligence:** [Reformat Code and Optimize Imports](https://github.com/pfitzer/PHPR/issues/347),
-  [Quick Documentation and Parameter Info](https://github.com/pfitzer/PHPR/issues/348),
-  [quick fixes, intentions and Extract refactorings](https://github.com/pfitzer/PHPR/issues/349),
-  [the File Structure popup and the Structure window](https://github.com/pfitzer/PHPR/issues/350),
-  [Go to Implementation and the hierarchies](https://github.com/pfitzer/PHPR/issues/351). The
-  Problems window shows what the language server finds, not the inspections of PhpStorm, and
-  Rename is the only refactoring.
-- **Running and tools:** [a PHPUnit and Pest runner](https://github.com/pfitzer/PHPR/issues/353),
-  [Composer](https://github.com/pfitzer/PHPR/issues/354),
-  [PHPStan and PHP_CodeSniffer findings](https://github.com/pfitzer/PHPR/issues/355),
-  [`direnv` support](https://github.com/pfitzer/PHPR/issues/363), Docker as a place where the code
-  runs ([#302](https://github.com/pfitzer/PHPR/issues/302)).
-- **Git:** [drop-downs for the Log filters](https://github.com/pfitzer/PHPR/issues/336),
-  [several branches in the Log tree](https://github.com/pfitzer/PHPR/issues/337), single lines in a
-  partial commit, lock and unlock of worktrees, `Unstash Changes`.
-- **Editor groups:** [unsplit](https://github.com/pfitzer/PHPR/issues/325), resizing groups and
-  dragging tabs between them ([#326](https://github.com/pfitzer/PHPR/issues/326)).
-- **Release:** the Windows installer is not signed
-  ([#266](https://github.com/pfitzer/PHPR/issues/266)); macOS is not supported.
+| Area | Missing |
+|---|---|
+| **Editing and intelligence** | [Reformat Code and Optimize Imports](https://github.com/pfitzer/PHPR/issues/347), [Quick Documentation and Parameter Info](https://github.com/pfitzer/PHPR/issues/348), [quick fixes, intentions and Extract refactorings](https://github.com/pfitzer/PHPR/issues/349), [the File Structure popup and the Structure window](https://github.com/pfitzer/PHPR/issues/350), [Go to Implementation and the hierarchies](https://github.com/pfitzer/PHPR/issues/351). The Problems window shows what the language server finds, not the inspections of PhpStorm; Rename is the only refactoring. |
+| **Running and tools** | [A PHPUnit and Pest runner](https://github.com/pfitzer/PHPR/issues/353), [Composer](https://github.com/pfitzer/PHPR/issues/354), [PHPStan and PHP_CodeSniffer findings](https://github.com/pfitzer/PHPR/issues/355), [`direnv` support](https://github.com/pfitzer/PHPR/issues/363), Docker as a place where the code runs ([#302](https://github.com/pfitzer/PHPR/issues/302)). |
+| **Git** | [Drop-downs for the Log filters](https://github.com/pfitzer/PHPR/issues/336), [several branches in the Log tree](https://github.com/pfitzer/PHPR/issues/337), single lines in a partial commit, lock and unlock of worktrees, `Unstash Changes`. |
+| **Editor groups** | [Unsplit](https://github.com/pfitzer/PHPR/issues/325), resizing groups and dragging tabs between them ([#326](https://github.com/pfitzer/PHPR/issues/326)). |
+| **Release** | The Windows installer is not signed ([#266](https://github.com/pfitzer/PHPR/issues/266)); macOS is not supported. |
 
-The tool windows `Structure`, `Database` and `Notifications` are still empty. Of the WSL support
-the language servers, the PHP interpreter (also in `direnv` and Nix environments), file watching,
-Git and the terminal exist.
+The tool windows `Structure`, `Database` and `Notifications` are still empty.
 
-## Building and running
+## Build from source
 
 Requirements: the current stable Rust toolchain (see `rust-version` in `Cargo.toml`).
 
