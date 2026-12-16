@@ -30,10 +30,10 @@ pub use connection::{Connection, Notification, PendingRequest, ResponseError};
 pub use diagnostics::{Diagnostic, FileDiagnostics, Severity};
 pub use error::LspError;
 pub use handle::{
-    CompletionReply, DiagnosticReply, NavigationReply, ProjectDiagnosticReply, ServerHandle,
-    SymbolReply, SymbolRequester,
+    CompletionReply, DiagnosticReply, HighlightReply, NavigationReply, ProjectDiagnosticReply,
+    ServerHandle, SymbolReply, SymbolRequester,
 };
-pub use navigation::Location;
+pub use navigation::{Highlight, Location};
 pub use phpr_project::InstallError;
 pub use process::{ServerCommand, ServerProcess};
 pub use server::{LanguageServer, Launcher};

@@ -101,6 +101,49 @@ pub(crate) fn usages_by_file(
     files
 }
 
+/// One line with usages as the `Show Usages` popup lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UsageRow {
+    /// The file.
+    pub(crate) path: PathBuf,
+    /// The file as shown.
+    pub(crate) display: String,
+    /// The 0-based line.
+    pub(crate) line: usize,
+    /// The 0-based column (in chars) of the first usage in the line.
+    pub(crate) column: usize,
+    /// The line without its leading whitespace.
+    pub(crate) text: String,
+    /// The chars of `text` that belong to a usage.
+    pub(crate) highlights: Vec<usize>,
+}
+
+/// The lines of the usages in the order of the Find window: by file, then by line.
+pub(crate) fn usage_rows(files: &[FileMatches]) -> Vec<UsageRow> {
+    files
+        .iter()
+        .flat_map(|file| {
+            file.lines.iter().map(|found| {
+                let skipped = found.text.chars().count() - found.text.trim_start().chars().count();
+                UsageRow {
+                    path: file.path.clone(),
+                    display: file.display.clone(),
+                    line: found.line.saturating_sub(1),
+                    column: found.column.saturating_sub(1),
+                    text: found.text.trim().to_owned(),
+                    highlights: found
+                        .ranges
+                        .iter()
+                        .flat_map(|range| range.clone())
+                        .filter(|&at| at >= skipped)
+                        .map(|at| at - skipped)
+                        .collect(),
+                }
+            })
+        })
+        .collect()
+}
+
 /// The UTF-16 column of a char column.
 pub(crate) fn char_to_utf16_column(line: &str, column: usize) -> usize {
     line.chars().take(column).map(char::len_utf16).sum()
@@ -160,6 +203,26 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[test]
+    fn usage_rows_are_trimmed_and_keep_the_marks_on_the_name() {
+        let files = [FileMatches {
+            path: PathBuf::from("/p/a.php"),
+            display: "a.php".to_owned(),
+            lines: vec![LineMatch {
+                line: 2,
+                column: 9,
+                text: "    new Foo(); Foo::x();".to_owned(),
+                ranges: vec![8..11, 15..18],
+            }],
+        }];
+        let rows = usage_rows(&files);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text, "new Foo(); Foo::x();");
+        assert_eq!((rows[0].line, rows[0].column), (1, 8));
+        assert_eq!(rows[0].highlights, [4, 5, 6, 11, 12, 13]);
+        assert_eq!(rows[0].display, "a.php");
+    }
 
     #[allow(clippy::single_range_in_vec_init, reason = "one range per case")]
     #[test]

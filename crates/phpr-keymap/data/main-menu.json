@@ -97,7 +97,11 @@
             "FindPrevWordAtCaret",
             "-",
             "FindInPath",
-            "ReplaceInPath"
+            "ReplaceInPath",
+            "-",
+            "FindUsages",
+            "HighlightUsagesInFile",
+            "ShowUsages"
           ]
         },
         "-",

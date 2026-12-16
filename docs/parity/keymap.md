@@ -116,6 +116,7 @@ action that appears in the main menu (345 actions). Actions without a shortcut s
 | `FileStructurePopup` | File Structure | `control F12` | Navigate |
 | `ShowUsages` | Show Usages | `control alt F7` | Navigate |
 | `FindUsages` | Find Usages | `alt F7` | Navigate |
+| `HighlightUsagesInFile` | Highlight Usages in File | `control shift F7` | Navigate |
 | `Back` | Back | `control alt LEFT` | Navigate |
 | `Forward` | Forward | `control alt RIGHT` | Navigate |
 | `RecentFiles` | Recent Files | `control E` | Navigate |

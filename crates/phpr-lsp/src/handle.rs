@@ -12,7 +12,7 @@ use phpr_editor::TextChange;
 use crate::completion::CompletionList;
 use crate::diagnostics::{Diagnostic, FileDiagnostics};
 use crate::error::LspError;
-use crate::navigation::Location;
+use crate::navigation::{Highlight, Location};
 use crate::server::LanguageServer;
 use crate::symbols::WorkspaceSymbol;
 
@@ -34,6 +34,9 @@ pub type DiagnosticReply = Receiver<Result<Option<Vec<Diagnostic>>, LspError>>;
 pub type ProjectDiagnosticReply = Receiver<Result<Vec<FileDiagnostics>, LspError>>;
 /// The answer to a workspace symbol request.
 pub type SymbolReply = Receiver<Result<Vec<WorkspaceSymbol>, LspError>>;
+
+/// The answer to a request for the places of a symbol in its document.
+pub type HighlightReply = Receiver<Result<Vec<Highlight>, LspError>>;
 
 /// The answer to a completion request.
 pub type CompletionReply = Receiver<Result<CompletionList, LspError>>;
@@ -92,6 +95,12 @@ enum Command {
         line: u32,
         character: u32,
         reply: Sender<Result<Vec<Location>, LspError>>,
+    },
+    Highlights {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        reply: Sender<Result<Vec<Highlight>, LspError>>,
     },
     Completion {
         path: PathBuf,
@@ -241,6 +250,20 @@ impl ServerHandle {
         }
     }
 
+    /// Asks where the symbol at a position occurs in its document (zero-based line, UTF-16
+    /// column).
+    #[must_use]
+    pub fn document_highlights(&self, path: PathBuf, line: u32, character: u32) -> HighlightReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Highlights {
+            path,
+            line,
+            character,
+            reply,
+        });
+        answer
+    }
+
     /// Asks for the suggestions at a position (zero-based line, UTF-16 column).
     #[must_use]
     pub fn completion(&self, path: PathBuf, line: u32, character: u32) -> CompletionReply {
@@ -382,6 +405,18 @@ fn execute(
                 Err(LspError::Cancelled) if !current() => Ok(Vec::new()),
                 result => result,
             };
+            let _ = reply.send(result);
+        }
+        Command::Highlights {
+            path,
+            line,
+            character,
+            reply,
+        } => {
+            let result =
+                server.document_highlights(&path, line, character, REQUEST_TIMEOUT, || {
+                    !closing.load(Ordering::SeqCst)
+                });
             let _ = reply.send(result);
         }
         Command::Completion {
