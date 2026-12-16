@@ -23,6 +23,7 @@ use crate::error::LspError;
 use crate::navigation::{Location, parse_locations, position_params, references_params};
 use crate::paths::Paths;
 use crate::process::{ServerCommand, ServerProcess};
+use crate::symbols::{WorkspaceSymbol, parse_workspace_symbols, workspace_symbol_params};
 use crate::sync::{DocumentSync, Outgoing};
 use phpr_project::{
     Bundle, Location as CodeLocation, Program, install_bundle_in_wsl, install_in_wsl,
@@ -343,6 +344,28 @@ impl LanguageServer {
             .request("workspace/diagnostic", workspace_diagnostic_params())?
             .wait_while(timeout, keep_waiting)?;
         Ok(parse_workspace_report(&answer, |uri| paths.path(uri)))
+    }
+
+    /// The symbols of the project whose name matches `query` as the server sees it. Empty if the
+    /// server does not support workspace symbols.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn workspace_symbols(
+        &mut self,
+        query: &str,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Vec<WorkspaceSymbol>, LspError> {
+        let paths = self.paths.clone();
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().workspace_symbol {
+            return Ok(Vec::new());
+        }
+        let answer = client
+            .request("workspace/symbol", workspace_symbol_params(query))?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_workspace_symbols(&answer, |uri| paths.path(uri)))
     }
 
     /// The suggestions at a position. Empty if the server does not support completion.

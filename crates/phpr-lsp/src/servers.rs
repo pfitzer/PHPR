@@ -9,6 +9,7 @@ use phpr_syntax::Language;
 
 use crate::handle::{
     CompletionReply, DiagnosticReply, NavigationReply, ProjectDiagnosticReply, ServerHandle,
+    SymbolRequester,
 };
 
 /// The kind of server that handles a file.
@@ -132,6 +133,13 @@ impl ServerSet {
     #[must_use]
     pub fn workspace_diagnostics(&self, kind: ServerKind) -> Option<ProjectDiagnosticReply> {
         Some(self.handles.get(&kind)?.workspace_diagnostics())
+    }
+
+    /// A requester for the workspace symbols of the server of `kind`; `None` if no such server
+    /// runs.
+    #[must_use]
+    pub fn symbol_requester(&self, kind: ServerKind) -> Option<SymbolRequester> {
+        Some(self.handles.get(&kind)?.symbol_requester())
     }
 
     /// Asks the server of the file for suggestions; `None` if no server handles the file.

@@ -33,7 +33,7 @@ pub(crate) const WELCOME_ACTIONS: [&str; 2] = [WELCOME_OPEN, WELCOME_REMOVE];
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 90] = [
+const WINDOW_ACTIONS: [&str; 92] = [
     crate::desktop_entry::ACTION,
     "PhprDebugPathMappings",
     "EvaluateExpression",
@@ -112,6 +112,8 @@ const WINDOW_ACTIONS: [&str; 90] = [
     "GotoFile",
     "GotoNextError",
     "GotoPreviousError",
+    "GotoClass",
+    "GotoSymbol",
     "GotoDeclaration",
     "FindUsages",
     "FindInPath",
@@ -502,7 +504,7 @@ mod tests {
         let shortcuts = Shortcuts::new().expect("embedded data");
         assert!(shortcuts.take_performed().is_empty());
         shortcuts.perform(&ActionId::new("Exit"));
-        shortcuts.perform(&ActionId::new("GotoClass")); // no handler: ignored
+        shortcuts.perform(&ActionId::new("GotoImplementation")); // no handler: ignored
         assert_eq!(shortcuts.take_performed(), vec![ActionId::new("Exit")]);
         assert!(shortcuts.take_performed().is_empty());
     }
@@ -527,7 +529,7 @@ mod tests {
         let shortcuts = Shortcuts::new().expect("embedded data");
         let host = shortcuts.menu_host();
         assert!(host.is_available(&ActionId::new("Exit")));
-        assert!(!host.is_available(&ActionId::new("GotoClass")));
+        assert!(!host.is_available(&ActionId::new("GotoImplementation")));
         assert_eq!(
             shortcuts
                 .shortcut_text(&ActionId::new("ShowSettings"))

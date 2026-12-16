@@ -64,6 +64,12 @@ impl Pattern {
         }
     }
 
+    /// The part of the query that is matched against the name (without directories and
+    /// position).
+    pub fn name_text(&self) -> String {
+        self.name.iter().collect()
+    }
+
     /// Whether the query has nothing to match (empty, or only a position).
     pub fn is_empty(&self) -> bool {
         self.name.is_empty() && self.directories.is_empty()

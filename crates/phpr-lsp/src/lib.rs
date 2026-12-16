@@ -19,6 +19,7 @@ mod paths;
 pub mod process;
 pub mod server;
 pub mod servers;
+pub mod symbols;
 pub mod sync;
 pub mod uri;
 
@@ -30,11 +31,13 @@ pub use diagnostics::{Diagnostic, FileDiagnostics, Severity};
 pub use error::LspError;
 pub use handle::{
     CompletionReply, DiagnosticReply, NavigationReply, ProjectDiagnosticReply, ServerHandle,
+    SymbolReply, SymbolRequester,
 };
 pub use navigation::Location;
 pub use phpr_project::InstallError;
 pub use process::{ServerCommand, ServerProcess};
 pub use server::{LanguageServer, Launcher};
 pub use servers::{ServerKind, ServerSet};
+pub use symbols::{SymbolKind, WorkspaceSymbol};
 pub use sync::{DocumentSync, Outgoing};
 pub use uri::{path_to_uri, uri_to_path};

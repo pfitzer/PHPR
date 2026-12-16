@@ -457,8 +457,8 @@ abc
     ui.keys("down");
     double_shift(&mut ui);
     assert!(popup_titles(&ui).is_some(), "double Shift opens the popup");
-    // All, Files, Actions.
-    ui.keys("tab tab");
+    // All, Classes, Files, Symbols, Actions.
+    ui.keys("tab tab tab tab");
     ui.type_text("toggle case");
     let first = popup_titles(&ui).and_then(|titles| titles.first().cloned());
     assert_eq!(first.as_deref(), Some("Toggle Case"));
@@ -610,6 +610,25 @@ new Bar();
         });
     });
     assert_eq!(texts(&ui), ["A.php", "x"]);
+}
+
+#[gpui_kit::test]
+fn go_to_class_and_symbol_open_their_tabs(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "go-to-class",
+        "<?php
+",
+    );
+    for (keys, tab) in [("ctrl-n", 1), ("ctrl-alt-shift-n", 3)] {
+        ui.keys(keys);
+        let shown = ui
+            .window
+            .read_with(&ui.cx, |w, _| w.everywhere.as_ref().map(|e| e.tab as usize));
+        assert_eq!(shown, Some(tab), "{keys}");
+        ui.keys("escape");
+        assert!(popup_titles(&ui).is_none());
+    }
 }
 
 #[gpui_kit::test]
