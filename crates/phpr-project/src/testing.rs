@@ -332,8 +332,11 @@ fn location_of(hint: &str) -> Option<(PathBuf, String)> {
     let rest = hint.strip_prefix("php_qn://")?;
     let parts: Vec<&str> = rest.split("::").collect();
     let file = parts.first()?;
-    let method = if parts.len() > 1 {
-        parts.last().copied().unwrap_or_default()
+    // A data set is part of the name, not of the method.
+    // The last part is a method, or, for a class, the class itself (it starts with a backslash).
+    let last = parts.last().copied().unwrap_or_default();
+    let method = if parts.len() > 1 && !last.starts_with('\\') {
+        last.split(" with data set").next().unwrap_or_default()
     } else {
         ""
     };
@@ -616,6 +619,68 @@ mod tests {
             }
         );
         assert_eq!(tree.failed_methods(), ["testTotal"]);
+    }
+
+    /// What PHPUnit 13.5 wrote for the tests of the project of the maintainer's machine (run with
+    /// `--teamcity`, the folder renamed): Windows paths, a suite for a data provider, an exception
+    /// with escapes in its message, and a line the test itself wrote.
+    #[test]
+    fn the_output_of_a_real_phpunit_is_read() {
+        let real = include_str!("../tests/fixtures/phpunit-13-teamcity.txt");
+        let lines: Vec<&str> = real.lines().collect();
+        let tree = feed(&lines);
+        let counts = tree.counts();
+        assert_eq!(
+            (counts.passed, counts.failed, counts.skipped, counts.running),
+            (3, 3, 1, 0)
+        );
+        // The wrapper `CLI Arguments` holds the class.
+        let wrapper = &tree.roots[0];
+        assert_eq!(wrapper.name, "CLI Arguments");
+        let class = &wrapper.children[0];
+        assert_eq!(class.name, "CartTest");
+        assert_eq!(class.status, Status::Failed);
+        assert_eq!(
+            class.location,
+            Some((PathBuf::from(r"C:\proj\tests\CartTest.php"), String::new()))
+        );
+        let names: Vec<_> = class.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "testAdds",
+                "testTotal",
+                "testLater",
+                "testSum",
+                "testThrows",
+                "testPrints"
+            ]
+        );
+        // The data provider is a suite of its own with one test per data set.
+        let sum = &class.children[3];
+        assert!(sum.is_suite);
+        assert_eq!(sum.children.len(), 2);
+        assert_eq!(sum.children[1].name, "testSum with data set \"two\"");
+        assert_eq!(sum.children[1].status, Status::Failed);
+        assert_eq!(
+            sum.children[1]
+                .location
+                .as_ref()
+                .map(|(_, method)| method.as_str()),
+            Some("testSum")
+        );
+        // The escapes of the message are undone, and the stack trace has the Windows path.
+        let thrown = &class.children[4];
+        assert_eq!(thrown.message, "RuntimeException: boom: it's [bad]");
+        assert!(
+            thrown.details.contains("CartTest.php:35\n"),
+            "{}",
+            thrown.details
+        );
+        assert_eq!(
+            tree.failed_methods(),
+            ["testTotal", "testSum", "testThrows"]
+        );
     }
 
     #[test]

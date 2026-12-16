@@ -31,4 +31,18 @@ runner, the command line, the TeamCity messages and the tree), `crates/phpr-ui/s
   there.
 - `--teamcity` has to be understood by the runner: PHPUnit 9 and later and Pest do. A test whose
   data set name has an odd character is rerun by its method.
+- Checked with PHPUnit 13.5.4 on PHP 8.5.13 (Windows): the tree, the data provider as a suite of
+  its own, an exception, the Windows paths of the stack trace, `--filter` for a method and for the
+  failed tests (the real output is a fixture of the unit tests). Pest and PHPUnit in WSL were not
+  tried.
+
+## Testing it against a real PHPUnit
+
+`crates/phpr-project/tests/real_phpunit.rs` runs only if `PHPR_TEST_PHP` names a `php` and
+`PHPR_TEST_PHPUNIT_PROJECT` a scratch project with `composer require --dev phpunit/phpunit`; it puts
+its own tests and a `phpunit.xml` there and removes them:
+
+```
+PHPR_TEST_PHP=C:/tools/php85/php.exe PHPR_TEST_PHPUNIT_PROJECT=C:/scratch/phpunit cargo test -p phpr-project --test real_phpunit
+```
 - Passed tests are shown by default (as PhpStorm does) and can be hidden with `Show Passed`.
