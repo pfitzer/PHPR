@@ -31,6 +31,18 @@ pub(super) enum Operation {
         /// `Cut`, not `Copy`.
         cut: bool,
     },
+    /// Renames the PHP symbol at a position of the file (`window/symbol_rename.rs`).
+    Symbol {
+        /// Zero-based line of the symbol.
+        line: u32,
+        /// Zero-based UTF-16 column of the symbol.
+        character: u32,
+        /// The name as shown, without a `$`.
+        name: String,
+        /// The symbol is a variable or property: its name has a `$` that the server keeps.
+        #[allow(dead_code, reason = "recorded for the message of the dialog")]
+        dollar: bool,
+    },
 }
 
 /// The open dialog.
@@ -45,6 +57,55 @@ pub(super) struct FileOpDialog {
 }
 
 impl FileOpDialog {
+    /// The dialog that asks for the new name of a symbol in `path`.
+    pub(super) fn for_symbol(operation: Operation, path: PathBuf, field: TextField) -> Self {
+        FileOpDialog {
+            operation,
+            path,
+            directory: false,
+            field,
+            working: false,
+            problem: None,
+        }
+    }
+
+    pub(super) fn is_working(&self) -> bool {
+        self.working
+    }
+
+    /// The file, the typed name, the position and the old name of a symbol rename.
+    pub(super) fn symbol_request(&self) -> Option<(PathBuf, String, u32, u32, String)> {
+        match &self.operation {
+            Operation::Symbol {
+                line,
+                character,
+                name,
+                ..
+            } => Some((
+                self.path.clone(),
+                self.field.text(),
+                *line,
+                *character,
+                name.clone(),
+            )),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_problem(&mut self, problem: String) {
+        self.problem = Some(problem);
+    }
+
+    pub(super) fn start_working(&mut self) {
+        self.working = true;
+        self.problem = None;
+    }
+
+    pub(super) fn stop_working(&mut self, problem: String) {
+        self.working = false;
+        self.problem = Some(problem);
+    }
+
     fn name(&self) -> String {
         self.path
             .file_name()
@@ -221,6 +282,14 @@ impl MainWindow {
 
     /// `Refactor`: does what was typed.
     pub(super) fn run_file_op(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .file_op_dialog
+            .as_ref()
+            .is_some_and(|dialog| matches!(dialog.operation, Operation::Symbol { .. }))
+        {
+            self.run_symbol_rename(window, cx);
+            return;
+        }
         let root = self.project_view.read(cx).project_root();
         let (Some(root), Some(dialog)) = (root, &mut self.file_op_dialog) else {
             return;
@@ -265,6 +334,8 @@ impl MainWindow {
                             let mode = if cut { Transfer::Move } else { Transfer::Copy };
                             transfer(&root, &from, &folder, typed.trim(), mode)
                         }
+                        // Handled by `run_symbol_rename` before.
+                        Operation::Symbol { .. } => Ok(from),
                     }
                 })
                 .await;
@@ -399,6 +470,7 @@ impl MainWindow {
                 "Rename".to_owned(),
                 format!("Rename {} '{name}' to:", dialog.kind()),
             ),
+            Operation::Symbol { name, .. } => ("Rename".to_owned(), format!("Rename '{name}' to:")),
             Operation::Move => (
                 format!(
                     "Move {}",

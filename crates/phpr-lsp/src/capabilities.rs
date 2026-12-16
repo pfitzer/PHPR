@@ -43,6 +43,8 @@ pub struct ServerCapabilities {
     pub workspace_diagnostics: bool,
     /// `textDocument/rename`.
     pub rename: bool,
+    /// `textDocument/prepareRename`, to ask whether a symbol can be renamed.
+    pub rename_prepare: bool,
 }
 
 impl ServerCapabilities {
@@ -95,6 +97,11 @@ impl ServerCapabilities {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             rename: provider("renameProvider"),
+            rename_prepare: capabilities
+                .get("renameProvider")
+                .and_then(|options| options.get("prepareProvider"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }
     }
 }
@@ -129,7 +136,7 @@ pub fn client_capabilities() -> Value {
             "references": {},
             "documentHighlight": {"dynamicRegistration": false},
             "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
-            "rename": {"prepareSupport": false},
+            "rename": {"prepareSupport": true},
             "diagnostic": {"dynamicRegistration": false, "relatedDocumentSupport": false},
             "publishDiagnostics": {"relatedInformation": true},
         },
