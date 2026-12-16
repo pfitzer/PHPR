@@ -1047,20 +1047,26 @@ echo 1;
         })
     });
     // `Shift+F10` runs the selected configuration again, without a second one.
+    let runs = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.run_view.read(cx).runs())
+    };
+    let first = runs(&ui);
     ui.keys("shift-f10");
-    wait_run(&mut ui, "the second run", |ui| {
-        !run_running(ui) && run_texts(ui).len() > 3
-    });
+    wait_run(&mut ui, "the second run", |ui| runs(ui) == first + 1);
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
     let again = ui
         .window
         .read_with(&ui.cx, |w, _| w.session.run_configurations(&key));
     assert_eq!(again.configurations.len(), 1);
     // `Run...` lists the configurations; choosing one runs it.
+    let before = runs(&ui);
     ui.keys("alt-shift-f10");
     assert_eq!(popup_titles(&ui), Some(vec!["test.php".to_owned()]));
     ui.keys("enter");
     assert!(popup_titles(&ui).is_none());
-    wait_run(&mut ui, "the third run", run_running);
+    // The stand-in may end before it is seen running: the count tells a new run.
+    wait_run(&mut ui, "the third run", |ui| runs(ui) == before + 1);
     wait_run(&mut ui, "its end", |ui| !run_running(ui));
 }
 
