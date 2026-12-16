@@ -1330,6 +1330,191 @@ fn the_run_widget_shows_the_selected_configuration_and_its_selector_chooses_with
     assert!(ui.window.read_with(&ui.cx, |w, _| w.run_dialog.is_some()));
 }
 
+/// A project with a PHPUnit test and a stand-in for `php` that prints the output of a run with a
+/// passed, a failed and a skipped test, and writes the arguments it got to `args.txt`.
+fn test_project(name: &str) -> (Settings, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(dir.join("vendor").join("bin")).unwrap();
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(dir.join("vendor").join("bin").join("phpunit"), "<?php").unwrap();
+    std::fs::write(
+        dir.join("tests").join("CartTest.php"),
+        "<?php
+use PHPUnit\\Framework\\TestCase;
+
+final class CartTest extends TestCase
+{
+    public function testAdds(): void
+    {
+        $this->assertTrue(true);
+    }
+
+    public function testTotal(): void
+    {
+        $this->assertSame(4, 3);
+    }
+
+    public function testLater(): void
+    {
+        $this->markTestSkipped('later');
+    }
+}
+",
+    )
+    .unwrap();
+    let file = dir.join("tests").join("CartTest.php").display().to_string();
+    let output = format!(
+        "PHPUnit 10.5.2 by Sebastian Bergmann and contributors.
+##teamcity[testSuiteStarted name='CartTest' locationHint='php_qn://{file}::\\CartTest' flowId='1']
+##teamcity[testStarted name='testAdds' locationHint='php_qn://{file}::\\CartTest::testAdds' flowId='1']
+##teamcity[testFinished name='testAdds' duration='4' flowId='1']
+##teamcity[testStarted name='testTotal' locationHint='php_qn://{file}::\\CartTest::testTotal' flowId='1']
+##teamcity[testFailed name='testTotal' message='Failed asserting that 3 is identical to 4.' details=' {file}:14|n' duration='2' flowId='1']
+##teamcity[testFinished name='testTotal' duration='2' flowId='1']
+##teamcity[testStarted name='testLater' locationHint='php_qn://{file}::\\CartTest::testLater' flowId='1']
+##teamcity[testIgnored name='testLater' message='later' duration='0' flowId='1']
+##teamcity[testFinished name='testLater' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='CartTest' flowId='1']
+"
+    );
+    std::fs::write(dir.join("output.txt"), output).unwrap();
+    let (script, text) = if cfg!(windows) {
+        (
+            "php.cmd",
+            "@echo off\r\necho %* > \"%~dp0args.txt\"\r\ntype \"%~dp0output.txt\"\r\nexit /b 1\r\n",
+        )
+    } else {
+        (
+            "php",
+            "#!/bin/sh\necho \"$*\" > \"$(dirname \"$0\")/args.txt\"\ncat \"$(dirname \"$0\")/output.txt\"\nexit 1\n",
+        )
+    };
+    let program = dir.join(script);
+    std::fs::write(&program, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut settings = Settings::default();
+    settings.php.path = Some(program.display().to_string());
+    (settings, dir)
+}
+
+fn test_counts(ui: &Ui) -> Option<phpr_project::testing::Counts> {
+    ui.window
+        .read_with(&ui.cx, |w, cx| w.run_view.read(cx).test_counts())
+}
+
+fn runner_args(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join("args.txt")).unwrap_or_default()
+}
+
+#[gpui_kit::test]
+fn a_test_runs_with_its_runner_as_a_tree_and_failed_tests_run_again(cx: &mut TestAppContext) {
+    let (settings, dir) = test_project("tests-run");
+    let mut ui = Ui::start(cx, "tests-run", "<?php\n", settings, true);
+    let file = dir.join("tests").join("CartTest.php");
+    let (window, opened) = (ui.window.clone(), file.clone());
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&opened, w, cx));
+    });
+    ui.wait("the test file", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).path() == Some(opened.as_path()))
+        })
+    });
+    // The caret is in `testTotal`: only that method runs.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            if let Some(editor) = w.active_editor().cloned() {
+                editor.update(cx, |editor, cx| editor.goto(13, None, cx));
+            }
+        });
+    });
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the end of the run", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.run_view.read(cx).is_test_run())
+            && run_texts(ui)
+                .iter()
+                .any(|line| line.starts_with("Process finished"))
+    });
+    let args = runner_args(&dir);
+    assert!(args.contains("--teamcity"), "{args}");
+    assert!(args.contains("--filter"), "{args}");
+    assert!(args.contains("testTotal"), "{args}");
+    assert!(args.contains("CartTest.php"), "{args}");
+    let counts = test_counts(&ui).unwrap();
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (1, 1, 1));
+    // The service messages are not shown as text; the rest of the output is.
+    let texts = run_texts(&ui);
+    assert!(
+        texts.iter().all(|line| !line.contains("##teamcity")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|line| line.starts_with("PHPUnit 10")),
+        "{texts:?}"
+    );
+    // `Rerun Failed Tests` runs the failed method only.
+    std::fs::remove_file(dir.join("args.txt")).unwrap();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.rerun_failed_tests(w, cx)));
+    wait_run(&mut ui, "the second run", |_| dir.join("args.txt").exists());
+    let again = runner_args(&dir);
+    assert!(
+        again.contains("--filter") && again.contains("testTotal"),
+        "{again}"
+    );
+    assert!(!again.contains("CartTest.php"), "the filter alone: {again}");
+    // `Run All Tests` has neither a filter nor a file.
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    std::fs::remove_file(dir.join("args.txt")).unwrap();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.run_all_tests(w, cx)));
+    wait_run(&mut ui, "the third run", |_| dir.join("args.txt").exists());
+    let all = runner_args(&dir);
+    assert!(
+        all.contains("--teamcity") && !all.contains("--filter"),
+        "{all}"
+    );
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    // A double click on a test opens its method.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.run_view.update(cx, |_, cx| {
+                cx.emit(crate::run_view::RunViewEvent::OpenTest {
+                    path: file.clone(),
+                    method: "testLater".to_owned(),
+                });
+            });
+        });
+    });
+    ui.wait("the caret at testLater", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).caret_position().line == 15)
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn tests_do_not_run_without_a_runner(cx: &mut TestAppContext) {
+    let (settings, dir) = test_project("tests-norunner");
+    std::fs::remove_file(dir.join("vendor").join("bin").join("phpunit")).unwrap();
+    let mut ui = Ui::start(cx, "tests-norunner", "<?php\n", settings, true);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.run_all_tests(w, cx)));
+    let message = ui.window.read_with(&ui.cx, |w, _| {
+        w.message.as_ref().map(|(_, text)| text.clone())
+    });
+    assert!(message.unwrap_or_default().contains("No PHPUnit or Pest"));
+    assert!(!run_running(&ui));
+}
+
 #[gpui_kit::test]
 fn find_action_starts_on_the_actions(cx: &mut TestAppContext) {
     let mut ui = Ui::open(

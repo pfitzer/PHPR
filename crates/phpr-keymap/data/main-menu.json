@@ -408,6 +408,8 @@
         "ChooseDebugConfiguration",
         "editRunConfigurations",
         "-",
+        "PhprRunAllTests",
+        "Rerun",
         "Stop",
         "StopBackgroundProcesses",
         "ShowLiveRunConfigurations",
