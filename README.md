@@ -50,6 +50,9 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   Action (`Ctrl+Shift+A`), [Find and Replace in the file](docs/parity/find-in-file.md)
   (`Ctrl+F`/`R`), Go to
   File (`Ctrl+Shift+N`), Find and Replace in Files (`Ctrl+Shift+F`/`R`).
+- **Problems:** the errors and warnings of the PHP language server, see
+  [Problems](docs/parity/problems.md): underlines, the error stripe, the `Problems` window
+  (`Alt+6`) for the file and the project, `F2` to the next one.
 - **Navigation:** [Go to Line, Back and Forward, Recent Locations and
   bookmarks](docs/parity/navigation.md) (`Ctrl+G`, `Ctrl+Alt+Left`/`Right`, `F11`).
 - **PHP intelligence** through the bundled language server: code completion with `use` imports
@@ -81,7 +84,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 
 ## Not there yet
 
-Among others: the Show Usages popup and highlighting of usages, refactorings, inspections and the Problems view, Go to Class and Symbol,
+Among others: the Show Usages popup and highlighting of usages, refactorings, inspections of the IDE (the Problems window shows what the language server finds), Go to Class and Symbol,
 the commit graph, running and testing, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.

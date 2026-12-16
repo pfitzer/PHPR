@@ -45,6 +45,7 @@ mod new_element;
 mod new_project_dialog;
 mod paste_history;
 mod places;
+mod problems;
 mod push_dialog;
 mod recent_menu;
 mod rename_dialog;
@@ -86,6 +87,7 @@ use crate::incoming_dialog::IncomingDialog;
 use crate::mappings_dialog::MappingsDialog;
 use crate::metrics;
 use crate::popup_list::{PopupEvent, PopupItem, PopupList};
+use crate::problems_view::{ProblemsEvent, ProblemsTab, ProblemsView};
 use crate::project_view::{ProjectView, ProjectViewEvent};
 use crate::search_bar::SearchBar;
 use crate::session::Session;
@@ -224,6 +226,12 @@ pub struct MainWindow {
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
+    /// The problems of the language server.
+    problems_view: Entity<ProblemsView>,
+    /// The message of the problem under the mouse.
+    problem_tooltip: Option<problems::ProblemTooltip>,
+    /// Identifies the latest wait before the problems are asked for.
+    problems_seq: u64,
     /// The sessions of the Terminal tool window.
     terminals: terminal_tabs::TerminalTabs,
     /// Breakpoints, listening and the debug session.
@@ -395,6 +403,22 @@ impl MainWindow {
             },
         )
         .detach();
+        let problems_view = cx.new(|cx| ProblemsView::new(theme.clone(), cx));
+        cx.subscribe_in(
+            &problems_view,
+            window,
+            |this, _view, event, window, cx| match event {
+                ProblemsEvent::Open { path, line, column } => {
+                    this.pending_goto = Some((path.clone(), *line, Some(*column)));
+                    this.open_file(path, window, cx);
+                }
+                ProblemsEvent::TabChanged(ProblemsTab::Project) => {
+                    this.refresh_project_problems(cx);
+                }
+                ProblemsEvent::TabChanged(ProblemsTab::CurrentFile) => {}
+            },
+        )
+        .detach();
         let debug_view = cx.new(|cx| DebugView::new(theme.clone(), kind, cx));
         cx.subscribe_in(&debug_view, window, |this, _view, event, window, cx| {
             this.on_debug_view(event.clone(), window, cx);
@@ -437,6 +461,7 @@ impl MainWindow {
             project: Some(project_view.clone().into()),
             find: Some(find_view.clone().into()),
             debug: Some(debug_view.clone().into()),
+            problems: Some(problems_view.clone().into()),
         };
         let mut this = Self {
             move_pending: false,
@@ -493,6 +518,9 @@ impl MainWindow {
             search_seq: 0,
             recent_files: Vec::new(),
             find_view,
+            problems_view,
+            problem_tooltip: None,
+            problems_seq: 0,
             debug_view,
             commit,
             diff: None,
@@ -1180,6 +1208,9 @@ impl MainWindow {
             cx.notify();
             this.sync_changes(&editor, cx);
             this.track_place(&editor, cx);
+            if this.is_active_editor(&editor) {
+                this.sync_problems_view(cx);
+            }
         })
         .detach();
         cx.subscribe_in(
@@ -1209,6 +1240,16 @@ impl MainWindow {
                 }
                 EditorViewEvent::ValueHover { expression, at } => {
                     this.show_value_of(expression.clone(), *at);
+                }
+                EditorViewEvent::ProblemHover { message, at } => {
+                    this.problem_tooltip =
+                        Some(problems::ProblemTooltip::new(message.clone(), *at));
+                    cx.notify();
+                }
+                EditorViewEvent::ProblemHoverEnded => {
+                    if this.problem_tooltip.take().is_some() {
+                        cx.notify();
+                    }
                 }
                 EditorViewEvent::ValueHoverEnded => {
                     this.debugging.hovering = None;
@@ -1275,6 +1316,7 @@ impl MainWindow {
             }
         }
         self.tool_windows.deactivate();
+        self.sync_problems_view(cx);
         self.sync_focus(window, cx);
         self.update_window_title(window, cx);
         self.save_editor_state(cx);
@@ -1492,6 +1534,9 @@ impl MainWindow {
             }
             Focus::ToolWindow if self.tool_windows.active() == Some("Find") => {
                 self.find_view.read(cx).focus_handle(cx)
+            }
+            Focus::ToolWindow if self.tool_windows.active() == Some("Problems") => {
+                self.problems_view.read(cx).focus_handle(cx)
             }
             Focus::ToolWindow if self.tool_windows.active() == Some("Debug") => {
                 self.debug_view.read(cx).focus_handle(cx)
@@ -1737,6 +1782,8 @@ impl MainWindow {
                     self.tool_windows.activate("Commit");
                 }
                 "GotoFile" => self.open_go_to_file(window, cx),
+                "GotoNextError" => self.go_to_problem(true, cx),
+                "GotoPreviousError" => self.go_to_problem(false, cx),
                 "GotoDeclaration" => {
                     if let Some(editor) = self.active_editor().cloned() {
                         self.go_to_declaration(&editor, None, window, cx);
@@ -2314,6 +2361,13 @@ impl MainWindow {
                     .items_center()
                     .children(notice.map(widget))
                     .children(self.debugging.status().map(widget))
+                    .children(self.problem_summary(cx).map(|text| {
+                        widget(text).on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.change_tool_windows(window, cx, |tool_windows| {
+                                tool_windows.show("Problems");
+                            });
+                        }))
+                    }))
                     .children(self.git.branch.clone().map(|branch| {
                         let counts = match (self.git.ahead, self.git.behind) {
                             (0, 0) => String::new(),
@@ -2659,6 +2713,7 @@ impl Render for MainWindow {
             root = root.key_context(NEW_PROJECT_CONTEXT);
         }
         root.children(self.value_popup_overlay())
+            .children(self.problem_tooltip_overlay())
             .children(self.rollback_overlay(cx))
             .children(self.merge_overlay())
             .children(self.pull_overlay(cx))

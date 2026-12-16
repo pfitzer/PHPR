@@ -108,7 +108,7 @@ impl MainWindow {
     }
 
     /// Tells the server about a newly opened document.
-    pub(super) fn sync_open(&self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
+    pub(super) fn sync_open(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
         if self.intelligence.is_empty() {
             return;
         }
@@ -129,7 +129,8 @@ impl MainWindow {
             )
         });
         if let Some(path) = path {
-            self.intelligence.open(path, text);
+            self.intelligence.open(path.clone(), text);
+            self.schedule_problems(&path, cx);
         }
     }
 
@@ -150,7 +151,8 @@ impl MainWindow {
             Some((path, changes, with_text.then(|| buffer.text())))
         });
         if let Some((path, changes, text)) = pending {
-            servers.change(path, changes, text);
+            servers.change(path.clone(), changes, text);
+            self.schedule_problems(&path, cx);
         }
     }
 

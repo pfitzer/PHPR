@@ -15,6 +15,10 @@ use crate::backend::TypeScriptBackend;
 use crate::client::LanguageClient;
 use crate::completion::{CompletionList, parse_completion};
 use crate::connection::{Notification, PendingRequest};
+use crate::diagnostics::{
+    Diagnostic, FileDiagnostics, document_diagnostic_params, parse_document_report,
+    parse_workspace_report, workspace_diagnostic_params,
+};
 use crate::error::LspError;
 use crate::navigation::{Location, parse_locations, position_params, references_params};
 use crate::paths::Paths;
@@ -294,6 +298,51 @@ impl LanguageServer {
             .request("textDocument/references", params)?
             .wait_while(timeout, keep_waiting)?;
         Ok(parse_locations(&answer, |uri| paths.path(uri)))
+    }
+
+    /// The problems of a document, `None` if the server has nothing new or does not offer
+    /// diagnostics.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn diagnostics(
+        &mut self,
+        path: &Path,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Option<Vec<Diagnostic>>, LspError> {
+        let paths = self.paths.clone();
+        let Some(uri) = paths.uri(path) else {
+            return Ok(None);
+        };
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().diagnostics {
+            return Ok(None);
+        }
+        let answer = client
+            .request("textDocument/diagnostic", document_diagnostic_params(&uri))?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_document_report(&answer))
+    }
+
+    /// The problems of the files of the project. Empty if the server cannot tell.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn workspace_diagnostics(
+        &mut self,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Vec<FileDiagnostics>, LspError> {
+        let paths = self.paths.clone();
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().workspace_diagnostics {
+            return Ok(Vec::new());
+        }
+        let answer = client
+            .request("workspace/diagnostic", workspace_diagnostic_params())?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_workspace_report(&answer, |uri| paths.path(uri)))
     }
 
     /// The suggestions at a position. Empty if the server does not support completion.
