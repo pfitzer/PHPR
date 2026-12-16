@@ -59,6 +59,16 @@ The pictures depend on display scale and graphics driver: references only fit th
 they were made on (currently the maintainer's, at 100% scale). Commit updated references together
 with the change that caused them and look at them first. They show PHPR only.
 
+## PHP
+
+The tests of running a script and of starting it with the debugger use a stand-in for `php`. To
+try them against a real PHP, name it; the test with Xdebug runs only if the extension is loaded
+(`php -m`), and the others are skipped without the variable:
+
+```
+PHPR_TEST_PHP=C:/tools/php85/php.exe cargo test -p phpr-project --test real_php
+```
+
 ## WSL
 
 A path under `\\wsl.localhost\<distro>\` or `\\wsl$\<distro>\` is code in that distribution
