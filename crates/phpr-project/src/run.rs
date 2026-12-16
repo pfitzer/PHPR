@@ -16,6 +16,11 @@ use crate::wsl_shell::{NOT_FOUND, PROGRAM_MARK, is_shell_noise};
 /// How often a running program is looked at.
 const POLL: Duration = Duration::from_millis(25);
 
+/// How long the output of a program that has ended is waited for: a child it started can keep the
+/// pipes open for much longer (`sleep 30` in a script that was stopped), and the window must not
+/// wait for that.
+const GRACE: Duration = Duration::from_millis(1500);
+
 /// How much is read from standard output at once.
 const CHUNK: usize = 8192;
 
@@ -282,10 +287,23 @@ impl PhpInterpreter {
                     Err(_) => break None,
                 }
             };
-            if let Some(out) = out {
-                let _ = out.join();
+            // What the program wrote last is still in the pipes; a child that holds them open
+            // is not waited for beyond the grace.
+            let waited = std::time::Instant::now();
+            while waited.elapsed() < GRACE
+                && !(out
+                    .as_ref()
+                    .is_none_or(std::thread::JoinHandle::is_finished)
+                    && err
+                        .as_ref()
+                        .is_none_or(std::thread::JoinHandle::is_finished))
+            {
+                std::thread::sleep(POLL);
             }
-            let blocked = err.and_then(|err| err.join().ok()).flatten();
+            let blocked = match err {
+                Some(err) if err.is_finished() => err.join().ok().flatten(),
+                _ => None,
+            };
             let code = status.and_then(|status| status.code());
             let last = if shell && code == Some(NOT_FOUND) {
                 RunEvent::Failed(InterpreterError::NotFound { program, place }.to_string())
