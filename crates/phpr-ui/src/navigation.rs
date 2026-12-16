@@ -1,10 +1,15 @@
 //! Go to Declaration: the pure parts (words, UTF-16 columns, which targets count, how the chooser
 //! lists them). The window does the asking and the opening.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use phpr_lsp::Location;
+use phpr_project::{FileMatches, LineMatch};
+
+/// Longest line text kept for a usage, as in the results of Find in Files.
+const USAGE_LINE_LIMIT: usize = 300;
 
 /// The identifier at a char column of a line, as a char range. A caret right behind an identifier
 /// counts as on it. `$` and namespace separators are not part of the word.
@@ -28,6 +33,72 @@ pub(crate) fn identifier_range(line: &str, column: usize) -> Option<Range<usize>
         end += 1;
     }
     Some(start..end)
+}
+
+/// The usages as the Find window lists them: grouped by file, one entry per line with the name
+/// at each usage marked. `read` gives the text of a file (`None` skips its usages) and `display`
+/// the name shown for it.
+pub(crate) fn usages_by_file(
+    usages: &[Location],
+    read: impl Fn(&Path) -> Option<String>,
+    display: impl Fn(&Path) -> String,
+) -> Vec<FileMatches> {
+    let mut by_file: BTreeMap<&Path, Vec<&Location>> = BTreeMap::new();
+    for usage in usages {
+        by_file.entry(usage.path.as_path()).or_default().push(usage);
+    }
+    let mut files = Vec::new();
+    for (path, mut usages) in by_file {
+        let Some(text) = read(path) else { continue };
+        let lines: Vec<&str> = text.lines().collect();
+        usages.sort_by_key(|usage| (usage.line, usage.character));
+        let mut found: Vec<LineMatch> = Vec::new();
+        for usage in usages {
+            let Some(line) = usize::try_from(usage.line)
+                .ok()
+                .and_then(|index| lines.get(index))
+            else {
+                continue;
+            };
+            let column = utf16_to_char_column(line, usize::try_from(usage.character).unwrap_or(0));
+            // The name that is used: the identifier at the start, with a leading `$`.
+            let start = column;
+            let chars: Vec<char> = line.chars().collect();
+            let mut end = start;
+            if chars.get(end) == Some(&'$') {
+                end += 1;
+            }
+            while chars
+                .get(end)
+                .is_some_and(|c| c.is_alphanumeric() || *c == '_' || !c.is_ascii())
+            {
+                end += 1;
+            }
+            if end == start {
+                end = (start + 1).min(chars.len());
+            }
+            let number = usize::try_from(usage.line).unwrap_or(0) + 1;
+            if let Some(last) = found.last_mut().filter(|last| last.line == number) {
+                last.ranges.push(start..end);
+                continue;
+            }
+            found.push(LineMatch {
+                line: number,
+                column: start + 1,
+                text: line.chars().take(USAGE_LINE_LIMIT).collect(),
+                #[allow(clippy::single_range_in_vec_init, reason = "one range per usage")]
+                ranges: vec![start..end],
+            });
+        }
+        if !found.is_empty() {
+            files.push(FileMatches {
+                path: PathBuf::from(path),
+                display: display(path),
+                lines: found,
+            });
+        }
+    }
+    files
 }
 
 /// The UTF-16 column of a char column.
@@ -89,6 +160,46 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[allow(clippy::single_range_in_vec_init, reason = "one range per case")]
+    #[test]
+    fn usages_are_grouped_by_file_and_marked_in_their_line() {
+        let usages = [
+            target("/p/b.php", 2, 17),
+            target("/p/a.php", 1, 8),
+            target("/p/a.php", 1, 15),
+            target("/p/gone.php", 0, 0),
+            target("/p/a.php", 9, 0),
+        ];
+        let read = |path: &Path| match path.to_str() {
+            Some("/p/a.php") => Some("<?php\n    new Foo(); Foo::x();\n".to_owned()),
+            Some("/p/b.php") => Some("<?php\n\nfunction make(): Foo { }\n".to_owned()),
+            _ => None,
+        };
+        let files = usages_by_file(&usages, read, |path| {
+            path.file_name().unwrap().to_string_lossy().into_owned()
+        });
+        assert_eq!(files.len(), 2, "a file that cannot be read is skipped");
+        let a = &files[0];
+        assert_eq!(a.display, "a.php");
+        // The line past the end of the file is skipped; two usages share one line.
+        assert_eq!(a.lines.len(), 1);
+        assert_eq!(a.lines[0].line, 2);
+        assert_eq!(a.lines[0].column, 9);
+        assert_eq!(a.lines[0].ranges, vec![8..11, 15..18]);
+        assert_eq!(a.count(), 2);
+        let b = &files[1];
+        assert_eq!(b.lines[0].line, 3);
+        assert_eq!(b.lines[0].ranges, [17..20]);
+    }
+
+    #[allow(clippy::single_range_in_vec_init, reason = "one range per case")]
+    #[test]
+    fn a_variable_usage_includes_its_dollar_sign() {
+        let usage = [target("/p/a.php", 0, 0)];
+        let files = usages_by_file(&usage, |_| Some("$name = 1;".to_owned()), |_| String::new());
+        assert_eq!(files[0].lines[0].ranges, [0..5]);
+    }
 
     fn target(path: &str, line: u32, character: u32) -> Location {
         Location {

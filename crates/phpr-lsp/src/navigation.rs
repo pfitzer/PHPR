@@ -25,6 +25,15 @@ pub fn position_params(uri: &str, line: u32, character: u32) -> Value {
     })
 }
 
+/// The parameters of `textDocument/references`: the usages of the symbol at a position, without
+/// its declaration (as `Find Usages` lists them).
+#[must_use]
+pub fn references_params(uri: &str, line: u32, character: u32) -> Value {
+    let mut params = position_params(uri, line, character);
+    params["context"] = json!({"includeDeclaration": false});
+    params
+}
+
 /// The targets in the answer to `textDocument/definition`: a `Location`, a list of `Location`s or
 /// of `LocationLink`s, or `null`. Entries that do not point to a local file are skipped and
 /// duplicates are removed; the order of the server is kept.
@@ -81,6 +90,14 @@ mod tests {
     fn range(line: u32, character: u32) -> Value {
         json!({"start": {"line": line, "character": character},
                "end": {"line": line, "character": character + 3}})
+    }
+
+    #[test]
+    fn the_references_request_leaves_out_the_declaration() {
+        let params = references_params("file:///a.php", 2, 5);
+        assert_eq!(params["context"]["includeDeclaration"], false);
+        assert_eq!(params["position"]["line"], 2);
+        assert_eq!(params["textDocument"]["uri"], "file:///a.php");
     }
 
     #[test]

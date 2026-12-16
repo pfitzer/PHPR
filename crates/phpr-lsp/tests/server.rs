@@ -414,6 +414,58 @@ fn real_backend_resolves_a_class() {
     assert!(found, "the backend did not resolve `Foo`");
 }
 
+/// With a real backend (see above): the usages of a class in two files, without its declaration.
+#[test]
+fn real_backend_finds_the_usages_of_a_class() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-usages-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let foo = root.join("Foo.php");
+    let foo_text = "<?php
+class Foo { public function bar(): void {} }
+";
+    std::fs::write(&foo, foo_text).unwrap();
+    let first = root.join("A.php");
+    let first_text = "<?php
+require_once 'Foo.php';
+$a = new Foo();
+";
+    std::fs::write(&first, first_text).unwrap();
+    let second = root.join("B.php");
+    let second_text = "<?php
+require_once 'Foo.php';
+function make(): Foo { return new Foo(); }
+";
+    std::fs::write(&second, second_text).unwrap();
+
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&foo, foo_text).unwrap();
+    server.open_document(&first, first_text).unwrap();
+    server.open_document(&second, second_text).unwrap();
+    let mut usages = Vec::new();
+    for _ in 0..40 {
+        // The position of the name in `class Foo`.
+        usages = server
+            .references(&foo, 1, 7, WAIT, || true)
+            .unwrap_or_default();
+        if usages.len() >= 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+    let files: Vec<_> = usages
+        .iter()
+        .filter_map(|usage| usage.path.file_name()?.to_str().map(str::to_owned))
+        .collect();
+    assert_eq!(usages.len(), 3, "{usages:?}");
+    assert!(files.iter().all(|name| name != "Foo.php"), "{files:?}");
+    assert!(files.contains(&"A.php".to_owned()) && files.contains(&"B.php".to_owned()));
+}
+
 #[test]
 fn a_server_set_routes_documents_and_requests_by_language() {
     let php_log = Arc::new(Log::default());
