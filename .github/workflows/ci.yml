@@ -29,6 +29,10 @@ jobs:
         with:
           # The whole history, not only the tip.
           fetch-depth: 0
+      # The runner image can carry a Docker Hub login that is wrong; then every pull fails with
+      # `401 incorrect username or password` and later `429` (#381). Anonymous pulls work.
+      - name: Docker without a stale login
+        run: docker logout || true; rm -f "$HOME/.docker/config.json"
       - name: Scan the history for secrets (gitleaks)
         run: scripts/secret-scan.sh
 
@@ -85,6 +89,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The runner image can carry a Docker Hub login that is wrong; then every pull fails with
+      # `401 incorrect username or password` and later `429` (#381). Anonymous pulls work.
+      - name: Docker without a stale login
+        run: docker logout || true; rm -f "$HOME/.docker/config.json"
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
@@ -112,6 +120,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The runner image can carry a Docker Hub login that is wrong; then every pull fails with
+      # `401 incorrect username or password` and later `429` (#381). Anonymous pulls work.
+      - name: Docker without a stale login
+        run: docker logout || true; rm -f "$HOME/.docker/config.json"
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/cache@v6
         with:
