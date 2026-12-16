@@ -6398,3 +6398,26 @@ fn unsplit_all_makes_one_group_and_the_orientation_can_be_turned(cx: &mut TestAp
         .update(|_, cx| window.update(cx, |this, cx| this.change_split_orientation(cx)));
     assert_eq!(ui.window.read_with(&ui.cx, |w, _| w.tabs.group_count()), 1);
 }
+
+#[gpui_kit::test]
+fn the_search_field_of_the_settings_dialog_is_one_line_high(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "settings search",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    open_settings(&mut ui);
+    // A frame is drawn on a resize.
+    ui.cx
+        .simulate_resize(size(px(1000.0), px(crate::metrics::WINDOW_MIN_SIZE.1)));
+    ui.cx.run_until_parked();
+    let field = ui.cx.debug_bounds("settings-field-Search").unwrap();
+    assert!(
+        field.size.height < px(40.0),
+        "the field is {:?} high",
+        field.size.height
+    );
+}
