@@ -523,6 +523,7 @@ impl MainWindow {
                     title,
                     detail,
                     highlights: Vec::new(),
+                    badge: None,
                 });
             }
         }

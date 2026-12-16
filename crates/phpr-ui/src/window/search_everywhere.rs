@@ -3,9 +3,15 @@
 use std::sync::Arc;
 
 use gpui_kit::gpui::{AppContext as _, Context, Window};
+use phpr_lsp::ServerKind;
 
 use super::MainWindow;
-use crate::search_everywhere::{Actions, Files, Provider, Tab, Target, search};
+use crate::search_everywhere::{
+    Actions, Files, Provider, SymbolSource, Symbols, Tab, Target, search,
+};
+
+/// How long a search waits for the server; the first answer of a big project waits for its index.
+const SYMBOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The state of the open popup.
 pub(super) struct Everywhere {
@@ -35,12 +41,38 @@ impl MainWindow {
             recent: self.recent_files.clone(),
             root: self.project_view.read(cx).project_root(),
         };
+        let root = self.project_view.read(cx).project_root();
+        let source = self.symbol_source();
+        let symbols = |classes_only| Symbols {
+            source: source.clone(),
+            root: root.clone(),
+            classes_only,
+        };
         self.everywhere = Some(Everywhere {
             tab,
-            providers: Arc::new(vec![Box::new(files), Box::new(actions)]),
+            providers: Arc::new(vec![
+                Box::new(symbols(true)),
+                Box::new(files),
+                Box::new(symbols(false)),
+                Box::new(actions),
+            ]),
             shown: Vec::new(),
         });
         self.show_popup("Search Everywhere", window, cx);
+    }
+
+    /// Where the popup gets the symbols of the project: the PHP server, asked on the background
+    /// thread of the search. A newer query makes the server drop the older one.
+    fn symbol_source(&self) -> Option<SymbolSource> {
+        let requester = self.intelligence.symbol_requester(ServerKind::Php)?;
+        Some(Arc::new(move |query| {
+            requester
+                .request(query)
+                .recv_timeout(SYMBOL_TIMEOUT)
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
+        }))
     }
 
     /// Searches on a background thread and shows what matches.

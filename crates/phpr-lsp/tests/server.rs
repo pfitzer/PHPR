@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use phpr_editor::TextChange;
-use phpr_lsp::{LanguageServer, LspError, ServerCommand, ServerHandle, ServerProcess};
+use phpr_lsp::{LanguageServer, LspError, ServerCommand, ServerHandle, ServerProcess, SymbolKind};
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -96,6 +96,7 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                         "capabilities": {
                             "textDocumentSync": {"openClose": true, "change": sync_kind},
                             "definitionProvider": true,
+                            "workspaceSymbolProvider": true,
                         }}}),
                     ),
                     "test/echo" => write_message(
@@ -111,6 +112,18 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                             "uri": "file:///project/Target.php",
                             "range": {"start": message["params"]["position"],
                                       "end": message["params"]["position"]}}]}),
+                    ),
+                    // The query `slow` is a question that is never answered.
+                    "workspace/symbol" if message["params"]["query"] == "slow" => {}
+                    "workspace/symbol" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": [{
+                            "name": message["params"]["query"],
+                            "kind": 5,
+                            "containerName": "App",
+                            "location": {"uri": "file:///project/Foo.php",
+                                "range": {"start": {"line": 4, "character": 6},
+                                          "end": {"line": 4, "character": 9}}}}]}),
                     ),
                     "test/crash" => return,
                     "shutdown" => write_message(
@@ -271,6 +284,34 @@ fn definition_returns_the_locations_of_the_server() {
     assert_eq!((found[0].line, found[0].character), (4, 7));
     let sent = &log.find(1, "textDocument/definition")[0];
     assert_eq!(sent["textDocument"]["uri"], "file:///project/a.php");
+}
+
+#[test]
+fn workspace_symbols_come_with_their_container_and_position() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let symbols = server.workspace_symbols("Foo", WAIT, || true).unwrap();
+    assert_eq!(symbols.len(), 1);
+    assert_eq!(symbols[0].name, "Foo");
+    assert_eq!(symbols[0].container, "App");
+    assert_eq!(symbols[0].path, PathBuf::from("/project/Foo.php"));
+    assert_eq!((symbols[0].line, symbols[0].character), (4, 6));
+    assert_eq!(log.find(1, "workspace/symbol")[0], json!({"query": "Foo"}));
+    server.shutdown();
+}
+
+#[test]
+fn a_newer_symbol_query_drops_the_answer_of_an_older_one() {
+    let log = Arc::new(Log::default());
+    let handle = ServerHandle::spawn(server(&log, 2)).unwrap();
+    // The first query is never answered by the server; the second one overtakes it.
+    let stale = handle.workspace_symbols("slow".to_owned());
+    let current = handle.workspace_symbols("Bar".to_owned());
+    let started = Instant::now();
+    assert!(stale.recv_timeout(WAIT).unwrap().unwrap().is_empty());
+    let symbols = current.recv_timeout(WAIT).unwrap().unwrap();
+    assert_eq!(symbols[0].name, "Bar");
+    assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 #[test]
@@ -464,6 +505,58 @@ function make(): Foo { return new Foo(); }
     assert_eq!(usages.len(), 3, "{usages:?}");
     assert!(files.iter().all(|name| name != "Foo.php"), "{files:?}");
     assert!(files.contains(&"A.php".to_owned()) && files.contains(&"B.php".to_owned()));
+}
+
+/// With a real backend (see above): a class, a method and a constant are found as workspace
+/// symbols by a part of their name.
+#[test]
+fn real_backend_finds_workspace_symbols() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-symbols-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("Shop.php");
+    let text = "<?php
+namespace App;
+class ShopOrder {
+    const MAX_ITEMS = 10;
+    public function placeOrder(): void {}
+}
+function make_order(): void {}
+";
+    std::fs::write(&file, text).unwrap();
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&file, text).unwrap();
+    let ask = |server: &mut LanguageServer, query: &str| {
+        let mut symbols = Vec::new();
+        for _ in 0..40 {
+            symbols = server
+                .workspace_symbols(query, WAIT, || true)
+                .unwrap_or_default();
+            if !symbols.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        symbols
+    };
+    let class = ask(&mut server, "shoporder");
+    assert_eq!(class.len(), 1, "{class:?}");
+    assert_eq!(class[0].name, "ShopOrder");
+    assert_eq!(class[0].kind, SymbolKind::Class);
+    assert_eq!(class[0].container, "App");
+    assert_eq!(class[0].line, 2);
+    let method = ask(&mut server, "placeOrd");
+    assert_eq!(method.len(), 1, "{method:?}");
+    assert_eq!(method[0].name, "placeOrder");
+    assert_eq!(method[0].kind, SymbolKind::Method);
+    assert_eq!(method[0].container, "App\\ShopOrder");
+    let constant = ask(&mut server, "MAX");
+    assert_eq!(constant.len(), 1, "{constant:?}");
+    assert_eq!(constant[0].kind, SymbolKind::Constant);
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

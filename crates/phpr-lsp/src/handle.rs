@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use crate::completion::CompletionList;
 use crate::error::LspError;
 use crate::navigation::Location;
 use crate::server::LanguageServer;
+use crate::symbols::WorkspaceSymbol;
 
 /// How long the server gets to answer a navigation request. The first answer of a big project
 /// waits for the index of the server (about 44 s measured on a network share), so this is
@@ -25,8 +26,40 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(200);
 /// The answer to a navigation request.
 pub type NavigationReply = Receiver<Result<Vec<Location>, LspError>>;
 
+/// The answer to a workspace symbol request.
+pub type SymbolReply = Receiver<Result<Vec<WorkspaceSymbol>, LspError>>;
+
 /// The answer to a completion request.
 pub type CompletionReply = Receiver<Result<CompletionList, LspError>>;
+
+/// Asks a [`ServerHandle`] for workspace symbols from any thread; see
+/// [`ServerHandle::symbol_requester`].
+#[derive(Debug, Clone)]
+pub struct SymbolRequester {
+    commands: Option<Sender<Command>>,
+    generation: Arc<AtomicU64>,
+}
+
+impl SymbolRequester {
+    /// Asks for the symbols that match `query`. A newer request makes the answer of an older one
+    /// empty: while the older one is still queued or waited for, it is dropped.
+    #[must_use]
+    pub fn request(&self, query: String) -> SymbolReply {
+        let (reply, answer) = mpsc::channel();
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let command = Command::WorkspaceSymbols {
+            query,
+            generation,
+            reply,
+        };
+        if let Some(commands) = &self.commands
+            && commands.send(command).is_err()
+        {
+            tracing::warn!("the language server worker is gone");
+        }
+        answer
+    }
+}
 
 enum Command {
     Start,
@@ -60,6 +93,12 @@ enum Command {
         character: u32,
         reply: Sender<Result<CompletionList, LspError>>,
     },
+    WorkspaceSymbols {
+        query: String,
+        /// The number of this request among the symbol requests of the handle.
+        generation: u64,
+        reply: Sender<Result<Vec<WorkspaceSymbol>, LspError>>,
+    },
 }
 
 /// The handle of a language server that runs on its own thread. Commands are executed in the
@@ -69,6 +108,8 @@ enum Command {
 pub struct ServerHandle {
     commands: Option<Sender<Command>>,
     closing: Arc<AtomicBool>,
+    /// The number of the newest symbol request; older ones are not worth an answer.
+    symbol_generation: Arc<AtomicU64>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -81,13 +122,16 @@ impl ServerHandle {
         let (commands, inbox) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&closing);
+        let symbol_generation = Arc::new(AtomicU64::new(0));
+        let latest = Arc::clone(&symbol_generation);
         server.cancel_start_on(Arc::clone(&closing));
         let thread = std::thread::Builder::new()
             .name("phpr-lsp-worker".into())
-            .spawn(move || run(server, &inbox, &flag))?;
+            .spawn(move || run(server, &inbox, &flag, &latest))?;
         Ok(ServerHandle {
             commands: Some(commands),
             closing,
+            symbol_generation,
             thread: Some(thread),
         })
     }
@@ -151,6 +195,23 @@ impl ServerHandle {
         answer
     }
 
+    /// Asks for the symbols of the project that match `query`. A newer call makes the answer of
+    /// an older one empty: while the older one is still queued or waited for, it is dropped.
+    #[must_use]
+    pub fn workspace_symbols(&self, query: String) -> SymbolReply {
+        self.symbol_requester().request(query)
+    }
+
+    /// A copy that only asks for workspace symbols, for a search that runs on another thread. It
+    /// does not keep the server alive: after the handle is dropped, requests are not answered.
+    #[must_use]
+    pub fn symbol_requester(&self) -> SymbolRequester {
+        SymbolRequester {
+            commands: self.commands.clone(),
+            generation: Arc::clone(&self.symbol_generation),
+        }
+    }
+
     /// Asks for the suggestions at a position (zero-based line, UTF-16 column).
     #[must_use]
     pub fn completion(&self, path: PathBuf, line: u32, character: u32) -> CompletionReply {
@@ -179,10 +240,18 @@ impl Drop for ServerHandle {
     }
 }
 
-fn run(mut server: LanguageServer, inbox: &Receiver<Command>, closing: &AtomicBool) {
+fn run(
+    mut server: LanguageServer,
+    inbox: &Receiver<Command>,
+    closing: &AtomicBool,
+    latest_symbols: &AtomicU64,
+) {
     loop {
         match inbox.recv_timeout(IDLE_INTERVAL) {
-            Ok(command) => execute(&mut server, command, closing),
+            Ok(command) => execute(&mut server, command, closing, latest_symbols),
+            // Copies of the sender (see `SymbolRequester`) keep the channel open, so an idle
+            // worker also ends when the handle is being dropped.
+            Err(RecvTimeoutError::Timeout) if closing.load(Ordering::SeqCst) => break,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
@@ -201,7 +270,12 @@ fn drain_notifications(server: &LanguageServer) {
     }
 }
 
-fn execute(server: &mut LanguageServer, command: Command, closing: &AtomicBool) {
+fn execute(
+    server: &mut LanguageServer,
+    command: Command,
+    closing: &AtomicBool,
+    latest_symbols: &AtomicU64,
+) {
     match command {
         Command::Start => {
             if let Err(err) = server.start() {
@@ -249,6 +323,26 @@ fn execute(server: &mut LanguageServer, command: Command, closing: &AtomicBool) 
             let result = server.references(&path, line, character, REQUEST_TIMEOUT, || {
                 !closing.load(Ordering::SeqCst)
             });
+            let _ = reply.send(result);
+        }
+        Command::WorkspaceSymbols {
+            query,
+            generation,
+            reply,
+        } => {
+            let current = || latest_symbols.load(Ordering::SeqCst) == generation;
+            let result = if current() {
+                server.workspace_symbols(&query, REQUEST_TIMEOUT, || {
+                    !closing.load(Ordering::SeqCst) && current()
+                })
+            } else {
+                Ok(Vec::new())
+            };
+            // A newer query overtook this one: its answer is of no use.
+            let result = match result {
+                Err(LspError::Cancelled) if !current() => Ok(Vec::new()),
+                result => result,
+            };
             let _ = reply.send(result);
         }
         Command::Completion {
