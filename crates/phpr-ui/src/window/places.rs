@@ -23,6 +23,11 @@ pub(super) enum PlacePopup {
         all: Vec<(Place, PopupItem)>,
         shown: Vec<Place>,
     },
+    /// The run configurations (`Run...`); `shown` are the names of the ones in the list.
+    Runs {
+        all: Vec<(String, PopupItem)>,
+        shown: Vec<String>,
+    },
 }
 
 /// `line` or `line:column`, from 1.
@@ -221,6 +226,34 @@ impl MainWindow {
         self.open_place_popup(kind, title, window, cx);
     }
 
+    /// `Run...` (`Alt+Shift+F10`): the run configurations of the project to choose from.
+    pub(super) fn open_run_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let configurations = self.run_configurations_here(cx);
+        let all = configurations
+            .configurations
+            .iter()
+            .map(|configuration| {
+                let mut detail = configuration.script.clone();
+                if !configuration.arguments.trim().is_empty() {
+                    detail.push(' ');
+                    detail.push_str(configuration.arguments.trim());
+                }
+                let item = PopupItem {
+                    title: configuration.name.clone(),
+                    detail,
+                    highlights: Vec::new(),
+                    badge: Some(('>', 0x62B543)),
+                };
+                (configuration.name.clone(), item)
+            })
+            .collect();
+        let kind = PlacePopup::Runs {
+            all,
+            shown: Vec::new(),
+        };
+        self.open_place_popup(kind, "Run", window, cx);
+    }
+
     pub(super) fn open_recent_locations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = self
             .places
@@ -359,6 +392,22 @@ impl MainWindow {
                 *shown = places;
                 (items, "Nothing to show")
             }
+            Some(PlacePopup::Runs { all, shown }) => {
+                let query = query.to_lowercase();
+                let (names, items): (Vec<String>, Vec<PopupItem>) = all
+                    .iter()
+                    .filter(|(_, item)| {
+                        item.title.to_lowercase().contains(&query)
+                            || item.detail.to_lowercase().contains(&query)
+                    })
+                    .cloned()
+                    .unzip();
+                *shown = names;
+                (
+                    items,
+                    "No run configurations: run a file with Ctrl+Shift+F10",
+                )
+            }
             None => return,
         };
         popup.update(cx, |popup, cx| {
@@ -396,6 +445,11 @@ impl MainWindow {
             Some(PlacePopup::List { shown, .. }) => {
                 if let Some(place) = shown.get(index) {
                     self.go_to_place(place, window, cx);
+                }
+            }
+            Some(PlacePopup::Runs { shown, .. }) => {
+                if let Some(name) = shown.get(index) {
+                    self.run_named(name, window, cx);
                 }
             }
             None => {}

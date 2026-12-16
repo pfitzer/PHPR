@@ -185,6 +185,42 @@ pub struct PathMapping {
     pub local: String,
 }
 
+/// An environment variable of a run configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentVariable {
+    /// The name.
+    pub name: String,
+    /// The value.
+    pub value: String,
+}
+
+/// A way to run a PHP script (`Run | Edit Configurations...`, type `PHP Script`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunConfiguration {
+    /// The name shown in the Run window and in the list of configurations.
+    pub name: String,
+    /// The script, absolute or relative to the working folder; empty to run the arguments alone
+    /// (`-r 'echo 1;'`).
+    pub script: String,
+    /// The arguments for the script, separated by spaces (quotes keep spaces together).
+    pub arguments: String,
+    /// The folder the script runs in; empty for the project folder.
+    pub working_directory: String,
+    /// Variables added to the environment of the script.
+    pub environment: Vec<EnvironmentVariable>,
+}
+
+/// The run configurations of one project and the one that `Run` starts.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunConfigurations {
+    /// The configurations, in the order they were made.
+    pub configurations: Vec<RunConfiguration>,
+    /// The name of the one that `Run` (`Shift+F10`) starts.
+    pub selected: Option<String>,
+}
+
 /// How code is indented. The defaults follow PSR-12.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -425,6 +461,9 @@ pub struct Settings {
     pub watches: BTreeMap<String, Vec<String>>,
     /// The path mappings of the debugger, per project folder.
     pub path_mappings: BTreeMap<String, Vec<PathMapping>>,
+    /// The run configurations, per project folder. They are the user's: a project cannot choose
+    /// what PHPR starts.
+    pub run_configurations: BTreeMap<String, RunConfigurations>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
     /// The last project was closed (`File | Close Project`): the next start shows the Welcome
@@ -455,6 +494,7 @@ impl Default for Settings {
             breakpoints: Vec::new(),
             watches: BTreeMap::new(),
             path_mappings: BTreeMap::new(),
+            run_configurations: BTreeMap::new(),
             recent_projects: Vec::new(),
             project_closed: false,
             reopen_last_project: true,
@@ -517,6 +557,35 @@ mod tests {
             height,
             maximized: false,
         }
+    }
+
+    #[test]
+    fn run_configurations_round_trip_and_older_files_have_none() {
+        let mut settings = Settings::default();
+        settings.run_configurations.insert(
+            "/p".to_owned(),
+            RunConfigurations {
+                configurations: vec![RunConfiguration {
+                    name: "a.php".to_owned(),
+                    script: "a.php".to_owned(),
+                    arguments: "--x 'a b'".to_owned(),
+                    working_directory: String::new(),
+                    environment: vec![EnvironmentVariable {
+                        name: "APP_ENV".to_owned(),
+                        value: "dev".to_owned(),
+                    }],
+                }],
+                selected: Some("a.php".to_owned()),
+            },
+        );
+        let json = serde_json::to_string(&settings).expect("serialize");
+        let back: Settings = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back.run_configurations, settings.run_configurations);
+        let older: Settings = serde_json::from_str(r#"{"version":1}"#).expect("parse");
+        assert!(older.run_configurations.is_empty());
+        // A configuration with only a name is readable.
+        let partial: RunConfiguration = serde_json::from_str(r#"{"name":"x"}"#).expect("parse");
+        assert_eq!(partial.script, "");
     }
 
     #[test]

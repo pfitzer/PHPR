@@ -19,6 +19,7 @@ mod location;
 mod matcher;
 mod move_file;
 mod new_file;
+mod run;
 mod search;
 mod tree;
 mod vfs;
@@ -47,6 +48,7 @@ pub use move_file::{
     MoveError, Transfer, check_name, free_name, move_into, moved_path, rename, transfer,
 };
 pub use new_file::{CreateError, Template, create, namespace_of};
+pub use run::{OutputStream, RunEvent, RunningProcess, split_arguments};
 pub use search::{
     CompiledQuery, FileMatches, LineMatch, MAX_MATCHES, SearchError, SearchEvent, SearchFile,
     SearchHandle, SearchQuery, replace_in_file, start_search,

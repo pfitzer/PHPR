@@ -33,7 +33,7 @@ pub(crate) const WELCOME_ACTIONS: [&str; 2] = [WELCOME_OPEN, WELCOME_REMOVE];
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 95] = [
+const WINDOW_ACTIONS: [&str; 99] = [
     crate::desktop_entry::ACTION,
     "PhprDebugPathMappings",
     "EvaluateExpression",
@@ -45,6 +45,10 @@ const WINDOW_ACTIONS: [&str; 95] = [
     "ToggleLineBreakpoint",
     "Resume",
     "Stop",
+    "Run",
+    "RunClass",
+    "Rerun",
+    "ChooseRunConfiguration",
     "PhpListenDebugAction",
     "ChangesView.Revert",
     "Git.Fetch",

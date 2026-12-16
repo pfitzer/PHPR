@@ -309,6 +309,9 @@ action that appears in the main menu (345 actions). Actions without a shortcut s
 | `MembersPullUp` | Pull Members Up… | – | Refactor |
 | `MemberPushDown` | Push Members Down… | – | Refactor |
 | `InvertBoolean` | Invert Boolean… | – | Refactor |
+| `Run` | Run | `shift F10` | Run |
+| `RunClass` | Run Current File | `control shift F10` | Run |
+| `Rerun` | Rerun | `control F5` | Run |
 | `ChooseRunConfiguration` | Run… | `alt shift F10` | Run |
 | `ChooseDebugConfiguration` | Debug… | `alt shift F9` | Run |
 | `editRunConfigurations` | Edit Configurations… | – | Run |

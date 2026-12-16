@@ -53,6 +53,9 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   `Ctrl+Alt+Shift+N`), Find and Replace in Files (`Ctrl+Shift+F`/`R`).
 - **Refactoring:** [Rename](docs/parity/rename.md) (`Shift+F6`) of PHP classes, functions,
   methods, properties, constants and variables in all files of the project.
+- **Run:** [Run configurations and the Run window](docs/parity/run.md): `Shift+F10`,
+  `Ctrl+Shift+F10` (current file), `Ctrl+F5`, `Alt+Shift+F10`; output with clickable paths, also
+  for projects in WSL.
 - **Problems:** the errors and warnings of the PHP language server, see
   [Problems](docs/parity/problems.md): underlines, the error stripe, the `Problems` window
   (`Alt+6`) for the file and the project, `F2` to the next one.
@@ -89,7 +92,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 ## Not there yet
 
 Among others: refactorings other than Rename, inspections of the IDE (the Problems window shows what the language server finds),
-the commit graph, running and testing, and Docker
+the commit graph, testing, the Edit Configurations dialog, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.
 

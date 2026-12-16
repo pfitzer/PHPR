@@ -124,7 +124,7 @@ impl PhpInterpreter {
         &self.location
     }
 
-    fn place(&self) -> String {
+    pub(crate) fn place(&self) -> String {
         match &self.location {
             Location::Local => "on this system".to_owned(),
             Location::Wsl(wsl) => format!("in the WSL distribution {}", wsl.distro()),
@@ -188,6 +188,16 @@ impl PhpInterpreter {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        self.command_with(args, &[])
+    }
+
+    /// Like [`command`](Self::command), with `variables` added to the environment of the program.
+    #[must_use]
+    pub fn command_with<I, S>(&self, args: I, variables: &[(String, String)]) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
         let args: Vec<OsString> = args
             .into_iter()
             .map(|arg| self.argument(arg.as_ref()))
@@ -196,14 +206,20 @@ impl PhpInterpreter {
             Location::Wsl(wsl) => wsl_shell::command(
                 wsl.distro(),
                 wsl.linux_path(),
-                &[],
+                &variables
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_str()))
+                    .collect::<Vec<_>>(),
                 true,
                 &self.program,
                 args,
             ),
             Location::Local => {
                 let mut command = Command::new(&self.program);
-                command.current_dir(&self.directory).args(args);
+                command
+                    .current_dir(&self.directory)
+                    .args(args)
+                    .envs(variables.iter().map(|(name, value)| (name, value)));
                 #[cfg(windows)]
                 {
                     use std::os::windows::process::CommandExt as _;
@@ -333,7 +349,7 @@ const POLL: Duration = Duration::from_millis(25);
 
 /// What `direnv` says when it does not load a folder's `.envrc` before the user allowed it:
 /// `direnv: error /home/me/app/.envrc is blocked. Run `direnv allow` to approve its content`.
-fn blocked_environment(stderr: &str) -> Option<String> {
+pub(crate) fn blocked_environment(stderr: &str) -> Option<String> {
     stderr
         .lines()
         .find(|line| line.contains("direnv") && line.contains("is blocked"))

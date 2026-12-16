@@ -189,8 +189,30 @@ impl Session {
         }
     }
 
+    /// The run configurations of a project.
+    pub(crate) fn run_configurations(&self, project: &str) -> phpr_settings::RunConfigurations {
+        self.settings
+            .run_configurations
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_run_configurations(
+        &mut self,
+        project: String,
+        configurations: phpr_settings::RunConfigurations,
+    ) {
+        if configurations.configurations.is_empty() {
+            self.settings.run_configurations.remove(&project);
+        } else {
+            self.settings
+                .run_configurations
+                .insert(project, configurations);
+        }
+    }
+
     /// The configured PHP interpreters.
-    #[allow(dead_code, reason = "used by the Run and Test features")]
     pub(crate) fn php_paths(&self) -> phpr_project::PhpPaths {
         phpr_project::PhpPaths {
             local: self.settings.php.path.clone(),

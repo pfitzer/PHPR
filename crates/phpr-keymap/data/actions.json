@@ -2407,6 +2407,24 @@
       ]
     },
     {
+      "id": "Run",
+      "group": "Run",
+      "text": "Run",
+      "description": "Run the selected configuration"
+    },
+    {
+      "id": "RunClass",
+      "group": "Run",
+      "text": "Run Current File",
+      "description": "Run the file in the editor"
+    },
+    {
+      "id": "Rerun",
+      "group": "Run",
+      "text": "Rerun",
+      "description": "Run the last configuration again"
+    },
+    {
       "id": "ChooseRunConfiguration",
       "group": "Run",
       "text": "Run…",

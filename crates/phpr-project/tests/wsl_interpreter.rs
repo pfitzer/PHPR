@@ -156,6 +156,44 @@ fn commands_run_in_the_project_folder_with_paths_translated_both_ways() {
 }
 
 #[test]
+fn a_script_streams_its_output_with_the_environment_and_the_shells_noise_left_out() {
+    let Some(distro) = distro() else { return };
+    let fake = Fake::new(&distro);
+    let project = fake.project();
+    let interpreter = PhpInterpreter::for_directory(&project, &fake.paths());
+    let script = project.join("run.php");
+    let process = interpreter
+        .start(
+            vec![script.into_os_string(), "--exit=4".into()],
+            &[("PHPR_TEST_VAR".to_owned(), "hello".to_owned())],
+        )
+        .unwrap();
+    let (mut out, mut err) = (String::new(), String::new());
+    let last = loop {
+        match process
+            .events()
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap()
+        {
+            phpr_project::RunEvent::Output { stream, text } => match stream {
+                phpr_project::OutputStream::Stdout => out.push_str(&text),
+                phpr_project::OutputStream::Stderr => err.push_str(&text),
+            },
+            last => break last,
+        }
+    };
+    assert!(
+        out.contains(&format!("arg:{}/run.php", fake.folder)),
+        "{out}"
+    );
+    assert_eq!(
+        err.trim(),
+        format!("PHP Warning: x in {}/src/a.php on line 3", fake.folder)
+    );
+    assert_eq!(last, phpr_project::RunEvent::Finished { code: Some(4) });
+}
+
+#[test]
 fn a_missing_interpreter_is_not_found() {
     let Some(distro) = distro() else { return };
     let fake = Fake::new(&distro);
