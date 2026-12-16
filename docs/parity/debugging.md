@@ -49,6 +49,12 @@ circle), not PhpStorm's icon.
 - `F9` runs on to the next breakpoint or to the end; `Ctrl+F2` ends the session (the script runs on
   without a debugger). Setting or removing a breakpoint while stopped reaches Xdebug at once.
 
+## Starting a script with the debugger (#369)
+
+`Debug` (`Shift+F9`), `Debug Current File` (`Ctrl+Shift+F9`) and `Debug...` (`Alt+Shift+F9`) start a
+run configuration with Xdebug options that connect to PHPR, so that no `php.ini` or browser
+extension is needed; see [run.md](run.md#debug-369).
+
 ## `Incoming Connection From Xdebug` (#243)
 
 Layout and texts are from a screenshot of PhpStorm 2026.3 (Darcula).

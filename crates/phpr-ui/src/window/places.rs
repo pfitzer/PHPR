@@ -27,6 +27,8 @@ pub(super) enum PlacePopup {
     Runs {
         all: Vec<(String, PopupItem)>,
         shown: Vec<String>,
+        /// `Debug...`: the choice is started with the debugger.
+        debug: bool,
     },
 }
 
@@ -227,7 +229,12 @@ impl MainWindow {
     }
 
     /// `Run...` (`Alt+Shift+F10`): the run configurations of the project to choose from.
-    pub(super) fn open_run_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_run_chooser(
+        &mut self,
+        debug: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let configurations = self.run_configurations_here(cx);
         let all = configurations
             .configurations
@@ -250,8 +257,9 @@ impl MainWindow {
         let kind = PlacePopup::Runs {
             all,
             shown: Vec::new(),
+            debug,
         };
-        self.open_place_popup(kind, "Run", window, cx);
+        self.open_place_popup(kind, if debug { "Debug" } else { "Run" }, window, cx);
     }
 
     pub(super) fn open_recent_locations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -392,7 +400,7 @@ impl MainWindow {
                 *shown = places;
                 (items, "Nothing to show")
             }
-            Some(PlacePopup::Runs { all, shown }) => {
+            Some(PlacePopup::Runs { all, shown, .. }) => {
                 let query = query.to_lowercase();
                 let (names, items): (Vec<String>, Vec<PopupItem>) = all
                     .iter()
@@ -447,9 +455,14 @@ impl MainWindow {
                     self.go_to_place(place, window, cx);
                 }
             }
-            Some(PlacePopup::Runs { shown, .. }) => {
+            Some(PlacePopup::Runs { shown, debug, .. }) => {
                 if let Some(name) = shown.get(index) {
-                    self.run_named(name, window, cx);
+                    let mode = if debug {
+                        super::running::RunMode::Debug
+                    } else {
+                        super::running::RunMode::Run
+                    };
+                    self.run_named(name, mode, window, cx);
                 }
             }
             None => {}

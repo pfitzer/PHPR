@@ -55,7 +55,7 @@ Shortcuts are those of PhpStorm's default keymap for Windows and Linux.
   methods, properties, constants and variables in all files of the project.
 - **Run:** [Run configurations and the Run window](docs/parity/run.md): `Shift+F10`,
   `Ctrl+Shift+F10` (current file), `Ctrl+F5`, `Alt+Shift+F10`; output with clickable paths, also
-  for projects in WSL.
+  for projects in WSL; `Shift+F9` and `Ctrl+Shift+F9` start the script with the debugger.
 - **Problems:** the errors and warnings of the PHP language server, see
   [Problems](docs/parity/problems.md): underlines, the error stripe, the `Problems` window
   (`Alt+6`) for the file and the project, `F2` to the next one.

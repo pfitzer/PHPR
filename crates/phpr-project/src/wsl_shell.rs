@@ -74,3 +74,51 @@ where
     }
     command
 }
+
+/// What `ip route` prints for the default route: `default via 172.20.0.1 dev eth0`.
+const DEFAULT_GATEWAY: &str = "ip route show default 2>/dev/null | awk '{ print $3; exit }'";
+
+/// The address of the gateway in the answer of [`DEFAULT_GATEWAY`]: one IP address on a line.
+#[must_use]
+pub fn parse_gateway(output: &str) -> Option<String> {
+    let line = output.lines().find(|line| !line.trim().is_empty())?.trim();
+    line.parse::<std::net::IpAddr>()
+        .ok()
+        .map(|ip| ip.to_string())
+}
+
+/// The address under which a program in `distro` reaches Windows: the default gateway of the
+/// distribution, which is the host in the default (NAT) network mode of WSL 2. `None` if the
+/// distribution does not say. Blocks; call it off the UI thread.
+#[must_use]
+pub fn windows_host(distro: &str) -> Option<String> {
+    let mut command = Command::new("wsl.exe");
+    command.args(["-d", distro, "--exec", "sh", "-c", DEFAULT_GATEWAY]);
+    command.env("WSL_UTF8", "1");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // CREATE_NO_WINDOW
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().ok()?;
+    parse_gateway(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gateway_is_one_address_on_a_line() {
+        assert_eq!(parse_gateway("172.20.0.1\n").as_deref(), Some("172.20.0.1"));
+        assert_eq!(
+            parse_gateway("\n  10.0.0.2  \n").as_deref(),
+            Some("10.0.0.2")
+        );
+        assert_eq!(parse_gateway("fe80::1\n").as_deref(), Some("fe80::1"));
+        for text in ["", "\n", "eth0\n", "default via 1.2.3.4", "1.2.3"] {
+            assert_eq!(parse_gateway(text), None, "{text:?}");
+        }
+    }
+}

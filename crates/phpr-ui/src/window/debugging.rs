@@ -91,6 +91,11 @@ pub(super) struct Debugging {
     polling: bool,
     /// The address to listen on instead of the usual one (`PHPR_DEBUG_ADDR`).
     pub(super) address: Option<SocketAddr>,
+    /// The mappings of a script that PHPR started with the debugger itself: the connection that
+    /// comes from it is accepted without asking.
+    pub(super) launch: Vec<Mapping>,
+    /// The last run was started with the debugger (`Rerun` does the same again).
+    pub(super) debug_run: bool,
 }
 
 impl Default for Debugging {
@@ -114,6 +119,8 @@ impl Default for Debugging {
             address: std::env::var(ADDRESS_ENV)
                 .ok()
                 .and_then(|text| text.parse().ok()),
+            launch: Vec::new(),
+            debug_run: false,
         }
     }
 }
@@ -313,6 +320,7 @@ impl MainWindow {
             }
             Event::Finished { error, .. } => {
                 self.debugging.session = None;
+                self.debugging.launch.clear();
                 self.debugging.paused = false;
                 self.debugging.stopped = None;
                 self.debugging.frames.clear();
@@ -361,8 +369,17 @@ impl MainWindow {
             return;
         };
         let map = self.stored_path_map(&key);
-        if map.to_local(&incoming.init().file_uri).is_some() {
+        let uri = incoming.init().file_uri.clone();
+        if map.to_local(&uri).is_some() {
             self.start_session(incoming, map, cx);
+        } else if PathMap::new(self.debugging.launch.clone())
+            .to_local(&uri)
+            .is_some()
+        {
+            // The script that PHPR started itself: its folders are known.
+            let mut mappings = self.debugging.launch.clone();
+            mappings.extend(map.mappings().iter().cloned());
+            self.start_session(incoming, PathMap::new(mappings), cx);
         } else {
             self.debugging.pending = Some(Box::new(incoming));
             self.pending_connection_dialog(window, cx);
