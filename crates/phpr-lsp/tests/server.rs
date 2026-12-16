@@ -103,6 +103,7 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                         "capabilities": {
                             "textDocumentSync": {"openClose": true, "change": sync_kind},
                             "definitionProvider": true,
+                            "renameProvider": {"prepareProvider": true},
                             "diagnosticProvider": {"workspaceDiagnostics": true},
                             "workspaceSymbolProvider": true,
                         }}}),
@@ -144,6 +145,36 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                             "location": {"uri": "file:///project/Foo.php",
                                 "range": {"start": {"line": 4, "character": 6},
                                           "end": {"line": 4, "character": 9}}}}]}),
+                    ),
+                    "textDocument/prepareRename" if message["params"]["position"]["line"] == 0 => {
+                        write_message(
+                            &mut server_out,
+                            &json!({"jsonrpc": "2.0", "id": message["id"], "result": null}),
+                        );
+                    }
+                    "textDocument/prepareRename" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                            "range": {"start": {"line": 1, "character": 6},
+                                      "end": {"line": 1, "character": 9}},
+                            "placeholder": "Foo"}}),
+                    ),
+                    "textDocument/rename" if message["params"]["newName"] == "1bad" => {
+                        write_message(
+                            &mut server_out,
+                            &json!({"jsonrpc": "2.0", "id": message["id"],
+                                "error": {"code": -32602, "message": "Invalid name"}}),
+                        );
+                    }
+                    "textDocument/rename" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": {"changes": {
+                            "file:///project/A.php": [{"newText": message["params"]["newName"],
+                                "range": {"start": {"line": 1, "character": 6},
+                                          "end": {"line": 1, "character": 9}}}],
+                            "file:///project/B.php": [{"newText": message["params"]["newName"],
+                                "range": {"start": {"line": 2, "character": 9},
+                                          "end": {"line": 2, "character": 12}}}]}}}),
                     ),
                     "test/crash" => return,
                     "shutdown" => write_message(
@@ -384,6 +415,87 @@ fn a_newer_symbol_query_drops_the_answer_of_an_older_one() {
     let symbols = current.recv_timeout(WAIT).unwrap().unwrap();
     assert_eq!(symbols[0].name, "Bar");
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn rename_asks_first_and_returns_the_changes_of_all_files() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let file = Path::new("/project/A.php");
+    // Nothing to rename on line 0.
+    assert!(
+        server
+            .prepare_rename(file, 0, 1, WAIT, || true)
+            .unwrap()
+            .is_none()
+    );
+    let prepared = server
+        .prepare_rename(file, 1, 7, WAIT, || true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.placeholder.as_deref(), Some("Foo"));
+    let edit = server.rename(file, 1, 7, "Bar", WAIT, || true).unwrap();
+    assert_eq!(edit.files.len(), 2);
+    assert_eq!(edit.count(), 2);
+    assert_eq!(edit.files[0].edits[0].new_text, "Bar");
+    // The server's refusal comes with its message.
+    let err = server
+        .rename(file, 1, 7, "1bad", WAIT, || true)
+        .unwrap_err();
+    assert!(err.to_string().contains("Invalid name"), "{err}");
+    server.shutdown();
+}
+
+/// With a real backend (see above): renaming a class changes its declaration and its usages in
+/// another file; a method and a variable are renamed too.
+#[test]
+fn real_backend_renames_a_class_a_method_and_a_variable() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-rename-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let a = root.join("A.php");
+    let b = root.join("B.php");
+    let text_a = "<?php
+class Foo { public function bar(): void {} }
+";
+    let text_b = "<?php
+require_once 'A.php';
+$x = new Foo();
+$x->bar();
+$v = 1; echo $v;
+";
+    std::fs::write(&a, text_a).unwrap();
+    std::fs::write(&b, text_b).unwrap();
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&a, text_a).unwrap();
+    server.open_document(&b, text_b).unwrap();
+    let ask = |server: &mut LanguageServer, file: &Path, line, character, name: &str| {
+        let mut edit = phpr_lsp::WorkspaceEdit::default();
+        for _ in 0..40 {
+            edit = server
+                .rename(file, line, character, name, WAIT, || true)
+                .unwrap();
+            if edit.count() > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        edit
+    };
+    let class = ask(&mut server, &a, 1, 7, "Renamed");
+    let method = ask(&mut server, &b, 3, 5, "renamed");
+    let variable = ask(&mut server, &b, 4, 1, "w");
+    let prepared = server.prepare_rename(&b, 4, 1, WAIT, || true).unwrap();
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(class.files.len(), 2, "{class:?}");
+    assert_eq!(class.count(), 2);
+    assert_eq!(method.files.len(), 2, "{method:?}");
+    assert_eq!(variable.files.len(), 1, "{variable:?}");
+    assert_eq!(variable.count(), 2);
+    assert!(prepared.is_some());
 }
 
 #[test]

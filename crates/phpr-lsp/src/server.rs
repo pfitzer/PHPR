@@ -23,6 +23,9 @@ use crate::error::LspError;
 use crate::navigation::{Location, parse_locations, position_params, references_params};
 use crate::paths::Paths;
 use crate::process::{ServerCommand, ServerProcess};
+use crate::rename::{
+    PrepareRename, WorkspaceEdit, parse_prepare_rename, parse_workspace_edit, rename_params,
+};
 use crate::symbols::{WorkspaceSymbol, parse_workspace_symbols, workspace_symbol_params};
 use crate::sync::{DocumentSync, Outgoing};
 use phpr_project::{
@@ -366,6 +369,74 @@ impl LanguageServer {
             .request("workspace/symbol", workspace_symbol_params(query))?
             .wait_while(timeout, keep_waiting)?;
         Ok(parse_workspace_symbols(&answer, |uri| paths.path(uri)))
+    }
+
+    /// Whether the symbol at a position can be renamed, and under which name it is known;
+    /// `None` if it cannot (or the server does not rename).
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition); an error answer of the server (it says why the
+    /// symbol cannot be renamed) is [`LspError::Server`].
+    pub fn prepare_rename(
+        &mut self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Option<PrepareRename>, LspError> {
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(None);
+        };
+        let (client, _) = self.ensure_running()?;
+        let capabilities = client.capabilities();
+        if !capabilities.rename {
+            return Ok(None);
+        }
+        if !capabilities.rename_prepare {
+            return Ok(Some(PrepareRename {
+                range: None,
+                placeholder: None,
+            }));
+        }
+        let answer = client
+            .request(
+                "textDocument/prepareRename",
+                position_params(&uri, line, character),
+            )?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_prepare_rename(&answer))
+    }
+
+    /// The changes that rename the symbol at a position to `new_name`. Empty if the server does
+    /// not rename.
+    ///
+    /// # Errors
+    /// As [`prepare_rename`](Self::prepare_rename): the server refuses a name it does not like.
+    pub fn rename(
+        &mut self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        new_name: &str,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<WorkspaceEdit, LspError> {
+        let paths = self.paths.clone();
+        let Some(uri) = paths.uri(path) else {
+            return Ok(WorkspaceEdit::default());
+        };
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().rename {
+            return Ok(WorkspaceEdit::default());
+        }
+        let answer = client
+            .request(
+                "textDocument/rename",
+                rename_params(&uri, line, character, new_name),
+            )?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_workspace_edit(&answer, |uri| paths.path(uri)))
     }
 
     /// The suggestions at a position. Empty if the server does not support completion.

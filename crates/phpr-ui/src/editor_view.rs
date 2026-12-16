@@ -40,6 +40,7 @@ mod folds;
 pub(crate) mod highlight;
 mod hovering;
 mod problems;
+mod renaming;
 mod searching;
 mod wrapping;
 
