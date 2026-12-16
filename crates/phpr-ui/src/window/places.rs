@@ -189,6 +189,38 @@ impl MainWindow {
         }
     }
 
+    /// The popup of `Show Usages`: one row per line with usages.
+    pub(super) fn open_usages_popup(
+        &mut self,
+        title: &str,
+        rows: Vec<crate::navigation::UsageRow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let all = rows
+            .into_iter()
+            .map(|row| {
+                let place = Place {
+                    path: row.path,
+                    line: row.line,
+                    column: row.column,
+                };
+                let item = PopupItem {
+                    title: row.text,
+                    detail: format!("{}:{}", row.display, row.line + 1),
+                    highlights: row.highlights,
+                    badge: None,
+                };
+                (place, item)
+            })
+            .collect();
+        let kind = PlacePopup::List {
+            all,
+            shown: Vec::new(),
+        };
+        self.open_place_popup(kind, title, window, cx);
+    }
+
     pub(super) fn open_recent_locations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = self
             .places

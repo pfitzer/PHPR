@@ -844,6 +844,15 @@
       "description": "Show usages of the symbol at caret"
     },
     {
+      "id": "HighlightUsagesInFile",
+      "group": "Navigate",
+      "text": "_Highlight Usages in File",
+      "description": "Highlight usages of the symbol at caret in the file",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
       "id": "FindUsages",
       "group": "Navigate",
       "text": "Find _Usages",

@@ -16,7 +16,9 @@ use crate::client::LanguageClient;
 use crate::completion::{CompletionList, parse_completion};
 use crate::connection::{Notification, PendingRequest};
 use crate::error::LspError;
-use crate::navigation::{Location, parse_locations, position_params, references_params};
+use crate::navigation::{
+    Highlight, Location, parse_highlights, parse_locations, position_params, references_params,
+};
 use crate::paths::Paths;
 use crate::process::{ServerCommand, ServerProcess};
 use crate::symbols::{WorkspaceSymbol, parse_workspace_symbols, workspace_symbol_params};
@@ -317,6 +319,35 @@ impl LanguageServer {
             .request("workspace/symbol", workspace_symbol_params(query))?
             .wait_while(timeout, keep_waiting)?;
         Ok(parse_workspace_symbols(&answer, |uri| paths.path(uri)))
+    }
+
+    /// The places in the document where the symbol at a position occurs. Empty if the server
+    /// does not support highlights.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn document_highlights(
+        &mut self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Vec<Highlight>, LspError> {
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(Vec::new());
+        };
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().document_highlight {
+            return Ok(Vec::new());
+        }
+        let answer = client
+            .request(
+                "textDocument/documentHighlight",
+                position_params(&uri, line, character),
+            )?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_highlights(&answer))
     }
 
     /// The suggestions at a position. Empty if the server does not support completion.

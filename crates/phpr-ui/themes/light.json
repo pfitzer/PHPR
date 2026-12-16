@@ -59,6 +59,7 @@
     "execution_text": "#FFFFFF",
     "execution_line": "#2154A6",
     "error": "#CF5B56",
+    "usage_highlight": "#E4E4FF",
     "right_margin": "#E0E0E0",
     "whitespace": "#ADADAD",
     "matched_brace": "#93D9D9"

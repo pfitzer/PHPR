@@ -492,6 +492,103 @@ fn go_to_class_and_symbol_open_their_tabs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn show_usages_lists_the_lines_filters_them_and_opens_one(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "show-usages",
+        "<?php
+new Foo();
+$a = new Foo();
+",
+    );
+    let path = ui.dir.join("test.php");
+    let rows = vec![
+        crate::navigation::UsageRow {
+            path: path.clone(),
+            display: "test.php".to_owned(),
+            line: 1,
+            column: 4,
+            text: "new Foo();".to_owned(),
+            highlights: vec![4, 5, 6],
+        },
+        crate::navigation::UsageRow {
+            path,
+            display: "test.php".to_owned(),
+            line: 2,
+            column: 9,
+            text: "$a = new Foo();".to_owned(),
+            highlights: vec![],
+        },
+    ];
+    let window = ui.window.clone();
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| {
+            w.open_usages_popup("Usages of Foo", rows, handle, cx)
+        });
+    });
+    ui.cx.run_until_parked();
+    assert_eq!(
+        popup_titles(&ui),
+        Some(vec!["new Foo();".to_owned(), "$a = new Foo();".to_owned()])
+    );
+    ui.type_text("$a");
+    assert_eq!(popup_titles(&ui), Some(vec!["$a = new Foo();".to_owned()]));
+    ui.keys("enter");
+    assert!(popup_titles(&ui).is_none());
+    let caret = ui.window.read_with(&ui.cx, |w, cx| {
+        let position = w.active_editor().unwrap().read(cx).caret_position();
+        (position.line, position.column)
+    });
+    assert_eq!(caret, (2, 9));
+}
+
+#[gpui_kit::test]
+fn highlighted_usages_go_with_escape_and_with_an_edit(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "highlight-usages",
+        "<?php
+new Foo();
+",
+    );
+    let place = phpr_lsp::Highlight {
+        line: 1,
+        character: 4,
+        end_line: 1,
+        end_character: 7,
+    };
+    let marked = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .unwrap()
+                .read(cx)
+                .usage_highlights()
+                .to_vec()
+        })
+    };
+    let window = ui.window.clone();
+    let mark = |ui: &mut Ui| {
+        ui.cx.update(|_, cx| {
+            window.update(cx, |w, cx| {
+                if let Some(editor) = w.active_editor().cloned() {
+                    editor.update(cx, |editor, cx| {
+                        editor.set_usage_highlights(std::slice::from_ref(&place), cx);
+                    });
+                }
+            });
+        });
+    };
+    mark(&mut ui);
+    // The second line starts at char 6; the name is at 4..7 of it.
+    assert_eq!(marked(&ui), vec![10..13]);
+    ui.keys("escape");
+    assert!(marked(&ui).is_empty());
+    mark(&mut ui);
+    ui.type_text("x");
+    assert!(marked(&ui).is_empty());
+}
+
+#[gpui_kit::test]
 fn find_action_starts_on_the_actions(cx: &mut TestAppContext) {
     let mut ui = Ui::open(
         cx,

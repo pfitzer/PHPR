@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use phpr_editor::TextChange;
 use phpr_syntax::Language;
 
-use crate::handle::{CompletionReply, NavigationReply, ServerHandle, SymbolRequester};
+use crate::handle::{
+    CompletionReply, HighlightReply, NavigationReply, ServerHandle, SymbolRequester,
+};
 
 /// The kind of server that handles a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -124,6 +126,19 @@ impl ServerSet {
     #[must_use]
     pub fn symbol_requester(&self, kind: ServerKind) -> Option<SymbolRequester> {
         Some(self.handles.get(&kind)?.symbol_requester())
+    }
+
+    /// Asks the server of the file where the symbol at a position occurs in the file; `None` if
+    /// no server handles the file.
+    #[must_use]
+    pub fn document_highlights(
+        &self,
+        path: PathBuf,
+        line: u32,
+        character: u32,
+    ) -> Option<HighlightReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.document_highlights(path, line, character))
     }
 
     /// Asks the server of the file for suggestions; `None` if no server handles the file.

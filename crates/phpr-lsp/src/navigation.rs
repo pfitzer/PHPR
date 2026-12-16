@@ -34,6 +34,46 @@ pub fn references_params(uri: &str, line: u32, character: u32) -> Value {
     params
 }
 
+/// A range of the same file where the symbol at a position occurs (`documentHighlight`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Highlight {
+    /// Zero-based line of the start.
+    pub line: u32,
+    /// Zero-based column of the start in UTF-16 code units.
+    pub character: u32,
+    /// Zero-based line of the end.
+    pub end_line: u32,
+    /// Zero-based column of the end in UTF-16 code units.
+    pub end_character: u32,
+}
+
+/// The ranges in the answer to `textDocument/documentHighlight`; broken entries are skipped.
+#[must_use]
+pub fn parse_highlights(result: &Value) -> Vec<Highlight> {
+    let Some(entries) = result.as_array() else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let range = entry.get("range")?;
+            let number = |end: &str, field: &str| {
+                range
+                    .get(end)?
+                    .get(field)?
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+            };
+            Some(Highlight {
+                line: number("start", "line")?,
+                character: number("start", "character")?,
+                end_line: number("end", "line")?,
+                end_character: number("end", "character")?,
+            })
+        })
+        .collect()
+}
+
 /// The targets in the answer to `textDocument/definition`: a `Location`, a list of `Location`s or
 /// of `LocationLink`s, or `null`. Entries that do not point to a local file are skipped and
 /// duplicates are removed; the order of the server is kept.
@@ -98,6 +138,22 @@ mod tests {
         assert_eq!(params["context"]["includeDeclaration"], false);
         assert_eq!(params["position"]["line"], 2);
         assert_eq!(params["textDocument"]["uri"], "file:///a.php");
+    }
+
+    #[test]
+    fn parses_the_ranges_of_a_highlight_answer() {
+        let result = json!([
+            {"range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 7}},
+             "kind": 2},
+            {"range": {"start": {"line": 5, "character": 0}, "end": {"line": 5, "character": 3}}},
+            {"kind": 1},
+            {"range": {"start": {"line": -1, "character": 0}, "end": {"line": 0, "character": 0}}},
+        ]);
+        let found = parse_highlights(&result);
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].line, found[0].character), (1, 4));
+        assert_eq!((found[1].end_line, found[1].end_character), (5, 3));
+        assert!(parse_highlights(&Value::Null).is_empty());
     }
 
     #[test]

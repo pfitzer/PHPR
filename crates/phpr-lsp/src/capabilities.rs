@@ -25,6 +25,8 @@ pub struct ServerCapabilities {
     pub references: bool,
     /// `textDocument/hover`.
     pub hover: bool,
+    /// `textDocument/documentHighlight`.
+    pub document_highlight: bool,
     /// `textDocument/completion`.
     pub completion: bool,
     /// Characters that open the completion popup by themselves.
@@ -76,6 +78,7 @@ impl ServerCapabilities {
             definition: provider("definitionProvider"),
             references: provider("referencesProvider"),
             hover: provider("hoverProvider"),
+            document_highlight: provider("documentHighlightProvider"),
             completion: provider("completionProvider"),
             completion_triggers,
             signature_help: provider("signatureHelpProvider"),
@@ -113,6 +116,7 @@ pub fn client_capabilities() -> Value {
                 "documentationFormat": ["markdown", "plaintext"]}},
             "definition": {"linkSupport": false},
             "references": {},
+            "documentHighlight": {"dynamicRegistration": false},
             "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
             "rename": {"prepareSupport": false},
             "publishDiagnostics": {"relatedInformation": true},

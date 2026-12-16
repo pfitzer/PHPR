@@ -27,8 +27,10 @@ pub use client::LanguageClient;
 pub use completion::{AdditionalEdit, CompletionItem, CompletionList};
 pub use connection::{Connection, Notification, PendingRequest, ResponseError};
 pub use error::LspError;
-pub use handle::{CompletionReply, NavigationReply, ServerHandle, SymbolReply, SymbolRequester};
-pub use navigation::Location;
+pub use handle::{
+    CompletionReply, HighlightReply, NavigationReply, ServerHandle, SymbolReply, SymbolRequester,
+};
+pub use navigation::{Highlight, Location};
 pub use phpr_project::InstallError;
 pub use process::{ServerCommand, ServerProcess};
 pub use server::{LanguageServer, Launcher};

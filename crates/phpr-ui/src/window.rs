@@ -1749,6 +1749,16 @@ impl MainWindow {
                         self.go_to_declaration(&editor, None, window, cx);
                     }
                 }
+                "ShowUsages" => {
+                    if let Some(editor) = self.active_editor().cloned() {
+                        self.show_usages(&editor, window, cx);
+                    }
+                }
+                "HighlightUsagesInFile" => {
+                    if let Some(editor) = self.active_editor().cloned() {
+                        self.highlight_usages(&editor, cx);
+                    }
+                }
                 "FindUsages" => {
                     if let Some(editor) = self.active_editor().cloned() {
                         self.find_usages(&editor, window, cx);
