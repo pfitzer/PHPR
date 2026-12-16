@@ -1202,6 +1202,129 @@ fn debug_without_a_trusted_project_or_file_does_not_listen(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_edit_configurations_dialog_adds_changes_copies_removes_and_checks(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "edit-runs", "<?php\n", Settings::default(), true);
+    std::fs::write(ui.dir.join("b.php"), "<?php").unwrap();
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_run_config_dialog(w, cx)));
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.run_dialog.is_some()));
+    let key = ui.dir.to_string_lossy().into_owned();
+    let stored = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.run_configurations(&key))
+    };
+    // Two configurations: the first for `b.php` with arguments and a variable, the second a copy.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.run_dialog.as_mut().unwrap();
+            dialog.add(false);
+            dialog.type_into(0, "Build");
+            dialog.type_into(1, "b.php");
+            dialog.type_into(2, "--fast 'a b'");
+            dialog.type_into(4, "APP_ENV=dev;X=1");
+            dialog.add(true);
+            assert_eq!(dialog.names(), ["Build", "Build 2"]);
+        });
+    });
+    // A repeated name is refused, and nothing is written.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            w.run_dialog.as_mut().unwrap().type_into(0, "Build");
+        });
+    });
+    ui.keys("enter");
+    assert!(
+        ui.window.read_with(&ui.cx, |w, _| w.run_dialog.is_some()),
+        "the dialog stays"
+    );
+    let problem = ui.window.read_with(&ui.cx, |w, _| {
+        w.run_dialog.as_ref().unwrap().problem().map(str::to_owned)
+    });
+    assert!(problem.unwrap_or_default().contains("two configurations"));
+    assert!(stored(&ui).configurations.is_empty());
+    // A free name, and `OK` keeps both and selects the one that is shown.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            w.run_dialog.as_mut().unwrap().type_into(0, "Build again");
+        });
+    });
+    ui.keys("enter");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.run_dialog.is_none()));
+    let saved = stored(&ui);
+    assert_eq!(saved.configurations.len(), 2);
+    assert_eq!(saved.selected.as_deref(), Some("Build again"));
+    let first = &saved.configurations[0];
+    assert_eq!(
+        (first.name.as_str(), first.script.as_str()),
+        ("Build", "b.php")
+    );
+    assert_eq!(first.arguments, "--fast 'a b'");
+    assert_eq!(first.environment.len(), 2);
+    assert_eq!(first.environment[0].name, "APP_ENV");
+    // Open again, remove the shown one, and `Escape` writes nothing.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_run_config_dialog(w, cx)));
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| w.run_dialog.as_mut().unwrap().remove());
+    });
+    ui.keys("escape");
+    assert_eq!(stored(&ui).configurations.len(), 2);
+}
+
+#[gpui_kit::test]
+fn the_run_widget_shows_the_selected_configuration_and_its_selector_chooses_without_running(
+    cx: &mut TestAppContext,
+) {
+    let (settings, _) = run_stand_in("run-widget", false);
+    let mut ui = Ui::start(cx, "run-widget", "<?php\n", settings, true);
+    open_test_file(&mut ui);
+    let label = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.run_selector_label(cx))
+    };
+    assert_eq!(label(&ui), "Current File");
+    // Running the file makes its configuration the selected one.
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    assert_eq!(label(&ui), "test.php");
+    // The selector lists the configurations and `Edit Configurations...`.
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.open_run_chooser(super::running::RunChoice::Select, w, cx);
+        });
+    });
+    assert_eq!(
+        popup_titles(&ui),
+        Some(vec![
+            "test.php".to_owned(),
+            "Edit Configurations...".to_owned()
+        ])
+    );
+    let runs = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.run_view.read(cx).runs())
+    };
+    let before = runs(&ui);
+    ui.keys("enter");
+    // Choosing only selects: no new run.
+    assert_eq!(runs(&ui), before);
+    // The last row opens the dialog.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.open_run_chooser(super::running::RunChoice::Select, w, cx);
+        });
+    });
+    ui.keys("down enter");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.run_dialog.is_some()));
+}
+
+#[gpui_kit::test]
 fn find_action_starts_on_the_actions(cx: &mut TestAppContext) {
     let mut ui = Ui::open(
         cx,

@@ -92,7 +92,7 @@ PhpStorm. Much of it has not been compared side by side yet.
 ## Not there yet
 
 Among others: refactorings other than Rename, inspections of the IDE (the Problems window shows what the language server finds),
-the commit graph, testing, the Edit Configurations dialog, and Docker
+the commit graph, testing, and Docker
 interpreters. Of the WSL support the language
 server, file watching and the terminal exist so far. The other tool windows are empty.
 

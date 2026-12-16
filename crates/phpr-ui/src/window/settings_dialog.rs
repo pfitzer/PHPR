@@ -402,7 +402,12 @@ impl MainWindow {
     }
 
     /// A text field of the dialog: the text with a caret while it has the keyboard.
-    fn settings_field(&self, field: &TextField, active: bool, placeholder: &str) -> AnyElement {
+    pub(super) fn settings_field(
+        &self,
+        field: &TextField,
+        active: bool,
+        placeholder: &str,
+    ) -> AnyElement {
         let ui = &self.theme.ui;
         let (before, selected, after) = field.split3();
         let selector = format!("settings-field-{placeholder}");
@@ -448,7 +453,7 @@ impl MainWindow {
     }
 
     /// A button.
-    fn settings_button(
+    pub(super) fn settings_button(
         &self,
         id: &'static str,
         text: &'static str,

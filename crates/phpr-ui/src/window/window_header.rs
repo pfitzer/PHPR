@@ -109,7 +109,12 @@ impl MainWindow {
     /// The menu bar, with window controls and a draggable area under client-side decorations.
     pub(super) fn window_header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.draws_window_header(window) {
-            return self.menu_bar(Vec::new(), cx).into_any_element();
+            let widget = self.run_widget(cx);
+            return self
+                .menu_bar(Vec::new(), cx)
+                .child(div().flex_1().h_full())
+                .children(widget)
+                .into_any_element();
         }
         let layout = cx.button_layout().unwrap_or_else(default_layout);
         let buttons = header_buttons(layout, window.window_controls());
@@ -180,9 +185,11 @@ impl MainWindow {
             32.0
         };
         let reserved = div().flex_none().w(px(width * count as f32));
+        let widget = self.run_widget(cx);
         self.menu_bar(left, cx)
             .relative()
             .child(drag_area)
+            .children(widget)
             .child(reserved)
             .child(controls)
             .into_any_element()

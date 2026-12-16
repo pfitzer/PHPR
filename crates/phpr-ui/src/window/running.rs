@@ -23,6 +23,17 @@ pub(super) enum RunMode {
     Debug,
 }
 
+/// What choosing a configuration in the list does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RunChoice {
+    /// `Run...`: runs it.
+    Run,
+    /// `Debug...`: debugs it.
+    Debug,
+    /// The selector of the run widget: only makes it the selected one.
+    Select,
+}
+
 /// The script of a configuration, made absolute against the working folder; `None` for a
 /// configuration without one.
 pub(super) fn script_path(configuration: &RunConfiguration, working: &Path) -> Option<PathBuf> {
@@ -363,6 +374,18 @@ impl MainWindow {
         }
         self.run_view.update(cx, |view, cx| view.stop(cx));
         true
+    }
+
+    /// Makes the configuration of that name the selected one, without running it.
+    pub(super) fn select_named(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some((_, key)) = self.run_key(cx) else {
+            return;
+        };
+        let all = self.session.run_configurations(&key);
+        if let Some(configuration) = all.configurations.iter().find(|c| c.name == name).cloned() {
+            self.select_configuration(&key, configuration);
+            cx.notify();
+        }
     }
 
     /// Runs the configuration of that name and makes it the selected one.
