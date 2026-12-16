@@ -235,6 +235,8 @@ pub struct MainWindow {
     debug_view: Entity<DebugView>,
     /// The problems of the language server.
     problems_view: Entity<ProblemsView>,
+    /// What the last test run covered, for `Rerun`.
+    last_tests: Option<phpr_project::testing::Selection>,
     /// The output of the script that runs or ran last.
     run_view: Entity<RunView>,
     /// The message of the problem under the mouse.
@@ -438,6 +440,10 @@ impl MainWindow {
                     this.open_file(path, window, cx);
                 }
                 RunViewEvent::Rerun => this.rerun(window, cx),
+                RunViewEvent::RerunFailed => this.rerun_failed_tests(window, cx),
+                RunViewEvent::OpenTest { path, method } => {
+                    this.open_test_method(path, method, window, cx);
+                }
             },
         )
         .detach();
@@ -544,6 +550,7 @@ impl MainWindow {
             find_view,
             problems_view,
             run_view,
+            last_tests: None,
             problem_tooltip: None,
             problems_seq: 0,
             debug_view,
@@ -1857,6 +1864,7 @@ impl MainWindow {
                     }
                 }
                 "Run" => self.run_selected(running::RunMode::Run, window, cx),
+                "PhprRunAllTests" => self.run_all_tests(window, cx),
                 "Debug" => self.run_selected(running::RunMode::Debug, window, cx),
                 "ChooseRunConfiguration" => {
                     self.open_run_chooser(running::RunChoice::Run, window, cx);
