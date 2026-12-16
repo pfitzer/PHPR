@@ -57,6 +57,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The runner image can carry a Docker Hub login that is wrong; then every pull fails with
+      # `401 incorrect username or password` and later `429` (#381). Anonymous pulls work.
+      - name: Docker without a stale login
+        run: docker logout || true; rm -f "$HOME/.docker/config.json"
       - uses: dtolnay/rust-toolchain@stable
       - name: Build the language server and the file watcher (static, musl)
         run: scripts/backend.sh linux
