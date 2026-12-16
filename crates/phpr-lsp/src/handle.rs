@@ -10,6 +10,7 @@ use std::time::Duration;
 use phpr_editor::TextChange;
 
 use crate::completion::CompletionList;
+use crate::diagnostics::{Diagnostic, FileDiagnostics};
 use crate::error::LspError;
 use crate::navigation::Location;
 use crate::server::LanguageServer;
@@ -26,6 +27,11 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(200);
 /// The answer to a navigation request.
 pub type NavigationReply = Receiver<Result<Vec<Location>, LspError>>;
 
+/// The answer to a request for the problems of a document; `None` if there is nothing new.
+pub type DiagnosticReply = Receiver<Result<Option<Vec<Diagnostic>>, LspError>>;
+
+/// The answer to a request for the problems of the project.
+pub type ProjectDiagnosticReply = Receiver<Result<Vec<FileDiagnostics>, LspError>>;
 /// The answer to a workspace symbol request.
 pub type SymbolReply = Receiver<Result<Vec<WorkspaceSymbol>, LspError>>;
 
@@ -92,6 +98,13 @@ enum Command {
         line: u32,
         character: u32,
         reply: Sender<Result<CompletionList, LspError>>,
+    },
+    Diagnostics {
+        path: PathBuf,
+        reply: Sender<Result<Option<Vec<Diagnostic>>, LspError>>,
+    },
+    WorkspaceDiagnostics {
+        reply: Sender<Result<Vec<FileDiagnostics>, LspError>>,
     },
     WorkspaceSymbols {
         query: String,
@@ -192,6 +205,22 @@ impl ServerHandle {
             character,
             reply,
         });
+        answer
+    }
+
+    /// Asks for the problems of a document.
+    #[must_use]
+    pub fn diagnostics(&self, path: PathBuf) -> DiagnosticReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Diagnostics { path, reply });
+        answer
+    }
+
+    /// Asks for the problems of the files of the project.
+    #[must_use]
+    pub fn workspace_diagnostics(&self) -> ProjectDiagnosticReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::WorkspaceDiagnostics { reply });
         answer
     }
 
@@ -323,6 +352,16 @@ fn execute(
             let result = server.references(&path, line, character, REQUEST_TIMEOUT, || {
                 !closing.load(Ordering::SeqCst)
             });
+            let _ = reply.send(result);
+        }
+        Command::Diagnostics { path, reply } => {
+            let result =
+                server.diagnostics(&path, REQUEST_TIMEOUT, || !closing.load(Ordering::SeqCst));
+            let _ = reply.send(result);
+        }
+        Command::WorkspaceDiagnostics { reply } => {
+            let result =
+                server.workspace_diagnostics(REQUEST_TIMEOUT, || !closing.load(Ordering::SeqCst));
             let _ = reply.send(result);
         }
         Command::WorkspaceSymbols {

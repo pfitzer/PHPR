@@ -26,6 +26,8 @@ pub(crate) struct StripeMark {
     pub(crate) line: usize,
     /// A syntax error, else a search match.
     pub(crate) error: bool,
+    /// The severity of a problem of the language server.
+    pub(crate) severity: Option<phpr_lsp::Severity>,
 }
 
 impl EditorView {
@@ -111,13 +113,27 @@ impl EditorView {
             .map(|found| StripeMark {
                 line: line(found.start),
                 error: false,
+                severity: None,
             })
             .collect();
         marks.dedup();
         marks.extend(self.errors.iter().map(|range| StripeMark {
             line: line(range.start),
             error: true,
+            severity: None,
         }));
+        // The more serious problems come later and are drawn on top.
+        let mut problems: Vec<_> = self
+            .problems
+            .iter()
+            .map(|problem| StripeMark {
+                line: line(problem.range.start),
+                error: false,
+                severity: Some(problem.severity),
+            })
+            .collect();
+        problems.sort_by_key(|mark| std::cmp::Reverse(mark.severity));
+        marks.extend(problems);
         marks
     }
 

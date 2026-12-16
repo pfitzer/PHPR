@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use phpr_editor::TextChange;
 use phpr_syntax::Language;
 
-use crate::handle::{CompletionReply, NavigationReply, ServerHandle, SymbolRequester};
+use crate::handle::{
+    CompletionReply, DiagnosticReply, NavigationReply, ProjectDiagnosticReply, ServerHandle,
+    SymbolRequester,
+};
 
 /// The kind of server that handles a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -117,6 +120,19 @@ impl ServerSet {
     pub fn references(&self, path: PathBuf, line: u32, character: u32) -> Option<NavigationReply> {
         let handle = self.for_path(&path)?;
         Some(handle.references(path, line, character))
+    }
+
+    /// Asks the server of the file for its problems; `None` if no server handles the file.
+    #[must_use]
+    pub fn diagnostics(&self, path: PathBuf) -> Option<DiagnosticReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.diagnostics(path))
+    }
+
+    /// Asks the server of `kind` for the problems of the project; `None` if no such server runs.
+    #[must_use]
+    pub fn workspace_diagnostics(&self, kind: ServerKind) -> Option<ProjectDiagnosticReply> {
+        Some(self.handles.get(&kind)?.workspace_diagnostics())
     }
 
     /// A requester for the workspace symbols of the server of `kind`; `None` if no such server

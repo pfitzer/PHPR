@@ -35,6 +35,10 @@ pub struct ServerCapabilities {
     pub document_symbol: bool,
     /// `workspace/symbol`.
     pub workspace_symbol: bool,
+    /// `textDocument/diagnostic` (pull diagnostics).
+    pub diagnostics: bool,
+    /// `workspace/diagnostic`: the problems of the whole project.
+    pub workspace_diagnostics: bool,
     /// `textDocument/rename`.
     pub rename: bool,
 }
@@ -81,6 +85,12 @@ impl ServerCapabilities {
             signature_help: provider("signatureHelpProvider"),
             document_symbol: provider("documentSymbolProvider"),
             workspace_symbol: provider("workspaceSymbolProvider"),
+            diagnostics: provider("diagnosticProvider"),
+            workspace_diagnostics: capabilities
+                .get("diagnosticProvider")
+                .and_then(|options| options.get("workspaceDiagnostics"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             rename: provider("renameProvider"),
         }
     }
@@ -100,7 +110,8 @@ fn kind_from_number(kind: Option<u64>) -> SyncKind {
 pub fn client_capabilities() -> Value {
     json!({
         "general": {"positionEncodings": ["utf-16"]},
-        "workspace": {"workspaceFolders": true, "configuration": true},
+        "workspace": {"workspaceFolders": true, "configuration": true,
+                      "diagnostics": {"refreshSupport": false}},
         "window": {"workDoneProgress": true},
         "textDocument": {
             "synchronization": {"dynamicRegistration": false, "didSave": true},
@@ -115,6 +126,7 @@ pub fn client_capabilities() -> Value {
             "references": {},
             "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
             "rename": {"prepareSupport": false},
+            "diagnostic": {"dynamicRegistration": false, "relatedDocumentSupport": false},
             "publishDiagnostics": {"relatedInformation": true},
         },
     })
@@ -138,6 +150,18 @@ mod tests {
         assert!(caps.definition && caps.completion && caps.rename);
         assert!(!caps.hover && !caps.references);
         assert_eq!(caps.completion_triggers, [">", ":"]);
+    }
+
+    #[test]
+    fn reads_the_diagnostic_provider() {
+        let result = json!({"capabilities": {"diagnosticProvider": {
+            "interFileDependencies": true, "workspaceDiagnostics": true}}});
+        let caps = ServerCapabilities::from_initialize_result(&result);
+        assert!(caps.diagnostics && caps.workspace_diagnostics);
+        let document_only = json!({"capabilities": {"diagnosticProvider": {
+            "interFileDependencies": false, "workspaceDiagnostics": false}}});
+        let caps = ServerCapabilities::from_initialize_result(&document_only);
+        assert!(caps.diagnostics && !caps.workspace_diagnostics);
     }
 
     #[test]

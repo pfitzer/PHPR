@@ -10,10 +10,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use phpr_editor::TextChange;
-use phpr_lsp::{LanguageServer, LspError, ServerCommand, ServerHandle, ServerProcess, SymbolKind};
+use phpr_lsp::{
+    LanguageServer, LspError, ServerCommand, ServerHandle, ServerProcess, Severity, SymbolKind,
+};
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(10);
+
+fn problem(message: &str, severity: u64) -> Value {
+    json!({"range": {"start": {"line": 2, "character": 4}, "end": {"line": 2, "character": 9}},
+           "severity": severity, "code": "unknown_class", "message": message})
+}
 
 fn read_message(reader: &mut impl BufRead) -> Option<Value> {
     let mut length = 0usize;
@@ -96,6 +103,7 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                         "capabilities": {
                             "textDocumentSync": {"openClose": true, "change": sync_kind},
                             "definitionProvider": true,
+                            "diagnosticProvider": {"workspaceDiagnostics": true},
                             "workspaceSymbolProvider": true,
                         }}}),
                     ),
@@ -112,6 +120,18 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                             "uri": "file:///project/Target.php",
                             "range": {"start": message["params"]["position"],
                                       "end": message["params"]["position"]}}]}),
+                    ),
+                    "textDocument/diagnostic" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                            "kind": "full", "items": [problem("Class X not found", 1)]}}),
+                    ),
+                    "workspace/diagnostic" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": {"items": [
+                            {"uri": "file:///project/A.php", "kind": "full",
+                             "items": [problem("a", 2)]},
+                            {"uri": "file:///project/B.php", "kind": "full", "items": []}]}}),
                     ),
                     // The query `slow` is a question that is never answered.
                     "workspace/symbol" if message["params"]["query"] == "slow" => {}
@@ -284,6 +304,58 @@ fn definition_returns_the_locations_of_the_server() {
     assert_eq!((found[0].line, found[0].character), (4, 7));
     let sent = &log.find(1, "textDocument/definition")[0];
     assert_eq!(sent["textDocument"]["uri"], "file:///project/a.php");
+}
+
+#[test]
+fn diagnostics_of_a_document_and_of_the_project() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let found = server
+        .diagnostics(Path::new("/project/A.php"), WAIT, || true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].message, "Class X not found");
+    assert_eq!(found[0].severity, Severity::Error);
+    assert_eq!((found[0].line, found[0].character), (2, 4));
+    let project = server.workspace_diagnostics(WAIT, || true).unwrap();
+    assert_eq!(project.len(), 1);
+    assert_eq!(project[0].path, PathBuf::from("/project/A.php"));
+    assert_eq!(project[0].items[0].severity, Severity::Warning);
+    server.shutdown();
+}
+
+/// With a real backend (see above): an undefined function and an unknown class are reported for
+/// the document and for the project.
+#[test]
+fn real_backend_reports_problems() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-problems-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("A.php");
+    let text = "<?php
+undefined_fn();
+$x = new Missing();
+";
+    std::fs::write(&file, text).unwrap();
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&file, text).unwrap();
+    let document = server
+        .diagnostics(&file, WAIT, || true)
+        .unwrap()
+        .unwrap_or_default();
+    let project = server.workspace_diagnostics(WAIT, || true).unwrap();
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+    let messages: Vec<_> = document.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(document.len(), 2, "{messages:?}");
+    assert_eq!(document[0].severity, Severity::Error);
+    assert_eq!(document[0].line, 1);
+    assert!(messages[1].contains("Missing"), "{messages:?}");
+    assert_eq!(project.len(), 1);
+    assert_eq!(project[0].items.len(), 2);
 }
 
 #[test]
