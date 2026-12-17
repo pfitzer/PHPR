@@ -1,0 +1,407 @@
+//! Finding the Compose services, containers and images a project can run its tools in, through
+//! the Docker CLI (ADR 0010). The project folder stays on this system; nothing here reads files
+//! of a container. A project in a WSL distribution uses the `docker` of its distribution, found
+//! through the login shell like `php` (ADR 0003).
+
+use std::io::{self, Read};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::location::{Location, WslPath};
+use crate::wsl_shell::{self, NOT_FOUND, is_shell_noise};
+
+/// How long a question to Docker may take: the daemon of Docker Desktop answers within a second
+/// when it runs.
+pub const ASK_LIMIT: Duration = Duration::from_secs(20);
+
+const POLL: Duration = Duration::from_millis(20);
+
+/// Why Docker could not tell.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum DockerError {
+    /// There is no `docker` program.
+    #[error("Docker was not found {place}: is it installed?")]
+    NotInstalled {
+        /// Where (`on this system`, `in the WSL distribution X`).
+        place: String,
+    },
+    /// The program is there, the daemon does not answer.
+    #[error("The Docker daemon is not running ({detail})")]
+    DaemonNotRunning {
+        /// What `docker` said.
+        detail: String,
+    },
+    /// The folder has no Compose file, or it has no such service.
+    #[error("Docker Compose has no such project or service in this folder ({detail})")]
+    NoCompose {
+        /// What `docker compose` said.
+        detail: String,
+    },
+    /// Docker did not answer in time.
+    #[error("Docker did not answer within {seconds} seconds")]
+    TimedOut {
+        /// How long it was waited for.
+        seconds: u64,
+    },
+    /// Anything else.
+    #[error("Docker failed: {message}")]
+    Failed {
+        /// What went wrong.
+        message: String,
+    },
+}
+
+/// A container of the daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Container {
+    /// The short id.
+    pub id: String,
+    /// The name, without the leading `/`.
+    pub name: String,
+    /// The image it was made from.
+    pub image: String,
+    /// Whether it runs (`State` is `running`).
+    pub running: bool,
+}
+
+/// The Docker CLI of one place.
+#[derive(Debug, Clone)]
+pub struct Docker {
+    program: String,
+    wsl: Option<String>,
+}
+
+impl Docker {
+    /// The `docker` of the system PHPR runs on.
+    #[must_use]
+    pub fn local() -> Docker {
+        Docker {
+            program: "docker".to_owned(),
+            wsl: None,
+        }
+    }
+
+    /// The `docker` that serves a project folder: the one of its WSL distribution for a folder
+    /// there, else the local one.
+    #[must_use]
+    pub fn for_directory(directory: &Path) -> Docker {
+        match Location::of(directory) {
+            Location::Wsl(wsl) => Docker {
+                program: "docker".to_owned(),
+                wsl: Some(wsl.distro().to_owned()),
+            },
+            Location::Local => Docker::local(),
+        }
+    }
+
+    /// Another program in place of `docker` (tests use a fake).
+    #[must_use]
+    pub fn with_program(mut self, program: &str) -> Docker {
+        self.program = program.to_owned();
+        self
+    }
+
+    fn place(&self) -> String {
+        self.wsl.as_ref().map_or_else(
+            || "on this system".to_owned(),
+            |distro| format!("in the WSL distribution {distro}"),
+        )
+    }
+
+    fn command(&self, directory: Option<&Path>, args: &[&str]) -> Command {
+        match &self.wsl {
+            Some(distro) => {
+                let linux = directory
+                    .and_then(WslPath::parse)
+                    .map_or_else(|| "/".to_owned(), |wsl| wsl.linux_path().to_owned());
+                wsl_shell::command(distro, &linux, &[], true, &self.program, args)
+            }
+            None => {
+                let mut command = Command::new(&self.program);
+                command.args(args);
+                if let Some(directory) = directory {
+                    command.current_dir(directory);
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt as _;
+                    // CREATE_NO_WINDOW
+                    command.creation_flags(0x0800_0000);
+                }
+                command
+            }
+        }
+    }
+
+    /// Runs `docker args` (in `directory`) and returns its standard output.
+    fn ask(&self, directory: Option<&Path>, args: &[&str]) -> Result<String, DockerError> {
+        let mut command = self.command(directory, args);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let not_installed = || DockerError::NotInstalled {
+            place: self.place(),
+        };
+        let mut child = command.spawn().map_err(|err| {
+            if err.kind() == io::ErrorKind::NotFound {
+                not_installed()
+            } else {
+                DockerError::Failed {
+                    message: err.to_string(),
+                }
+            }
+        })?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let output = std::thread::spawn(move || read_all(stdout));
+        let errors = std::thread::spawn(move || read_all(stderr));
+        let started = Instant::now();
+        let status = loop {
+            let done = child.try_wait().map_err(|err| DockerError::Failed {
+                message: err.to_string(),
+            })?;
+            if done.is_some() {
+                break done;
+            }
+            if started.elapsed() >= ASK_LIMIT {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(POLL);
+        };
+        let stdout = output.join().unwrap_or_default();
+        let stderr = errors.join().unwrap_or_default();
+        let Some(status) = status else {
+            return Err(DockerError::TimedOut {
+                seconds: ASK_LIMIT.as_secs(),
+            });
+        };
+        if self.wsl.is_some() && status.code() == Some(NOT_FOUND) {
+            return Err(not_installed());
+        }
+        if status.success() {
+            return Ok(String::from_utf8_lossy(&stdout).into_owned());
+        }
+        let stderr = String::from_utf8_lossy(&stderr)
+            .lines()
+            .filter(|line| !is_shell_noise(line) && !line.starts_with(wsl_shell::PROGRAM_MARK))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Err(classify(&stderr, args.first() == Some(&"compose")))
+    }
+
+    /// The services of the Compose file in `directory`.
+    ///
+    /// # Errors
+    /// [`DockerError::NoCompose`] without a Compose file, and the errors of every question.
+    pub fn services(&self, directory: &Path) -> Result<Vec<String>, DockerError> {
+        self.ask(Some(directory), &["compose", "config", "--services"])
+            .map(|output| parse_services(&output))
+    }
+
+    /// All containers of the daemon, running ones and stopped ones.
+    ///
+    /// # Errors
+    /// The errors of every question.
+    pub fn containers(&self) -> Result<Vec<Container>, DockerError> {
+        self.ask(
+            None,
+            &[
+                "ps",
+                "-a",
+                "--format",
+                "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}",
+            ],
+        )
+        .map(|output| parse_containers(&output))
+    }
+
+    /// The tagged images of the daemon, as `repository:tag`.
+    ///
+    /// # Errors
+    /// The errors of every question.
+    pub fn images(&self) -> Result<Vec<String>, DockerError> {
+        self.ask(None, &["images", "--format", "{{.Repository}}:{{.Tag}}"])
+            .map(|output| parse_images(&output))
+    }
+}
+
+fn read_all<R: Read>(source: Option<R>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if let Some(mut source) = source {
+        let _ = source.read_to_end(&mut bytes);
+    }
+    bytes
+}
+
+/// What the message of a failed `docker` says about the reason.
+fn classify(stderr: &str, compose: bool) -> DockerError {
+    let detail = stderr.trim().to_owned();
+    let lower = detail.to_lowercase();
+    let daemon = [
+        "cannot connect to the docker daemon",
+        "error during connect",
+        "is the docker daemon running",
+        "docker daemon is not running",
+        "failed to connect to the docker api",
+    ];
+    if daemon.iter().any(|text| lower.contains(text)) {
+        DockerError::DaemonNotRunning { detail }
+    } else if compose
+        && [
+            "no configuration file",
+            "no such service",
+            "not a docker command",
+            "unknown command",
+        ]
+        .iter()
+        .any(|text| lower.contains(text))
+    {
+        DockerError::NoCompose { detail }
+    } else {
+        DockerError::Failed { message: detail }
+    }
+}
+
+/// The service names `docker compose config --services` prints, one per line.
+#[must_use]
+pub(crate) fn parse_services(output: &str) -> Vec<String> {
+    let mut services: Vec<String> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    services.sort();
+    services.dedup();
+    services
+}
+
+/// The containers of `docker ps -a --format "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}"`.
+/// Lines that do not have the four columns are skipped.
+#[must_use]
+pub(crate) fn parse_containers(output: &str) -> Vec<Container> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split('\t');
+            let (id, name, image, state) = (
+                columns.next()?,
+                columns.next()?,
+                columns.next()?,
+                columns.next()?,
+            );
+            if columns.next().is_some() || id.is_empty() || name.is_empty() {
+                return None;
+            }
+            Some(Container {
+                id: id.to_owned(),
+                // A container that is linked is listed as `a,b/alias`; the first name is its own.
+                name: name
+                    .split(',')
+                    .next()
+                    .unwrap_or(name)
+                    .trim_start_matches('/')
+                    .to_owned(),
+                image: image.to_owned(),
+                running: state.trim() == "running",
+            })
+        })
+        .collect()
+}
+
+/// The images of `docker images --format "{{.Repository}}:{{.Tag}}"` that have a name and a tag:
+/// the `<none>` ones cannot be started by name.
+#[must_use]
+pub(crate) fn parse_images(output: &str) -> Vec<String> {
+    let mut images: Vec<String> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.contains("<none>"))
+        .map(str::to_owned)
+        .collect();
+    images.sort();
+    images.dedup();
+    images
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn services_are_sorted_and_unique() {
+        assert_eq!(
+            parse_services("web\r\nphp\n\n  db \nphp\n"),
+            ["db", "php", "web"]
+        );
+        assert!(parse_services("").is_empty());
+    }
+
+    #[test]
+    fn containers_have_four_columns() {
+        let output = "a1b2\tshop-php-1\tphp:8.3-cli\trunning\n\
+                      c3d4\t/old\tmysql:8\texited\n\
+                      broken line\n\
+                      e5f6\tx\ty\tz\tw\n";
+        let containers = parse_containers(output);
+        assert_eq!(containers.len(), 2);
+        assert_eq!(containers[0].name, "shop-php-1");
+        assert!(containers[0].running);
+        assert_eq!(containers[1].name, "old");
+        assert!(!containers[1].running);
+    }
+
+    #[test]
+    fn images_without_a_name_or_tag_are_left_out() {
+        assert_eq!(
+            parse_images("php:8.3-cli\n<none>:<none>\nphp:<none>\nphp:8.3-cli\nnode:22\n"),
+            ["node:22", "php:8.3-cli"]
+        );
+    }
+
+    #[test]
+    fn failures_are_named() {
+        let daemon = classify(
+            "failed to connect to the docker API at npipe:////./pipe/docker_engine",
+            false,
+        );
+        assert!(matches!(daemon, DockerError::DaemonNotRunning { .. }));
+        let daemon = classify(
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
+            true,
+        );
+        assert!(matches!(daemon, DockerError::DaemonNotRunning { .. }));
+        let none = classify("no configuration file provided: not found", true);
+        assert!(matches!(none, DockerError::NoCompose { .. }));
+        assert!(matches!(
+            classify("no configuration file provided", false),
+            DockerError::Failed { .. }
+        ));
+    }
+
+    #[test]
+    fn a_missing_program_is_not_installed() {
+        let docker = Docker::local().with_program("phpr-no-such-docker-program");
+        let err = docker.images().expect_err("no program");
+        assert_eq!(
+            err,
+            DockerError::NotInstalled {
+                place: "on this system".to_owned()
+            }
+        );
+        assert!(err.to_string().contains("on this system"));
+    }
+
+    #[test]
+    fn a_wsl_folder_uses_the_docker_of_its_distribution() {
+        let docker = Docker::for_directory(Path::new(r"\\wsl.localhost\Ubuntu\home\me\shop"));
+        assert_eq!(docker.place(), "in the WSL distribution Ubuntu");
+        assert_eq!(
+            Docker::for_directory(Path::new("C:/work")).place(),
+            "on this system"
+        );
+    }
+}

@@ -8,6 +8,7 @@
 //! and a [`ProjectWatcher`] reports changes of the directories the tree shows.
 
 mod delete;
+mod docker;
 mod error;
 mod executables;
 mod file;
@@ -35,6 +36,7 @@ mod wsl_watch;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use delete::{DeleteError, Disposal, delete};
+pub use docker::{ASK_LIMIT, Container, Docker, DockerError};
 pub use error::ProjectError;
 pub use executables::{Chosen, ExecutablePaths, Source, project_key};
 pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file, write_file};
