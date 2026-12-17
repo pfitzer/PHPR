@@ -4,15 +4,16 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
-    AnyElement, ClipboardItem, Context, Focusable as _, IntoElement, ParentElement, Pixels, Point,
-    Styled, Window, anchored, deferred,
+    AnyElement, AppContext as _, ClipboardItem, Context, Focusable as _, IntoElement,
+    ParentElement, Pixels, Point, Styled, Window, anchored, deferred,
 };
 use phpr_keymap::{ActionId, MainMenu, Menu, MenuHost, MenuItem, MenuNavigator};
 use phpr_project::WslPath;
 use phpr_settings::{ProjectSort, ProjectViewSettings};
 
-use super::MainWindow;
 use super::new_element::TEMPLATE_ACTIONS;
+use super::{FileStatus, MainWindow};
+use crate::commit_view::Change;
 use crate::find_dialog::FindMode;
 use crate::tabs::CloseSet;
 
@@ -34,6 +35,22 @@ const PROJECT_ACTIONS: [&str; 16] = [
     "Terminal.OpenInTerminal",
     "RevealIn",
     "SynchronizeCurrentFile",
+];
+
+/// The actions of the menu of the Commit window's Changes tree. `Check In Files`, `Move to
+/// Another Changelist`, the changelists, `Create Patch`, `Shelve Changes` and the group of the
+/// version control systems are left out (see `docs/parity/git.md`).
+const CHANGES_ACTIONS: [&str; 10] = [
+    "ChangesView.Revert",
+    "Diff.ShowDiff",
+    "EditSource",
+    "CopyAbsolutePath",
+    "CopyFileName",
+    "CopyContentRootPath",
+    "PHPR.CopyWslPath",
+    "$Delete",
+    "ChangesView.AddUnversioned",
+    "Vcs.ShowTabbedFileHistory",
 ];
 
 /// The actions of the Terminal's menu (`Terminal.ReworkedTerminalContextMenu`). `Find` and
@@ -97,6 +114,8 @@ enum ContextTarget {
     Tab(usize),
     /// A recent project of the Welcome screen.
     RecentProject(String),
+    /// A file of the Commit window's Changes tree.
+    Change(Change),
 }
 
 /// The open context menu.
@@ -131,6 +150,7 @@ impl MenuHost for ContextHost<'_> {
             || crate::shortcuts::WELCOME_ACTIONS.contains(&action.as_str())
             || TERMINAL_ACTIONS.contains(&action.as_str())
             || TAB_ACTIONS.contains(&action.as_str())
+            || CHANGES_ACTIONS.contains(&action.as_str())
             || OPTION_ACTIONS.contains(&action.as_str())
             || TEMPLATE_ACTIONS
                 .iter()
@@ -341,6 +361,59 @@ fn project_menu() -> MainMenu {
     }
 }
 
+/// PhpStorm's menu of the Changes tree (`ChangesViewPopupMenu`), with the entries PHPR can
+/// perform, in its order.
+fn changes_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "ChangesViewPopupMenu".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![
+                action("ChangesView.Revert"),
+                action("Diff.ShowDiff"),
+                action("EditSource"),
+                copy_reference_menu(),
+                MenuItem::Separator,
+                action("$Delete"),
+                action("ChangesView.AddUnversioned"),
+                MenuItem::Separator,
+                submenu(
+                    "GitGroup",
+                    "Git",
+                    'G',
+                    vec![action("Vcs.ShowTabbedFileHistory")],
+                ),
+            ],
+        }],
+    }
+}
+
+/// The entries of the Changes tree's menu that do not apply to a file with this status.
+/// `in_project` is whether the file is below the project root, `in_wsl` whether it is in a WSL
+/// distribution.
+fn changes_unavailable(status: FileStatus, in_project: bool, in_wsl: bool) -> Vec<ActionId> {
+    let mut off = Vec::new();
+    let mut add = |id: &str, condition: bool| {
+        if condition {
+            off.push(ActionId::new(id));
+        }
+    };
+    // A conflict is resolved, not rolled back or compared; its own buttons do that.
+    add("ChangesView.Revert", status == FileStatus::Conflict);
+    add("Diff.ShowDiff", status == FileStatus::Conflict);
+    // A deleted file is not there to open or delete.
+    add("EditSource", status == FileStatus::Deleted);
+    add("$Delete", status == FileStatus::Deleted);
+    add(
+        "ChangesView.AddUnversioned",
+        status != FileStatus::Untracked,
+    );
+    add("CopyContentRootPath", !in_project);
+    add("PHPR.CopyWslPath", !in_wsl);
+    off
+}
+
 /// PhpStorm's context menu of the Terminal, with the entries PHPR can perform, in its order.
 fn terminal_menu() -> MainMenu {
     MainMenu {
@@ -495,6 +568,90 @@ impl MainWindow {
             texts: Vec::new(),
         });
         cx.notify();
+    }
+
+    /// Opens the menu of a file of the Commit window's Changes tree (`path` is its path in the
+    /// repository).
+    pub(super) fn open_changes_menu(
+        &mut self,
+        path: &str,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(change) = self.commit.read(cx).change(path).cloned() else {
+            return;
+        };
+        let root = self.project_view.read(cx).project_root();
+        let in_project = root
+            .as_deref()
+            .is_some_and(|root| change.path.starts_with(root));
+        let unavailable = changes_unavailable(
+            change.status,
+            in_project,
+            WslPath::parse(&change.path).is_some(),
+        );
+        self.navigator.close_all();
+        let menu = changes_menu();
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            target: ContextTarget::Change(change),
+            unavailable,
+            texts: vec![
+                (ActionId::new("$Delete"), "Delete\u{2026}"),
+                (ActionId::new("EditSource"), "Jump to Source"),
+            ],
+        });
+        cx.notify();
+    }
+
+    /// An entry of the menu of a file of the Changes tree was chosen.
+    fn perform_change(
+        &mut self,
+        change: Change,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            "ChangesView.Revert" => self.open_rollback_of(vec![change], window, cx),
+            "Diff.ShowDiff" => self.show_diff(&change.file.path, window, cx),
+            "EditSource" => self.open_file(&change.path, window, cx),
+            "$Delete" => self.ask_delete(change.path, window, cx),
+            "ChangesView.AddUnversioned" => self.add_to_vcs(change.file.path, cx),
+            "Vcs.ShowTabbedFileHistory" => self.show_file_history(&change.path, window, cx),
+            "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" | "PHPR.CopyWslPath" => {
+                let root = self.project_view.read(cx).project_root();
+                if let Some(text) = copied_text(action, &change.path, root.as_deref()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            other => tracing::debug!(action = other, "changes menu entry without behavior"),
+        }
+    }
+
+    /// `Add to VCS`: puts an unversioned file into the index, then reads the status again.
+    fn add_to_vcs(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let target = path.clone();
+            let result = cx
+                .background_spawn(async move { repository.add(&[target]) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Err(err) = result {
+                    this.show_message(format!("Cannot add {path}: {err}"), cx);
+                }
+                this.reread_git_status(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Opens the menu of a recent project of the Welcome screen: `Open`, `Remove from Welcome
@@ -800,6 +957,11 @@ impl MainWindow {
                 cx.notify();
                 return;
             }
+            ContextTarget::Change(change) => {
+                self.perform_change(change, action.as_str(), window, cx);
+                cx.notify();
+                return;
+            }
         };
         let root = self.project_view.read(cx).project_root();
         let directory = path.is_dir();
@@ -901,6 +1063,49 @@ mod tests {
             copied_text("CopyContentRootPath", Path::new("/x/a.php"), Some(root)),
             None
         );
+    }
+
+    #[test]
+    fn the_changes_menu_greys_out_what_does_not_apply() {
+        let off = |status, project, wsl| -> Vec<String> {
+            changes_unavailable(status, project, wsl)
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect()
+        };
+        // A modified file: everything but `Add to VCS` and the WSL path (not in WSL).
+        assert_eq!(
+            off(FileStatus::Modified, true, true),
+            ["ChangesView.AddUnversioned"]
+        );
+        assert_eq!(
+            off(FileStatus::Untracked, false, false),
+            ["CopyContentRootPath", "PHPR.CopyWslPath"]
+        );
+        let deleted = off(FileStatus::Deleted, true, true);
+        assert!(deleted.contains(&"EditSource".to_owned()));
+        assert!(deleted.contains(&"$Delete".to_owned()));
+        let conflict = off(FileStatus::Conflict, true, true);
+        assert!(conflict.contains(&"ChangesView.Revert".to_owned()));
+        assert!(conflict.contains(&"Diff.ShowDiff".to_owned()));
+    }
+
+    #[test]
+    fn every_entry_of_the_changes_menu_is_listed_as_available() {
+        fn collect(items: &[MenuItem], out: &mut Vec<String>) {
+            for item in items {
+                match item {
+                    MenuItem::Action(id) => out.push(id.as_str().to_owned()),
+                    MenuItem::Submenu(menu) => collect(&menu.items, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        collect(&changes_menu().menus[0].items, &mut found);
+        for id in found {
+            assert!(CHANGES_ACTIONS.contains(&id.as_str()), "{id}");
+        }
     }
 
     #[test]
