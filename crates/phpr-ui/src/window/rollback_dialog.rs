@@ -37,6 +37,17 @@ impl RollbackDialog {
 impl MainWindow {
     /// `Rollback...`: asks about the checked files of the Commit window, else the selected one.
     pub(super) fn open_rollback_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let files = self.commit.read(cx).rollback_candidates();
+        self.open_rollback_of(files, window, cx);
+    }
+
+    /// Asks about rolling back exactly these files.
+    pub(super) fn open_rollback_of(
+        &mut self,
+        files: Vec<Change>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.rollback_dialog.is_some() {
             return;
         }
@@ -44,7 +55,6 @@ impl MainWindow {
             self.show_message("There is no Git repository".to_owned(), cx);
             return;
         }
-        let files = self.commit.read(cx).rollback_candidates();
         if files.is_empty() {
             self.show_message(
                 "Check or select files in the Commit window to roll them back".to_owned(),

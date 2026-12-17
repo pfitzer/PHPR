@@ -7,8 +7,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
 use phpr_vcs::CommitFile;
 
@@ -50,6 +51,12 @@ pub(crate) enum CommitViewEvent {
     AcceptConflict { path: String, side: phpr_vcs::Side },
     /// `Merge...` for a file in conflict.
     Merge(String),
+    /// A right click on a file (already selected): its context menu is wanted at `position`.
+    ContextMenu {
+        /// The path in the repository.
+        path: String,
+        position: Point<Pixels>,
+    },
 }
 
 /// The content of the tool window.
@@ -161,6 +168,27 @@ impl CommitView {
     #[cfg(test)]
     pub(crate) fn is_checked(&self, path: &str) -> bool {
         self.checked.contains(path)
+    }
+
+    /// The listed file with this path in the repository.
+    pub(crate) fn change(&self, path: &str) -> Option<&Change> {
+        self.changes.iter().find(|change| change.file.path == path)
+    }
+
+    /// A right click on a row: selects it and asks for its context menu.
+    fn row_menu(
+        &mut self,
+        path: &str,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        self.select(path, cx);
+        cx.emit(CommitViewEvent::ContextMenu {
+            path: path.to_owned(),
+            position: event.position,
+        });
     }
 
     /// Selects a row without checking it.
@@ -610,6 +638,7 @@ impl CommitView {
                 .map_or("", |(folder, _)| folder);
             let is_selected = self.selected.as_ref() == Some(&change.file.path);
             let clicked = change.file.path.clone();
+            let menu_for = change.file.path.clone();
             let mut row = div()
                 .id(SharedString::from(format!("conflict-{}", change.file.path)))
                 .flex()
@@ -621,6 +650,12 @@ impl CommitView {
                 .pl(px(24.0))
                 .whitespace_nowrap()
                 .hover(move |style| style.bg(hover))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.row_menu(&menu_for, event, window, cx);
+                    }),
+                )
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.select(&clicked, cx);
@@ -756,6 +791,7 @@ impl CommitView {
             let kind = FileKind::of_file(&change.path);
             let is_selected = self.selected.as_ref() == Some(&change.file.path);
             let (toggled, clicked) = (change.file.path.clone(), change.file.path.clone());
+            let menu_for = change.file.path.clone();
             let mut row = div()
                 .id(SharedString::from(format!("change-{}", change.file.path)))
                 .flex()
@@ -767,6 +803,12 @@ impl CommitView {
                 .pl(px(24.0))
                 .whitespace_nowrap()
                 .hover(move |style| style.bg(hover))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.row_menu(&menu_for, event, window, cx);
+                    }),
+                )
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.select(&clicked, cx);

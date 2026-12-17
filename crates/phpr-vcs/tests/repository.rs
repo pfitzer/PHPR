@@ -1670,3 +1670,39 @@ fn the_log_is_narrowed_by_text_user_date_path_and_branch() {
     assert_eq!(repository.tags().unwrap(), ["v1"]);
     assert_eq!(repository.authors().unwrap(), ["Ann Lee", "Bob Roe"]);
 }
+
+#[test]
+fn add_puts_unknown_files_into_the_index_by_their_literal_names() {
+    let folder = Folder::new("add");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write(
+        "a [1].php",
+        "a
+",
+    );
+    folder.write(
+        "b.php", "b
+",
+    );
+    folder.write(
+        "a 1.php", "other
+",
+    );
+    let repository = open(&folder.0).unwrap();
+    repository.add(&[]).unwrap();
+    repository
+        .add(&["a [1].php".to_owned(), "b.php".to_owned()])
+        .unwrap();
+    assert_eq!(
+        paths(&repository),
+        [
+            (
+                "a 1.php".to_owned(),
+                EntryKind::Untracked,
+                Change::Unchanged
+            ),
+            ("a [1].php".to_owned(), EntryKind::Tracked, Change::Added),
+            ("b.php".to_owned(), EntryKind::Tracked, Change::Added),
+        ]
+    );
+}
