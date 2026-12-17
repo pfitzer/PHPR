@@ -188,6 +188,9 @@ pub struct MainWindow {
     stash_dialog: Option<stash_dialog::StashDialog>,
     /// `Settings`.
     settings_dialog: Option<settings_dialog::SettingsDialog>,
+    /// Another program in place of `docker`; tests use a stand-in.
+    #[cfg(test)]
+    docker_program: Option<String>,
     /// `Run | Edit Configurations...`.
     run_dialog: Option<run_config_dialog::RunConfigDialog>,
     /// `New Worktree`, `Delete Worktree` and `Prune Worktrees`.
@@ -534,6 +537,8 @@ impl MainWindow {
             partial_commits: HashMap::new(),
             stash_dialog: None,
             settings_dialog: None,
+            #[cfg(test)]
+            docker_program: None,
             run_dialog: None,
             worktree_dialog: None,
             new_project_dialog: None,

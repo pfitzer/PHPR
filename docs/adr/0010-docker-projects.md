@@ -101,9 +101,11 @@ Option 1 first; option 2 only if a ticket shows that people need it.
 - Negative: the host needs the project files and the dependencies in them (`vendor/`); a project
   that is only a Docker volume is not supported. Output containing container paths depends on the
   mapping being right. Each command costs at least 0.16 s; `run` costs seconds on a cold start.
-- Open: how Xdebug's `client_host` is set for a container (shown in the dialog, not changed in the
-  user's Compose file); whether `docker compose exec` of a stopped project should offer to start
-  it (`compose up -d`); what happens with several mounts of the project.
+- Resolved in #393: Xdebug's `client_host` is `host.docker.internal`, passed as a PHP option of the
+  run and shown in the command line of the Run window. PHPR does not write it into the user's
+  Compose file; on Linux the container needs `host-gateway` there.
+- Open: whether `docker compose exec` of a stopped project should offer to start it
+  (`compose up -d`); what happens with several mounts of the project.
 
 ## Follow-up tickets
 

@@ -31,8 +31,8 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
   `run --rm` otherwise; the project must be trusted) and shows `PHP 8.3.6 (/usr/local/bin/php) in
   the compose service php`, or why not (Docker missing, daemon not running, no PHP in the
   container). `OK`/`Apply` save the container per project (`docker.<key>`); `This system` or an
-  empty name removes it. Without a project the page says to open one. Run, Terminal and the
-  debugger do not use the container yet (#392, #393 and the Run integration).
+  empty name removes it. Without a project the page says to open one. Run, tests, `Debug` (#393) and the
+  shell menu of the Terminal (#392) use it.
 - `...` (#372) opens the file chooser of the system (one file); the file goes into the field of the
   scope that is set, as if it were typed. For a project in a WSL distribution a file of that
   distribution becomes its Linux path (`\\wsl.localhost\Ubuntu\usr\bin\php` gives `/usr/bin/php`);

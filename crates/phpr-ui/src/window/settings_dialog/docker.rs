@@ -550,7 +550,7 @@ impl MainWindow {
         content
             .child(div().text_color(muted).child(
                 "The files stay in the project folder; only commands run in the container. \
-                 Terminal, Run and the debugger use it with their own tickets.",
+                 Run, tests, the debugger and the Terminal's shell menu use it.",
             ))
             .into_any_element()
     }
