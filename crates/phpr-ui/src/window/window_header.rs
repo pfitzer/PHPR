@@ -47,6 +47,16 @@ fn needs_header(platform: Platform, decorations: Decorations, fullscreen: bool) 
     }
 }
 
+/// `Project – file`, or `PHPR` while there is neither.
+pub(super) fn title_text(project: Option<&str>, file: Option<&str>) -> String {
+    match (project, file) {
+        (Some(project), Some(file)) => format!("{project} \u{2013} {file}"),
+        (Some(project), None) => project.to_owned(),
+        (None, Some(file)) => file.to_owned(),
+        (None, None) => "PHPR".to_owned(),
+    }
+}
+
 /// The buttons to draw on the left and right side of the header.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct HeaderButtons {
@@ -131,7 +141,27 @@ impl MainWindow {
             .map(|button| self.window_button(button, maximized, cx))
             .collect();
         // The empty space after the menus moves the window.
-        let drag_area = div().id("window-drag-area").flex_1().h_full();
+        // The title sits in the middle of the free space, like PhpStorm's, and gives way to the
+        // other elements when the window is narrow.
+        let title = div()
+            .id("window-title")
+            .debug_selector(|| "window-title".to_owned())
+            .max_w_full()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_color(color(self.theme.ui.menu_bar_foreground))
+            .child(self.window_title(cx));
+        let drag_area = div()
+            .id("window-drag-area")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .child(title);
         let drag_area = if cfg!(target_os = "windows") {
             drag_area.window_control_area(WindowControlArea::Drag)
         } else {
@@ -287,6 +317,17 @@ mod tests {
         assert!(needs_header(Platform::Windows, server, false));
         assert!(!needs_header(Platform::Windows, server, true));
         assert!(!needs_header(Platform::Other, client, false));
+    }
+
+    #[test]
+    fn the_title_names_project_and_file() {
+        assert_eq!(
+            title_text(Some("shop"), Some("a.php")),
+            "shop \u{2013} a.php"
+        );
+        assert_eq!(title_text(Some("shop"), None), "shop");
+        assert_eq!(title_text(None, Some("a.php")), "a.php");
+        assert_eq!(title_text(None, None), "PHPR");
     }
 
     #[test]

@@ -1790,6 +1790,20 @@ fn the_window_buttons_stay_visible_when_the_menus_do_not_fit(cx: &mut TestAppCon
     }
 }
 
+#[gpui_kit::test]
+fn the_header_shows_the_title_between_menus_and_buttons(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "header-title", "<?php\n");
+    ui.window.update(&mut ui.cx, |w, cx| {
+        w.client_decorations_for_test = true;
+        cx.notify();
+    });
+    ui.cx.run_until_parked();
+    let title = ui.cx.debug_bounds("window-title").unwrap();
+    let close = ui.cx.debug_bounds("window-close").unwrap();
+    assert!(title.right() <= close.left());
+    assert!(title.size.width > px(0.0));
+}
+
 // On Windows the system, not PHPR, handles the click.
 #[cfg(not(target_os = "windows"))]
 #[gpui_kit::test]

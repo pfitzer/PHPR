@@ -124,8 +124,9 @@ All sizes are logical pixels; GPUI scales them with the display's scale factor. 
   menu bar is the title bar, with window buttons, drag to move, double-click to maximize and a
   window menu on right-click. Linux follows the desktop's button layout. Elsewhere the native title
   bar stays. Modelled on the PhpStorm New UI header from the descriptions in #140 and #27; button
-  sizes and the Windows close colors are placeholders, not measured. The header shows no project
-  widget or window title.
+  sizes and the Windows close colors are placeholders, not measured. The window title
+  (`Project – file`, as in the system title) is centered in the free space of the header and
+  truncated with an ellipsis when it does not fit (#27). The header shows no project widget.
 - Placeholders: stripe buttons and the tree use letters instead of icons (see `project-view.md`
   and `editor-view.md`), the
   most menu items do nothing yet, there is no toolbar/navigation bar row, only the Project tool window has content (see

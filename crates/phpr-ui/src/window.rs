@@ -1446,18 +1446,16 @@ impl MainWindow {
     }
 
     /// `Project – file`, like PhpStorm's title.
-    fn update_window_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let project = self.project_view.read(cx).project_name().map(str::to_owned);
+    fn window_title(&self, cx: &Context<Self>) -> String {
+        let project = self.project_view.read(cx).project_name();
         let file = self
             .active_editor()
             .map(|editor| editor.read(cx).file_name());
-        let title = match (project, file) {
-            (Some(project), Some(file)) => format!("{project} \u{2013} {file}"),
-            (Some(project), None) => project,
-            (None, Some(file)) => file,
-            (None, None) => "PHPR".to_owned(),
-        };
-        window.set_window_title(&title);
+        window_header::title_text(project, file.as_deref())
+    }
+
+    fn update_window_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.set_window_title(&self.window_title(cx));
     }
 
     /// The `View | Active Editor` toggles; they apply to all editors and are saved.
