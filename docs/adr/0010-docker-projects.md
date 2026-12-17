@@ -1,6 +1,6 @@
 # ADR 0010: Docker projects run their tools in the container, the code stays on the host
 
-- Status: **Proposed** (waiting for the maintainer)
+- Status: **Accepted** (2026-12-17)
 - Ticket: #302
 - Date: 2026-12-17
 
@@ -56,7 +56,7 @@ step, a remote Docker context, a project whose files live only in a named volume
    every container, a transport for file contents, and path handling for every feature.
 3. **Both**, in this order.
 
-## Decision (proposed)
+## Decision
 
 Option 1 first; option 2 only if a ticket shows that people need it.
 
@@ -105,7 +105,7 @@ Option 1 first; option 2 only if a ticket shows that people need it.
   user's Compose file); whether `docker compose exec` of a stopped project should offer to start
   it (`compose up -d`); what happens with several mounts of the project.
 
-## Follow-up tickets (after acceptance)
+## Follow-up tickets
 
 1. `CodeLocation::Docker` and the project settings for it; detection of Compose services,
    containers and images through the CLI, with typed errors.
