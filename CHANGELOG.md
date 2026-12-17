@@ -4,6 +4,41 @@ All notable changes to PHPR, generated from the Conventional Commits with
 [git-cliff](https://git-cliff.org). Versions follow [Semantic Versioning](https://semver.org);
 see `docs/releasing.md`.
 
+## [0.3.0-alpha.1] - 2026-12-17
+
+### Features
+
+- **ui:** Run PHPUnit and Pest tests and show the results as a tree ([#353](https://github.com/pfitzer/PHPR/issues/353))
+- **editor:** Add Reformat Code and Optimize Imports ([#347](https://github.com/pfitzer/PHPR/issues/347))
+- **editor:** Add Quick Documentation and Parameter Info ([#348](https://github.com/pfitzer/PHPR/issues/348))
+- **project:** Detect Docker services, containers and images ([#388](https://github.com/pfitzer/PHPR/issues/388))
+- **project:** Run PHP in a Docker container with path mapping ([#389](https://github.com/pfitzer/PHPR/issues/389))
+- **ui:** Add Docker as a target in the New Project dialog ([#390](https://github.com/pfitzer/PHPR/issues/390))
+- **ui:** Add a Docker page to the Settings dialog ([#391](https://github.com/pfitzer/PHPR/issues/391))
+- **terminal:** Open a shell in the container of a Docker project ([#392](https://github.com/pfitzer/PHPR/issues/392))
+- **run:** Run, test and debug PHP in the container of a Docker project ([#393](https://github.com/pfitzer/PHPR/issues/393))
+
+### Bug fixes
+
+- **ui:** Import only what the Run view uses outside of tests ([#353](https://github.com/pfitzer/PHPR/issues/353))
+
+### Documentation
+
+- Bring the README up to date with what exists and what is missing ([#356](https://github.com/pfitzer/PHPR/issues/356))
+- Restructure the README and add current screenshots ([#356](https://github.com/pfitzer/PHPR/issues/356))
+- **adr:** Propose Docker projects with the code on the host ([#302](https://github.com/pfitzer/PHPR/issues/302))
+- **adr:** Accept Docker projects ADR ([#302](https://github.com/pfitzer/PHPR/issues/302))
+- **adr:** Record how Docker projects were built ([#302](https://github.com/pfitzer/PHPR/issues/302))
+
+### Maintenance
+
+- **project:** Test the run and the Xdebug start with a real PHP ([#383](https://github.com/pfitzer/PHPR/issues/383))
+- Log out of Docker Hub before the jobs that pull images ([#381](https://github.com/pfitzer/PHPR/issues/381))
+- Run cargo-deny from its binary, not from a container action ([#381](https://github.com/pfitzer/PHPR/issues/381))
+- Give cargo-deny its config before the subcommand ([#381](https://github.com/pfitzer/PHPR/issues/381))
+- **project:** Check the test runner against a real PHPUnit ([#353](https://github.com/pfitzer/PHPR/issues/353))
+- **project:** Retry stand-in programs reported as busy ([#391](https://github.com/pfitzer/PHPR/issues/391))
+- **ui:** Wait until the stand-in runner has written its arguments ([#396](https://github.com/pfitzer/PHPR/issues/396))
 ## [0.2.0-alpha.1] - 2026-12-16
 
 ### Features
@@ -49,6 +84,7 @@ see `docs/releasing.md`.
 - Merge main into feat/168-commit-parts-of-a-file ([#168](https://github.com/pfitzer/PHPR/issues/168))
 - **ui:** Tell a new run from the one before by a count ([#352](https://github.com/pfitzer/PHPR/issues/352))
 - **ui:** The list of run configurations ends with Edit Configurations ([#368](https://github.com/pfitzer/PHPR/issues/368))
+- **release:** 0.2.0-alpha.1 ([#375](https://github.com/pfitzer/PHPR/issues/375))
 ## [0.1.1-alpha.1] - 2026-12-14
 
 ### Features
@@ -260,6 +296,7 @@ see `docs/releasing.md`.
 - **release:** Make the release scripts executable ([#21](https://github.com/pfitzer/PHPR/issues/21))
 - **release:** Install the MSI per user without administrator rights ([#278](https://github.com/pfitzer/PHPR/issues/278))
 - **release:** Prepare 0.1.0-alpha.1 ([#231](https://github.com/pfitzer/PHPR/issues/231))
+[0.3.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.2.0-alpha.1...v0.3.0-alpha.1
 [0.2.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.1.1-alpha.1...v0.2.0-alpha.1
 [0.1.1-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.1.0-alpha.1...v0.1.1-alpha.1
 [0.1.0-alpha.1]: https://github.com/pfitzer/PHPR/releases/tag/v0.1.0-alpha.1

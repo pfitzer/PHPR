@@ -8,14 +8,15 @@ Works: the main window with the Darcula and IntelliJ Light themes, the Welcome s
 recent projects and `Clone Repository`, the Project view, the editor
 (carets, folding, find and replace, smart typing), PHP, JS/TS and web completion, Go to
 Declaration, Find Usages, Show Usages and Highlight Usages, Go to Class and Symbol, Rename of PHP
-symbols, the Problems window with the errors of the language server, Git (status, commit, push,
+symbols, Reformat Code, Optimize Imports, Quick Documentation and Parameter Info, the Problems window with the errors of the language server, Git (status, commit, push,
 pull, merge, conflicts, history, blame, rollback, stash, worktrees), the terminal, projects in WSL,
-the Settings dialog, running PHP scripts with run configurations and the Run window, and the
-Xdebug debugger, also started from a run configuration. The details, with every difference from
+the Settings dialog, running PHP scripts and PHPUnit/Pest tests with run configurations and the Run window, Docker
+projects (the project folder stays local; PHP, tests, the debugger and a terminal shell run in a
+container), and the Xdebug debugger, also started from a run configuration. The details, with every difference from
 PhpStorm, are in [docs/parity](https://github.com/pfitzer/PHPR/tree/main/docs/parity).
 
 Not there yet: refactorings other than Rename, the inspections of the IDE (only what the language
-server finds is shown), testing, the commit graph, Docker interpreters. Much of what exists has not
+server finds is shown), the commit graph, DDEV, Lando and Dev Containers. Much of what exists has not
 been compared with PhpStorm side by side. See the
 [README](https://github.com/pfitzer/PHPR#not-there-yet).
 
