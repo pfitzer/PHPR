@@ -1,0 +1,116 @@
+# ADR 0010: Docker projects run their tools in the container, the code stays on the host
+
+- Status: **Proposed** (waiting for the maintainer)
+- Ticket: #302
+- Date: 2026-12-17
+
+## Context
+
+ADR 0003 made WSL a place where a project can run and left Docker "(Compose, DDEV) as a later,
+separate decision". The New Project dialog (#88) offers Local and WSL; #302 asks for Docker as the
+third target. The question the ADR 0003 raises is how a project in a container is **read, watched
+and run**.
+
+What exists that Docker work can build on:
+
+- `phpr_project::PhpInterpreter` runs `php` for a local project or for a WSL distribution
+  (#91, #329) and turns paths of the other side into local paths (`local_paths_in`).
+- The Xdebug client (ADR 0007) already maps server paths to local ones (`Path Mappings`) and was
+  measured against PHP in Docker Desktop with `xdebug.client_host=host.docker.internal`.
+- The language server needs no PHP and no project environment, only the files (ADR 0003).
+- Projects must be trusted before anything of the project is run (trust dialog).
+
+How PhpStorm does it (to be compared side by side in the parity doc of the implementing ticket):
+Docker and Docker Compose are **remote PHP interpreters** (`Settings | PHP | CLI Interpreter`).
+The project stays on the host, the folder is mounted into the container, and a path mapping
+translates between the two. Run, PHPUnit, Composer and the debugger use that interpreter. The
+Terminal can open a shell in a service.
+
+## Measurement
+
+Docker Desktop 29.10.1 (Compose v5.8.1) on Windows 11, `php:8.3-cli-alpine`, a one-line script in
+a folder bind-mounted at `/app`; wall time of one invocation of `php t.php`.
+
+| How PHP is started | Time |
+|---|---|
+| `docker run --rm -v <dir>:/app -w /app <image> php t.php` | 2.13 s, 4.97 s, 0.74 s (first runs, then warm) |
+| `docker exec -w /app <running container> php t.php` | 0.19 s, 0.16 s, 0.16 s |
+
+- A change of a file on the host is seen at once in the container (the bind mount is the same
+  file; `exec after host edit` printed the new output).
+- PHP reports container paths (`__FILE__` is `/app/t.php`), so output with paths needs the mapping.
+- The container process ran as root (`id -u` is `0`); files it writes into the mount get the
+  owner Docker Desktop assigns on the host.
+
+Not measured: Docker on Linux (bind mounts keep the host uid), a Compose service with a build
+step, a remote Docker context, a project whose files live only in a named volume.
+
+## Options
+
+1. **Interpreter in the container, files on the host.** Run PHP and the project tools with
+   `docker compose exec` / `run` (or `docker exec` / `run` for a plain container or image) and map
+   paths. Reading, watching, indexing and the language server stay local and unchanged.
+2. **The project lives in the container** (a volume, a Dev Container). Backend, watcher and
+   terminal run inside, as ADR 0003 does for WSL; the files are read through `docker exec` or
+   `docker cp`. Works without a host copy, but needs a Linux backend and a watcher helper in
+   every container, a transport for file contents, and path handling for every feature.
+3. **Both**, in this order.
+
+## Decision (proposed)
+
+Option 1 first; option 2 only if a ticket shows that people need it.
+
+- **Docker is a property of the project**, next to Local and WSL (`CodeLocation`): the project
+  folder is a local folder; the project settings say which container runs its tools. The New
+  Project dialog's third target asks for the container: a **Compose service** (listed with
+  `docker compose config --services` in the project folder), a **running container**, or an
+  **image** (started per command with the folder mounted at its workdir).
+- **Start:** a Compose service or a running container is used with `exec -T -w <workdir>` (0.16 s);
+  if it is not running, `compose run --rm -T` starts a one-off container (0.7 s and more). An
+  image is `run --rm -v <folder>:<workdir> -w <workdir>`. PHPR does not start long-lived
+  containers on its own.
+- **Path mapping:** the project folder maps to the workdir of the container. For Compose the
+  mount is read from `docker compose config --format json` (the bind mount whose source is the
+  project folder); otherwise the dialog asks. The mapping is the one of ADR 0007's `Path
+  Mappings`, so Run, PHPUnit, Composer and Xdebug share it.
+- **`PhpInterpreter` gets a third place** (Local, Wsl, Docker) with the same `detect()`,
+  `run()` and `local_paths_in()`; features do not learn what Docker is.
+- **The language server, the file watcher and the index stay on the host.** They only need the
+  files, which are on the host. A `vendor/` directory that exists only inside the container
+  (anonymous volume) is not indexed; the dialog warns when the Compose file mounts a volume over
+  it.
+- **The Docker CLI is the interface**: no Docker API client and no new dependency. The CLI honors
+  `docker context`, so remote hosts need no extra work, but a project on a remote host has no
+  bind mount to the local files and is not supported (it fails the mount check).
+- **Windows with Docker Desktop:** the Windows folder is mounted as is (measured). A WSL project
+  uses the `docker` of its distribution through the login shell (`wsl_shell`), so a WSL project
+  can also be a Docker project.
+- **Trust:** `docker` runs what the Compose file says, so it is started only for trusted projects.
+- **Failures are named:** `docker` not installed, the daemon not running, the service not found,
+  the folder not mounted (`InterpreterError` variants, not "PHP is missing").
+- **Terminal:** a shell in the container (`docker compose exec <service> sh`) is a separate
+  ticket after the interpreter; the terminal design is ADR 0005.
+- **Out of scope:** DDEV, Lando, Dev Containers (`devcontainer.json`) and Kubernetes. DDEV and
+  Lando are Compose projects with a wrapper and may work as Compose services; this is not promised.
+
+## Consequences
+
+- Positive: the part that is slow and fragile across the boundary (files, watching, indexing)
+  never crosses it; only commands do, and those are the same ones PhpStorm sends. Run, Test and
+  Debug get Docker through one abstraction.
+- Negative: the host needs the project files and the dependencies in them (`vendor/`); a project
+  that is only a Docker volume is not supported. Output containing container paths depends on the
+  mapping being right. Each command costs at least 0.16 s; `run` costs seconds on a cold start.
+- Open: how Xdebug's `client_host` is set for a container (shown in the dialog, not changed in the
+  user's Compose file); whether `docker compose exec` of a stopped project should offer to start
+  it (`compose up -d`); what happens with several mounts of the project.
+
+## Follow-up tickets (after acceptance)
+
+1. `CodeLocation::Docker` and the project settings for it; detection of Compose services,
+   containers and images through the CLI, with typed errors.
+2. `PhpInterpreter` for Docker: exec/run, the path mapping and its detection.
+3. New Project dialog: the third target, the choice of service/container/image, the mount check.
+4. Settings dialog: the container of an existing project; a test button like the PHP path test.
+5. Terminal: a shell in the container.
+6. Xdebug with a container interpreter (host name, mapping), when Run and Debug use PHP.
