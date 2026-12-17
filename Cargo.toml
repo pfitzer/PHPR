@@ -16,6 +16,7 @@ publish = false
 phpr-project = { path = "crates/phpr-project" }
 phpr-settings = { path = "crates/phpr-settings" }
 phpr-keymap = { path = "crates/phpr-keymap" }
+phpr-db = { path = "crates/phpr-db" }
 phpr-debug = { path = "crates/phpr-debug" }
 phpr-editor = { path = "crates/phpr-editor" }
 phpr-lsp = { path = "crates/phpr-lsp" }
@@ -32,9 +33,11 @@ chardetng = "1.0.0"
 encoding_rs = "0.8.44"
 ignore = "0.4.35"
 jiff = "1.1.0"
+mysql = { version = "28.0.4", default-features = false, features = ["default-rust"] }
 notify = "9.0.0"
 portable-pty = "=0.9.0"
 regex = "1.13.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 roxmltree = "0.21.2"
 gpui-kit = "0.12.0"
 clipboard-win = { version = "5.4.3", features = ["std"] }
