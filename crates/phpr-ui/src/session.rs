@@ -132,6 +132,49 @@ impl Session {
         }
     }
 
+    /// The container that runs the tools of a project (ADR 0010), by the key of the project.
+    #[cfg(test)]
+    pub(crate) fn docker_target(&self, project: &str) -> Option<phpr_project::DockerTarget> {
+        let saved = self.settings.docker.get(project)?;
+        Some(phpr_project::DockerTarget {
+            kind: match saved.kind {
+                phpr_settings::DockerKind::Service => phpr_project::DockerKind::Service,
+                phpr_settings::DockerKind::Container => phpr_project::DockerKind::Container,
+                phpr_settings::DockerKind::Image => phpr_project::DockerKind::Image,
+            },
+            name: saved.name.clone(),
+            workdir: saved.workdir.clone(),
+        })
+    }
+
+    /// Sets or removes the container of a project.
+    pub(crate) fn set_docker_target(
+        &mut self,
+        project: String,
+        target: Option<phpr_project::DockerTarget>,
+    ) {
+        match target {
+            Some(target) => {
+                let kind = match target.kind {
+                    phpr_project::DockerKind::Service => phpr_settings::DockerKind::Service,
+                    phpr_project::DockerKind::Container => phpr_settings::DockerKind::Container,
+                    phpr_project::DockerKind::Image => phpr_settings::DockerKind::Image,
+                };
+                self.settings.docker.insert(
+                    project,
+                    phpr_settings::DockerTarget {
+                        kind,
+                        name: target.name,
+                        workdir: target.workdir,
+                    },
+                );
+            }
+            None => {
+                self.settings.docker.remove(&project);
+            }
+        }
+    }
+
     /// The watched expressions of a project.
     pub(crate) fn watches(&self, project: &str) -> Vec<String> {
         self.settings

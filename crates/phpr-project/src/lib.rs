@@ -37,7 +37,7 @@ mod wsl_watch;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use delete::{DeleteError, Disposal, delete};
-pub use docker::{ASK_LIMIT, Container, Docker, DockerError};
+pub use docker::{ASK_LIMIT, Container, Docker, DockerError, MountCheck};
 pub use docker_run::{DockerKind, DockerTarget, PathMap, host_path};
 pub use error::ProjectError;
 pub use executables::{Chosen, ExecutablePaths, Source, project_key};

@@ -263,6 +263,19 @@ impl Docker {
         directory: &Path,
         target: &DockerTarget,
     ) -> Result<Option<String>, DockerError> {
+        self.mount_check(directory, target)
+            .map(|check| check.workdir)
+    }
+
+    /// Where the project folder is in the container, and which volumes cover folders in it.
+    ///
+    /// # Errors
+    /// The errors of every question.
+    pub fn mount_check(
+        &self,
+        directory: &Path,
+        target: &DockerTarget,
+    ) -> Result<MountCheck, DockerError> {
         let mounts = match target.kind {
             DockerKind::Service => {
                 let json = self.ask(Some(directory), &["compose", "config", "--format", "json"])?;
@@ -275,14 +288,19 @@ impl Docker {
                 )?;
                 parse_container_mounts(&json)
             }
-            DockerKind::Image => return Ok(None),
+            DockerKind::Image => Mounts::default(),
         };
         let folder = match &self.wsl {
             Some(_) => WslPath::parse(directory)
                 .map_or_else(String::new, |wsl| wsl.linux_path().to_owned()),
             None => directory.to_string_lossy().into_owned(),
         };
-        Ok(workdir_in(&mounts, &folder))
+        let workdir = workdir_in(&mounts.binds, &folder);
+        let covered = workdir
+            .as_deref()
+            .map(|workdir| covered_in(&mounts.volumes, workdir))
+            .unwrap_or_default();
+        Ok(MountCheck { workdir, covered })
     }
 
     /// The tagged images of the daemon, as `repository:tag`.
@@ -339,43 +357,88 @@ pub(crate) struct Mount {
     pub(crate) target: String,
 }
 
-/// The bind mounts of a service in the answer of `docker compose config --format json`. Anything
-/// that does not parse is no mounts.
-pub(crate) fn parse_compose_mounts(json: &str, service: &str) -> Vec<Mount> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-        return Vec::new();
-    };
-    value["services"][service]["volumes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|volume| volume["type"] == "bind")
-        .filter_map(|volume| {
-            Some(Mount {
-                source: volume["source"].as_str()?.to_owned(),
-                target: volume["target"].as_str()?.to_owned(),
-            })
-        })
-        .collect()
+/// What the mounts of a service or container say about the project folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountCheck {
+    /// The project folder in the container; `None` if it is not mounted.
+    pub workdir: Option<String>,
+    /// Folders inside it that a volume covers (`/app/vendor`): the files of the host are not what
+    /// the container sees there.
+    pub covered: Vec<String>,
 }
 
-/// The bind mounts in the answer of `docker inspect --format "{{json .Mounts}}"`.
-pub(crate) fn parse_container_mounts(json: &str) -> Vec<Mount> {
+/// The mounts of a service or container.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Mounts {
+    /// Folders of the host.
+    pub(crate) binds: Vec<Mount>,
+    /// Targets of named and anonymous volumes.
+    pub(crate) volumes: Vec<String>,
+}
+
+/// The targets among `volumes` that are `workdir` or inside it, sorted.
+pub(crate) fn covered_in(volumes: &[String], workdir: &str) -> Vec<String> {
+    let base = workdir.trim_end_matches('/');
+    let mut covered: Vec<String> = volumes
+        .iter()
+        .filter(|target| {
+            let target = target.trim_end_matches('/');
+            target == base || target.starts_with(&format!("{base}/"))
+        })
+        .cloned()
+        .collect();
+    covered.sort();
+    covered.dedup();
+    covered
+}
+
+/// The bind mounts of a service in the answer of `docker compose config --format json`. Anything
+/// that does not parse is no mounts.
+pub(crate) fn parse_compose_mounts(json: &str, service: &str) -> Mounts {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-        return Vec::new();
+        return Mounts::default();
     };
-    value
+    let mut mounts = Mounts::default();
+    for volume in value["services"][service]["volumes"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|mount| mount["Type"] == "bind")
-        .filter_map(|mount| {
-            Some(Mount {
-                source: mount["Source"].as_str()?.to_owned(),
-                target: mount["Destination"].as_str()?.to_owned(),
-            })
-        })
-        .collect()
+    {
+        let Some(target) = volume["target"].as_str() else {
+            continue;
+        };
+        match (volume["type"].as_str(), volume["source"].as_str()) {
+            (Some("bind"), Some(source)) => mounts.binds.push(Mount {
+                source: source.to_owned(),
+                target: target.to_owned(),
+            }),
+            (Some("volume"), _) => mounts.volumes.push(target.to_owned()),
+            _ => {}
+        }
+    }
+    mounts
+}
+
+/// The mounts in the answer of `docker inspect --format "{{json .Mounts}}"`.
+pub(crate) fn parse_container_mounts(json: &str) -> Mounts {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Mounts::default();
+    };
+    let mut mounts = Mounts::default();
+    for mount in value.as_array().into_iter().flatten() {
+        let Some(target) = mount["Destination"].as_str() else {
+            continue;
+        };
+        match (mount["Type"].as_str(), mount["Source"].as_str()) {
+            (Some("bind"), Some(source)) => mounts.binds.push(Mount {
+                source: source.to_owned(),
+                target: target.to_owned(),
+            }),
+            (Some("volume"), _) => mounts.volumes.push(target.to_owned()),
+            _ => {}
+        }
+    }
+    mounts
 }
 
 /// Where the folder `directory` is in the container: through the mount whose source is the folder
@@ -488,7 +551,9 @@ mod tests {
             {"type":"bind","source":"C:\\work\\shop","target":"/app"},
             {"type":"volume","source":"cache","target":"/cache"},
             {"type":"bind","source":"C:\\work\\shop\\vendor","target":"/app/vendor"}]}}}"#;
-        let mounts = parse_compose_mounts(compose, "php");
+        let all = parse_compose_mounts(compose, "php");
+        assert_eq!(all.volumes, ["/cache"]);
+        let mounts = all.binds;
         assert_eq!(mounts.len(), 2);
         assert_eq!(
             workdir_in(&mounts, r"C:\work\shop").as_deref(),
@@ -499,15 +564,32 @@ mod tests {
             Some("/app/src")
         );
         assert_eq!(workdir_in(&mounts, r"C:\work\other"), None);
-        assert!(parse_compose_mounts(compose, "db").is_empty());
-        assert!(parse_compose_mounts("not json", "php").is_empty());
+        assert_eq!(parse_compose_mounts(compose, "db"), Mounts::default());
+        assert_eq!(parse_compose_mounts("not json", "php"), Mounts::default());
         let inspect = r#"[{"Type":"bind","Source":"/run/desktop/mnt/host/c/work/shop","Destination":"/var/www"},
             {"Type":"volume","Source":"x","Destination":"/data"}]"#;
-        let mounts = parse_container_mounts(inspect);
+        let mounts = parse_container_mounts(inspect).binds;
         assert_eq!(
             workdir_in(&mounts, r"C:\work\shop").as_deref(),
             Some("/var/www")
         );
+    }
+
+    #[test]
+    fn volumes_inside_the_project_folder_are_named() {
+        let volumes = [
+            "/app/vendor",
+            "/cache",
+            "/application",
+            "/app/",
+            "/app/node_modules/",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            covered_in(&volumes, "/app"),
+            ["/app/", "/app/node_modules/", "/app/vendor"]
+        );
+        assert!(covered_in(&volumes, "/srv").is_empty());
     }
 
     #[test]
