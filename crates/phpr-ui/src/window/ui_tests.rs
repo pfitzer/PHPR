@@ -1791,17 +1791,17 @@ fn the_window_buttons_stay_visible_when_the_menus_do_not_fit(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn the_header_shows_the_title_between_menus_and_buttons(cx: &mut TestAppContext) {
-    let mut ui = Ui::open(cx, "header-title", "<?php\n");
+fn the_header_shows_the_project_widget_between_menus_and_buttons(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "header-project", "<?php\n", Settings::default(), true);
     ui.window.update(&mut ui.cx, |w, cx| {
         w.client_decorations_for_test = true;
         cx.notify();
     });
+    ui.cx.simulate_resize(size(px(1400.0), px(800.0)));
     ui.cx.run_until_parked();
-    let title = ui.cx.debug_bounds("window-title").unwrap();
+    let widget = ui.cx.debug_bounds("project-widget").unwrap();
     let close = ui.cx.debug_bounds("window-close").unwrap();
-    assert!(title.right() <= close.left());
-    assert!(title.size.width > px(0.0));
+    assert!(widget.right() <= close.left());
 }
 
 // On Windows the system, not PHPR, handles the click.
