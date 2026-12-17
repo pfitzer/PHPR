@@ -35,6 +35,7 @@ mod annotations;
 mod changes;
 mod completing;
 mod decorations;
+mod documenting;
 mod element;
 mod folds;
 pub(crate) mod highlight;
@@ -260,6 +261,7 @@ pub(crate) struct EditorView {
     /// The problems of the language server.
     problems: Vec<problems::Problem>,
     problem_hover: problems::ProblemHover,
+    doc_hover: documenting::DocHover,
     /// Header lines to fold when the regions are known.
     folds_to_restore: Vec<usize>,
     /// The bracket pair at the caret, as char offsets.
@@ -358,6 +360,23 @@ pub(crate) enum EditorViewEvent {
     },
     /// The mouse left the problem.
     ProblemHoverEnded,
+    /// The mouse rests on a name: show the documentation of the symbol there.
+    DocHover {
+        /// Zero-based line.
+        line: u32,
+        /// Zero-based UTF-16 column of the start of the name.
+        character: u32,
+        /// Where the mouse is, in window coordinates.
+        at: Point<Pixels>,
+    },
+    /// The mouse left the name.
+    DocHoverEnded,
+    /// The text was edited.
+    TextEdited,
+    /// The caret moved or the text changed.
+    CaretMoved,
+    /// `Escape` while the window shows a popup of the documentation or the parameters.
+    DocDismissed,
 }
 
 impl gpui_kit::gpui::EventEmitter<EditorViewEvent> for EditorView {}
@@ -405,6 +424,7 @@ impl EditorView {
             usage_highlights: Vec::new(),
             problems: Vec::new(),
             problem_hover: problems::ProblemHover::default(),
+            doc_hover: documenting::DocHover::default(),
             folds_to_restore: Vec::new(),
             braces: None,
             bookmarked: Vec::new(),
@@ -914,6 +934,7 @@ impl EditorView {
         self.note_visible_lines(self.visible_lines.clone(), cx);
         self.activity(cx);
         self.refresh_completion(cx);
+        cx.emit(EditorViewEvent::TextEdited);
     }
 
     /// Called after every input: keeps the caret visible and restarts its blinking.
@@ -923,6 +944,7 @@ impl EditorView {
         self.reveal_caret = true;
         self.reveal_folded_carets();
         self.update_braces();
+        cx.emit(EditorViewEvent::CaretMoved);
         cx.notify();
     }
 
@@ -2196,12 +2218,14 @@ impl Render for EditorView {
                 if !*hovered {
                     this.hover_left(cx);
                     this.problem_hover_left(cx);
+                    this.doc_hover_left(cx);
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
                 this.hover_move(event, cx);
                 if event.pressed_button.is_none() {
                     this.problem_hover_move(event, cx);
+                    this.doc_hover_move(event, cx);
                 }
                 this.mouse_move(event, cx);
             }))
@@ -2230,6 +2254,9 @@ impl Render for EditorView {
                 }
                 if this.completion.is_some() {
                     this.close_completion(cx);
+                    cx.stop_propagation();
+                } else if this.doc_hover.popup_open {
+                    cx.emit(EditorViewEvent::DocDismissed);
                     cx.stop_propagation();
                 } else if this.close_change_popup(cx) || this.clear_usage_highlights(cx) {
                     cx.stop_propagation();

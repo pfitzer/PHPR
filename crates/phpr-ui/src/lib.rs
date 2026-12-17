@@ -25,6 +25,7 @@ mod incoming_dialog;
 mod log_filters;
 mod log_view;
 mod mappings_dialog;
+mod markdown;
 mod merge_view;
 pub mod metrics;
 mod navigation;

@@ -47,6 +47,7 @@ mod paste_history;
 mod places;
 mod problems;
 mod push_dialog;
+mod quick_doc;
 mod recent_menu;
 mod reformat;
 mod rename_dialog;
@@ -242,6 +243,14 @@ pub struct MainWindow {
     run_view: Entity<RunView>,
     /// The message of the problem under the mouse.
     problem_tooltip: Option<problems::ProblemTooltip>,
+    /// The documentation of the symbol at the caret or under the mouse.
+    quick_doc: Option<quick_doc::DocPopup>,
+    /// The parameters of the call at the caret.
+    param_hint: Option<quick_doc::ParamHint>,
+    /// Identifies the latest request for a documentation or a parameter hint.
+    doc_seq: u64,
+    /// Whether the latest request for a documentation came from the mouse.
+    doc_request_from_mouse: bool,
     /// Identifies the latest wait before the problems are asked for.
     problems_seq: u64,
     /// The sessions of the Terminal tool window.
@@ -553,6 +562,10 @@ impl MainWindow {
             run_view,
             last_tests: None,
             problem_tooltip: None,
+            quick_doc: None,
+            param_hint: None,
+            doc_seq: 0,
+            doc_request_from_mouse: false,
             problems_seq: 0,
             debug_view,
             commit,
@@ -1285,6 +1298,17 @@ impl MainWindow {
                         cx.notify();
                     }
                 }
+                EditorViewEvent::DocHover {
+                    line,
+                    character,
+                    at,
+                } => {
+                    this.show_documentation_on_hover(editor, *line, *character, *at, cx);
+                }
+                EditorViewEvent::DocHoverEnded => this.end_documentation_hover(cx),
+                EditorViewEvent::TextEdited => this.follow_parameter_info(editor, true, cx),
+                EditorViewEvent::CaretMoved => this.follow_parameter_info(editor, false, cx),
+                EditorViewEvent::DocDismissed => this.hide_doc_popups(cx),
                 EditorViewEvent::ValueHoverEnded => {
                     this.debugging.hovering = None;
                     if this.debugging.value_popup.take().is_some() {
@@ -1824,6 +1848,8 @@ impl MainWindow {
                 "GotoFile" => self.open_go_to_file(window, cx),
                 "RenameElement" => self.ask_rename_symbol(window, cx),
                 "ReformatCode" => self.reformat_code(window, cx),
+                "QuickJavaDoc" => self.show_quick_documentation(cx),
+                "ParameterInfo" => self.show_parameter_info(cx),
                 "OptimizeImports" => self.optimize_imports(window, cx),
                 "GotoNextError" => self.go_to_problem(true, cx),
                 "GotoPreviousError" => self.go_to_problem(false, cx),
@@ -2793,6 +2819,8 @@ impl Render for MainWindow {
         }
         root.children(self.value_popup_overlay())
             .children(self.problem_tooltip_overlay())
+            .children(self.quick_doc_overlay())
+            .children(self.param_hint_overlay())
             .children(self.rollback_overlay(cx))
             .children(self.merge_overlay())
             .children(self.pull_overlay(cx))

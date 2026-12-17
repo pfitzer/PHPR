@@ -13,6 +13,7 @@ use crate::completion::CompletionList;
 use crate::diagnostics::{Diagnostic, FileDiagnostics};
 use crate::error::LspError;
 use crate::format::{CodeAction, FormatOptions};
+use crate::hover::{Hover, SignatureHelp};
 use crate::navigation::{Highlight, Location};
 use crate::rename::{PrepareRename, TextEdit, TextRange, WorkspaceEdit};
 use crate::server::LanguageServer;
@@ -51,6 +52,12 @@ pub type FormatReply = Receiver<Result<Vec<TextEdit>, LspError>>;
 
 /// The answer to a request for code actions.
 pub type CodeActionReply = Receiver<Result<Vec<CodeAction>, LspError>>;
+
+/// The answer to a request for the documentation of a symbol.
+pub type HoverReply = Receiver<Result<Option<Hover>, LspError>>;
+
+/// The answer to a request for the signatures of a call.
+pub type SignatureReply = Receiver<Result<Option<SignatureHelp>, LspError>>;
 
 /// The answer to a completion request.
 pub type CompletionReply = Receiver<Result<CompletionList, LspError>>;
@@ -140,6 +147,18 @@ enum Command {
         range: TextRange,
         kind: String,
         reply: Sender<Result<Vec<CodeAction>, LspError>>,
+    },
+    Hover {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        reply: Sender<Result<Option<Hover>, LspError>>,
+    },
+    Signature {
+        path: PathBuf,
+        line: u32,
+        character: u32,
+        reply: Sender<Result<Option<SignatureHelp>, LspError>>,
     },
     Completion {
         path: PathBuf,
@@ -367,6 +386,32 @@ impl ServerHandle {
         answer
     }
 
+    /// Asks for the documentation of the symbol at a position (zero-based line, UTF-16 column).
+    #[must_use]
+    pub fn hover(&self, path: PathBuf, line: u32, character: u32) -> HoverReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Hover {
+            path,
+            line,
+            character,
+            reply,
+        });
+        answer
+    }
+
+    /// Asks for the signatures of the call at a position (zero-based line, UTF-16 column).
+    #[must_use]
+    pub fn signature_help(&self, path: PathBuf, line: u32, character: u32) -> SignatureReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Signature {
+            path,
+            line,
+            character,
+            reply,
+        });
+        answer
+    }
+
     /// Asks for the suggestions at a position (zero-based line, UTF-16 column).
     #[must_use]
     pub fn completion(&self, path: PathBuf, line: u32, character: u32) -> CompletionReply {
@@ -563,6 +608,28 @@ fn execute(
             reply,
         } => {
             let result = server.code_actions(&path, range, &kind, REQUEST_TIMEOUT, || {
+                !closing.load(Ordering::SeqCst)
+            });
+            let _ = reply.send(result);
+        }
+        Command::Hover {
+            path,
+            line,
+            character,
+            reply,
+        } => {
+            let result = server.hover(&path, line, character, REQUEST_TIMEOUT, || {
+                !closing.load(Ordering::SeqCst)
+            });
+            let _ = reply.send(result);
+        }
+        Command::Signature {
+            path,
+            line,
+            character,
+            reply,
+        } => {
+            let result = server.signature_help(&path, line, character, REQUEST_TIMEOUT, || {
                 !closing.load(Ordering::SeqCst)
             });
             let _ = reply.send(result);

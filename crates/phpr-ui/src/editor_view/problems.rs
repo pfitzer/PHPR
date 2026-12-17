@@ -127,6 +127,11 @@ impl EditorView {
         true
     }
 
+    /// Whether the mouse rests on a problem.
+    pub(super) fn is_over_problem(&self) -> bool {
+        self.problem_hover.current.is_some()
+    }
+
     fn end_problem_hover(&mut self, cx: &mut Context<Self>) {
         self.problem_hover.seq += 1;
         self.problem_hover.current = None;
