@@ -3,11 +3,13 @@
 //! of a container. A project in a WSL distribution uses the `docker` of its distribution, found
 //! through the login shell like `php` (ADR 0003).
 
+use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::docker_run::{DockerKind, DockerTarget, host_path};
 use crate::location::{Location, WslPath};
 use crate::wsl_shell::{self, NOT_FOUND, is_shell_noise};
 
@@ -66,7 +68,7 @@ pub struct Container {
 }
 
 /// The Docker CLI of one place.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Docker {
     program: String,
     wsl: Option<String>,
@@ -109,7 +111,11 @@ impl Docker {
         )
     }
 
-    fn command(&self, directory: Option<&Path>, args: &[&str]) -> Command {
+    pub(crate) fn command<I, S>(&self, directory: Option<&Path>, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
         match &self.wsl {
             Some(distro) => {
                 let linux = directory
@@ -136,7 +142,7 @@ impl Docker {
 
     /// Runs `docker args` (in `directory`) and returns its standard output.
     fn ask(&self, directory: Option<&Path>, args: &[&str]) -> Result<String, DockerError> {
-        let mut command = self.command(directory, args);
+        let mut command = self.command(directory, args.iter());
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -218,6 +224,67 @@ impl Docker {
         .map(|output| parse_containers(&output))
     }
 
+    /// Whether the service or container of `target` runs now; an image never does.
+    ///
+    /// # Errors
+    /// The errors of every question.
+    pub fn is_running(&self, directory: &Path, target: &DockerTarget) -> Result<bool, DockerError> {
+        match target.kind {
+            DockerKind::Service => self
+                .ask(
+                    Some(directory),
+                    &["compose", "ps", "--status", "running", "--services"],
+                )
+                .map(|output| parse_services(&output).contains(&target.name)),
+            DockerKind::Container => {
+                match self.ask(
+                    None,
+                    &["inspect", "--format", "{{.State.Running}}", &target.name],
+                ) {
+                    Ok(output) => Ok(output.trim() == "true"),
+                    Err(DockerError::Failed { message }) if message.contains("No such") => {
+                        Ok(false)
+                    }
+                    Err(other) => Err(other),
+                }
+            }
+            DockerKind::Image => Ok(false),
+        }
+    }
+
+    /// The folder in the container that is the project folder `directory`: the target of the bind
+    /// mount of the service or container whose source is the folder or a folder above it. `None`
+    /// if the folder is not mounted.
+    ///
+    /// # Errors
+    /// The errors of every question.
+    pub fn workdir_of(
+        &self,
+        directory: &Path,
+        target: &DockerTarget,
+    ) -> Result<Option<String>, DockerError> {
+        let mounts = match target.kind {
+            DockerKind::Service => {
+                let json = self.ask(Some(directory), &["compose", "config", "--format", "json"])?;
+                parse_compose_mounts(&json, &target.name)
+            }
+            DockerKind::Container => {
+                let json = self.ask(
+                    None,
+                    &["inspect", "--format", "{{json .Mounts}}", &target.name],
+                )?;
+                parse_container_mounts(&json)
+            }
+            DockerKind::Image => return Ok(None),
+        };
+        let folder = match &self.wsl {
+            Some(_) => WslPath::parse(directory)
+                .map_or_else(String::new, |wsl| wsl.linux_path().to_owned()),
+            None => directory.to_string_lossy().into_owned(),
+        };
+        Ok(workdir_in(&mounts, &folder))
+    }
+
     /// The tagged images of the daemon, as `repository:tag`.
     ///
     /// # Errors
@@ -237,7 +304,7 @@ fn read_all<R: Read>(source: Option<R>) -> Vec<u8> {
 }
 
 /// What the message of a failed `docker` says about the reason.
-fn classify(stderr: &str, compose: bool) -> DockerError {
+pub(crate) fn classify(stderr: &str, compose: bool) -> DockerError {
     let detail = stderr.trim().to_owned();
     let lower = detail.to_lowercase();
     let daemon = [
@@ -263,6 +330,67 @@ fn classify(stderr: &str, compose: bool) -> DockerError {
     } else {
         DockerError::Failed { message: detail }
     }
+}
+
+/// A bind mount: a folder of the host and where the container sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Mount {
+    pub(crate) source: String,
+    pub(crate) target: String,
+}
+
+/// The bind mounts of a service in the answer of `docker compose config --format json`. Anything
+/// that does not parse is no mounts.
+pub(crate) fn parse_compose_mounts(json: &str, service: &str) -> Vec<Mount> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    value["services"][service]["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|volume| volume["type"] == "bind")
+        .filter_map(|volume| {
+            Some(Mount {
+                source: volume["source"].as_str()?.to_owned(),
+                target: volume["target"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The bind mounts in the answer of `docker inspect --format "{{json .Mounts}}"`.
+pub(crate) fn parse_container_mounts(json: &str) -> Vec<Mount> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|mount| mount["Type"] == "bind")
+        .filter_map(|mount| {
+            Some(Mount {
+                source: mount["Source"].as_str()?.to_owned(),
+                target: mount["Destination"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Where the folder `directory` is in the container: through the mount whose source is the folder
+/// itself, else the deepest one above it.
+pub(crate) fn workdir_in(mounts: &[Mount], directory: &str) -> Option<String> {
+    mounts
+        .iter()
+        .filter_map(|mount| {
+            let source = host_path(&mount.source);
+            let map = crate::docker_run::PathMap::new(Path::new(&source), &mount.target);
+            map.to_remote(directory)
+                .map(|remote| (source.len(), remote))
+        })
+        .max_by_key(|(length, _)| *length)
+        .map(|(_, remote)| remote)
 }
 
 /// The service names `docker compose config --services` prints, one per line.
@@ -352,6 +480,34 @@ mod tests {
         assert!(containers[0].running);
         assert_eq!(containers[1].name, "old");
         assert!(!containers[1].running);
+    }
+
+    #[test]
+    fn the_project_folder_is_found_among_the_mounts() {
+        let compose = r#"{"services":{"php":{"volumes":[
+            {"type":"bind","source":"C:\\work\\shop","target":"/app"},
+            {"type":"volume","source":"cache","target":"/cache"},
+            {"type":"bind","source":"C:\\work\\shop\\vendor","target":"/app/vendor"}]}}}"#;
+        let mounts = parse_compose_mounts(compose, "php");
+        assert_eq!(mounts.len(), 2);
+        assert_eq!(
+            workdir_in(&mounts, r"C:\work\shop").as_deref(),
+            Some("/app")
+        );
+        assert_eq!(
+            workdir_in(&mounts, r"C:\work\shop\src").as_deref(),
+            Some("/app/src")
+        );
+        assert_eq!(workdir_in(&mounts, r"C:\work\other"), None);
+        assert!(parse_compose_mounts(compose, "db").is_empty());
+        assert!(parse_compose_mounts("not json", "php").is_empty());
+        let inspect = r#"[{"Type":"bind","Source":"/run/desktop/mnt/host/c/work/shop","Destination":"/var/www"},
+            {"Type":"volume","Source":"x","Destination":"/data"}]"#;
+        let mounts = parse_container_mounts(inspect);
+        assert_eq!(
+            workdir_in(&mounts, r"C:\work\shop").as_deref(),
+            Some("/var/www")
+        );
     }
 
     #[test]

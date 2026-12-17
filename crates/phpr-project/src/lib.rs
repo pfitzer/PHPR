@@ -9,6 +9,7 @@
 
 mod delete;
 mod docker;
+mod docker_run;
 mod error;
 mod executables;
 mod file;
@@ -37,6 +38,7 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use delete::{DeleteError, Disposal, delete};
 pub use docker::{ASK_LIMIT, Container, Docker, DockerError};
+pub use docker_run::{DockerKind, DockerTarget, PathMap, host_path};
 pub use error::ProjectError;
 pub use executables::{Chosen, ExecutablePaths, Source, project_key};
 pub use file::{FileEncoding, FileError, FileStamp, LoadedFile, decode, read_file, write_file};
