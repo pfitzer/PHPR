@@ -262,8 +262,12 @@ impl PhpInterpreter {
         let mut child = command.spawn().map_err(|err| {
             if err.kind() == io::ErrorKind::NotFound {
                 InterpreterError::NotFound {
-                    program: self.program().to_owned(),
-                    place: self.place(),
+                    program: self.launcher().to_owned(),
+                    place: if self.is_docker() {
+                        "on this system".to_owned()
+                    } else {
+                        self.place()
+                    },
                 }
             } else {
                 InterpreterError::Failed {

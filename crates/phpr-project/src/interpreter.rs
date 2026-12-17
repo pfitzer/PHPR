@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::docker::{Docker, DockerError, classify};
+use crate::docker_run::{DockerKind, DockerRun, DockerTarget, PathMap};
 use crate::executables::{ExecutablePaths, Source};
 use crate::location::{Location, WslPath};
 use crate::wsl_shell::{self, NOT_FOUND, PROGRAM_MARK, is_shell_noise};
@@ -39,6 +41,9 @@ pub enum InterpreterError {
         /// What `direnv` said.
         detail: String,
     },
+    /// The project must be trusted before Docker starts what its Compose file says.
+    #[error("Docker runs only for trusted projects: trust the project first")]
+    Untrusted,
     /// The program did not answer in time. A Nix environment that is loaded for the first time
     /// is built or downloaded first, which can take minutes, and goes on in the distribution.
     #[error(
@@ -88,6 +93,8 @@ pub struct PhpInterpreter {
     program: String,
     source: Source,
     directory: PathBuf,
+    /// Set for a project that runs its PHP in a container (ADR 0010).
+    docker: Option<DockerRun>,
 }
 
 impl PhpInterpreter {
@@ -103,6 +110,67 @@ impl PhpInterpreter {
             program,
             source: chosen.source,
             directory: directory.to_owned(),
+            docker: None,
+        }
+    }
+
+    /// The interpreter of a project that runs PHP in a container: the folder stays here, only
+    /// the commands run in the container, and the paths among the arguments and in the output are
+    /// translated through `target.workdir` (ADR 0010). `running` says whether the service or
+    /// container runs now ([`Docker::is_running`], a question to ask off the UI thread): it is
+    /// started with `exec` then, and with `run --rm` if it is a stopped service or an image.
+    ///
+    /// # Errors
+    /// [`InterpreterError::Untrusted`] unless the project is `trusted`, and
+    /// [`InterpreterError::Failed`] if the folder in the container is not set or a stopped
+    /// container is named (PHPR starts no long-lived containers).
+    pub fn for_docker(
+        directory: &Path,
+        target: &DockerTarget,
+        running: bool,
+        trusted: bool,
+    ) -> Result<PhpInterpreter, InterpreterError> {
+        let run = DockerRun {
+            target: target.clone(),
+            running,
+            docker: Docker::for_directory(directory),
+            map: PathMap::new(directory, &target.workdir),
+        };
+        if !trusted {
+            return Err(InterpreterError::Untrusted);
+        }
+        let fail = |message: &str| InterpreterError::Failed {
+            place: run.place(),
+            message: message.to_owned(),
+        };
+        if !target.workdir.starts_with('/') {
+            return Err(fail(
+                "the folder of the project in the container is not set",
+            ));
+        }
+        if target.kind == DockerKind::Container && !running {
+            return Err(fail("the container is not running: start it first"));
+        }
+        Ok(PhpInterpreter {
+            location: Location::of(directory),
+            program: "php".to_owned(),
+            source: Source::Project,
+            directory: directory.to_owned(),
+            docker: Some(run),
+        })
+    }
+
+    /// Whether the PHP runs in a container.
+    pub(crate) fn is_docker(&self) -> bool {
+        self.docker.is_some()
+    }
+
+    /// The program that starts the interpreter: `php`, or `docker` for a container.
+    pub(crate) fn launcher(&self) -> &str {
+        if self.docker.is_some() {
+            "docker"
+        } else {
+            &self.program
         }
     }
 
@@ -125,6 +193,9 @@ impl PhpInterpreter {
     }
 
     pub(crate) fn place(&self) -> String {
+        if let Some(run) = &self.docker {
+            return run.place();
+        }
         match &self.location {
             Location::Local => "on this system".to_owned(),
             Location::Wsl(wsl) => format!("in the WSL distribution {}", wsl.distro()),
@@ -169,9 +240,20 @@ impl PhpInterpreter {
         }
     }
 
+    /// Where `docker` is looked for, for messages.
+    fn place_of_docker(&self) -> String {
+        match &self.location {
+            Location::Wsl(wsl) => format!("in the WSL distribution {}", wsl.distro()),
+            Location::Local => "on this system".to_owned(),
+        }
+    }
+
     /// The Linux form of an argument that is a path in this distribution; other arguments are
     /// passed on as they are.
     fn argument(&self, argument: &OsStr) -> OsString {
+        if let Some(run) = &self.docker {
+            return run.argument(argument);
+        }
         if let Location::Wsl(wsl) = &self.location
             && let Some(linux) = wsl.to_linux(Path::new(argument))
         {
@@ -202,6 +284,9 @@ impl PhpInterpreter {
             .into_iter()
             .map(|arg| self.argument(arg.as_ref()))
             .collect();
+        if let Some(run) = &self.docker {
+            return run.command(&self.directory, &self.program, args, variables);
+        }
         match &self.location {
             Location::Wsl(wsl) => wsl_shell::command(
                 wsl.distro(),
@@ -268,8 +353,11 @@ impl PhpInterpreter {
         let fail = |err: io::Error| {
             if err.kind() == io::ErrorKind::NotFound {
                 InterpreterError::NotFound {
-                    program: self.program.clone(),
-                    place: self.place(),
+                    program: self.launcher().to_owned(),
+                    place: self
+                        .docker
+                        .as_ref()
+                        .map_or_else(|| self.place(), |_| "on this system".to_owned()),
                 }
             } else {
                 InterpreterError::Failed {
@@ -305,7 +393,13 @@ impl PhpInterpreter {
             });
         };
         let shell = matches!(self.location, Location::Wsl(_));
-        if shell && status.code() == Some(NOT_FOUND) {
+        if self.docker.is_some() && shell && status.code() == Some(NOT_FOUND) {
+            return Err(InterpreterError::NotFound {
+                program: "docker".to_owned(),
+                place: self.place_of_docker(),
+            });
+        }
+        if shell && self.docker.is_none() && status.code() == Some(NOT_FOUND) {
             return Err(InterpreterError::NotFound {
                 program: self.program.clone(),
                 place: self.place(),
@@ -316,6 +410,22 @@ impl PhpInterpreter {
             .filter(|line| !is_shell_noise(line) && !line.starts_with(PROGRAM_MARK))
             .collect::<Vec<_>>()
             .join("\n");
+        if self.docker.is_some() && status.code() != Some(0) {
+            if let DockerError::DaemonNotRunning { detail } = classify(&stderr, false) {
+                return Err(InterpreterError::Failed {
+                    place: self.place(),
+                    message: DockerError::DaemonNotRunning { detail }.to_string(),
+                });
+            }
+            if matches!(status.code(), Some(126 | 127))
+                && stderr.contains("executable file not found")
+            {
+                return Err(InterpreterError::NotFound {
+                    program: self.program.clone(),
+                    place: self.place(),
+                });
+            }
+        }
         if status.code() != Some(0)
             && let Some(detail) = blocked_environment(&stderr)
         {
@@ -333,6 +443,9 @@ impl PhpInterpreter {
     /// opened.
     #[must_use]
     pub fn local_paths_in(&self, text: &str) -> String {
+        if let Some(run) = &self.docker {
+            return paths_in(text, |path| run.map.to_local(path));
+        }
         match &self.location {
             Location::Wsl(wsl) => windows_paths_in(text, wsl),
             Location::Local => text.to_owned(),
@@ -384,6 +497,14 @@ fn ends_path(c: char, next: Option<char>) -> bool {
 /// reachable; what is not a path (`a/b`, `http://x`, a lone `/`) stays.
 #[must_use]
 pub fn windows_paths_in(text: &str, wsl: &WslPath) -> String {
+    paths_in(text, |path| {
+        wsl.to_windows(path)
+            .map(|windows| windows.to_string_lossy().into_owned())
+    })
+}
+
+/// Replaces every absolute Linux path in `text` for which `convert` has an answer.
+pub(crate) fn paths_in(text: &str, convert: impl Fn(&str) -> Option<String>) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut result = String::with_capacity(text.len());
     let mut index = 0;
@@ -399,9 +520,9 @@ pub fn windows_paths_in(text: &str, wsl: &WslPath) -> String {
             }
             let path: String = chars[index..end].iter().collect();
             if end > index + 1
-                && let Some(windows) = wsl.to_windows(&path)
+                && let Some(local) = convert(&path)
             {
-                result.push_str(&windows.to_string_lossy());
+                result.push_str(&local);
                 index = end;
                 continue;
             }
@@ -451,6 +572,116 @@ mod tests {
         ] {
             assert_eq!(windows_paths_in(text, &project), text, "{text}");
         }
+    }
+
+    fn args_of(command: &Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn target(kind: DockerKind, name: &str) -> DockerTarget {
+        DockerTarget {
+            kind,
+            name: name.to_owned(),
+            workdir: "/app".to_owned(),
+        }
+    }
+
+    fn docker(kind: DockerKind, running: bool) -> PhpInterpreter {
+        PhpInterpreter::for_docker(Path::new("/work/shop"), &target(kind, "php"), running, true)
+            .expect("interpreter")
+    }
+
+    #[test]
+    fn a_running_service_or_container_is_started_with_exec() {
+        let service = docker(DockerKind::Service, true);
+        let command = service.command_with(
+            ["/work/shop/a.php", "--flag"],
+            &[("A".to_owned(), "1".to_owned())],
+        );
+        assert_eq!(command.get_program(), "docker");
+        assert_eq!(
+            args_of(&command),
+            [
+                "compose",
+                "exec",
+                "-T",
+                "-w",
+                "/app",
+                "-e",
+                "A=1",
+                "php",
+                "php",
+                "/app/a.php",
+                "--flag"
+            ]
+        );
+        assert_eq!(command.get_current_dir(), Some(Path::new("/work/shop")));
+        let container = docker(DockerKind::Container, true);
+        assert_eq!(
+            args_of(&container.command(["-v"])),
+            ["exec", "-w", "/app", "php", "php", "-v"]
+        );
+    }
+
+    #[test]
+    fn a_stopped_service_and_an_image_are_started_with_run() {
+        assert_eq!(
+            args_of(&docker(DockerKind::Service, false).command(["-v"])),
+            [
+                "compose", "run", "--rm", "-T", "-w", "/app", "php", "php", "-v"
+            ]
+        );
+        assert_eq!(
+            args_of(&docker(DockerKind::Image, false).command(["-v"])),
+            [
+                "run",
+                "--rm",
+                "-v",
+                "/work/shop:/app",
+                "-w",
+                "/app",
+                "php",
+                "php",
+                "-v"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_docker_interpreter_needs_trust_a_folder_and_a_running_container() {
+        let folder = Path::new("/work/shop");
+        let service = target(DockerKind::Service, "php");
+        assert!(matches!(
+            PhpInterpreter::for_docker(folder, &service, true, false),
+            Err(InterpreterError::Untrusted)
+        ));
+        let without = DockerTarget {
+            workdir: String::new(),
+            ..service
+        };
+        let err = PhpInterpreter::for_docker(folder, &without, true, true).unwrap_err();
+        assert!(err.to_string().contains("not set"), "{err}");
+        let err =
+            PhpInterpreter::for_docker(folder, &target(DockerKind::Container, "c"), false, true)
+                .unwrap_err();
+        assert!(err.to_string().contains("not running"), "{err}");
+    }
+
+    #[test]
+    fn output_of_a_container_names_the_files_of_the_project() {
+        let interpreter = docker(DockerKind::Service, true);
+        assert_eq!(
+            interpreter.local_paths_in(
+                "PHP Warning: x in /app/src/a.php on line 3
+#0 /usr/lib/php/b.php:7"
+            ),
+            "PHP Warning: x in /work/shop/src/a.php on line 3
+#0 /usr/lib/php/b.php:7"
+        );
+        assert_eq!(interpreter.place(), "in the Compose service php");
     }
 
     #[test]
