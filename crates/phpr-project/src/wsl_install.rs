@@ -41,11 +41,22 @@ pub enum InstallError {
     },
 }
 
+/// Stands for "no cache directory" in the arguments of [`LOCATE`]. An empty argument is not
+/// used for that: some versions of `wsl.exe` reject it with `E_INVALIDARG`.
+const NO_CACHE: &str = "-";
+
+/// The cache directory as an argument of [`LOCATE`].
+fn cache_argument(cache: Option<&str>) -> &str {
+    cache.filter(|dir| !dir.is_empty()).unwrap_or(NO_CACHE)
+}
+
 /// Prints the processor, whether the binary is there and its path. `$1` is the tag, `$2` an
-/// optional cache directory, `$3` the folder and `$4` the file name.
+/// optional cache directory (`-` for none), `$3` the folder and `$4` the file name.
 const LOCATE: &str = r#"
 set -eu
-dir="${2:-${XDG_CACHE_HOME:-$HOME/.cache}}/phpr/$3/$1"
+cache="$2"
+[ "$cache" = "-" ] && cache=""
+dir="${cache:-${XDG_CACHE_HOME:-$HOME/.cache}}/phpr/$3/$1"
 uname -m
 if [ -x "$dir/$4" ]; then echo present; else echo missing; fi
 printf '%s\n' "$dir/$4"
@@ -198,7 +209,7 @@ pub fn install(
             LOCATE,
             "sh",
             &tag,
-            cache.unwrap_or_default(),
+            cache_argument(cache),
             program.folder,
             program.name,
         ],
@@ -287,7 +298,7 @@ pub fn install_bundle(
             LOCATE,
             "sh",
             bundle.tag,
-            cache.unwrap_or_default(),
+            cache_argument(cache),
             bundle.folder,
             bundle.program,
         ],
@@ -355,6 +366,44 @@ mod tests {
             Err(InstallError::Binary { .. })
         ));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_argument_for_wsl_is_empty() {
+        // Regression test for #407: `wsl.exe` may reject an empty argument with E_INVALIDARG.
+        assert_eq!(cache_argument(None), "-");
+        assert_eq!(cache_argument(Some("")), "-");
+        assert_eq!(cache_argument(Some("/tmp/cache")), "/tmp/cache");
+    }
+
+    #[test]
+    fn locate_reads_the_placeholder_as_no_cache() {
+        let run = |cache: &str| {
+            let output = std::process::Command::new("sh")
+                .args(["-c", LOCATE, "sh", "tag", cache, "backend", "prog"])
+                .env("XDG_CACHE_HOME", "/xdg")
+                .output();
+            output.map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        // `sh` is not there on every development system; the script is checked where it is.
+        if let (Ok(none), Ok(some)) = (run("-"), run("/own"))
+            && !none.is_empty()
+        {
+            assert!(
+                none.ends_with(
+                    "/xdg/phpr/backend/tag/prog
+"
+                ),
+                "{none}"
+            );
+            assert!(
+                some.ends_with(
+                    "/own/phpr/backend/tag/prog
+"
+                ),
+                "{some}"
+            );
+        }
     }
 
     #[test]
