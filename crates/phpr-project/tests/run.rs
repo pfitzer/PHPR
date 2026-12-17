@@ -61,6 +61,21 @@ impl Fake {
         Fake { directory, program }
     }
 
+    /// Starts the stand-in. A script that was just written can be reported as busy ("Text file
+    /// busy") while another test of this binary forks: the child holds the file open for a moment.
+    fn start(&self, args: Vec<OsString>, variables: &[(String, String)]) -> RunningProcess {
+        let interpreter = self.interpreter();
+        for _ in 0..100 {
+            match interpreter.start(args.clone(), variables) {
+                Err(err) if err.to_string().contains("Text file busy") => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                started => return started.unwrap(),
+            }
+        }
+        interpreter.start(args, variables).unwrap()
+    }
+
     fn interpreter(&self) -> PhpInterpreter {
         let paths = PhpPaths {
             local: Some(self.program.display().to_string()),
@@ -111,13 +126,10 @@ fn same(a: &str, b: &Path) -> bool {
 #[test]
 fn the_output_of_both_streams_the_code_the_folder_and_the_variables_arrive() {
     let fake = Fake::new(FAKE_PHP);
-    let process = fake
-        .interpreter()
-        .start(
-            os(&["a.php", "--x"]),
-            &[("PHPR_TEST_VAR".to_owned(), "hello".to_owned())],
-        )
-        .unwrap();
+    let process = fake.start(
+        os(&["a.php", "--x"]),
+        &[("PHPR_TEST_VAR".to_owned(), "hello".to_owned())],
+    );
     let (out, err, last) = collect(&process);
     let line = |prefix: &str| {
         out.lines()
@@ -136,7 +148,7 @@ fn the_output_of_both_streams_the_code_the_folder_and_the_variables_arrive() {
 fn output_comes_before_the_program_ends_and_stop_ends_it() {
     let fake = Fake::new(SLOW_PHP);
     let started = Instant::now();
-    let process = fake.interpreter().start(os(&["slow.php"]), &[]).unwrap();
+    let process = fake.start(os(&["slow.php"]), &[]);
     // The first line is there long before the program ends.
     let first = loop {
         match process.events().recv_timeout(WAIT).unwrap() {
