@@ -636,6 +636,23 @@ impl Repository {
         }
     }
 
+    /// Adds files git does not know to the index (`Add to VCS`). A path is a file, not a pattern.
+    ///
+    /// # Errors
+    /// What git said, for example for an ignored file.
+    pub fn add(&self, paths: &[String]) -> Result<(), GitError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let literal: Vec<String> = paths
+            .iter()
+            .map(|path| format!(":(literal){path}"))
+            .collect();
+        let mut args = vec!["add", "--"];
+        args.extend(literal.iter().map(String::as_str));
+        self.change(&args)
+    }
+
     /// The branch and all files that differ, untracked ones included.
     ///
     /// # Errors

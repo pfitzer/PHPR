@@ -3384,6 +3384,108 @@ fn rollback_asks_first_restores_the_file_and_reloads_the_editor(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn the_changes_menu_acts_on_the_clicked_file(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "changes menu",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    std::fs::write(
+        dir.join("test.php"),
+        "<?php echo 'changed';
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("new.php"),
+        "<?php
+",
+    )
+    .unwrap();
+    ui.keys("ctrl-k");
+    let window = ui.window.clone();
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait("both files in the Commit window", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        commit.read_with(&ui.cx, |v, _| v.changes_count() == 2)
+    });
+    // Both files are checked, but `Rollback...` of the menu is about the clicked file only.
+    ui.cx
+        .update(|_, cx| commit.update(cx, |v, cx| v.check_all(cx)));
+    let open = |ui: &mut Ui, path: &'static str| {
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, cx| {
+                this.open_changes_menu(path, Point::default(), cx);
+            });
+        });
+    };
+    open(&mut ui, "test.php");
+    let off = |ui: &Ui| -> Vec<String> {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.context_menu
+                .as_ref()
+                .map(|menu| {
+                    menu.unavailable
+                        .iter()
+                        .map(|id| id.as_str().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+    };
+    // A changed file cannot be added; everything else applies.
+    assert!(off(&ui).contains(&"ChangesView.AddUnversioned".to_owned()));
+    assert!(!off(&ui).contains(&"ChangesView.Revert".to_owned()));
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_context(&phpr_keymap::ActionId::new("ChangesView.Revert"), w, cx);
+        });
+    });
+    let count = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.rollback_dialog.as_ref().map(|d| d.count()))
+    };
+    assert_eq!(count(&ui), Some(1));
+    // `Cancel` has the focus.
+    ui.keys("enter");
+    assert_eq!(count(&ui), None);
+
+    // `Add to VCS` is for the unversioned file.
+    open(&mut ui, "new.php");
+    assert!(!off(&ui).contains(&"ChangesView.Revert".to_owned()));
+    assert!(!off(&ui).contains(&"ChangesView.AddUnversioned".to_owned()));
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_context(
+                &phpr_keymap::ActionId::new("ChangesView.AddUnversioned"),
+                w,
+                cx,
+            );
+        });
+    });
+    let staged = |dir: &std::path::Path| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["status", "--porcelain"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).contains("A  new.php")
+    };
+    ui.wait("the file to be added", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(1));
+        staged(&ui.dir)
+    });
+}
+
+#[gpui_kit::test]
 fn data_sources_are_added_tested_edited_and_removed_and_the_password_goes_to_the_keychain(
     cx: &mut TestAppContext,
 ) {

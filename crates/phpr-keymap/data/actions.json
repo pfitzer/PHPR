@@ -325,6 +325,18 @@
       "description": ""
     },
     {
+      "id": "Diff.ShowDiff",
+      "group": "Git",
+      "text": "Show Diff",
+      "description": ""
+    },
+    {
+      "id": "ChangesView.AddUnversioned",
+      "group": "Git",
+      "text": "Add to VCS",
+      "description": ""
+    },
+    {
       "id": "Vcs.ShowTabbedFileHistory",
       "group": "Git",
       "text": "Show History",

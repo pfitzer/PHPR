@@ -496,6 +496,9 @@ impl MainWindow {
                     this.accept_conflict(path.clone(), *side, cx);
                 }
                 CommitViewEvent::Merge(path) => this.show_merge(path, window, cx),
+                CommitViewEvent::ContextMenu { path, position } => {
+                    this.open_changes_menu(path, *position, cx);
+                }
             },
         )
         .detach();

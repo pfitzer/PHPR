@@ -303,6 +303,31 @@ conflict in the side columns, not in the strip. Not there: binary files, conflic
 renamed files (use the `Accept` buttons), and the `Resolve` banner in the editor. Folding and soft
 wrap in the result are not supported (the columns would no longer line up).
 
+## Context menu of the Changes tree (#410)
+
+Reference: `ChangesViewPopupMenu` in `META-INF/VcsActions.xml` of the installed PhpStorm 2026.3
+(`intellij.platform.vcs.impl.jar`). A right click on a file of the Commit window selects it and opens
+the menu; it acts on that file only, not on the checked files.
+
+PhpStorm's order and PHPR's entries:
+
+| Entry | Action id | In PHPR |
+|-------|-----------|---------|
+| Rollback... (`Ctrl+Alt+Z`) | `ChangesView.Revert` | yes, asks about the clicked file only; greyed out for conflicts |
+| Show Diff | `Diff.ShowDiff` | yes; greyed out for conflicts (they have `Merge...`) |
+| Jump to Source (`F4`) | `ChangesView.EditSource` (`EditSource`) | yes; greyed out for deleted files |
+| Copy Path/Reference... | `CopyReferencePopupGroup` | yes, as in the Project view |
+| Delete... | `$Delete` | yes, the dialog of the Project view; greyed out for deleted files |
+| Add to VCS | `ChangesView.AddUnversioned` | yes, `git add` of the file; only for unversioned files |
+| Git > Show History | `Vcs.ShowTabbedFileHistory` | yes |
+
+Not there: `Commit File...` (`CheckinFiles`), `Rollback` of whole folders (`ChangesView.RevertFiles`),
+`Move to Another Changelist...`, `Show Diff in a New Window`, `Edit` (`ChangesView.Edit`), `Remove from
+VCS` (`ChangesView.RemoveDeleted`), the changelist entries, `Create Patch`, `Shelve Changes`, `Refresh`
+and `Ignore` (PHPR has no changelists, shelf or patches yet). The menu shows no keyboard shortcut for
+`Show Diff` (`Ctrl+D`, which works in the list) and `Add to VCS` (`Ctrl+Alt+A`, not bound yet). Only
+files are listed, so the menu has no folders, and it acts on one file at a time.
+
 ## Rollback (#194)
 
 Reference: `Rollback...` (`ChangesView.Revert`, `Ctrl+Alt+Z`) in PhpStorm's Commit window and the
