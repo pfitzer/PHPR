@@ -6235,7 +6235,7 @@ fn fake_docker(dir: &std::path::Path, project: &std::path::Path) -> PathBuf {
         (
             "docker.cmd",
             format!(
-                "@echo off\r\nif \"%2\"==\"config\" if \"%3\"==\"--services\" (echo php& exit /b 0)\r\nif \"%2\"==\"config\" (type \"{}\"& exit /b 0)\r\nif \"%1\"==\"ps\" (echo a1\tshop-php-1\tphp:8.3-cli\trunning& exit /b 0)\r\necho php:8.3-cli\r\n",
+                "@echo off\r\nif \"%1\"==\"compose\" if \"%2\"==\"ps\" (echo php& exit /b 0)\r\nif \"%1\"==\"compose\" if \"%2\"==\"exec\" (echo 8.3.6& echo /usr/local/bin/php& exit /b 0)\r\nif \"%2\"==\"config\" if \"%3\"==\"--services\" (echo php& exit /b 0)\r\nif \"%2\"==\"config\" (type \"{}\"& exit /b 0)\r\nif \"%1\"==\"ps\" (echo a1\tshop-php-1\tphp:8.3-cli\trunning& exit /b 0)\r\necho php:8.3-cli\r\n",
                 json.display()
             ),
         )
@@ -6243,7 +6243,7 @@ fn fake_docker(dir: &std::path::Path, project: &std::path::Path) -> PathBuf {
         (
             "docker",
             format!(
-                "#!/bin/sh\ncase \"$1 $2 $3\" in\n'compose config --services') echo php ;;\n'compose config --format') cat '{}' ;;\n'ps -a --format') printf 'a1\tshop-php-1\tphp:8.3-cli\trunning\n' ;;\n*) echo php:8.3-cli ;;\nesac\n",
+                "#!/bin/sh\ncase \"$1 $2 $3\" in\n'compose ps --status') echo php ;;\n'compose exec -T') printf '8.3.6\\n/usr/local/bin/php\\n' ;;\n'compose config --services') echo php ;;\n'compose config --format') cat '{}' ;;\n'ps -a --format') printf 'a1\tshop-php-1\tphp:8.3-cli\trunning\n' ;;\n*) echo php:8.3-cli ;;\nesac\n",
                 json.display()
             ),
         )
@@ -7391,6 +7391,146 @@ fn the_test_button_runs_the_program_that_is_typed(cx: &mut TestAppContext) {
     });
     ui.wait("the message of git", |ui| {
         result(ui, Tool::Git).is_some_and(|r| r.is_err())
+    });
+}
+
+#[gpui_kit::test]
+fn the_docker_page_finds_the_folder_tests_php_and_saves_the_container(cx: &mut TestAppContext) {
+    use phpr_project::{DockerKind, DockerTarget};
+
+    let mut ui = Ui::start(
+        cx,
+        "settings docker",
+        "one
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let scratch = folder_of_test("settings-docker-fake");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let docker = fake_docker(&scratch, &ui.dir);
+    let project = ui.dir.clone();
+    ui.window
+        .update(&mut ui.cx, |w, _| w.session.trust(&project));
+    open_settings(&mut ui);
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.type_docker(None, "", "", &docker.to_string_lossy());
+            // Choosing a kind asks Docker for the names.
+            this.choose_settings_docker_kind(Some(DockerKind::Service), cx);
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.type_docker(
+                Some(DockerKind::Service),
+                "php",
+                "",
+                &docker.to_string_lossy(),
+            );
+            this.load_settings_docker_sources(cx);
+            let _ = w;
+        });
+    });
+    let dialog = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| {
+                w.settings_dialog
+                    .as_ref()
+                    .map(|d| (d.docker_names(), d.docker_note(), d.docker_workdir()))
+            })
+            .unwrap()
+    };
+    ui.wait("the services", |ui| dialog(ui).0.is_some());
+    assert_eq!(dialog(&ui).0, Some(vec!["php".to_owned()]));
+    // `Detect` reads the folder from the mounts and warns about the volume over `vendor`.
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, cx| this.detect_settings_docker_folder(cx)));
+    ui.wait("the folder", |ui| dialog(ui).1.is_some());
+    let (_, note, workdir) = dialog(&ui);
+    assert_eq!(workdir, "/app");
+    let (text, failed) = note.unwrap();
+    assert!(!failed && text.contains("/app/vendor"), "{text}");
+    // `Test` runs PHP in the container.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.test_settings_docker(w, cx));
+    });
+    ui.wait("the version", |ui| {
+        dialog(ui)
+            .1
+            .is_some_and(|(text, _)| text.starts_with("PHP "))
+    });
+    let (text, failed) = dialog(&ui).1.unwrap();
+    assert!(!failed, "{text}");
+    assert_eq!(
+        text,
+        "PHP 8.3.6 (/usr/local/bin/php) in the compose service php"
+    );
+    // `OK` keeps the container with the project.
+    ui.keys("enter");
+    let key = phpr_project::project_key(&ui.dir);
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.docker_target(&key));
+    assert_eq!(
+        saved,
+        Some(DockerTarget {
+            kind: DockerKind::Service,
+            name: "php".to_owned(),
+            workdir: "/app".to_owned(),
+        })
+    );
+    // Choosing `This system` and `OK` removes it again.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.choose_settings_docker_kind(None, cx);
+            this.settings_dialog
+                .as_mut()
+                .unwrap()
+                .type_docker(None, "php", "/app", "docker");
+        });
+    });
+    ui.keys("enter");
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.docker_target(&key));
+    assert_eq!(saved, None);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[gpui_kit::test]
+fn the_docker_test_names_a_docker_that_is_not_installed(cx: &mut TestAppContext) {
+    use phpr_project::DockerKind;
+
+    let mut ui = Ui::start(
+        cx,
+        "settings docker missing",
+        "one
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    open_settings(&mut ui);
+    let note = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.settings_dialog.as_ref().unwrap().docker_note()
+        })
+    };
+    // A program that does not exist is named.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.settings_dialog.as_mut().unwrap().type_docker(
+                Some(DockerKind::Image),
+                "php:8.3-cli",
+                "/app",
+                "phpr-no-such-docker",
+            );
+            this.test_settings_docker(w, cx);
+        });
+    });
+    ui.wait("the message", |ui| {
+        note(ui).is_some_and(|(t, _)| t.contains("not found"))
     });
 }
 

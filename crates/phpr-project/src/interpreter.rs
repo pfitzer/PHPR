@@ -130,10 +130,26 @@ impl PhpInterpreter {
         running: bool,
         trusted: bool,
     ) -> Result<PhpInterpreter, InterpreterError> {
+        let docker = Docker::for_directory(directory);
+        PhpInterpreter::for_docker_with(docker, directory, target, running, trusted)
+    }
+
+    /// Like [`for_docker`](Self::for_docker), starting the container with `docker` (another
+    /// program, or the one of a WSL distribution).
+    ///
+    /// # Errors
+    /// As [`for_docker`](Self::for_docker).
+    pub fn for_docker_with(
+        docker: Docker,
+        directory: &Path,
+        target: &DockerTarget,
+        running: bool,
+        trusted: bool,
+    ) -> Result<PhpInterpreter, InterpreterError> {
         let run = DockerRun {
             target: target.clone(),
             running,
-            docker: Docker::for_directory(directory),
+            docker,
             map: PathMap::new(directory, &target.workdir),
         };
         if !trusted {
