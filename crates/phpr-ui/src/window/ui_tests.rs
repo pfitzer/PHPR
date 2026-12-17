@@ -1991,6 +1991,149 @@ fn the_shell_menu_of_a_docker_project_offers_its_container(cx: &mut TestAppConte
     );
 }
 
+/// A stand-in `docker` for runs: `compose ps` says the service runs; `compose exec` writes its
+/// arguments to `args.txt` next to it and prints a warning with a path of the container.
+fn fake_docker_run(dir: &std::path::Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let (name, script) = if cfg!(windows) {
+        (
+            "docker.cmd",
+            "@echo off\r\nif \"%1\"==\"compose\" if \"%2\"==\"ps\" (echo php& exit /b 0)\r\necho %* > \"%~dp0args.txt\"\r\necho ran in the container\r\necho PHP Warning:  x in /app/test.php on line 2\r\nexit /b 0\r\n".to_owned(),
+        )
+    } else {
+        (
+            "docker",
+            "#!/bin/sh\nif [ \"$1 $2\" = 'compose ps' ]; then echo php; exit 0; fi\necho \"$*\" > \"$(dirname \"$0\")/args.txt\"\necho ran in the container\necho 'PHP Warning:  x in /app/test.php on line 2'\nexit 0\n".to_owned(),
+        )
+    };
+    let path = dir.join(name);
+    std::fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+/// Makes the project of `ui` a Docker project with a stand-in `docker`.
+fn make_docker_project(ui: &mut Ui, docker: &std::path::Path) {
+    let key = phpr_project::project_key(&ui.dir);
+    let program = docker.to_string_lossy().into_owned();
+    ui.window.update(&mut ui.cx, |w, _| {
+        w.session.set_docker_target(
+            key,
+            Some(phpr_project::DockerTarget {
+                kind: phpr_project::DockerKind::Service,
+                name: "php".to_owned(),
+                workdir: "/app".to_owned(),
+            }),
+        );
+        w.docker_program = Some(program);
+    });
+}
+
+#[gpui_kit::test]
+fn a_script_of_a_docker_project_runs_in_the_container_and_its_paths_come_back(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::start(
+        cx,
+        "run docker",
+        "<?php\necho 1;\n",
+        Settings::default(),
+        true,
+    );
+    let scratch = folder_of_test("run-docker-fake");
+    let docker = fake_docker_run(&scratch);
+    make_docker_project(&mut ui, &docker);
+    open_test_file(&mut ui);
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the output of the container", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    let texts = run_texts(&ui);
+    assert!(
+        texts.iter().any(|line| line == "ran in the container"),
+        "{texts:?}"
+    );
+    // The path of the container in the output is the file of the project.
+    let local = ui.dir.join("test.php").display().to_string();
+    assert!(
+        texts
+            .iter()
+            .any(|line| line.contains("PHP Warning") && line.contains(&local)),
+        "{texts:?}"
+    );
+    // The script was given to PHP as the path in the container.
+    let args = std::fs::read_to_string(scratch.join("args.txt")).unwrap_or_default();
+    assert!(args.contains("exec") && args.contains("-w /app"), "{args}");
+    assert!(args.contains("php /app/test.php"), "{args}");
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[gpui_kit::test]
+fn debugging_in_a_container_connects_to_the_docker_host_and_maps_the_project(
+    cx: &mut TestAppContext,
+) {
+    use super::running::RunMode;
+
+    let mut ui = Ui::start(
+        cx,
+        "debug docker",
+        "<?php\necho 1;\n",
+        Settings::default(),
+        true,
+    );
+    let scratch = folder_of_test("debug-docker-fake");
+    let docker = fake_docker_run(&scratch);
+    make_docker_project(&mut ui, &docker);
+    open_test_file(&mut ui);
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.run_current_file(RunMode::Debug, w, cx));
+    });
+    wait_run(&mut ui, "the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    let args = std::fs::read_to_string(scratch.join("args.txt")).unwrap_or_default();
+    assert!(
+        args.contains("-dxdebug.client_host=host.docker.internal"),
+        "{args}"
+    );
+    assert!(args.contains("-dxdebug.mode=debug"), "{args}");
+    let mappings = ui.window.read_with(&ui.cx, |w, _| {
+        w.debugging
+            .launch
+            .iter()
+            .map(|m| (m.server.clone(), m.local.clone()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(mappings, [("/app".to_owned(), ui.dir.clone())]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[gpui_kit::test]
+fn a_missing_docker_is_named_in_the_run_window(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "run docker missing",
+        "<?php\necho 1;\n",
+        Settings::default(),
+        true,
+    );
+    make_docker_project(&mut ui, std::path::Path::new("phpr-no-such-docker"));
+    open_test_file(&mut ui);
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the message", |ui| {
+        run_texts(ui).iter().any(|line| line.contains("not found"))
+    });
+}
+
 /// The folder asked about, whether a project is open and the trusted folders.
 fn trust_state(ui: &Ui) -> (Option<std::path::PathBuf>, bool, usize) {
     ui.window.read_with(&ui.cx, |w, cx| {

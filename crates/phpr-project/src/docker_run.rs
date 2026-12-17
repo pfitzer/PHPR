@@ -173,6 +173,8 @@ pub(crate) struct DockerRun {
     pub(crate) running: bool,
     pub(crate) docker: Docker,
     pub(crate) map: PathMap,
+    /// The folder the command runs in inside the container: the one of the working folder.
+    pub(crate) cwd: String,
 }
 
 impl DockerRun {
@@ -203,6 +205,7 @@ impl DockerRun {
         variables: &[(String, String)],
     ) -> Command {
         let workdir = self.target.workdir.as_str();
+        let cwd = self.cwd.as_str();
         let mut words: Vec<OsString> = Vec::new();
         let mut push = |word: &str| words.push(OsString::from(word));
         let (verb, name): (&[&str], &str) = match (self.target.kind, self.running) {
@@ -223,7 +226,7 @@ impl DockerRun {
             push(&format!("{source}:{workdir}"));
         }
         push("-w");
-        push(workdir);
+        push(cwd);
         for (key, value) in variables {
             push("-e");
             push(&format!("{key}={value}"));

@@ -1,6 +1,6 @@
 # ADR 0010: Docker projects run their tools in the container, the code stays on the host
 
-- Status: **Accepted** (2026-12-17)
+- Status: **Accepted** (2026-12-17), implemented with #388 to #393 (see "As built")
 - Ticket: #302
 - Date: 2026-12-17
 
@@ -101,16 +101,66 @@ Option 1 first; option 2 only if a ticket shows that people need it.
 - Negative: the host needs the project files and the dependencies in them (`vendor/`); a project
   that is only a Docker volume is not supported. Output containing container paths depends on the
   mapping being right. Each command costs at least 0.16 s; `run` costs seconds on a cold start.
-- Open: how Xdebug's `client_host` is set for a container (shown in the dialog, not changed in the
-  user's Compose file); whether `docker compose exec` of a stopped project should offer to start
-  it (`compose up -d`); what happens with several mounts of the project.
+- Resolved in #393: Xdebug's `client_host` is `host.docker.internal`, passed as a PHP option of the
+  run and shown in the command line of the Run window. PHPR does not write it into the user's
+  Compose file; on Linux the container needs `host-gateway` there.
+- Open: whether `docker compose exec` of a stopped project should offer to start it
+  (`compose up -d`); what happens with several mounts of the project.
+
+## As built
+
+The decision held. What the implementation does differently or adds:
+
+- **No `CodeLocation::Docker`.** `Location` stays derived from the path (Local, Wsl). The container
+  is a setting of the project: `Settings::docker`, by `project_key`, in the user's `settings.json`
+  and never in a file of the project (#388).
+- **`PhpInterpreter` has an optional Docker part, not a third `Location`.** `for_docker`,
+  `for_docker_with` and `for_docker_in` build it from the target, the answer of `is_running`, and
+  the trust of the project. `exec` is used for a service or container that runs, `run --rm` for a
+  stopped service and for an image. A stopped plain container is **not** started: the error says
+  to start it (#389).
+- **Which start applies is asked first**, with `docker compose ps --status running` or `docker
+  inspect`, off the UI thread. That is the reason why the interpreter is built in a background
+  task in the Run window.
+- **The folder in the container** is read from the bind mounts (`docker compose config --format
+  json`, `docker inspect`), including the `/run/desktop/mnt/host/c/...` form of Docker Desktop. A
+  folder the container does not mount is refused. A volume over a folder inside it (`/app/vendor`)
+  is a warning. The dialog has no text field for the folder, so an image always gets `/app`; the
+  Settings page has a field and a `Detect` button (#390, #391).
+- **The mapping is the one of the interpreter** (project folder <-> its folder in the container).
+  The debugger gets it as its launch mapping, in front of the user's `Path Mappings` of ADR 0007,
+  which still apply as well (#393).
+- **A working folder inside the project is the same folder in the container** (`-w /app/tools`).
+- **Xdebug:** `client_host` is `host.docker.internal`, passed as a PHP option of the run and shown
+  in the command line of the Run window. PHPR does not write it into the user's Compose file; on
+  Linux the container needs `host.docker.internal:host-gateway` there. The listener stays on
+  `127.0.0.1`, which Docker Desktop reaches (ADR 0007).
+- **Terminal:** the shell menu of a Docker project has a `Docker` entry (`compose exec`, `exec
+  -it`, `run --rm -it -v`; bash if present, else `sh`). The default `Local` tab stays the shell of
+  the host (#392).
+- **Windows:** a pseudo terminal must start `docker.exe`; it finds the extensionless script
+  `docker` of Docker Desktop otherwise.
+- **Settings:** the container is chosen on a page `Docker` of its own, not on the `PHP` page,
+  because PHPR has no list of interpreters yet.
+
+### Verified and not verified
+
+Verified against Docker Desktop on Windows with `php:8.3-cli-alpine`: PHP in an image and in a
+running container with a bind mount, the mount lookup, and an interactive shell in a pseudo
+terminal. Everything else (the dialogs, Run, Debug options, the menu) is tested against a stand-in
+`docker`.
+
+Not verified: a real Xdebug in a container, Docker on Linux, a remote Docker context, a Compose
+service with a build step, a WSL project together with Docker.
 
 ## Follow-up tickets
 
-1. `CodeLocation::Docker` and the project settings for it; detection of Compose services,
-   containers and images through the CLI, with typed errors.
-2. `PhpInterpreter` for Docker: exec/run, the path mapping and its detection.
-3. New Project dialog: the third target, the choice of service/container/image, the mount check.
-4. Settings dialog: the container of an existing project; a test button like the PHP path test.
-5. Terminal: a shell in the container.
-6. Xdebug with a container interpreter (host name, mapping), when Run and Debug use PHP.
+All done.
+
+1. #388 (PR #395): the setting for the container; detection of Compose services, containers and
+   images through the CLI, with typed errors.
+2. #389 (PR #397): `PhpInterpreter` for Docker: exec/run, the path mapping and its detection.
+3. #390 (PR #398): New Project dialog, the third target and the mount check.
+4. #391 (PR #399): Settings dialog, the container of an existing project, `Detect` and `Test`.
+5. #392 (PR #400): Terminal, a shell in the container.
+6. #393 (PR #401): Run, tests and Debug in the container, `client_host` and the mapping.

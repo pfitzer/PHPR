@@ -19,6 +19,7 @@ the IntelliJ Platform and was **not compared side by side**. Implementation:
 | Output | stdout and stderr, colored | The text as it is written, in the editor font; standard error in the error color, messages of PHPR gray; follows the end of the output; the last 50,000 lines are kept |
 | Paths in the output | Links | `/app/a.php on line 3`, `a.php:12:5`, `#0 /app/b.php(34): f()` and Windows paths are links; a click opens the file at the line. In a WSL project the Linux paths are translated to `\wsl.localhost\...` first |
 | Interpreter | The CLI interpreter of the project | `PhpInterpreter` (Settings | PHP, ADR 0003): the one of the system, or in a WSL project the `php` of the distribution found through the login shell and `direnv` (also a Nix PHP, #329); the script runs in the project folder |
+| Docker (#393, ADR 0010) | A Docker or Docker Compose CLI interpreter | A project with a container (`Settings | Docker`) runs scripts, PHPUnit and Pest in it: `compose exec` / `exec` in a running service or container, `compose run --rm` / `run --rm` otherwise, in the folder of the working folder inside the container. The path of the script is given as the path in the container, paths in the output are translated back to files of the project and are links. Docker is asked first (off the UI thread); not trusted, Docker missing, daemon not running, and PHP missing in the container are named in the Run window |
 | Environment | Variables of the configuration | `NAME=value` pairs added to the environment |
 | `Shift+F9` | Debugs the selected configuration | The same: see "Debug" below |
 | `Ctrl+Shift+F9` | Debugs the file in the editor | The same, as `Ctrl+Shift+F10` |
@@ -27,6 +28,14 @@ the IntelliJ Platform and was **not compared side by side**. Implementation:
 | Trust | | Only a trusted project runs scripts; otherwise the status bar says so |
 
 ## Debug (#369)
+
+**In a container (#393):** `Debug` starts PHP with `xdebug.client_host=host.docker.internal` (shown
+in the first line of the Run window) and the project folder maps to its folder in the container
+(`/app` <-> the project), the same mapping Run uses. The listener binds `127.0.0.1`, which Docker
+Desktop reaches (ADR 0007). PHPR does not change the user's Compose file: on Linux the container
+needs `extra_hosts: ["host.docker.internal:host-gateway"]` itself. Not verified with a real Xdebug
+in a container; the options and the mapping are tested against a stand-in `docker`.
+
 
 `Shift+F9` does what `Shift+F10` does, and also:
 

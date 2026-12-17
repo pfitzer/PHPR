@@ -9,11 +9,18 @@ use gpui_kit::gpui::{AppContext as _, Context, Window};
 use phpr_debug::Mapping;
 use phpr_project::testing::{Runner, Selection, is_test_file, test_method_at};
 use phpr_project::wsl_shell::windows_host;
-use phpr_project::{PhpInterpreter, WslPath, split_arguments, xdebug_options};
+use phpr_project::{
+    Docker, DockerTarget, PhpInterpreter, WslPath, project_key, split_arguments, xdebug_options,
+};
 use phpr_settings::{RunConfiguration, RunConfigurations};
 
 use super::MainWindow;
 use super::symbol_rename::display_name;
+
+/// The name under which a container reaches the listener of PHPR on this system (Docker Desktop;
+/// on Linux the container needs `host.docker.internal:host-gateway`, which PHPR does not write
+/// into the user's Compose file).
+pub(super) const DOCKER_HOST: &str = "host.docker.internal";
 
 /// How a configuration is started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -63,7 +70,19 @@ fn server_path(folder: &Path) -> String {
 /// The mappings for a script that PHPR started itself: the project folder and the folder of the
 /// script map to themselves (in WSL to their Linux paths), so that the connection of Xdebug needs
 /// no question and the breakpoints reach the script.
-pub(super) fn launch_mappings(project: &Path, script: Option<&Path>) -> Vec<Mapping> {
+pub(super) fn launch_mappings(
+    project: &Path,
+    script: Option<&Path>,
+    docker: Option<&DockerTarget>,
+) -> Vec<Mapping> {
+    // In a container the project folder is the folder the container mounts it at, and nothing
+    // else of this system is there (ADR 0010).
+    if let Some(target) = docker {
+        return vec![Mapping {
+            server: target.workdir.trim_end_matches('/').to_owned(),
+            local: project.to_owned(),
+        }];
+    }
     let mut folders = vec![project.to_owned()];
     if let Some(folder) = script
         .and_then(Path::parent)
@@ -209,6 +228,11 @@ impl MainWindow {
             return;
         };
         let working = working_folder(configuration, project);
+        // A container reaches the listener on this system by the name Docker gives it.
+        if self.session.docker_target(&project_key(project)).is_some() {
+            self.launch_debug(configuration, DOCKER_HOST, port, window, cx);
+            return;
+        }
         match WslPath::parse(&working) {
             Some(wsl) => {
                 let distro = wsl.distro().to_owned();
@@ -243,7 +267,8 @@ impl MainWindow {
         };
         let working = working_folder(configuration, &project);
         let script = script_path(configuration, &working);
-        self.debugging.launch = launch_mappings(&project, script.as_deref());
+        let docker = self.session.docker_target(&project_key(&project));
+        self.debugging.launch = launch_mappings(&project, script.as_deref(), docker.as_ref());
         self.launch(configuration, xdebug_options(host, port), window, cx);
     }
 
@@ -294,7 +319,71 @@ impl MainWindow {
     ) {
         // What is run is what the editors show.
         self.save_all_now(cx);
-        let interpreter = PhpInterpreter::for_directory(working, &self.session.php_paths());
+        let docker = self.run_key(cx).and_then(|(project, _)| {
+            let target = self.session.docker_target(&project_key(&project))?;
+            Some((project, target))
+        });
+        let Some((project, target)) = docker else {
+            let interpreter = PhpInterpreter::for_directory(working, &self.session.php_paths());
+            self.begin_run(title, interpreter, arguments, variables, tests, window, cx);
+            return;
+        };
+        // A project with a container asks Docker first, which takes a moment: off the UI thread.
+        let trusted = self.session.is_trusted(&project);
+        let docker = self.docker_for(&project);
+        let (working, variables) = (working.to_owned(), variables.to_vec());
+        cx.spawn_in(window, async move |this, cx| {
+            let interpreter = cx
+                .background_spawn(async move {
+                    let running = docker
+                        .is_running(&project, &target)
+                        .map_err(|err| err.to_string())?;
+                    PhpInterpreter::for_docker_in(
+                        docker, &project, &working, &target, running, trusted,
+                    )
+                    .map_err(|err| err.to_string())
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| match interpreter {
+                Ok(interpreter) => {
+                    this.begin_run(title, interpreter, arguments, &variables, tests, window, cx);
+                }
+                Err(message) => {
+                    this.change_tool_windows(window, cx, |tool_windows| {
+                        tool_windows.show("Run");
+                    });
+                    this.run_view
+                        .update(cx, |view, cx| view.fail(title, &message, cx));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The Docker CLI that serves a project.
+    fn docker_for(&self, project: &Path) -> Docker {
+        let docker = Docker::for_directory(project);
+        #[cfg(test)]
+        if let Some(program) = &self.docker_program {
+            return docker.with_program(program);
+        }
+        docker
+    }
+
+    /// Starts the program with the interpreter that was found and shows the output.
+    #[allow(clippy::too_many_arguments, reason = "everything a run needs")]
+    fn begin_run(
+        &mut self,
+        title: String,
+        interpreter: PhpInterpreter,
+        arguments: Vec<OsString>,
+        variables: &[(String, String)],
+        tests: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let line = command_line(&interpreter, &arguments);
         let started = interpreter.start(arguments, variables);
         self.change_tool_windows(window, cx, |tool_windows| {
@@ -593,22 +682,38 @@ mod tests {
     #[test]
     fn a_started_script_maps_the_project_and_a_folder_outside_it_to_themselves() {
         let project = Path::new("/p");
-        let inside = launch_mappings(project, Some(Path::new("/p/src/a.php")));
+        let inside = launch_mappings(project, Some(Path::new("/p/src/a.php")), None);
         assert_eq!(inside.len(), 1);
         assert_eq!(
             (inside[0].server.as_str(), inside[0].local.as_path()),
             ("/p", project)
         );
-        let outside = launch_mappings(project, Some(Path::new("/x/y/b.php")));
+        let outside = launch_mappings(project, Some(Path::new("/x/y/b.php")), None);
         assert_eq!(outside.len(), 2);
         assert_eq!(outside[1].server, "/x/y");
-        assert_eq!(launch_mappings(project, None).len(), 1);
+        assert_eq!(launch_mappings(project, None, None).len(), 1);
+    }
+
+    #[test]
+    fn in_a_container_the_project_maps_to_its_folder_there_and_nothing_else() {
+        let project = Path::new("/work/shop");
+        let target = DockerTarget {
+            kind: phpr_project::DockerKind::Service,
+            name: "php".to_owned(),
+            workdir: "/app/".to_owned(),
+        };
+        let maps = launch_mappings(project, Some(Path::new("/x/y/b.php")), Some(&target));
+        assert_eq!(maps.len(), 1);
+        assert_eq!(
+            (maps[0].server.as_str(), maps[0].local.as_path()),
+            ("/app", project)
+        );
     }
 
     #[test]
     fn a_folder_in_wsl_maps_to_its_linux_path() {
         let project = Path::new(r"\\wsl.localhost\Ubuntu\home\me\app");
-        let maps = launch_mappings(project, Some(&project.join("bin").join("run.php")));
+        let maps = launch_mappings(project, Some(&project.join("bin").join("run.php")), None);
         assert_eq!(maps.len(), 1);
         assert_eq!(maps[0].server, "/home/me/app");
         assert_eq!(maps[0].local, project);

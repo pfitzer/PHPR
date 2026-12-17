@@ -146,11 +146,32 @@ impl PhpInterpreter {
         running: bool,
         trusted: bool,
     ) -> Result<PhpInterpreter, InterpreterError> {
+        PhpInterpreter::for_docker_in(docker, directory, directory, target, running, trusted)
+    }
+
+    /// Like [`for_docker_with`](Self::for_docker_with) for a command that runs in `working`, a
+    /// folder of the project `directory`: it runs in the same folder of the container.
+    ///
+    /// # Errors
+    /// As [`for_docker`](Self::for_docker).
+    pub fn for_docker_in(
+        docker: Docker,
+        directory: &Path,
+        working: &Path,
+        target: &DockerTarget,
+        running: bool,
+        trusted: bool,
+    ) -> Result<PhpInterpreter, InterpreterError> {
+        let map = PathMap::new(directory, &target.workdir);
+        let cwd = map
+            .to_remote(&working.to_string_lossy())
+            .unwrap_or_else(|| target.workdir.clone());
         let run = DockerRun {
             target: target.clone(),
             running,
             docker,
-            map: PathMap::new(directory, &target.workdir),
+            map,
+            cwd,
         };
         if !trusted {
             return Err(InterpreterError::Untrusted);
@@ -640,6 +661,43 @@ mod tests {
             args_of(&container.command(["-v"])),
             ["exec", "-w", "/app", "php", "php", "-v"]
         );
+    }
+
+    #[test]
+    fn a_working_folder_of_the_project_is_the_same_folder_in_the_container() {
+        let interpreter = PhpInterpreter::for_docker_in(
+            Docker::local(),
+            Path::new("/work/shop"),
+            Path::new("/work/shop/tools"),
+            &target(DockerKind::Service, "php"),
+            true,
+            true,
+        )
+        .expect("interpreter");
+        assert_eq!(
+            args_of(&interpreter.command(["-v"])),
+            [
+                "compose",
+                "exec",
+                "-T",
+                "-w",
+                "/app/tools",
+                "php",
+                "php",
+                "-v"
+            ]
+        );
+        // A folder outside the project falls back to the folder of the project.
+        let outside = PhpInterpreter::for_docker_in(
+            Docker::local(),
+            Path::new("/work/shop"),
+            Path::new("/elsewhere"),
+            &target(DockerKind::Service, "php"),
+            true,
+            true,
+        )
+        .expect("interpreter");
+        assert!(args_of(&outside.command(["-v"])).contains(&"/app".to_owned()));
     }
 
     #[test]
