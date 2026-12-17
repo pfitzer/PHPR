@@ -185,6 +185,26 @@ pub struct PathMapping {
     pub local: String,
 }
 
+/// A data source of the Database tool window. The password is not here: it is in the system
+/// keychain, under `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedDataSource {
+    /// Tells the data source apart; it names the password in the keychain.
+    pub id: String,
+    /// The name in the tree.
+    pub name: String,
+    /// The kind of database (`mariadb`, `mysql` or `sqlite`).
+    pub kind: String,
+    /// The host of a server.
+    pub host: String,
+    /// The port of a server.
+    pub port: u16,
+    /// The user of a server.
+    pub user: String,
+    /// The database of a server, or the path of an SQLite file.
+    pub database: String,
+}
+
 /// An environment variable of a run configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvironmentVariable {
@@ -493,6 +513,9 @@ pub struct Settings {
     /// The run configurations, per project folder. They are the user's: a project cannot choose
     /// what PHPR starts.
     pub run_configurations: BTreeMap<String, RunConfigurations>,
+    /// The data sources of the Database tool window, by the key of the project. Not in a file of
+    /// the project: a repository must not choose where PHPR connects.
+    pub data_sources: BTreeMap<String, Vec<SavedDataSource>>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
     /// The last project was closed (`File | Close Project`): the next start shows the Welcome
@@ -525,6 +548,7 @@ impl Default for Settings {
             watches: BTreeMap::new(),
             path_mappings: BTreeMap::new(),
             run_configurations: BTreeMap::new(),
+            data_sources: BTreeMap::new(),
             recent_projects: Vec::new(),
             project_closed: false,
             reopen_last_project: true,
@@ -855,6 +879,29 @@ mod tests {
         );
         let back: Settings = serde_json::from_str(&json).expect("parse");
         assert_eq!(back.project_view.sort_by, ProjectSort::ModifiedNewestFirst);
+    }
+
+    #[test]
+    fn data_sources_round_trip_and_old_files_have_none() {
+        let mut settings = Settings::default();
+        settings.data_sources.insert(
+            "project".to_owned(),
+            vec![SavedDataSource {
+                id: "a".to_owned(),
+                name: "Local".to_owned(),
+                kind: "mariadb".to_owned(),
+                host: "localhost".to_owned(),
+                port: 3306,
+                user: "root".to_owned(),
+                database: String::new(),
+            }],
+        );
+        let json = serde_json::to_string(&settings).expect("serialize");
+        assert!(!json.contains("password"), "{json}");
+        let back: Settings = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back.data_sources, settings.data_sources);
+        let old: Settings = serde_json::from_str(r#"{"theme":"light"}"#).expect("parse");
+        assert!(old.data_sources.is_empty());
     }
 
     #[test]

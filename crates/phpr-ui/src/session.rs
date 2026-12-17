@@ -132,6 +132,24 @@ impl Session {
         }
     }
 
+    /// The data sources of a project (without passwords, which are in the keychain).
+    pub(crate) fn data_sources(&self, project: &str) -> Vec<phpr_db::DataSource> {
+        self.settings
+            .data_sources
+            .get(project)
+            .map(|saved| saved.iter().filter_map(data_source_of).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_data_sources(&mut self, project: String, sources: &[phpr_db::DataSource]) {
+        if sources.is_empty() {
+            self.settings.data_sources.remove(&project);
+        } else {
+            let saved = sources.iter().map(saved_data_source).collect();
+            self.settings.data_sources.insert(project, saved);
+        }
+    }
+
     /// The container that runs the tools of a project (ADR 0010), by the key of the project.
     pub(crate) fn docker_target(&self, project: &str) -> Option<phpr_project::DockerTarget> {
         let saved = self.settings.docker.get(project)?;
@@ -587,5 +605,48 @@ mod tests {
             })
         );
         std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+}
+
+/// A saved data source; `None` for a kind this version does not know (from a newer PHPR).
+fn data_source_of(saved: &phpr_settings::SavedDataSource) -> Option<phpr_db::DataSource> {
+    Some(phpr_db::DataSource {
+        id: saved.id.clone(),
+        name: saved.name.clone(),
+        kind: phpr_db::Kind::from_id(&saved.kind)?,
+        host: saved.host.clone(),
+        port: saved.port,
+        user: saved.user.clone(),
+        database: saved.database.clone(),
+    })
+}
+
+fn saved_data_source(source: &phpr_db::DataSource) -> phpr_settings::SavedDataSource {
+    phpr_settings::SavedDataSource {
+        id: source.id.clone(),
+        name: source.name.clone(),
+        kind: source.kind.id().to_owned(),
+        host: source.host.clone(),
+        port: source.port,
+        user: source.user.clone(),
+        database: source.database.clone(),
+    }
+}
+
+#[cfg(test)]
+mod data_source_tests {
+    use super::*;
+
+    #[test]
+    fn data_sources_are_kept_per_project_and_unknown_kinds_are_skipped() {
+        let mut session = Session::new(Settings::default(), None);
+        let source = phpr_db::DataSource::server(phpr_db::Kind::MySql, "Local");
+        session.set_data_sources("p".to_owned(), std::slice::from_ref(&source));
+        assert_eq!(session.data_sources("p"), vec![source]);
+        assert!(session.data_sources("other").is_empty());
+        session.settings.data_sources.get_mut("p").unwrap()[0].kind = "oracle".to_owned();
+        assert!(session.data_sources("p").is_empty());
+        session.set_data_sources("p".to_owned(), &[]);
+        assert!(session.settings.data_sources.is_empty());
     }
 }

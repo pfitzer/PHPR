@@ -3486,6 +3486,123 @@ fn the_changes_menu_acts_on_the_clicked_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn data_sources_are_added_tested_edited_and_removed_and_the_password_goes_to_the_keychain(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::start(
+        cx,
+        "data sources",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("app.sqlite");
+    rusqlite::Connection::open(&file).unwrap();
+    // A new SQLite data source: the connection is tested first.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "App");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.test_data_source(cx);
+        });
+    });
+    ui.wait("the connection test", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.data_source_dialog.as_ref().is_some_and(
+                |d| matches!(d.tested(), Some(Ok(text)) if text.starts_with("Succeeded: SQLite")),
+            )
+        })
+    });
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.save_data_source(w, cx));
+    });
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.data_source_dialog.is_none())
+    );
+    assert_eq!(database.read_with(&ui.cx, |v, _| v.names()), ["App"]);
+
+    // A server with a password: wrong settings are refused and shown in the dialog.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::MariaDb, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("port", "abc");
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    assert!(ui.window.read_with(&ui.cx, |w, _| {
+        w.data_source_dialog
+            .as_ref()
+            .and_then(|d| d.problem())
+            .is_some_and(|text| text.contains("port"))
+    }));
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("port", "3307");
+                dialog.set("user", "root");
+                dialog.set("password", "s3cret");
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    // Unnamed: it is named after its host.
+    assert_eq!(
+        database.read_with(&ui.cx, |v, _| v.names()),
+        ["App", "@localhost"]
+    );
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    ui.cx.run_until_parked();
+    let passwords = ui.window.read_with(&ui.cx, |w, _| w.passwords.clone());
+    assert_eq!(
+        passwords
+            .load(&id)
+            .unwrap()
+            .map(|p| p.expose().to_owned())
+            .as_deref(),
+        Some("s3cret")
+    );
+    // The settings carry the data source but not the password.
+    let saved = ui.window.read_with(&ui.cx, |w, cx| {
+        let key = w.data_source_key(cx).unwrap();
+        w.session.data_sources(&key)
+    });
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[1].port, 3307);
+
+    // `Properties` fills the dialog (and the password from the keychain); Escape keeps everything.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.edit_data_source(&id, w, cx)));
+    ui.cx.run_until_parked();
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.data_source_dialog.is_some())
+    );
+    ui.keys("escape");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.data_source_dialog.is_none())
+    );
+
+    // Removing forgets the data source and its password.
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, cx| this.remove_data_source(&id, cx)));
+    ui.cx.run_until_parked();
+    assert_eq!(database.read_with(&ui.cx, |v, _| v.names()), ["App"]);
+    assert!(passwords.load(&id).unwrap().is_none());
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,

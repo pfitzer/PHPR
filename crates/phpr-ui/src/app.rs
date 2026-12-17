@@ -81,6 +81,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         crate::window::SETTINGS_CONTEXT,
         crate::window::WORKTREE_CONTEXT,
         crate::window::NEW_PROJECT_CONTEXT,
+        crate::window::DATA_SOURCE_CONTEXT,
     ];
     for context in contexts {
         cx.bind_keys(
