@@ -1947,6 +1947,50 @@ fn a_shell_chosen_in_the_menu_starts_in_the_project(cx: &mut TestAppContext) {
     assert!(!open);
 }
 
+#[gpui_kit::test]
+fn the_shell_menu_of_a_docker_project_offers_its_container(cx: &mut TestAppContext) {
+    use phpr_terminal::Launch;
+
+    let mut ui = Ui::start(
+        cx,
+        "shell menu docker",
+        "<?php
+",
+        terminal_settings(),
+        true,
+    );
+    let key = phpr_project::project_key(&ui.dir);
+    let target = phpr_project::DockerTarget {
+        kind: phpr_project::DockerKind::Service,
+        name: "php".to_owned(),
+        workdir: "/app".to_owned(),
+    };
+    ui.window.update(&mut ui.cx, |w, _| {
+        w.session.set_docker_target(key, Some(target.clone()));
+    });
+    let window = ui.window.clone();
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, cx| this.open_shell_menu(Point::default(), cx)));
+    ui.wait("the menu", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.terminals.menu.is_some())
+    });
+    let first = ui.window.read_with(&ui.cx, |w, _| {
+        let section = w.terminals.menu.as_ref()?.sections.first()?;
+        Some((section.title, section.choices.first()?.clone()))
+    });
+    let (title, choice) = first.unwrap();
+    assert_eq!(title, "Docker");
+    assert_eq!(choice.label, "Compose service php");
+    assert_eq!(
+        choice.launch,
+        Launch::Docker {
+            target,
+            trusted: true
+        }
+    );
+}
+
 /// The folder asked about, whether a project is open and the trusted folders.
 fn trust_state(ui: &Ui) -> (Option<std::path::PathBuf>, bool, usize) {
     ui.window.read_with(&ui.cx, |w, cx| {

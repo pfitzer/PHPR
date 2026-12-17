@@ -140,6 +140,26 @@ impl Docker {
         }
     }
 
+    /// The program and arguments that run `docker words` in the project folder `directory`: for
+    /// a terminal, which starts the program itself.
+    #[must_use]
+    pub fn invocation(&self, directory: &Path, words: &[String]) -> (String, Vec<String>) {
+        let command = self.command(Some(directory), words);
+        let mut program = command.get_program().to_string_lossy().into_owned();
+        // A pseudo terminal looks the program up itself, and finds the script `docker` without an
+        // extension that Docker Desktop keeps next to `docker.exe`.
+        if cfg!(windows) && program == "docker" {
+            program.push_str(".exe");
+        }
+        (
+            program,
+            command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect(),
+        )
+    }
+
     /// Runs `docker args` (in `directory`) and returns its standard output.
     fn ask(&self, directory: Option<&Path>, args: &[&str]) -> Result<String, DockerError> {
         let mut command = self.command(directory, args.iter());

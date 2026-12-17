@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, SharedString,
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
 };
-use phpr_terminal::{Choice, Launch, Section, detect, menu};
+use phpr_terminal::{Choice, Launch, Section, detect, docker_section, menu};
 
 use super::{MainWindow, color, home_directory};
 use crate::terminal_view::{TerminalEvent, TerminalView};
@@ -194,9 +194,26 @@ impl MainWindow {
             return;
         }
         let directory = self.terminal_directory(cx);
+        // A Docker project can also open a shell in its container.
+        let docker = self
+            .project_view
+            .read(cx)
+            .project_root()
+            .and_then(|project| {
+                let target = self
+                    .session
+                    .docker_target(&phpr_project::project_key(&project))?;
+                Some((target, self.session.is_trusted(&project)))
+            });
         cx.spawn(async move |this, cx| {
             let sections = cx
-                .background_spawn(async move { menu(&directory, &detect(&directory)) })
+                .background_spawn(async move {
+                    let mut sections = menu(&directory, &detect(&directory));
+                    if let Some((target, trusted)) = &docker {
+                        sections.insert(0, docker_section(target, *trusted));
+                    }
+                    sections
+                })
                 .await;
             this.update(cx, |this, cx| {
                 this.terminals.looking = false;

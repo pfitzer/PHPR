@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use phpr_project::WslPath;
+use phpr_project::{Docker, DockerKind, DockerTarget, WslPath};
 
 use crate::shell::Shell;
 
@@ -48,6 +48,13 @@ pub enum Launch {
         /// The shell; `None` is the user's login shell.
         shell: Option<String>,
     },
+    /// A shell in the container of a Docker project (ADR 0010).
+    Docker {
+        /// The service, container or image.
+        target: DockerTarget,
+        /// Whether the project is trusted: `docker` runs what its Compose file says.
+        trusted: bool,
+    },
 }
 
 /// One entry of the menu.
@@ -68,6 +75,27 @@ pub struct Section {
     pub title: &'static str,
     /// The entries, never empty.
     pub choices: Vec<Choice>,
+}
+
+/// The menu entry that opens a shell in the container of a Docker project.
+#[must_use]
+pub fn docker_section(target: &DockerTarget, trusted: bool) -> Section {
+    let kind = match target.kind {
+        DockerKind::Service => "Compose service",
+        DockerKind::Container => "Container",
+        DockerKind::Image => "Image",
+    };
+    Section {
+        title: "Docker",
+        choices: vec![Choice {
+            label: format!("{kind} {}", target.name),
+            tab: target.name.clone(),
+            launch: Launch::Docker {
+                target: target.clone(),
+                trusted,
+            },
+        }],
+    }
 }
 
 fn file_name(path: &str) -> &str {
@@ -167,6 +195,12 @@ pub fn shell_for(launch: &Launch, directory: &Path) -> Shell {
             args: args.clone(),
             directory: directory.to_owned(),
         },
+        // Needs the answer of the daemon: see `start_shell`. This is the shell that fails.
+        Launch::Docker { .. } => Shell {
+            program: "docker".to_owned(),
+            args: Vec::new(),
+            directory: directory.to_owned(),
+        },
         Launch::Wsl { distro, shell } => {
             let start = match WslPath::parse(directory) {
                 Some(wsl) if wsl.distro().eq_ignore_ascii_case(distro) => {
@@ -187,6 +221,52 @@ pub fn shell_for(launch: &Launch, directory: &Path) -> Shell {
             }
         }
     }
+}
+
+/// The shell to run for a chosen entry, as [`shell_for`], but for a container it asks Docker
+/// first: this blocks, so call it off the UI thread.
+///
+/// # Errors
+/// The named reason why a shell in the container cannot be started: the project is not trusted,
+/// Docker is not installed or its daemon does not run, the folder in the container is not set, a
+/// container is not running.
+pub fn start_shell(launch: &Launch, directory: &Path) -> Result<Shell, String> {
+    match launch {
+        Launch::Docker { target, trusted } => docker_shell(
+            &Docker::for_directory(directory),
+            target,
+            directory,
+            *trusted,
+        ),
+        other => Ok(shell_for(other, directory)),
+    }
+}
+
+/// The shell in the container of `target`, started with `docker`.
+///
+/// # Errors
+/// As [`start_shell`].
+pub fn docker_shell(
+    docker: &Docker,
+    target: &DockerTarget,
+    directory: &Path,
+    trusted: bool,
+) -> Result<Shell, String> {
+    if !trusted {
+        return Err("Docker runs only for trusted projects: trust the project first".to_owned());
+    }
+    let running = docker
+        .is_running(directory, target)
+        .map_err(|err| err.to_string())?;
+    let words = target
+        .shell_words(running, directory)
+        .map_err(|reason| format!("no shell in the container: {reason}"))?;
+    let (program, args) = docker.invocation(directory, &words);
+    Ok(Shell {
+        program,
+        args,
+        directory: directory.to_owned(),
+    })
 }
 
 /// The interactive shells in the content of `/etc/shells`.
@@ -394,6 +474,70 @@ mod tests {
             args(&launch("Debian", None), r"C:\code"),
             ["-d", "Debian", "--cd", r"C:\code"]
         );
+    }
+
+    fn target(kind: DockerKind) -> DockerTarget {
+        DockerTarget {
+            kind,
+            name: "php".to_owned(),
+            workdir: "/app".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_docker_project_gets_its_own_menu_entry() {
+        let section = docker_section(&target(DockerKind::Service), true);
+        assert_eq!(section.title, "Docker");
+        assert_eq!(section.choices[0].label, "Compose service php");
+        assert_eq!(section.choices[0].tab, "php");
+    }
+
+    #[test]
+    fn a_shell_in_the_container_starts_in_the_workdir() {
+        let dir = Path::new("/work/shop");
+        let words = |kind, running| target(kind).shell_words(running, dir);
+        let tail = ["-w", "/app", "php", "sh", "-c"];
+        let running = words(DockerKind::Service, true).unwrap();
+        assert_eq!(&running[..2], ["compose", "exec"]);
+        assert_eq!(&running[2..7], tail);
+        assert!(running[7].contains("exec bash"), "{running:?}");
+        assert_eq!(
+            &words(DockerKind::Service, false).unwrap()[..3],
+            ["compose", "run", "--rm"]
+        );
+        assert_eq!(
+            &words(DockerKind::Container, true).unwrap()[..2],
+            ["exec", "-it"]
+        );
+        let image = words(DockerKind::Image, false).unwrap();
+        assert_eq!(&image[..5], ["run", "--rm", "-it", "-v", "/work/shop:/app"]);
+        let stopped = words(DockerKind::Container, false).unwrap_err();
+        assert!(stopped.contains("not running"), "{stopped}");
+        let no_folder = DockerTarget {
+            workdir: String::new(),
+            ..target(DockerKind::Service)
+        };
+        assert!(
+            no_folder
+                .shell_words(true, dir)
+                .unwrap_err()
+                .contains("not set")
+        );
+    }
+
+    #[test]
+    fn an_untrusted_project_and_a_missing_docker_are_named() {
+        let dir = Path::new("/work/shop");
+        let docker = Docker::local().with_program("phpr-no-such-docker-program");
+        let service = target(DockerKind::Service);
+        let err = docker_shell(&docker, &service, dir, false).unwrap_err();
+        assert!(err.contains("trusted"), "{err}");
+        let err = docker_shell(&docker, &service, dir, true).unwrap_err();
+        assert!(err.contains("Docker was not found"), "{err}");
+        // An image needs no question to the daemon; a missing docker shows when it starts.
+        let image = docker_shell(&docker, &target(DockerKind::Image), dir, true).unwrap();
+        assert_eq!(image.program, "phpr-no-such-docker-program");
+        assert_eq!(image.directory, dir);
     }
 
     #[test]
