@@ -1410,6 +1410,13 @@ fn runner_args(dir: &std::path::Path) -> String {
     std::fs::read_to_string(dir.join("args.txt")).unwrap_or_default()
 }
 
+/// Whether the stand-in runner has written its arguments completely. The file exists as soon as
+/// the shell opens it for the redirection, and is empty until the line is written: reading it
+/// at that moment gave no arguments.
+fn runner_args_written(dir: &std::path::Path) -> bool {
+    runner_args(dir).ends_with('\n')
+}
+
 #[gpui_kit::test]
 fn a_test_runs_with_its_runner_as_a_tree_and_failed_tests_run_again(cx: &mut TestAppContext) {
     let (settings, dir) = test_project("tests-run");
@@ -1462,7 +1469,7 @@ fn a_test_runs_with_its_runner_as_a_tree_and_failed_tests_run_again(cx: &mut Tes
     std::fs::remove_file(dir.join("args.txt")).unwrap();
     ui.cx
         .update(|w, cx| window.update(cx, |this, cx| this.rerun_failed_tests(w, cx)));
-    wait_run(&mut ui, "the second run", |_| dir.join("args.txt").exists());
+    wait_run(&mut ui, "the second run", |_| runner_args_written(&dir));
     let again = runner_args(&dir);
     assert!(
         again.contains("--filter") && again.contains("testTotal"),
@@ -1474,7 +1481,7 @@ fn a_test_runs_with_its_runner_as_a_tree_and_failed_tests_run_again(cx: &mut Tes
     std::fs::remove_file(dir.join("args.txt")).unwrap();
     ui.cx
         .update(|w, cx| window.update(cx, |this, cx| this.run_all_tests(w, cx)));
-    wait_run(&mut ui, "the third run", |_| dir.join("args.txt").exists());
+    wait_run(&mut ui, "the third run", |_| runner_args_written(&dir));
     let all = runner_args(&dir);
     assert!(
         all.contains("--teamcity") && !all.contains("--filter"),
