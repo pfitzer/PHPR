@@ -41,6 +41,20 @@ const NO_DAEMON: &str =
 #[cfg(not(windows))]
 const NO_DAEMON: &str = "#!/bin/sh\necho 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' >&2\nexit 1\n";
 
+/// Asks until the stand-in is no longer reported as busy ("Text file busy"): a script that was
+/// just written is, while another test of this binary forks.
+fn retrying<T>(mut ask: impl FnMut() -> Result<T, DockerError>) -> Result<T, DockerError> {
+    for _ in 0..100 {
+        match ask() {
+            Err(DockerError::Failed { message }) if message.contains("Text file busy") => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            answer => return answer,
+        }
+    }
+    ask()
+}
+
 static NUMBER: AtomicUsize = AtomicUsize::new(0);
 
 /// A folder with a stand-in `docker` in it; removed when dropped.
@@ -85,7 +99,7 @@ impl Drop for Fake {
 #[test]
 fn services_are_listed_in_the_project_folder() {
     let fake = Fake::new(FAKE);
-    let services = fake.docker().services(&fake.directory).unwrap();
+    let services = retrying(|| fake.docker().services(&fake.directory)).unwrap();
     assert_eq!(
         &services[..3],
         [
@@ -100,18 +114,21 @@ fn services_are_listed_in_the_project_folder() {
 #[test]
 fn containers_and_images_are_listed() {
     let fake = Fake::new(FAKE);
-    let containers = fake.docker().containers().unwrap();
+    let containers = retrying(|| fake.docker().containers()).unwrap();
     assert_eq!(containers.len(), 2);
     assert_eq!(containers[0].name, "shop-php-1");
     assert_eq!(containers[0].image, "php:8.3-cli");
     assert!(containers[0].running && !containers[1].running);
-    assert_eq!(fake.docker().images().unwrap(), ["php:8.3-cli"]);
+    assert_eq!(
+        retrying(|| fake.docker().images()).unwrap(),
+        ["php:8.3-cli"]
+    );
 }
 
 #[test]
 fn a_daemon_that_does_not_run_is_named() {
     let fake = Fake::new(NO_DAEMON);
-    let err = fake.docker().containers().unwrap_err();
+    let err = retrying(|| fake.docker().containers()).unwrap_err();
     assert!(matches!(err, DockerError::DaemonNotRunning { .. }), "{err}");
     assert!(err.to_string().contains("daemon is not running"));
 }

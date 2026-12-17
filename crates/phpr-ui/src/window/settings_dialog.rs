@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+mod docker;
+
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, SharedString,
@@ -31,11 +33,13 @@ enum Page {
     Git,
     /// `PHP`.
     Php,
+    /// `Docker`: the container that runs the tools of the project.
+    Docker,
 }
 
 /// The pages in the order of the tree, with the group they stand under (none for a page at the
 /// top) and what else finds them.
-const PAGES: [(Page, Option<&str>, &str, &str); 3] = [
+const PAGES: [(Page, Option<&str>, &str, &str); 4] = [
     (
         Page::System,
         Some("Appearance & Behavior"),
@@ -49,6 +53,12 @@ const PAGES: [(Page, Option<&str>, &str, &str); 3] = [
         "path to git executable",
     ),
     (Page::Php, None, "PHP", "cli interpreter php executable"),
+    (
+        Page::Docker,
+        None,
+        "Docker",
+        "container compose service image interpreter remote",
+    ),
 ];
 
 /// For whom a path is set.
@@ -119,6 +129,7 @@ pub(super) struct SettingsDialog {
     focus: Focus,
     git: Executable,
     php: Executable,
+    docker: docker::DockerPage,
     reopen: bool,
     /// The project the pages are about; `None` on the Welcome screen.
     project: Option<PathBuf>,
@@ -136,7 +147,7 @@ impl SettingsDialog {
         match self.page {
             Page::Git => Some(Tool::Git),
             Page::Php => Some(Tool::Php),
-            Page::System => None,
+            Page::System | Page::Docker => None,
         }
     }
 
@@ -344,6 +355,15 @@ impl MainWindow {
             focus: Focus::Page,
             git: Executable::new(&git.0, &git.1, has_project),
             php: Executable::new(&php.0, &php.1, has_project),
+            docker: docker::DockerPage::new(
+                project
+                    .as_deref()
+                    .and_then(|project| {
+                        self.session
+                            .docker_target(&phpr_project::project_key(project))
+                    })
+                    .as_ref(),
+            ),
             reopen: self.session.reopen_last_project(),
             project,
         });
@@ -368,6 +388,12 @@ impl MainWindow {
             (dialog.php.in_project.text(), dialog.php.everywhere.text()),
         );
         let reopen = dialog.reopen;
+        let docker = project
+            .as_deref()
+            .map(|project| (phpr_project::project_key(project), dialog.docker.target()));
+        if let Some((key, target)) = docker {
+            self.session.set_docker_target(key, target);
+        }
         self.session
             .set_executables(Tool::Git, project.as_deref(), &git.0, &git.1);
         self.session
@@ -513,6 +539,18 @@ impl MainWindow {
                     Some(text) => dialog.search.insert(text),
                     None => dialog.search.handle_key(event, cx) == FieldKey::Changed,
                 };
+            }
+            _ if dialog.page == Page::Docker => {
+                if dialog.docker.has_container() {
+                    let field = dialog.docker.active_field();
+                    let changed = match altgr {
+                        Some(text) => field.insert(text),
+                        None => field.handle_key(event, cx) == FieldKey::Changed,
+                    };
+                    if changed {
+                        dialog.docker.typed();
+                    }
+                }
             }
             _ => {
                 if let Some(tool) = dialog.tool() {
@@ -865,6 +903,7 @@ impl MainWindow {
             Page::System => self.system_page(dialog, cx),
             Page::Git => self.executable_page(Tool::Git, dialog, cx),
             Page::Php => self.executable_page(Tool::Php, dialog, cx),
+            Page::Docker => self.docker_page(dialog, cx),
         };
         let left = div()
             .flex()

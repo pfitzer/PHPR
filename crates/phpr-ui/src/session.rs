@@ -133,7 +133,6 @@ impl Session {
     }
 
     /// The container that runs the tools of a project (ADR 0010), by the key of the project.
-    #[cfg(test)]
     pub(crate) fn docker_target(&self, project: &str) -> Option<phpr_project::DockerTarget> {
         let saved = self.settings.docker.get(project)?;
         Some(phpr_project::DockerTarget {

@@ -21,6 +21,18 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
 - `Git`: `Path to Git executable:`, `...` and `Test`.
 - `PHP`: `CLI Interpreter:`, `...` and `Test`. The interpreter runs scripts (`Run`,
   `docs/parity/run.md`).
+- `Docker` (#391, ADR 0010): a page of its own at the top of the tree (PhpStorm sets Docker as a
+  remote CLI interpreter on the PHP page; PHPR keeps it apart because the interpreter list is not
+  there yet). With a project open it asks `Run PHP, Composer and tests in:` `This system`, `Compose
+  service`, `Container` or `Image`. For a container kind: the name (typed, or a click on one of the
+  names Docker lists for the project folder, the daemon or its images) and `Folder in the
+  container:`. `Detect` reads that folder from the bind mounts and warns when a volume covers a
+  folder inside it (`/app/vendor`); `Test` runs PHP there (`exec` in a running service or container,
+  `run --rm` otherwise; the project must be trusted) and shows `PHP 8.3.6 (/usr/local/bin/php) in
+  the compose service php`, or why not (Docker missing, daemon not running, no PHP in the
+  container). `OK`/`Apply` save the container per project (`docker.<key>`); `This system` or an
+  empty name removes it. Without a project the page says to open one. Run, Terminal and the
+  debugger do not use the container yet (#392, #393 and the Run integration).
 - `...` (#372) opens the file chooser of the system (one file); the file goes into the field of the
   scope that is set, as if it were typed. For a project in a WSL distribution a file of that
   distribution becomes its Linux path (`\\wsl.localhost\Ubuntu\usr\bin\php` gives `/usr/bin/php`);
