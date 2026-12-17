@@ -6212,10 +6212,163 @@ fn the_new_project_dialog_switches_to_wsl_and_back_with_tab(cx: &mut TestAppCont
             .and_then(|d| d.distributions().map(<[String]>::len))
     });
     assert_eq!(distros, Some(0));
+    // The third target is Docker, then it starts again.
+    ui.keys("tab");
+    assert_eq!(new_project_state(&ui).unwrap().0, Target::Docker);
     ui.keys("tab");
     assert_eq!(new_project_state(&ui).unwrap().0, Target::Local);
     ui.keys("escape");
     assert!(new_project_state(&ui).is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A stand-in `docker` that knows one Compose service (`php`, with the project folder mounted at
+/// `/app` and a volume over `/app/vendor`), one container and one image. Returns its path.
+fn fake_docker(dir: &std::path::Path, project: &std::path::Path) -> PathBuf {
+    let source = project.to_string_lossy().replace('\\', "\\\\");
+    let compose = format!(
+        r#"{{"services":{{"php":{{"volumes":[{{"type":"bind","source":"{source}","target":"/app"}},{{"type":"volume","target":"/app/vendor"}}]}}}}}}"#
+    );
+    std::fs::write(dir.join("compose.json"), compose).unwrap();
+    let json = dir.join("compose.json");
+    let (name, script) = if cfg!(windows) {
+        (
+            "docker.cmd",
+            format!(
+                "@echo off\r\nif \"%2\"==\"config\" if \"%3\"==\"--services\" (echo php& exit /b 0)\r\nif \"%2\"==\"config\" (type \"{}\"& exit /b 0)\r\nif \"%1\"==\"ps\" (echo a1\tshop-php-1\tphp:8.3-cli\trunning& exit /b 0)\r\necho php:8.3-cli\r\n",
+                json.display()
+            ),
+        )
+    } else {
+        (
+            "docker",
+            format!(
+                "#!/bin/sh\ncase \"$1 $2 $3\" in\n'compose config --services') echo php ;;\n'compose config --format') cat '{}' ;;\n'ps -a --format') printf 'a1\tshop-php-1\tphp:8.3-cli\trunning\n' ;;\n*) echo php:8.3-cli ;;\nesac\n",
+                json.display()
+            ),
+        )
+    };
+    let path = dir.join(name);
+    std::fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+/// Opens the dialog on `folder`, with the stand-in `docker`, and switches to the Docker target.
+fn open_docker_dialog(ui: &mut Ui, folder: &std::path::Path, docker: &std::path::Path) {
+    open_new_project_dialog(ui, folder);
+    ui.window.update(&mut ui.cx, |w, _| {
+        if let Some(dialog) = &mut w.new_project_dialog {
+            dialog.use_docker_program(&docker.to_string_lossy());
+        }
+    });
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| w.set_new_project_target(Target::Docker, cx));
+    });
+    run_until(ui, &|ui| {
+        let problem = ui.window.read_with(&ui.cx, |w, _| {
+            w.new_project_dialog
+                .as_ref()
+                .and_then(|d| d.problem().map(str::to_owned))
+        });
+        assert_eq!(problem, None, "Docker's answer");
+        docker_sources(ui).is_some()
+    });
+}
+
+fn docker_sources(ui: &Ui) -> Option<Vec<String>> {
+    ui.window.read_with(&ui.cx, |w, _| {
+        w.new_project_dialog
+            .as_ref()
+            .and_then(|d| d.docker_sources())
+    })
+}
+
+fn docker_mount(ui: &Ui) -> Option<super::new_project_dialog::MountState> {
+    ui.window.read_with(&ui.cx, |w, _| {
+        w.new_project_dialog
+            .as_ref()
+            .map(|d| d.docker_mount().clone())
+    })
+}
+
+fn choose_docker_source(ui: &mut Ui, index: usize) {
+    let window = ui.window.clone();
+    ui.cx
+        .update(|_, cx| window.update(cx, |w, cx| w.choose_docker_source_for_test(index, cx)));
+}
+
+#[gpui_kit::test]
+fn a_docker_project_is_saved_with_the_folder_the_container_sees(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-new-project-docker-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let project = base.join("shop");
+    std::fs::create_dir_all(&project).unwrap();
+    let docker = fake_docker(&base, &project);
+    let mut ui = Ui::welcome(cx, "new project docker", Settings::default());
+    open_docker_dialog(&mut ui, &project, &docker);
+    assert_eq!(new_project_state(&ui).unwrap().0, Target::Docker);
+    assert_eq!(docker_sources(&ui), Some(vec!["php".to_owned()]));
+    // Nothing is chosen yet, so the dialog stays open.
+    ui.keys("enter");
+    assert!(new_project_state(&ui).is_some());
+    choose_docker_source(&mut ui, 0);
+    run_until(&mut ui, &|ui| {
+        matches!(
+            docker_mount(ui),
+            Some(super::new_project_dialog::MountState::Mounted(_))
+        )
+    });
+    let Some(super::new_project_dialog::MountState::Mounted(check)) = docker_mount(&ui) else {
+        panic!("not mounted");
+    };
+    assert_eq!(check.workdir.as_deref(), Some("/app"));
+    assert_eq!(check.covered, ["/app/vendor"]);
+    ui.keys("enter");
+    ui.cx.run_until_parked();
+    assert!(new_project_state(&ui).is_none());
+    let saved = ui.window.read_with(&ui.cx, |w, _| {
+        w.session
+            .docker_target(&phpr_project::project_key(&project))
+    });
+    assert_eq!(
+        saved,
+        Some(phpr_project::DockerTarget {
+            kind: phpr_project::DockerKind::Service,
+            name: "php".to_owned(),
+            workdir: "/app".to_owned(),
+        })
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn a_folder_the_container_does_not_mount_is_not_opened(cx: &mut TestAppContext) {
+    let base =
+        std::env::temp_dir().join(format!("phpr-new-project-nomount-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let project = base.join("shop");
+    let other = base.join("other");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let docker = fake_docker(&base, &project);
+    let mut ui = Ui::welcome(cx, "new project nomount", Settings::default());
+    open_docker_dialog(&mut ui, &other, &docker);
+    choose_docker_source(&mut ui, 0);
+    run_until(&mut ui, &|ui| {
+        docker_mount(ui) == Some(super::new_project_dialog::MountState::NotMounted)
+    });
+    ui.keys("enter");
+    assert!(new_project_state(&ui).is_some(), "the dialog stays open");
+    let saved = ui.window.read_with(&ui.cx, |w, _| {
+        w.session.docker_target(&phpr_project::project_key(&other))
+    });
+    assert_eq!(saved, None);
     let _ = std::fs::remove_dir_all(&base);
 }
 

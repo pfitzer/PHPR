@@ -1,8 +1,10 @@
-//! `New Project`: chooses where the code runs (this system or a running WSL distribution, ADR
-//! 0003) and browses the file system of that place for the project folder.
+//! `New Project`: chooses where the code runs (this system, a running WSL distribution, ADR 0003,
+//! or a Docker container, ADR 0010) and browses the file system for the project folder. With
+//! Docker the folder is a folder of this system, and the dialog also asks which Compose service,
+//! container or image runs its tools and where the container sees the folder.
 //!
-//! Listing a folder and asking `wsl.exe` for the distributions run on background tasks; the
-//! results of an older request are dropped.
+//! Listing a folder, asking `wsl.exe` for the distributions and asking `docker` run on background
+//! tasks; the results of an older request are dropped.
 
 use std::path::PathBuf;
 
@@ -13,7 +15,8 @@ use gpui_kit::gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_project::{
-    DirEntry, OsFs, distribution_home, list_folders, parent_folder, running_distributions,
+    DirEntry, Docker, DockerKind, DockerTarget, Location, MountCheck, OsFs, distribution_home,
+    list_folders, parent_folder, project_key, running_distributions,
 };
 
 use super::{MainWindow, color};
@@ -30,6 +33,66 @@ pub(super) enum Target {
     Local,
     /// In a running WSL distribution.
     Wsl,
+    /// On this system, with the tools run in a Docker container (ADR 0010).
+    Docker,
+}
+
+/// The folder in the container of an image: where the project folder is mounted for each command.
+const IMAGE_WORKDIR: &str = "/app";
+
+/// A service, container or image to choose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Source {
+    name: String,
+    label: String,
+}
+
+/// What is known about the project folder in the chosen container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum MountState {
+    /// Nothing is chosen yet.
+    Unknown,
+    /// Docker is being asked.
+    Checking,
+    /// The folder is mounted (an image gets it mounted per command).
+    Mounted(MountCheck),
+    /// The container does not mount the folder.
+    NotMounted,
+    /// Docker could not tell.
+    Failed(String),
+}
+
+/// The Docker part of the dialog.
+struct DockerPick {
+    kind: DockerKind,
+    /// The services, containers or images of `kind`; `None` until they are listed.
+    sources: Option<Vec<Source>>,
+    chosen: Option<usize>,
+    mount: MountState,
+    /// Counts the questions to Docker, so that a late answer to an older one is ignored.
+    request: u64,
+    /// Another program in place of `docker` (tests use a stand-in).
+    program: Option<String>,
+}
+
+impl DockerPick {
+    fn docker(&self, folder: &std::path::Path) -> Docker {
+        let docker = Docker::for_directory(folder);
+        match &self.program {
+            Some(program) => docker.with_program(program),
+            None => docker,
+        }
+    }
+
+    /// The target the dialog would save for `workdir`.
+    fn target(&self, workdir: &str) -> Option<DockerTarget> {
+        let source = self.sources.as_ref()?.get(self.chosen?)?;
+        Some(DockerTarget {
+            kind: self.kind,
+            name: source.name.clone(),
+            workdir: workdir.to_owned(),
+        })
+    }
 }
 
 /// The open dialog.
@@ -48,6 +111,7 @@ pub(super) struct NewProjectDialog {
     loading: bool,
     problem: Option<String>,
     scroll: ScrollHandle,
+    docker: DockerPick,
 }
 
 impl NewProjectDialog {
@@ -63,6 +127,14 @@ impl NewProjectDialog {
             loading: false,
             problem: None,
             scroll: ScrollHandle::new(),
+            docker: DockerPick {
+                kind: DockerKind::Service,
+                sources: None,
+                chosen: None,
+                mount: MountState::Unknown,
+                request: 0,
+                program: None,
+            },
         }
     }
 
@@ -111,6 +183,27 @@ impl NewProjectDialog {
     pub(super) fn selected_name(&self) -> Option<&str> {
         let entry = self.entries.get(self.selected?)?;
         Some(&entry.name)
+    }
+
+    #[cfg(test)]
+    pub(super) fn docker_sources(&self) -> Option<Vec<String>> {
+        let sources = self.docker.sources.as_ref()?;
+        Some(sources.iter().map(|source| source.name.clone()).collect())
+    }
+
+    #[cfg(test)]
+    pub(super) fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn docker_mount(&self) -> &MountState {
+        &self.docker.mount
+    }
+
+    #[cfg(test)]
+    pub(super) fn use_docker_program(&mut self, program: &str) {
+        self.docker.program = Some(program.to_owned());
     }
 
     #[cfg(test)]
@@ -176,6 +269,7 @@ impl MainWindow {
                         dialog.selected = None;
                         dialog.folder = Some(folder);
                         dialog.scroll.scroll_to_item(0);
+                        this.docker_folder_changed(cx);
                     }
                     Err(err) => dialog.problem = Some(err.to_string()),
                 }
@@ -188,7 +282,7 @@ impl MainWindow {
     }
 
     /// Switches between this system and WSL.
-    fn set_new_project_target(&mut self, target: Target, cx: &mut Context<Self>) {
+    pub(super) fn set_new_project_target(&mut self, target: Target, cx: &mut Context<Self>) {
         let Some(dialog) = &mut self.new_project_dialog else {
             return;
         };
@@ -202,7 +296,205 @@ impl MainWindow {
             (Target::Local, _) => self.show_new_project_folder(local_start(), cx),
             (Target::Wsl, Some(distro)) => self.choose_new_project_distro(distro, cx),
             (Target::Wsl, None) => self.list_new_project_distributions(cx),
+            (Target::Docker, _) => {
+                // The folder is one of this system, so a folder of a distribution is left.
+                let local = dialog
+                    .folder
+                    .as_ref()
+                    .is_some_and(|folder| Location::of(folder) == Location::Local);
+                if local {
+                    self.load_docker_sources(cx);
+                } else {
+                    self.show_new_project_folder(local_start(), cx);
+                }
+            }
         }
+        cx.notify();
+    }
+
+    /// The shown folder changed: the services depend on it, and the mount of every source.
+    fn docker_folder_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = &self.new_project_dialog else {
+            return;
+        };
+        if dialog.target != Target::Docker {
+            return;
+        }
+        if dialog.docker.kind == DockerKind::Service || dialog.docker.sources.is_none() {
+            self.load_docker_sources(cx);
+        } else {
+            self.check_docker_mount(cx);
+        }
+    }
+
+    /// Another subfolder is selected: the mount is asked for again.
+    fn docker_selection_changed(&mut self, cx: &mut Context<Self>) {
+        let docker = self
+            .new_project_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.target == Target::Docker);
+        if docker {
+            self.check_docker_mount(cx);
+        }
+    }
+
+    /// Asks Docker for the services of the shown folder, the containers or the images, in the
+    /// background.
+    fn load_docker_sources(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.new_project_dialog else {
+            return;
+        };
+        let Some(folder) = dialog.folder.clone() else {
+            return;
+        };
+        let pick = &mut dialog.docker;
+        pick.request += 1;
+        pick.sources = None;
+        pick.chosen = None;
+        pick.mount = MountState::Unknown;
+        dialog.problem = None;
+        let (request, kind) = (pick.request, pick.kind);
+        let docker = pick.docker(&folder);
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move {
+                    match kind {
+                        DockerKind::Service => docker.services(&folder).map(|names| {
+                            names
+                                .into_iter()
+                                .map(|name| Source {
+                                    label: name.clone(),
+                                    name,
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                        DockerKind::Container => docker.containers().map(|containers| {
+                            containers
+                                .into_iter()
+                                .map(|container| Source {
+                                    label: format!(
+                                        "{} ({}){}",
+                                        container.name,
+                                        container.image,
+                                        if container.running { "" } else { ", stopped" }
+                                    ),
+                                    name: container.name,
+                                })
+                                .collect()
+                        }),
+                        DockerKind::Image => docker.images().map(|images| {
+                            images
+                                .into_iter()
+                                .map(|name| Source {
+                                    label: name.clone(),
+                                    name,
+                                })
+                                .collect()
+                        }),
+                    }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let Some(dialog) = &mut this.new_project_dialog else {
+                    return;
+                };
+                if dialog.docker.request != request {
+                    return;
+                }
+                match answer {
+                    Ok(sources) => dialog.docker.sources = Some(sources),
+                    Err(err) => {
+                        dialog.docker.sources = Some(Vec::new());
+                        dialog.problem = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Switches between services, containers and images.
+    fn choose_docker_kind(&mut self, kind: DockerKind, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.new_project_dialog else {
+            return;
+        };
+        if dialog.docker.kind == kind {
+            return;
+        }
+        dialog.docker.kind = kind;
+        self.load_docker_sources(cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn choose_docker_source_for_test(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.choose_docker_source(index, cx);
+    }
+
+    /// Takes a service, container or image and asks where the container sees the folder.
+    fn choose_docker_source(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.new_project_dialog else {
+            return;
+        };
+        if dialog
+            .docker
+            .sources
+            .as_ref()
+            .is_none_or(|sources| index >= sources.len())
+        {
+            return;
+        }
+        dialog.docker.chosen = Some(index);
+        self.check_docker_mount(cx);
+    }
+
+    /// Asks Docker where the container has the chosen folder, and what covers parts of it.
+    fn check_docker_mount(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.new_project_dialog else {
+            return;
+        };
+        let folder = dialog.chosen();
+        let pick = &mut dialog.docker;
+        pick.request += 1;
+        let request = pick.request;
+        let Some((target, folder)) = pick.target("").zip(folder) else {
+            pick.mount = MountState::Unknown;
+            cx.notify();
+            return;
+        };
+        if target.kind == DockerKind::Image {
+            pick.mount = MountState::Mounted(MountCheck {
+                workdir: Some(IMAGE_WORKDIR.to_owned()),
+                covered: Vec::new(),
+            });
+            cx.notify();
+            return;
+        }
+        pick.mount = MountState::Checking;
+        let docker = pick.docker(&folder);
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move { docker.mount_check(&folder, &target) })
+                .await;
+            this.update(cx, |this, cx| {
+                let Some(dialog) = &mut this.new_project_dialog else {
+                    return;
+                };
+                if dialog.docker.request != request {
+                    return;
+                }
+                dialog.docker.mount = match answer {
+                    Ok(check) if check.workdir.is_some() => MountState::Mounted(check),
+                    Ok(_) => MountState::NotMounted,
+                    Err(err) => MountState::Failed(err.to_string()),
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -318,10 +610,49 @@ impl MainWindow {
         else {
             return;
         };
+        let docker = match self.new_project_docker_target() {
+            Ok(target) => target,
+            Err(problem) => {
+                if let Some(dialog) = &mut self.new_project_dialog {
+                    dialog.problem = Some(problem);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        if let Some(target) = docker {
+            self.session
+                .set_docker_target(project_key(&path), Some(target));
+        }
         self.new_project_dialog = None;
         self.sync_focus(window, cx);
         self.open_project(&path, window, cx);
         cx.notify();
+    }
+
+    /// The container to save for the chosen folder: `None` for the other targets, and the reason
+    /// why the dialog cannot open the folder while the choice is not complete.
+    fn new_project_docker_target(&self) -> Result<Option<DockerTarget>, String> {
+        let Some(dialog) = &self.new_project_dialog else {
+            return Ok(None);
+        };
+        if dialog.target != Target::Docker {
+            return Ok(None);
+        }
+        let pick = &dialog.docker;
+        let workdir = match &pick.mount {
+            MountState::Mounted(check) => check.workdir.clone(),
+            MountState::NotMounted => {
+                return Err("This folder is not mounted into the container.".to_owned());
+            }
+            MountState::Checking => return Err("Docker is still being asked.".to_owned()),
+            MountState::Failed(message) => return Err(message.clone()),
+            MountState::Unknown => None,
+        };
+        let workdir = workdir.ok_or_else(|| "Choose a service, container or image.".to_owned())?;
+        pick.target(&workdir)
+            .map(Some)
+            .ok_or_else(|| "Choose a service, container or image.".to_owned())
     }
 
     /// The dialog is modal and takes every key. Returns whether it is open.
@@ -337,14 +668,21 @@ impl MainWindow {
         match event.keystroke.key.as_str() {
             "escape" => self.close_new_project_dialog(window, cx),
             "enter" => self.open_new_project(window, cx),
-            "down" => dialog.move_selection(true),
-            "up" => dialog.move_selection(false),
+            "down" => {
+                dialog.move_selection(true);
+                self.docker_selection_changed(cx);
+            }
+            "up" => {
+                dialog.move_selection(false);
+                self.docker_selection_changed(cx);
+            }
             "right" => self.enter_new_project_folder(cx),
             "left" | "backspace" => self.leave_new_project_folder(cx),
             "tab" => {
                 let next = match dialog.target {
                     Target::Local => Target::Wsl,
-                    Target::Wsl => Target::Local,
+                    Target::Wsl => Target::Docker,
+                    Target::Docker => Target::Local,
                 };
                 self.set_new_project_target(next, cx);
             }
@@ -381,7 +719,11 @@ impl MainWindow {
                 .text_color(color(ui.menu_disabled_foreground))
                 .child("Runs on:"),
         );
-        for (target, label) in [(Target::Local, "Local"), (Target::Wsl, "WSL")] {
+        for (target, label) in [
+            (Target::Local, "Local"),
+            (Target::Wsl, "WSL"),
+            (Target::Docker, "Docker"),
+        ] {
             targets = targets.child(
                 chip(
                     format!("np-target-{label}").into(),
@@ -453,6 +795,83 @@ impl MainWindow {
                 }
             }
             panel = panel.child(row);
+        }
+        if dialog.target == Target::Docker {
+            let muted = color(ui.menu_disabled_foreground);
+            let label = |text: &'static str| div().w(px(72.0)).text_color(muted).child(text);
+            let mut kinds = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(label("Tools in:"));
+            for (kind, text) in [
+                (DockerKind::Service, "Compose service"),
+                (DockerKind::Container, "Container"),
+                (DockerKind::Image, "Image"),
+            ] {
+                kinds = kinds.child(
+                    chip(
+                        format!("np-docker-kind-{text}").into(),
+                        text.into(),
+                        dialog.docker.kind == kind,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.choose_docker_kind(kind, cx);
+                        },
+                    )),
+                );
+            }
+            panel = panel.child(kinds);
+            let mut sources = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(label("Name:"));
+            match &dialog.docker.sources {
+                None => {
+                    sources = sources.child(div().text_color(muted).child("Asking Docker\u{2026}"));
+                }
+                Some(list) if list.is_empty() => {
+                    sources =
+                        sources.child(div().text_color(muted).child(match dialog.docker.kind {
+                            DockerKind::Service => "No Compose service in this folder.",
+                            DockerKind::Container => "No container found.",
+                            DockerKind::Image => "No image found.",
+                        }));
+                }
+                Some(list) => {
+                    for (index, source) in list.iter().enumerate() {
+                        sources = sources.child(
+                            chip(
+                                format!("np-docker-source-{index}").into(),
+                                source.label.clone().into(),
+                                dialog.docker.chosen == Some(index),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.choose_docker_source(index, cx);
+                                },
+                            )),
+                        );
+                    }
+                }
+            }
+            panel = panel.child(sources);
+            let (text, warning) = mount_text(&dialog.docker.mount, dialog.docker.kind);
+            if let Some(text) = text {
+                panel = panel.child(div().text_color(muted).child(SharedString::from(text)));
+            }
+            if let Some(warning) = warning {
+                panel = panel.child(
+                    div()
+                        .text_color(color(self.theme.editor.warning))
+                        .child(SharedString::from(warning)),
+                );
+            }
         }
         let folder_text = dialog
             .folder
@@ -527,6 +946,8 @@ impl MainWindow {
                     }
                     if event.click_count() >= 2 {
                         this.enter_new_project_folder(cx);
+                    } else {
+                        this.docker_selection_changed(cx);
                     }
                     cx.notify();
                 }))
@@ -609,6 +1030,41 @@ impl MainWindow {
                 .child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
                 .into_any_element(),
         )
+    }
+}
+
+/// What the dialog says about the folder in the container, and the warning for volumes that
+/// cover parts of it.
+fn mount_text(mount: &MountState, kind: DockerKind) -> (Option<String>, Option<String>) {
+    match mount {
+        MountState::Unknown => (None, None),
+        MountState::Checking => (Some("Checking the mount\u{2026}".to_owned()), None),
+        MountState::NotMounted => (
+            Some(
+                "This folder is not mounted into the container: choose another folder or one \
+                 that the container mounts."
+                    .to_owned(),
+            ),
+            None,
+        ),
+        MountState::Failed(message) => (Some(message.clone()), None),
+        MountState::Mounted(check) => {
+            let workdir = check.workdir.as_deref().unwrap_or(IMAGE_WORKDIR);
+            let text = match kind {
+                DockerKind::Image => {
+                    format!("The folder is mounted at {workdir} for each command.")
+                }
+                _ => format!("Folder in the container: {workdir}"),
+            };
+            let warning = (!check.covered.is_empty()).then(|| {
+                format!(
+                    "A volume covers {}: what the container has there is not in this folder, so \
+                     PHPR does not index it.",
+                    check.covered.join(", ")
+                )
+            });
+            (Some(text), warning)
+        }
     }
 }
 
