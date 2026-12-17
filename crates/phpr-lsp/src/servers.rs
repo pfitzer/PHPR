@@ -9,9 +9,9 @@ use phpr_syntax::Language;
 
 use crate::format::FormatOptions;
 use crate::handle::{
-    CodeActionReply, CompletionReply, DiagnosticReply, FormatReply, HighlightReply,
+    CodeActionReply, CompletionReply, DiagnosticReply, FormatReply, HighlightReply, HoverReply,
     NavigationReply, PrepareRenameReply, ProjectDiagnosticReply, RenameReply, ServerHandle,
-    SymbolRequester,
+    SignatureReply, SymbolRequester,
 };
 use crate::rename::TextRange;
 
@@ -209,6 +209,27 @@ impl ServerSet {
     ) -> Option<CodeActionReply> {
         let handle = self.for_path(&path)?;
         Some(handle.code_actions(path, range, kind.to_owned()))
+    }
+
+    /// Asks the server of the file for the documentation of the symbol at a position; `None` if no
+    /// server handles the file.
+    #[must_use]
+    pub fn hover(&self, path: PathBuf, line: u32, character: u32) -> Option<HoverReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.hover(path, line, character))
+    }
+
+    /// Asks the server of the file for the signatures of the call at a position; `None` if no
+    /// server handles the file.
+    #[must_use]
+    pub fn signature_help(
+        &self,
+        path: PathBuf,
+        line: u32,
+        character: u32,
+    ) -> Option<SignatureReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.signature_help(path, line, character))
     }
 
     /// Asks the server of the file for suggestions; `None` if no server handles the file.

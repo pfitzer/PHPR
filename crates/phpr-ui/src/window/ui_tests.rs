@@ -7567,3 +7567,79 @@ fn reformatting_text_that_is_in_order_says_so(cx: &mut TestAppContext) {
         Some("No lines changed".to_owned())
     );
 }
+
+fn doc_popups(ui: &Ui) -> (bool, bool) {
+    ui.window.read_with(&ui.cx, |w, _| {
+        (w.quick_doc.is_some(), w.param_hint.is_some())
+    })
+}
+
+fn show_documentation(ui: &mut Ui) {
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.show_documentation_for_test(
+                "Greets a person.\n\n**$name** The name\n\n```php\n<?php\nclass Greeter {\n}\n```",
+                point(px(100.0), px(100.0)),
+                cx,
+            );
+        });
+    });
+    ui.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_documentation_popup_closes_with_escape_and_when_typing(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "quick-doc", "<?php\n$a = 1;\n");
+    show_documentation(&mut ui);
+    assert_eq!(doc_popups(&ui), (true, false));
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.quick_doc_overlay().is_some())
+    );
+    // Escape closes the popup and leaves the editor alone.
+    ui.keys("escape");
+    assert_eq!(doc_popups(&ui), (false, false));
+    assert_eq!(ui.text(), "<?php\n$a = 1;\n");
+    // Typing closes it too.
+    show_documentation(&mut ui);
+    ui.type_text("x");
+    assert_eq!(doc_popups(&ui), (false, false));
+}
+
+#[gpui_kit::test]
+fn the_parameter_hint_shows_the_signature_and_closes_with_escape(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "param-hint", "<?php\n$a = 1;\n");
+    let help = phpr_lsp::SignatureHelp {
+        signatures: vec![phpr_lsp::Signature {
+            label: "(int $a, int $b)".to_owned(),
+            parameters: vec![
+                phpr_lsp::Parameter {
+                    label: 1..7,
+                    documentation: String::new(),
+                },
+                phpr_lsp::Parameter {
+                    label: 9..15,
+                    documentation: String::new(),
+                },
+            ],
+            documentation: String::new(),
+        }],
+        active_signature: 0,
+        active_parameter: Some(1),
+    };
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.show_hint_for_test(help, point(px(100.0), px(100.0)), cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    assert_eq!(doc_popups(&ui), (false, true));
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.param_hint_overlay().is_some())
+    );
+    ui.keys("escape");
+    assert_eq!(doc_popups(&ui), (false, false));
+}

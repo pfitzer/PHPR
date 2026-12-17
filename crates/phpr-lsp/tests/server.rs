@@ -109,6 +109,8 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                             "workspaceSymbolProvider": true,
                             "documentFormattingProvider": true,
                             "codeActionProvider": true,
+                            "hoverProvider": true,
+                            "signatureHelpProvider": {"triggerCharacters": ["("]},
                         }}}),
                     ),
                     "test/echo" => write_message(
@@ -202,6 +204,18 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                                 "range": {"start": {"line": 2, "character": 0},
                                           "end": {"line": 3, "character": 0}}}]}}},
                             {"title": "A command", "command": {"title": "x", "command": "y"}}]}),
+                    ),
+                    "textDocument/hover" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                            "contents": {"kind": "markdown", "value": "Docs"}}}),
+                    ),
+                    "textDocument/signatureHelp" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                            "signatures": [{"label": "(int $a, int $b)", "parameters": [
+                                {"label": [1, 7]}, {"label": [9, 15]}]}],
+                            "activeParameter": 1}}),
                     ),
                     "test/crash" => return,
                     "shutdown" => write_message(
@@ -518,6 +532,72 @@ fn rename_asks_first_and_returns_the_changes_of_all_files() {
         .unwrap_err();
     assert!(err.to_string().contains("Invalid name"), "{err}");
     server.shutdown();
+}
+
+#[test]
+fn hover_and_signature_help_are_asked_for() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let file = Path::new("/project/A.php");
+    let hover = server.hover(file, 1, 2, WAIT, || true).unwrap().unwrap();
+    assert_eq!(hover.markdown, "Docs");
+    let help = server
+        .signature_help(file, 1, 2, WAIT, || true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(help.active_parameter, Some(1));
+    assert_eq!(help.active().parameters.len(), 2);
+    server.shutdown();
+}
+
+/// With a real backend (see above): the documentation of a method with `@param` and `@return`,
+/// and the signature of a call with three arguments.
+#[test]
+fn real_backend_documents_a_method_and_its_parameters() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-doc-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("A.php");
+    let text = "<?php
+class Greeter {
+    /**
+     * Greets a person.
+     *
+     * @param string $name The name
+     * @param int $times How often
+     * @param bool $loud Shout
+     * @return string The greeting
+     */
+    public function greet(string $name, int $times = 1, bool $loud = false): string { return ''; }
+}
+$g = new Greeter();
+$g->greet('a', 2, true);
+";
+    std::fs::write(&file, text).unwrap();
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&file, text).unwrap();
+    let mut hover = None;
+    for _ in 0..40 {
+        hover = server.hover(&file, 13, 6, WAIT, || true).unwrap();
+        if hover
+            .as_ref()
+            .is_some_and(|h| h.markdown.contains("Greets"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let help = server.signature_help(&file, 13, 17, WAIT, || true).unwrap();
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+    let hover = hover.expect("no documentation");
+    assert!(hover.markdown.contains("Greets a person"), "{hover:?}");
+    assert!(hover.markdown.contains("The greeting"), "{hover:?}");
+    let help = help.expect("no signature");
+    assert_eq!(help.active().parameters.len(), 3);
+    assert_eq!(help.active_parameter, Some(2));
 }
 
 #[test]

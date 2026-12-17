@@ -1705,6 +1705,24 @@
       ]
     },
     {
+      "id": "QuickJavaDoc",
+      "group": "View",
+      "text": "Quick _Documentation",
+      "description": "Show the documentation of the symbol at the caret in a popup",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
+      "id": "ParameterInfo",
+      "group": "View",
+      "text": "Parameter I_nfo",
+      "description": "Show the parameters of the call at the caret",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
       "id": "ViewSource",
       "group": "View",
       "text": "Sho_w Source",

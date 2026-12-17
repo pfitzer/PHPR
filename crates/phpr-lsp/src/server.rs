@@ -24,6 +24,7 @@ use crate::format::{
     CodeAction, FormatOptions, code_action_params, formatting_params, parse_code_actions,
     parse_formatting, range_formatting_params,
 };
+use crate::hover::{Hover, SignatureHelp, parse_hover, parse_signature_help};
 use crate::navigation::{
     Highlight, Location, parse_highlights, parse_locations, position_params, references_params,
 };
@@ -542,6 +543,59 @@ impl LanguageServer {
             )?
             .wait_while(timeout, keep_waiting)?;
         Ok(parse_code_actions(&answer, |uri| paths.path(uri)))
+    }
+
+    /// The documentation of the symbol at a position; `None` if the server has none.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn hover(
+        &mut self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Option<Hover>, LspError> {
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(None);
+        };
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().hover {
+            return Ok(None);
+        }
+        let answer = client
+            .request("textDocument/hover", position_params(&uri, line, character))?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_hover(&answer))
+    }
+
+    /// The signatures of the call the position is in; `None` if it is in none.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn signature_help(
+        &mut self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Option<SignatureHelp>, LspError> {
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(None);
+        };
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().signature_help {
+            return Ok(None);
+        }
+        let answer = client
+            .request(
+                "textDocument/signatureHelp",
+                position_params(&uri, line, character),
+            )?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_signature_help(&answer))
     }
 
     /// The suggestions at a position. Empty if the server does not support completion.

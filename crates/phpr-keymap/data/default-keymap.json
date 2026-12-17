@@ -233,6 +233,18 @@
       ]
     },
     {
+      "action": "QuickJavaDoc",
+      "shortcuts": [
+        "control Q"
+      ]
+    },
+    {
+      "action": "ParameterInfo",
+      "shortcuts": [
+        "control P"
+      ]
+    },
+    {
       "action": "ReformatCode",
       "shortcuts": [
         "control alt L"
