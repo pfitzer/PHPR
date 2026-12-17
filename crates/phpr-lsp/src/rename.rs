@@ -73,7 +73,7 @@ pub fn rename_params(uri: &str, line: u32, character: u32, new_name: &str) -> Va
     })
 }
 
-fn parse_range(range: &Value) -> Option<TextRange> {
+pub(crate) fn parse_range(range: &Value) -> Option<TextRange> {
     let number = |end: &str, field: &str| {
         range
             .get(end)?
@@ -118,7 +118,7 @@ pub fn parse_prepare_rename(result: &Value) -> Option<PrepareRename> {
     }
 }
 
-fn parse_edits(edits: &Value) -> Vec<TextEdit> {
+pub(crate) fn parse_edits(edits: &Value) -> Vec<TextEdit> {
     edits
         .as_array()
         .map(|edits| {

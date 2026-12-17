@@ -45,6 +45,12 @@ pub struct ServerCapabilities {
     pub rename: bool,
     /// `textDocument/prepareRename`, to ask whether a symbol can be renamed.
     pub rename_prepare: bool,
+    /// `textDocument/formatting`.
+    pub formatting: bool,
+    /// `textDocument/rangeFormatting`.
+    pub range_formatting: bool,
+    /// `textDocument/codeAction`.
+    pub code_action: bool,
 }
 
 impl ServerCapabilities {
@@ -102,6 +108,9 @@ impl ServerCapabilities {
                 .and_then(|options| options.get("prepareProvider"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            formatting: provider("documentFormattingProvider"),
+            range_formatting: provider("documentRangeFormattingProvider"),
+            code_action: provider("codeActionProvider"),
         }
     }
 }
@@ -137,6 +146,11 @@ pub fn client_capabilities() -> Value {
             "documentHighlight": {"dynamicRegistration": false},
             "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
             "rename": {"prepareSupport": true},
+            "formatting": {"dynamicRegistration": false},
+            "rangeFormatting": {"dynamicRegistration": false},
+            "codeAction": {"dynamicRegistration": false,
+                "codeActionLiteralSupport": {"codeActionKind": {"valueSet": [
+                    "quickfix", "source.organizeImports"]}}},
             "diagnostic": {"dynamicRegistration": false, "relatedDocumentSupport": false},
             "publishDiagnostics": {"relatedInformation": true},
         },
@@ -155,11 +169,14 @@ mod tests {
             "hoverProvider": false,
             "completionProvider": {"triggerCharacters": [">", ":"]},
             "renameProvider": {"prepareProvider": true},
+            "documentFormattingProvider": true,
+            "codeActionProvider": {"codeActionKinds": ["source.organizeImports"]},
         }});
         let caps = ServerCapabilities::from_initialize_result(&result);
         assert_eq!(caps.sync, SyncKind::Full);
         assert!(caps.definition && caps.completion && caps.rename);
         assert!(!caps.hover && !caps.references);
+        assert!(caps.formatting && caps.code_action && !caps.range_formatting);
         assert_eq!(caps.completion_triggers, [">", ":"]);
     }
 

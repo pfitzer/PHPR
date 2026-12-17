@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 use phpr_editor::TextChange;
 use phpr_syntax::Language;
 
+use crate::format::FormatOptions;
 use crate::handle::{
-    CompletionReply, DiagnosticReply, HighlightReply, NavigationReply, PrepareRenameReply,
-    ProjectDiagnosticReply, RenameReply, ServerHandle, SymbolRequester,
+    CodeActionReply, CompletionReply, DiagnosticReply, FormatReply, HighlightReply,
+    NavigationReply, PrepareRenameReply, ProjectDiagnosticReply, RenameReply, ServerHandle,
+    SymbolRequester,
 };
+use crate::rename::TextRange;
 
 /// The kind of server that handles a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -180,6 +183,32 @@ impl ServerSet {
     ) -> Option<RenameReply> {
         let handle = self.for_path(&path)?;
         Some(handle.rename(path, line, character, new_name))
+    }
+
+    /// Asks the server of the file for the edits that format it (or `range` of it); `None` if no
+    /// server handles the file.
+    #[must_use]
+    pub fn format(
+        &self,
+        path: PathBuf,
+        range: Option<TextRange>,
+        options: FormatOptions,
+    ) -> Option<FormatReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.format(path, range, options))
+    }
+
+    /// Asks the server of the file for its code actions of one kind on `range`; `None` if no
+    /// server handles the file.
+    #[must_use]
+    pub fn code_actions(
+        &self,
+        path: PathBuf,
+        range: TextRange,
+        kind: &str,
+    ) -> Option<CodeActionReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.code_actions(path, range, kind.to_owned()))
     }
 
     /// Asks the server of the file for suggestions; `None` if no server handles the file.

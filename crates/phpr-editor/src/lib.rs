@@ -20,6 +20,7 @@ mod layout;
 mod line_ending;
 mod lines;
 mod movement;
+mod reformat;
 mod selection;
 mod typing;
 mod wrap;

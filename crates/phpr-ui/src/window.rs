@@ -48,6 +48,7 @@ mod places;
 mod problems;
 mod push_dialog;
 mod recent_menu;
+mod reformat;
 mod rename_dialog;
 mod rollback_dialog;
 mod run_config_dialog;
@@ -1822,6 +1823,8 @@ impl MainWindow {
                 }
                 "GotoFile" => self.open_go_to_file(window, cx),
                 "RenameElement" => self.ask_rename_symbol(window, cx),
+                "ReformatCode" => self.reformat_code(window, cx),
+                "OptimizeImports" => self.optimize_imports(window, cx),
                 "GotoNextError" => self.go_to_problem(true, cx),
                 "GotoPreviousError" => self.go_to_problem(false, cx),
                 "GotoClass" => {
