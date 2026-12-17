@@ -31,6 +31,45 @@ pub struct DockerTarget {
     pub workdir: String,
 }
 
+/// What a shell in a container runs: bash if the container has it, else `sh`.
+const CONTAINER_SHELL: &str =
+    "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
+
+impl DockerTarget {
+    /// The words after `docker` that start an interactive shell in the container, in the project
+    /// folder `directory` of this system: `exec` for a service or container that runs, `run --rm`
+    /// for a stopped service or an image (PHPR starts no long-lived containers).
+    ///
+    /// # Errors
+    /// The reason why there is no shell: the folder in the container is not set, or a container
+    /// that is named does not run.
+    pub fn shell_words(&self, running: bool, directory: &Path) -> Result<Vec<String>, String> {
+        if !self.workdir.starts_with('/') {
+            return Err("the folder of the project in the container is not set".to_owned());
+        }
+        let mut words: Vec<&str> = match (self.kind, running) {
+            (DockerKind::Service, true) => vec!["compose", "exec"],
+            (DockerKind::Service, false) => vec!["compose", "run", "--rm"],
+            (DockerKind::Container, true) => vec!["exec", "-it"],
+            (DockerKind::Container, false) => {
+                return Err("the container is not running: start it first".to_owned());
+            }
+            (DockerKind::Image, _) => vec!["run", "--rm", "-it"],
+        };
+        let mount;
+        if self.kind == DockerKind::Image {
+            let source = WslPath::parse(directory).map_or_else(
+                || directory.to_string_lossy().into_owned(),
+                |wsl| wsl.linux_path().to_owned(),
+            );
+            mount = format!("{source}:{}", self.workdir);
+            words.extend(["-v", &mount]);
+        }
+        words.extend(["-w", &self.workdir, &self.name, "sh", "-c", CONTAINER_SHELL]);
+        Ok(words.into_iter().map(str::to_owned).collect())
+    }
+}
+
 /// A path with `/` only, without a trailing `/`.
 fn slashes(path: &str) -> String {
     let text = path.replace('\\', "/");

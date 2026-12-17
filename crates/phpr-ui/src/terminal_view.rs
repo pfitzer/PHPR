@@ -14,7 +14,7 @@ use gpui_kit::gpui::{
 };
 use phpr_terminal::{
     Cell, CellColor, Key, Launch, Screen, ScrollPosition, Session, Shell, default_shell,
-    encode_key, shell_for,
+    encode_key, start_shell,
 };
 
 use crate::theme::{Color, Theme};
@@ -195,12 +195,12 @@ impl TerminalView {
             let started = cx
                 .background_spawn(async move {
                     let shell: Shell = match &launch {
-                        Some(launch) => shell_for(launch, &directory),
+                        Some(launch) => start_shell(launch, &directory)?,
                         None => default_shell(configured.as_deref(), &directory, |name| {
                             std::env::var(name).ok()
                         }),
                     };
-                    Session::start(&shell, columns, lines)
+                    Session::start(&shell, columns, lines).map_err(|err| err.to_string())
                 })
                 .await;
             let running = this

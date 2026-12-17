@@ -33,6 +33,16 @@ The chevron next to `+` (reference: the maintainer's PhpStorm with a WSL project
   `/etc/shells`, shown as `bash (/bin/bash)`. Started as login shells in the project directory.
 - **Host**: Windows PowerShell, Command Prompt, PowerShell 7 and Git Bash if installed, and one
   entry per WSL distribution (without Docker's own). On other systems the shells of `/etc/shells`.
+- **Docker** (#392, ADR 0010; only for a project with a container set in `Settings | Docker`):
+  one entry, `Compose service php` / `Container x` / `Image y`, at the top of the menu. It opens a
+  shell **in the container**, in the folder of the project there: `docker compose exec` for a
+  running service, `compose run --rm` for a stopped one, `exec -it` for a running container,
+  `run --rm -it -v <project>:<folder>` for an image; bash if the container has it, else `sh`. The
+  tab is named after the service, container or image. The default `Local` tab stays the shell of
+  the host (PhpStorm opens a container shell through its own menu entry too). Failures are named
+  in the tab and the tab does not start a shell: the project is not trusted, Docker is not
+  installed, the daemon does not run, the folder in the container is not set, a named container
+  does not run. Not compared with PhpStorm; a project in WSL combined with Docker is not tested.
 - The tab is named after the choice (`bash`, `Git Bash`, `bash (2)`); `+` still opens `Local`.
 - Every shell starts in the project directory. Exception: a distribution **other** than the
   project's cannot see the project, its shell starts in the home directory there.
