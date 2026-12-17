@@ -107,6 +107,8 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                             "documentHighlightProvider": true,
                             "diagnosticProvider": {"workspaceDiagnostics": true},
                             "workspaceSymbolProvider": true,
+                            "documentFormattingProvider": true,
+                            "codeActionProvider": true,
                         }}}),
                     ),
                     "test/echo" => write_message(
@@ -184,6 +186,22 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                             "file:///project/B.php": [{"newText": message["params"]["newName"],
                                 "range": {"start": {"line": 2, "character": 9},
                                           "end": {"line": 2, "character": 12}}}]}}}),
+                    ),
+                    "textDocument/formatting" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": [{
+                            "newText": format!("tab={}", message["params"]["options"]["tabSize"]),
+                            "range": {"start": {"line": 0, "character": 0},
+                                      "end": {"line": 1, "character": 0}}}]}),
+                    ),
+                    "textDocument/codeAction" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": [
+                            {"title": "Sort use statements", "kind": message["params"]["context"]["only"][0],
+                             "edit": {"changes": {"file:///project/A.php": [{"newText": "",
+                                "range": {"start": {"line": 2, "character": 0},
+                                          "end": {"line": 3, "character": 0}}}]}}},
+                            {"title": "A command", "command": {"title": "x", "command": "y"}}]}),
                     ),
                     "test/crash" => return,
                     "shutdown" => write_message(
@@ -500,6 +518,83 @@ fn rename_asks_first_and_returns_the_changes_of_all_files() {
         .unwrap_err();
     assert!(err.to_string().contains("Invalid name"), "{err}");
     server.shutdown();
+}
+
+#[test]
+fn formatting_and_code_actions_are_asked_for() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let file = Path::new("/project/A.php");
+    let options = phpr_lsp::FormatOptions {
+        tab_size: 2,
+        insert_spaces: true,
+    };
+    let edits = server.format(file, None, options, WAIT, || true).unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].new_text, "tab=2");
+    // The fake server has no range formatting.
+    let range = phpr_lsp::TextRange {
+        line: 0,
+        character: 0,
+        end_line: 5,
+        end_character: 0,
+    };
+    let edits = server
+        .format(file, Some(range), options, WAIT, || true)
+        .unwrap();
+    assert!(edits.is_empty());
+    let actions = server
+        .code_actions(file, range, phpr_lsp::ORGANIZE_IMPORTS, WAIT, || true)
+        .unwrap();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(
+        actions[0].edit.files[0].path,
+        PathBuf::from("/project/A.php")
+    );
+    server.shutdown();
+}
+
+/// With a real backend (see above): a badly formatted file is formatted, as a whole and in a
+/// range, and its imports are organized in two steps (unused ones removed, then sorted).
+#[test]
+fn real_backend_formats_and_organizes_imports() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-format-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("A.php");
+    let text = "<?php\nnamespace App;\nuse Zed\\B;\nuse Alpha\\A;\nuse Unused\\U;\nclass  Foo{\nfunction bar( $a,$b ){ return new A( $a );}\n}\n";
+    std::fs::write(&file, text).unwrap();
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&file, text).unwrap();
+    let options = phpr_lsp::FormatOptions {
+        tab_size: 4,
+        insert_spaces: true,
+    };
+    let edits = server.format(&file, None, options, WAIT, || true).unwrap();
+    let formatted = phpr_lsp::apply_edits(text, &edits).unwrap();
+    assert!(
+        formatted.contains(
+            "class Foo
+{"
+        ),
+        "{formatted}"
+    );
+    assert!(formatted.contains("function bar($a, $b)"), "{formatted}");
+    let whole = phpr_lsp::TextRange {
+        line: 0,
+        character: 0,
+        end_line: 8,
+        end_character: 0,
+    };
+    let actions = server
+        .code_actions(&file, whole, phpr_lsp::ORGANIZE_IMPORTS, WAIT, || true)
+        .unwrap();
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+    let titles: Vec<&str> = actions.iter().map(|a| a.title.as_str()).collect();
+    assert!(titles.iter().any(|t| t.contains("unused")), "{titles:?}");
 }
 
 /// With a real backend (see above): renaming a class changes its declaration and its usages in

@@ -40,6 +40,8 @@ mod folds;
 pub(crate) mod highlight;
 mod hovering;
 mod problems;
+mod reformatting;
+pub(crate) use reformatting::Reformatted;
 mod renaming;
 mod searching;
 mod usages;

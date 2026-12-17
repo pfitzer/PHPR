@@ -7495,3 +7495,75 @@ fn the_search_field_of_the_settings_dialog_is_one_line_high(cx: &mut TestAppCont
         field.size.height
     );
 }
+
+/// Applies the answer of a formatting request that was made for `text`.
+fn apply_formatting(ui: &mut Ui, text: &str, new_text: &str) {
+    let window = ui.window.clone();
+    let text = text.to_owned();
+    let edits = vec![phpr_lsp::TextEdit {
+        range: phpr_lsp::TextRange {
+            line: 0,
+            character: 0,
+            end_line: u32::try_from(text.matches('\n').count()).unwrap_or(0),
+            end_character: 0,
+        },
+        new_text: new_text.to_owned(),
+    }];
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            let editor = w.active_editor().cloned().unwrap();
+            w.apply_formatting(&editor, &text, &edits, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn reformatting_changes_the_text_in_one_undo_step_and_keeps_the_caret(cx: &mut TestAppContext) {
+    let before = "<?php\nclass  Foo{\n}\n";
+    let mut ui = Ui::open(cx, "reformat", before);
+    // The caret stands at the end of the file, behind the lines that change.
+    ui.keys("ctrl-end");
+    assert_eq!(ui.selections(), vec![(20, 20)]);
+    let formatted = "<?php
+
+class Foo
+{
+}
+";
+    apply_formatting(&mut ui, before, formatted);
+    assert_eq!(ui.text(), formatted);
+    assert_eq!(ui.selections(), vec![(21, 21)]);
+    assert_eq!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone())),
+        Some("Code reformatted".to_owned())
+    );
+    ui.keys("ctrl-z");
+    assert_eq!(ui.text(), before);
+}
+
+#[gpui_kit::test]
+fn an_answer_for_an_older_text_is_not_applied(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, "reformat-stale", "<?php\n$a = 1;\n");
+    apply_formatting(&mut ui, "<?php\n$a = 2;\n", "<?php\n\n$a = 2;\n");
+    assert_eq!(ui.text(), "<?php\n$a = 1;\n");
+    assert!(ui.window.read_with(&ui.cx, |w, _| {
+        w.message
+            .as_ref()
+            .is_some_and(|(_, t)| t.contains("changed meanwhile"))
+    }));
+}
+
+#[gpui_kit::test]
+fn reformatting_text_that_is_in_order_says_so(cx: &mut TestAppContext) {
+    let text = "<?php\n$a = 1;\n";
+    let mut ui = Ui::open(cx, "reformat-nothing", text);
+    apply_formatting(&mut ui, text, text);
+    assert_eq!(ui.text(), text);
+    assert_eq!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone())),
+        Some("No lines changed".to_owned())
+    );
+}

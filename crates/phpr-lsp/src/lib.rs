@@ -12,6 +12,7 @@ pub mod completion;
 pub mod connection;
 pub mod diagnostics;
 pub mod error;
+pub mod format;
 mod framing;
 pub mod handle;
 pub mod navigation;
@@ -30,9 +31,11 @@ pub use completion::{AdditionalEdit, CompletionItem, CompletionList};
 pub use connection::{Connection, Notification, PendingRequest, ResponseError};
 pub use diagnostics::{Diagnostic, FileDiagnostics, Severity};
 pub use error::LspError;
+pub use format::{CodeAction, FormatOptions, ORGANIZE_IMPORTS};
 pub use handle::{
-    CompletionReply, DiagnosticReply, HighlightReply, NavigationReply, PrepareRenameReply,
-    ProjectDiagnosticReply, RenameReply, ServerHandle, SymbolReply, SymbolRequester,
+    CodeActionReply, CompletionReply, DiagnosticReply, FormatReply, HighlightReply,
+    NavigationReply, PrepareRenameReply, ProjectDiagnosticReply, RenameReply, ServerHandle,
+    SymbolReply, SymbolRequester,
 };
 pub use navigation::{Highlight, Location};
 pub use phpr_project::InstallError;

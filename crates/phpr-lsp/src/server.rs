@@ -20,13 +20,18 @@ use crate::diagnostics::{
     parse_workspace_report, workspace_diagnostic_params,
 };
 use crate::error::LspError;
+use crate::format::{
+    CodeAction, FormatOptions, code_action_params, formatting_params, parse_code_actions,
+    parse_formatting, range_formatting_params,
+};
 use crate::navigation::{
     Highlight, Location, parse_highlights, parse_locations, position_params, references_params,
 };
 use crate::paths::Paths;
 use crate::process::{ServerCommand, ServerProcess};
 use crate::rename::{
-    PrepareRename, WorkspaceEdit, parse_prepare_rename, parse_workspace_edit, rename_params,
+    PrepareRename, TextEdit, TextRange, WorkspaceEdit, parse_prepare_rename, parse_workspace_edit,
+    rename_params,
 };
 use crate::symbols::{WorkspaceSymbol, parse_workspace_symbols, workspace_symbol_params};
 use crate::sync::{DocumentSync, Outgoing};
@@ -468,6 +473,75 @@ impl LanguageServer {
             )?
             .wait_while(timeout, keep_waiting)?;
         Ok(parse_workspace_edit(&answer, |uri| paths.path(uri)))
+    }
+
+    /// The edits that format the document at `path`, or only `range` of it. Empty if the server
+    /// does not format (that way) or has nothing to change.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn format(
+        &mut self,
+        path: &Path,
+        range: Option<TextRange>,
+        options: FormatOptions,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Vec<TextEdit>, LspError> {
+        let Some(uri) = self.paths.uri(path) else {
+            return Ok(Vec::new());
+        };
+        let (client, _) = self.ensure_running()?;
+        let capabilities = client.capabilities();
+        let (method, params, supported) = match range {
+            Some(range) => (
+                "textDocument/rangeFormatting",
+                range_formatting_params(&uri, range, options),
+                capabilities.range_formatting,
+            ),
+            None => (
+                "textDocument/formatting",
+                formatting_params(&uri, options),
+                capabilities.formatting,
+            ),
+        };
+        if !supported {
+            return Ok(Vec::new());
+        }
+        let answer = client
+            .request(method, params)?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_formatting(&answer))
+    }
+
+    /// The code actions of one `kind` on `range` of the document at `path` that carry their
+    /// changes. Empty if the server has none.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn code_actions(
+        &mut self,
+        path: &Path,
+        range: TextRange,
+        kind: &str,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Vec<CodeAction>, LspError> {
+        let paths = self.paths.clone();
+        let Some(uri) = paths.uri(path) else {
+            return Ok(Vec::new());
+        };
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().code_action {
+            return Ok(Vec::new());
+        }
+        let answer = client
+            .request(
+                "textDocument/codeAction",
+                code_action_params(&uri, range, kind),
+            )?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_code_actions(&answer, |uri| paths.path(uri)))
     }
 
     /// The suggestions at a position. Empty if the server does not support completion.
