@@ -15,6 +15,12 @@ pub enum DbError {
         /// What the driver said.
         message: String,
     },
+    /// The keychain cannot be used.
+    #[error("The keychain cannot be used: {message}")]
+    Keychain {
+        /// What the keychain said.
+        message: String,
+    },
     /// A statement failed.
     #[error("{message}")]
     Query {

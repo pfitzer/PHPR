@@ -36,6 +36,24 @@ impl Kind {
         }
     }
 
+    /// A short name for the settings file.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::MariaDb => "mariadb",
+            Kind::MySql => "mysql",
+            Kind::Sqlite => "sqlite",
+        }
+    }
+
+    /// The kind with this settings name.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Kind> {
+        [Kind::MariaDb, Kind::MySql, Kind::Sqlite]
+            .into_iter()
+            .find(|kind| kind.id() == id)
+    }
+
     /// Whether the data source is a server (host, port, user) and not a file.
     #[must_use]
     pub fn is_server(self) -> bool {
@@ -67,9 +85,26 @@ impl fmt::Debug for Password {
     }
 }
 
+/// A new id for a data source: the time and a counter, so that two made in the same instant differ.
+fn new_id() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!(
+        "{nanos:x}-{:x}-{:x}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 /// The settings of one data source, without the password.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataSource {
+    /// Tells the data source apart; it names the password in the keychain and survives renaming.
+    pub id: String,
     /// The name in the tree.
     pub name: String,
     /// The kind of database.
@@ -89,6 +124,7 @@ impl DataSource {
     #[must_use]
     pub fn server(kind: Kind, name: &str) -> DataSource {
         DataSource {
+            id: new_id(),
             name: name.to_owned(),
             kind,
             host: "localhost".to_owned(),
@@ -102,6 +138,7 @@ impl DataSource {
     #[must_use]
     pub fn sqlite(name: &str, path: &str) -> DataSource {
         DataSource {
+            id: new_id(),
             name: name.to_owned(),
             kind: Kind::Sqlite,
             host: String::new(),
@@ -142,6 +179,18 @@ mod tests {
         let password = Password::new("secret");
         assert_eq!(format!("{password:?}"), "Password(<hidden>)");
         assert_eq!(password.expose(), "secret");
+    }
+
+    #[test]
+    fn kinds_have_settings_names_and_data_sources_have_distinct_ids() {
+        for kind in [Kind::MariaDb, Kind::MySql, Kind::Sqlite] {
+            assert_eq!(Kind::from_id(kind.id()), Some(kind));
+        }
+        assert_eq!(Kind::from_id("oracle"), None);
+        assert_ne!(
+            DataSource::server(Kind::MySql, "a").id,
+            DataSource::server(Kind::MySql, "a").id
+        );
     }
 
     #[test]

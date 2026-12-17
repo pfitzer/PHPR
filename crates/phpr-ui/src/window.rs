@@ -32,6 +32,7 @@ const WATCH_LIMIT_MESSAGE: &str = "Not every folder can be watched for changes: 
 mod branch_menu;
 mod clone_dialog;
 mod context_menu;
+mod data_source_dialog;
 mod debugging;
 mod delete_dialog;
 mod file_paste;
@@ -68,6 +69,7 @@ mod welcome;
 mod worktree_dialog;
 
 pub(crate) use clone_dialog::KEY_CONTEXT as CLONE_CONTEXT;
+pub(crate) use data_source_dialog::KEY_CONTEXT as DATA_SOURCE_CONTEXT;
 pub(crate) use git_status::{FileStatus, FileStatuses};
 pub(crate) use new_project_dialog::KEY_CONTEXT as NEW_PROJECT_CONTEXT;
 pub(crate) use push_dialog::KEY_CONTEXT as PUSH_CONTEXT;
@@ -81,6 +83,7 @@ mod window_header;
 
 use crate::commit_view::{CommitView, CommitViewEvent};
 use crate::console_view::ConsoleView;
+use crate::database_view::{DatabaseEvent, DatabaseView};
 use crate::debug_view::DebugView;
 use crate::diff_view::{DiffView, DiffViewEvent};
 use crate::editor_groups::{EditorGroups, GroupId, Layout};
@@ -195,6 +198,11 @@ pub struct MainWindow {
     run_dialog: Option<run_config_dialog::RunConfigDialog>,
     /// `New Worktree`, `Delete Worktree` and `Prune Worktrees`.
     worktree_dialog: Option<worktree_dialog::WorktreeDialog>,
+    data_source_dialog: Option<data_source_dialog::DataSourceDialog>,
+    /// The Database tool window.
+    database: Entity<DatabaseView>,
+    /// Where the passwords of data sources are kept (the system keychain).
+    passwords: Arc<dyn phpr_db::PasswordStore>,
     /// `New Project`.
     new_project_dialog: Option<new_project_dialog::NewProjectDialog>,
     /// What was cut or copied in the Project view.
@@ -495,7 +503,26 @@ impl MainWindow {
         let console_theme = theme.clone();
         let console_log = console.clone();
         let console_view = cx.new(|cx| ConsoleView::new(console_theme, console_log, cx));
+        let database = cx.new(|cx| DatabaseView::new(theme.clone(), cx));
+        cx.subscribe_in(
+            &database,
+            window,
+            |this, _view, event, window, cx| match event {
+                DatabaseEvent::Add(position) => this.open_data_source_menu(*position, cx),
+                DatabaseEvent::Edit(id) => this.edit_data_source(id, window, cx),
+                DatabaseEvent::Remove(id) => this.remove_data_source(id, cx),
+                DatabaseEvent::Menu { id, position } => {
+                    this.open_data_source_row_menu(id, *position, cx);
+                }
+            },
+        )
+        .detach();
+        #[cfg(test)]
+        let passwords: Arc<dyn phpr_db::PasswordStore> = Arc::new(phpr_db::MemoryStore::default());
+        #[cfg(not(test))]
+        let passwords: Arc<dyn phpr_db::PasswordStore> = Arc::new(phpr_db::Keychain);
         let views = ToolWindowViews {
+            database: Some(database.clone().into()),
             git: Some(console_view.clone().into()),
             commit: Some(commit.clone().into()),
             terminal: None,
@@ -541,6 +568,9 @@ impl MainWindow {
             docker_program: None,
             run_dialog: None,
             worktree_dialog: None,
+            data_source_dialog: None,
+            database,
+            passwords,
             new_project_dialog: None,
             file_clipboard: None,
             paste_job: None,
@@ -1132,6 +1162,7 @@ impl MainWindow {
         self.start_file_index(PathBuf::from(&root), cx);
         self.start_intelligence(Path::new(&root), cx);
         self.start_git(Path::new(&root), cx);
+        self.refresh_data_sources(cx);
         // A shell of the previous project ends; a visible terminal starts again in the new one.
         self.diff = None;
         self.close_all_terminals(cx);
@@ -1514,6 +1545,7 @@ impl MainWindow {
             || self.settings_dialog.is_some()
             || self.run_dialog.is_some()
             || self.worktree_dialog.is_some()
+            || self.data_source_dialog.is_some()
             || self.new_project_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
@@ -1771,6 +1803,7 @@ impl MainWindow {
                 || self.settings_dialog.is_some()
                 || self.run_dialog.is_some()
                 || self.worktree_dialog.is_some()
+                || self.data_source_dialog.is_some()
                 || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
                 || self.file_op_dialog.is_some()
@@ -2609,6 +2642,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.data_source_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.new_project_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2819,6 +2856,9 @@ impl Render for MainWindow {
         if self.worktree_dialog.is_some() {
             root = root.key_context(WORKTREE_CONTEXT);
         }
+        if self.data_source_dialog.is_some() {
+            root = root.key_context(DATA_SOURCE_CONTEXT);
+        }
         if self.new_project_dialog.is_some() {
             root = root.key_context(NEW_PROJECT_CONTEXT);
         }
@@ -2837,6 +2877,7 @@ impl Render for MainWindow {
             .children(self.settings_overlay(cx))
             .children(self.run_dialog_overlay(cx))
             .children(self.worktree_overlay(cx))
+            .children(self.data_source_overlay(cx))
             .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))

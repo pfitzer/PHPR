@@ -196,6 +196,8 @@ pub struct ToolWindowViews {
     pub problems: Option<AnyView>,
     /// The Run window.
     pub run: Option<AnyView>,
+    /// The Database window.
+    pub database: Option<AnyView>,
 }
 
 /// PhpStorm's default tool windows. The windows without a view show their title.
@@ -209,6 +211,7 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
         debug,
         problems,
         run,
+        database,
     } = views;
     let placeholder = |id, title, anchor, default_size, action| {
         Box::new(PlaceholderToolWindow {
@@ -285,13 +288,14 @@ pub fn builtin(views: ToolWindowViews) -> Vec<Box<dyn ToolWindow>> {
             default_size: metrics::BOTTOM_PANEL_HEIGHT,
             action: Some("ActivateVersionControlToolWindow"),
         }),
-        placeholder(
-            "Database",
-            "Database",
-            Anchor::Right,
-            metrics::PROJECT_PANEL_WIDTH,
-            None,
-        ),
+        Box::new(PlaceholderToolWindow {
+            view: database,
+            id: "Database",
+            title: "Database",
+            anchor: Anchor::Right,
+            default_size: metrics::PROJECT_PANEL_WIDTH,
+            action: None,
+        }),
         placeholder(
             "Notifications",
             "Notifications",

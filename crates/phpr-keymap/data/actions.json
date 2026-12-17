@@ -2758,6 +2758,30 @@
       "description": ""
     },
     {
+      "id": "PHPR.DataSource.MariaDb",
+      "group": "Database",
+      "text": "MariaDB",
+      "description": "Add a MariaDB data source (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.MySql",
+      "group": "Database",
+      "text": "MySQL",
+      "description": "Add a MySQL data source (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Sqlite",
+      "group": "Database",
+      "text": "SQLite",
+      "description": "Add an SQLite data source (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Properties",
+      "group": "Database",
+      "text": "Properties\u2026",
+      "description": "Edit the selected data source (not an action of PhpStorm)"
+    },
+    {
       "id": "PHPR.CopyWslPath",
       "group": "Edit",
       "text": "Path in WSL",

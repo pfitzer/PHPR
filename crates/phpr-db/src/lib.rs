@@ -2,9 +2,11 @@
 //! MariaDB, MySQL and SQLite. Everything here blocks, so callers run it off the UI thread (see
 //! ADR 0011).
 
+mod credentials;
 mod error;
 mod settings;
 
+pub use credentials::{Keychain, MemoryStore, PasswordStore};
 pub use error::DbError;
 pub use settings::{DataSource, Kind, Password};
 

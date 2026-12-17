@@ -36,6 +36,15 @@ const PROJECT_ACTIONS: [&str; 16] = [
     "SynchronizeCurrentFile",
 ];
 
+/// The actions of the menus of the Database tool window.
+const DATABASE_ACTIONS: [&str; 5] = [
+    "PHPR.DataSource.MariaDb",
+    "PHPR.DataSource.MySql",
+    "PHPR.DataSource.Sqlite",
+    "PHPR.DataSource.Properties",
+    "$Delete",
+];
+
 /// The actions of the Terminal's menu (`Terminal.ReworkedTerminalContextMenu`). `Find` and
 /// `Paste from History...` are left out: the terminal has no search and no clipboard history yet.
 const TERMINAL_ACTIONS: [&str; 10] = [
@@ -97,6 +106,10 @@ enum ContextTarget {
     Tab(usize),
     /// A recent project of the Welcome screen.
     RecentProject(String),
+    /// The `+` of the Database tool window.
+    DataSourceNew,
+    /// The data source with this id.
+    DataSource(String),
 }
 
 /// The open context menu.
@@ -131,6 +144,7 @@ impl MenuHost for ContextHost<'_> {
             || crate::shortcuts::WELCOME_ACTIONS.contains(&action.as_str())
             || TERMINAL_ACTIONS.contains(&action.as_str())
             || TAB_ACTIONS.contains(&action.as_str())
+            || DATABASE_ACTIONS.contains(&action.as_str())
             || OPTION_ACTIONS.contains(&action.as_str())
             || TEMPLATE_ACTIONS
                 .iter()
@@ -341,6 +355,43 @@ fn project_menu() -> MainMenu {
     }
 }
 
+/// The `+` menu of the Database tool window: `Data Source` with the kinds PHPR can connect to.
+fn data_source_new_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "DatabaseView.NewActions".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![submenu(
+                "DataSourceGroup",
+                "Data Source",
+                'D',
+                vec![
+                    action("PHPR.DataSource.MariaDb"),
+                    action("PHPR.DataSource.MySql"),
+                    action("PHPR.DataSource.Sqlite"),
+                ],
+            )],
+        }],
+    }
+}
+
+/// The menu of a data source.
+fn data_source_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "DatabaseViewPopupMenu".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![
+                action("PHPR.DataSource.Properties"),
+                MenuItem::Separator,
+                action("$Delete"),
+            ],
+        }],
+    }
+}
+
 /// PhpStorm's context menu of the Terminal, with the entries PHPR can perform, in its order.
 fn terminal_menu() -> MainMenu {
     MainMenu {
@@ -493,6 +544,49 @@ impl MainWindow {
             target: ContextTarget::Path(path),
             unavailable,
             texts: Vec::new(),
+        });
+        cx.notify();
+    }
+
+    /// Opens the `+` menu of the Database tool window.
+    pub(super) fn open_data_source_menu(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigator.close_all();
+        let menu = data_source_new_menu();
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            target: ContextTarget::DataSourceNew,
+            unavailable: Vec::new(),
+            texts: Vec::new(),
+        });
+        cx.notify();
+    }
+
+    /// Opens the menu of a data source of the Database tool window.
+    pub(super) fn open_data_source_row_menu(
+        &mut self,
+        id: &str,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigator.close_all();
+        let menu = data_source_menu();
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            target: ContextTarget::DataSource(id.to_owned()),
+            unavailable: Vec::new(),
+            texts: vec![(ActionId::new("$Delete"), "Remove Data Source")],
         });
         cx.notify();
     }
@@ -797,6 +891,30 @@ impl MainWindow {
             }
             ContextTarget::RecentProject(path) => {
                 self.perform_recent_project_entry(&path, action.as_str(), window, cx);
+                cx.notify();
+                return;
+            }
+            ContextTarget::DataSourceNew => {
+                let kind = match action.as_str() {
+                    "PHPR.DataSource.MariaDb" => Some(phpr_db::Kind::MariaDb),
+                    "PHPR.DataSource.MySql" => Some(phpr_db::Kind::MySql),
+                    "PHPR.DataSource.Sqlite" => Some(phpr_db::Kind::Sqlite),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    self.new_data_source(kind, window, cx);
+                }
+                cx.notify();
+                return;
+            }
+            ContextTarget::DataSource(id) => {
+                match action.as_str() {
+                    "PHPR.DataSource.Properties" => self.edit_data_source(&id, window, cx),
+                    "$Delete" => self.remove_data_source(&id, cx),
+                    other => {
+                        tracing::debug!(action = other, "data source menu entry without behavior");
+                    }
+                }
                 cx.notify();
                 return;
             }

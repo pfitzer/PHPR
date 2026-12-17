@@ -12,6 +12,7 @@ publish.workspace = true
 jiff.workspace = true
 pulldown-cmark.workspace = true
 gpui-kit.workspace = true
+phpr-db.workspace = true
 phpr-editor.workspace = true
 phpr-keymap.workspace = true
 phpr-lsp.workspace = true
@@ -33,6 +34,8 @@ clipboard-win.workspace = true
 [dev-dependencies]
 # Headless windows and simulated input for the UI tests.
 gpui-kit = { workspace = true, features = ["test-support"] }
+# A real SQLite file for the data source tests.
+rusqlite.workspace = true
 
 [lints]
 workspace = true

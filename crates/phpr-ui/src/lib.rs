@@ -9,6 +9,7 @@ mod clipboard;
 mod commit_view;
 mod completion;
 mod console_view;
+mod database_view;
 mod debug_view;
 mod desktop_entry;
 mod diff_view;

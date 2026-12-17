@@ -14,8 +14,8 @@ pub use settings::{
     DEFAULT_HIGHLIGHT_LIMIT_BYTES, DisplayRect, DockerKind, DockerTarget, EditorSettings,
     EnvironmentVariable, IntelligenceSettings, LayoutState, MAX_RECENT_PROJECTS, MIN_WINDOW_SIZE,
     PathMapping, PhpSettings, ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration,
-    RunConfigurations, SavedEditors, SavedGroup, SavedLayout, SavedTab, Settings, ToolWindowState,
-    WindowState,
+    RunConfigurations, SavedDataSource, SavedEditors, SavedGroup, SavedLayout, SavedTab, Settings,
+    ToolWindowState, WindowState,
 };
 pub use store::{
     CONFIG_DIR_ENV, LoadNotice, LoadOutcome, MIGRATIONS, Migration, Os, SETTINGS_FILE,

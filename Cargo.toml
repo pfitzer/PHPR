@@ -33,6 +33,7 @@ chardetng = "1.0.0"
 encoding_rs = "0.8.44"
 ignore = "0.4.35"
 jiff = "1.1.0"
+keyring = "4.2.0"
 mysql = { version = "28.0.4", default-features = false, features = ["default-rust"] }
 notify = "9.0.0"
 portable-pty = "=0.9.0"
