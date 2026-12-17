@@ -395,6 +395,31 @@ pub struct PhpSettings {
     pub projects: BTreeMap<String, String>,
 }
 
+/// Which kind of thing runs the tools of a Docker project (ADR 0010).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockerKind {
+    /// A service of the Compose file in the project folder.
+    Service,
+    /// A container by name or id.
+    Container,
+    /// An image, started per command with the project folder mounted.
+    Image,
+}
+
+/// The container that runs the tools (PHP, Composer, PHPUnit) of a project. The project folder
+/// stays on this system; only commands run in the container (ADR 0010).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockerTarget {
+    /// What `name` is.
+    pub kind: DockerKind,
+    /// The service, container or image.
+    pub name: String,
+    /// The folder of the project inside the container; empty until the mount is known.
+    #[serde(default)]
+    pub workdir: String,
+}
+
 /// The language server that provides PHP intelligence (ADR 0002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -447,6 +472,10 @@ pub struct Settings {
     pub git: GitSettings,
     /// PHP.
     pub php: PhpSettings,
+    /// The container of the projects that run their tools in Docker, by the key of the project
+    /// (`phpr_project::project_key`). Not in a file of the project: a repository must not choose
+    /// what PHPR starts.
+    pub docker: BTreeMap<String, DockerTarget>,
     /// Folders whose projects may run git; their subfolders included.
     pub trusted_projects: Vec<String>,
     /// The folded header lines per file.
@@ -487,6 +516,7 @@ impl Default for Settings {
             project_view: ProjectViewSettings::default(),
             git: GitSettings::default(),
             php: PhpSettings::default(),
+            docker: BTreeMap::new(),
             trusted_projects: Vec::new(),
             folds: BTreeMap::new(),
             editors: BTreeMap::new(),
@@ -767,6 +797,29 @@ mod tests {
         // A file from before, without the entries, still reads.
         let old: Settings = serde_json::from_str(r#"{"php":{"path":"php8"}}"#).unwrap();
         assert!(old.php.projects.is_empty() && old.git.projects.is_empty());
+    }
+
+    #[test]
+    fn docker_targets_are_kept_per_project() {
+        let older: Settings = serde_json::from_str(r#"{"version":1}"#).unwrap();
+        assert!(older.docker.is_empty());
+        let mut settings = Settings::default();
+        settings.docker.insert(
+            "c:/work/shop".to_owned(),
+            DockerTarget {
+                kind: DockerKind::Service,
+                name: "php".to_owned(),
+                workdir: "/app".to_owned(),
+            },
+        );
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(json.contains(r#""kind":"service""#), "{json}");
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.docker, settings.docker);
+        let no_workdir: Settings =
+            serde_json::from_str(r#"{"docker":{"/p":{"kind":"image","name":"php:8.3-cli"}}}"#)
+                .unwrap();
+        assert_eq!(no_workdir.docker["/p"].workdir, "");
     }
 
     #[test]

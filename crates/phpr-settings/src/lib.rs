@@ -11,9 +11,9 @@ mod store;
 pub use error::SettingsError;
 pub use settings::{
     Backend, Bookmark, Breakpoint, CURRENT_VERSION, CodeStyleSettings,
-    DEFAULT_HIGHLIGHT_LIMIT_BYTES, DisplayRect, EditorSettings, EnvironmentVariable,
-    IntelligenceSettings, LayoutState, MAX_RECENT_PROJECTS, MIN_WINDOW_SIZE, PathMapping,
-    PhpSettings, ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration,
+    DEFAULT_HIGHLIGHT_LIMIT_BYTES, DisplayRect, DockerKind, DockerTarget, EditorSettings,
+    EnvironmentVariable, IntelligenceSettings, LayoutState, MAX_RECENT_PROJECTS, MIN_WINDOW_SIZE,
+    PathMapping, PhpSettings, ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration,
     RunConfigurations, SavedEditors, SavedGroup, SavedLayout, SavedTab, Settings, ToolWindowState,
     WindowState,
 };
