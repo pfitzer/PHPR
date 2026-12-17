@@ -47,6 +47,19 @@ fn needs_header(platform: Platform, decorations: Decorations, fullscreen: bool) 
     }
 }
 
+/// The background of the project's letter tile.
+const PROJECT_TILE: u32 = 0x0035_74F0;
+
+/// `Project – file`, or `PHPR` while there is neither.
+pub(super) fn title_text(project: Option<&str>, file: Option<&str>) -> String {
+    match (project, file) {
+        (Some(project), Some(file)) => format!("{project} \u{2013} {file}"),
+        (Some(project), None) => project.to_owned(),
+        (None, Some(file)) => file.to_owned(),
+        (None, None) => "PHPR".to_owned(),
+    }
+}
+
 /// The buttons to draw on the left and right side of the header.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct HeaderButtons {
@@ -112,6 +125,7 @@ impl MainWindow {
             let widget = self.run_widget(cx);
             return self
                 .menu_bar(Vec::new(), cx)
+                .children(self.project_widgets(cx))
                 .child(div().flex_1().h_full())
                 .children(widget)
                 .into_any_element();
@@ -131,7 +145,7 @@ impl MainWindow {
             .map(|button| self.window_button(button, maximized, cx))
             .collect();
         // The empty space after the menus moves the window.
-        let drag_area = div().id("window-drag-area").flex_1().h_full();
+        let drag_area = div().id("window-drag-area").flex_1().min_w_0().h_full();
         let drag_area = if cfg!(target_os = "windows") {
             drag_area.window_control_area(WindowControlArea::Drag)
         } else {
@@ -188,11 +202,76 @@ impl MainWindow {
         let widget = self.run_widget(cx);
         self.menu_bar(left, cx)
             .relative()
+            .children(self.project_widgets(cx))
             .child(drag_area)
             .children(widget)
             .child(reserved)
             .child(controls)
             .into_any_element()
+    }
+
+    /// The project widget and the branch widget after the menus, as in PhpStorm's header.
+    fn project_widgets(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let ui = &self.theme.ui;
+        let hover = color(ui.hover_background);
+        let mut widgets = Vec::new();
+        let Some(name) = self.project_view.read(cx).project_name() else {
+            return widgets;
+        };
+        let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+        let tile = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(20.0))
+            .rounded(px(5.0))
+            .bg(rgb(PROJECT_TILE))
+            .text_color(rgb(0x00FF_FFFF))
+            .text_size(px(11.0))
+            .child(letter);
+        let widget = |id: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(28.0))
+                .px(px(8.0))
+                .ml(px(8.0))
+                .rounded(px(4.0))
+                .hover(move |style| style.bg(hover))
+        };
+        let chevron = || {
+            icon(
+                IconName::ChevronDown,
+                SMALL_ICON_SIZE,
+                color(ui.menu_bar_foreground),
+            )
+        };
+        widgets.push(
+            widget("project-widget")
+                .child(tile)
+                .child(name.to_owned())
+                .child(chevron()),
+        );
+        if let Some(branch) = self.git.branch.clone() {
+            widgets.push(
+                widget("branch-widget")
+                    .child(icon(
+                        IconName::GitBranch,
+                        SMALL_ICON_SIZE,
+                        color(ui.menu_bar_foreground),
+                    ))
+                    .child(branch)
+                    .child(chevron())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_branch_menu(window, cx);
+                    })),
+            );
+        }
+        widgets
     }
 
     fn window_button(
@@ -287,6 +366,17 @@ mod tests {
         assert!(needs_header(Platform::Windows, server, false));
         assert!(!needs_header(Platform::Windows, server, true));
         assert!(!needs_header(Platform::Other, client, false));
+    }
+
+    #[test]
+    fn the_title_names_project_and_file() {
+        assert_eq!(
+            title_text(Some("shop"), Some("a.php")),
+            "shop \u{2013} a.php"
+        );
+        assert_eq!(title_text(Some("shop"), None), "shop");
+        assert_eq!(title_text(None, Some("a.php")), "a.php");
+        assert_eq!(title_text(None, None), "PHPR");
     }
 
     #[test]
