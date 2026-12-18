@@ -5,7 +5,7 @@
 //! joined by the caller); whether a path exists is decided later, for the link under the mouse.
 
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::run_output::links_in;
 
@@ -196,17 +196,16 @@ fn in_distribution(base: &Path, path: &Path) -> Option<PathBuf> {
     if !text.starts_with('/') {
         return None;
     }
-    let mut parts = base.components();
-    let Some(Component::Prefix(prefix)) = parts.next() else {
-        return None;
-    };
-    let prefix = prefix.as_os_str().to_string_lossy().into_owned();
-    let lower = prefix.to_lowercase();
-    if !(lower.starts_with(r"\\wsl.localhost\") || lower.starts_with(r"\\wsl$\")) {
+    // Parsed as text: `Path` knows `\\server\share` prefixes on Windows only.
+    let base = base.to_string_lossy();
+    let rest = base.strip_prefix(r"\\")?;
+    let (host, rest) = rest.split_once('\\')?;
+    if !(host.eq_ignore_ascii_case("wsl.localhost") || host.eq_ignore_ascii_case("wsl$")) {
         return None;
     }
+    let distribution = rest.split('\\').next().filter(|d| !d.is_empty())?;
     Some(PathBuf::from(format!(
-        "{prefix}{}",
+        r"\\{host}\{distribution}{}",
         text.replace('/', "\\")
     )))
 }
