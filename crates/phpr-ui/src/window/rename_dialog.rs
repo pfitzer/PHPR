@@ -219,6 +219,32 @@ impl MainWindow {
         self.open_file_op(Operation::Rename, path, name, (0, selected), window, cx);
     }
 
+    /// `Move...` and a drop of the selection on a folder. One item opens the dialog; several are
+    /// moved into the folder they were dropped on, as a paste of a cut would (a name that is taken
+    /// asks for another one). Without a folder there is nothing to ask for them all.
+    pub(super) fn ask_move_many(
+        &mut self,
+        mut paths: Vec<PathBuf>,
+        folder: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (paths.len(), folder) {
+            (0, _) => {}
+            (1, folder) => {
+                if let Some(path) = paths.pop() {
+                    self.ask_move(path, folder, window, cx);
+                }
+            }
+            (_, Some(folder)) => self.move_into_folder(paths, folder, window, cx),
+            (_, None) => self.show_message(
+                "Move... works on one item: drag the items onto a folder, or cut and paste them"
+                    .to_owned(),
+                cx,
+            ),
+        }
+    }
+
     /// `Move...`: the text is the folder to move into, `folder` or the one it is in now.
     pub(super) fn ask_move(
         &mut self,

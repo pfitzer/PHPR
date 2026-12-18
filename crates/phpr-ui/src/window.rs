@@ -351,17 +351,26 @@ impl MainWindow {
                     let preview = this.session.project_view().preview_tab;
                     this.open_file_as(path, preview, window, cx);
                 }
-                ProjectViewEvent::Delete(path) => this.ask_delete(path.clone(), window, cx),
+                ProjectViewEvent::Delete(paths) => this.ask_delete_many(paths.clone(), window, cx),
                 ProjectViewEvent::Rename(path) => this.ask_rename(path.clone(), window, cx),
-                ProjectViewEvent::Cut(path) => this.copy_files(path.clone(), true, cx),
-                ProjectViewEvent::Copy(path) => this.copy_files(path.clone(), false, cx),
+                ProjectViewEvent::Cut(paths) => this.copy_files(paths.clone(), true, cx),
+                ProjectViewEvent::Copy(paths) => this.copy_files(paths.clone(), false, cx),
                 ProjectViewEvent::Paste(path) => this.paste_files(path, window, cx),
-                ProjectViewEvent::CopyPath(path) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
+                ProjectViewEvent::CopyPath(paths) => {
+                    let lines: Vec<String> = paths
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect();
+                    cx.write_to_clipboard(ClipboardItem::new_string(lines.join(
+                        "
+",
+                    )));
                 }
-                ProjectViewEvent::Move(path) => this.ask_move(path.clone(), None, window, cx),
-                ProjectViewEvent::MoveInto { path, folder } => {
-                    this.ask_move(path.clone(), Some(folder.clone()), window, cx);
+                ProjectViewEvent::Move(paths) => {
+                    this.ask_move_many(paths.clone(), None, window, cx)
+                }
+                ProjectViewEvent::MoveInto { paths, folder } => {
+                    this.ask_move_many(paths.clone(), Some(folder.clone()), window, cx);
                 }
                 ProjectViewEvent::ContextMenu(path, position) => {
                     this.open_project_menu(path.clone(), *position, cx);
