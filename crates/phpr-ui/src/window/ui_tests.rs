@@ -2429,6 +2429,8 @@ fn untrusted_folders_need_not_be_opened(cx: &mut TestAppContext) {
 
 fn git(dir: &std::path::Path, args: &[&str]) {
     let output = std::process::Command::new("git")
+        // The messages of git are not what the tests read, whatever the locale of the machine.
+        .env("LC_ALL", "C")
         .arg("-C")
         .arg(dir)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
@@ -2442,6 +2444,22 @@ fn git(dir: &std::path::Path, args: &[&str]) {
         // hosted runners); the tests compare exact file contents, so the repositories do not.
         git(dir, &["config", "core.autocrlf", "false"]);
     }
+}
+
+/// Merges `branch` into the checked out branch and leaves the merge stopped with a conflict. It
+/// asks the repository, not the text of git (which is translated), whether the merge stopped.
+fn merge_into_a_conflict(dir: &std::path::Path, branch: &str) {
+    let output = std::process::Command::new("git")
+        .env("LC_ALL", "C")
+        .arg("-C")
+        .arg(dir)
+        .args(["merge", branch])
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success() && dir.join(".git").join("MERGE_HEAD").is_file(),
+        "git merge {branch} did not stop with a conflict: {output:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -3305,16 +3323,7 @@ fn a_conflict_is_resolved_in_the_merge_tab_and_the_merge_committed(cx: &mut Test
     std::fs::write(&file, "main\n").unwrap();
     git(&dir, &["commit", "-qam", "main"]);
     // Leaves the merge stopped with a conflict.
-    let merge_output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&dir)
-        .args(["merge", "topic"])
-        .output()
-        .unwrap();
-    assert!(
-        String::from_utf8_lossy(&merge_output.stdout).contains("CONFLICT"),
-        "git merge: {merge_output:?}"
-    );
+    merge_into_a_conflict(&dir, "topic");
     let window = ui.window.clone();
     ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
@@ -3421,13 +3430,7 @@ end
     git(&dir, &["switch", "-q", "main"]);
     std::fs::write(&file, numbered("main two", "main six")).unwrap();
     git(&dir, &["commit", "-qam", "main"]);
-    let merge_output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&dir)
-        .args(["merge", "topic"])
-        .output()
-        .unwrap();
-    assert!(String::from_utf8_lossy(&merge_output.stdout).contains("CONFLICT"));
+    merge_into_a_conflict(&dir, "topic");
     let window = ui.window.clone();
     ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
@@ -4764,16 +4767,7 @@ fn accepting_a_side_lists_the_file_as_committable_at_once(cx: &mut TestAppContex
     git(&dir, &["switch", "-q", "main"]);
     std::fs::write(&file, "main\n").unwrap();
     git(&dir, &["commit", "-qam", "main"]);
-    let merge_output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&dir)
-        .args(["merge", "topic"])
-        .output()
-        .unwrap();
-    assert!(
-        String::from_utf8_lossy(&merge_output.stdout).contains("CONFLICT"),
-        "git merge: {merge_output:?}"
-    );
+    merge_into_a_conflict(&dir, "topic");
     let window = ui.window.clone();
     ui.wait("the repository", |ui| {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
