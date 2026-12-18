@@ -171,9 +171,11 @@ impl CompiledQuery {
             let line_end = text[line_start..]
                 .find(['\n', '\r'])
                 .map_or(text.len(), |offset| line_start + offset);
-            let end = found.end().min(line_end);
-            let column_chars = text[line_start..found.start()].chars().count();
-            let match_chars = text[found.start()..end].chars().count();
+            // A match can start at the LF of a CRLF pair, behind the line end.
+            let start = found.start().min(line_end);
+            let end = found.end().min(line_end).max(start);
+            let column_chars = text[line_start..start].chars().count();
+            let match_chars = text[start..end].chars().count();
             if let Some(last) = result.last_mut()
                 && last.line == line
             {
@@ -217,6 +219,10 @@ fn advance(text: &str, mut line: usize, mut line_start: usize, offset: usize) ->
             }
             b'\r' => {
                 if bytes.get(index + 1) == Some(&b'\n') {
+                    if index + 1 == offset {
+                        // The offset is the LF of this CRLF: still on the same line.
+                        break;
+                    }
                     index += 1;
                 }
                 line += 1;
@@ -454,6 +460,14 @@ mod tests {
         }
         .compile(Path::new("."))
         .expect("compiles")
+    }
+
+    #[test]
+    fn regex_match_at_the_lf_of_a_crlf_does_not_panic() {
+        let found = query("\\n", true, false, true).find("a\r\nb\r\n");
+        let lines: Vec<usize> = found.iter().map(|m| m.line).collect();
+        assert_eq!(lines, vec![1, 2]);
+        assert_eq!(found[0].text, "a");
     }
 
     #[test]
