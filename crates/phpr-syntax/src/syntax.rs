@@ -346,8 +346,125 @@ fn injections(
             collect_blocks(tree.root_node(), text, &mut found);
             found
         }
+        Language::JavaScript | Language::TypeScript | Language::Tsx => html_templates(tree, text),
         _ => Vec::new(),
     }
+}
+
+/// The most template literals of one file that get an HTML layer of their own.
+const MAX_HTML_TEMPLATES: usize = 256;
+
+/// The template literals of JavaScript and TypeScript that hold HTML, as PhpStorm's language
+/// injection finds them: after the tag `html`, after a `/* html */` comment, or when the text
+/// starts with a tag. Each literal is one layer; the `${...}` expressions are left out of it.
+fn html_templates(tree: &Tree, text: &str) -> Vec<(Language, Vec<tree_sitter::Range>)> {
+    let mut found = Vec::new();
+    let mut cursor = tree.walk();
+    // Depth first over all nodes, without recursion.
+    loop {
+        let node = cursor.node();
+        if node.kind() == "template_string"
+            && found.len() < MAX_HTML_TEMPLATES
+            && let Some(ranges) = template_text(node)
+            && holds_html(node, &ranges, text)
+        {
+            found.push((Language::Html, ranges));
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+        }
+    }
+}
+
+/// The text of a template literal between its backticks without the `${...}` parts, in order.
+fn template_text(literal: Node<'_>) -> Option<Vec<tree_sitter::Range>> {
+    let count = literal.child_count();
+    if count < 2 {
+        return None;
+    }
+    let first = literal.child(0)?;
+    let last = literal.child(count - 1)?;
+    if first.kind() != "`" || last.kind() != "`" {
+        return None;
+    }
+    let range = |from: Node<'_>, start: bool, to: Node<'_>, end: bool| tree_sitter::Range {
+        start_byte: if start {
+            from.start_byte()
+        } else {
+            from.end_byte()
+        },
+        start_point: if start {
+            from.start_position()
+        } else {
+            from.end_position()
+        },
+        end_byte: if end { to.end_byte() } else { to.start_byte() },
+        end_point: if end {
+            to.end_position()
+        } else {
+            to.start_position()
+        },
+    };
+    let mut ranges = Vec::new();
+    // The text starts after the opening backtick and after every substitution.
+    let mut from = first;
+    for index in 1..count - 1 {
+        let Some(child) = literal.child(index) else {
+            continue;
+        };
+        if child.kind() == "template_substitution" {
+            ranges.push(range(from, false, child, false));
+            from = child;
+        }
+    }
+    ranges.push(range(from, false, last, false));
+    ranges.retain(|r| r.end_byte > r.start_byte);
+    (!ranges.is_empty()).then_some(ranges)
+}
+
+/// Whether a template literal is HTML: tagged `html`, preceded by `/* html */`, or starting with
+/// a tag (`<div`, `</p>`, `<!--`) and having a `>` after it.
+fn holds_html(literal: Node<'_>, ranges: &[tree_sitter::Range], text: &str) -> bool {
+    if let Some(parent) = literal.parent()
+        && parent.kind() == "call_expression"
+        && parent
+            .child_by_field_name("function")
+            .and_then(|function| text.get(function.byte_range()))
+            == Some("html")
+    {
+        return true;
+    }
+    if let Some(previous) = literal.prev_sibling()
+        && previous.kind() == "comment"
+        && text.get(previous.byte_range()).is_some_and(|comment| {
+            comment
+                .trim_matches(['/', '*', ' '])
+                .eq_ignore_ascii_case("html")
+        })
+    {
+        return true;
+    }
+    let Some(first) = ranges
+        .first()
+        .and_then(|r| text.get(r.start_byte..r.end_byte))
+    else {
+        return false;
+    };
+    let mut chars = first.trim_start().chars();
+    let starts_tag = chars.next() == Some('<')
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '/' || c == '!');
+    starts_tag
+        && ranges
+            .iter()
+            .filter_map(|r| text.get(r.start_byte..r.end_byte))
+            .any(|part| part.contains('>'))
 }
 
 /// The ranges of the `text` nodes (everything that is not Twig) below `node`.
@@ -804,6 +921,148 @@ mod tests {
             !spans.iter().any(|(t, _)| t == "x" || t == "console"),
             "{spans:?}"
         );
+    }
+
+    #[test]
+    fn a_template_literal_is_a_string() {
+        let syntax = lang(
+            Language::JavaScript,
+            "const a = `plain ${b} text`;
+",
+        );
+        let spans = all(&syntax);
+        assert!(
+            spans
+                .iter()
+                .any(|(t, g)| t.starts_with("`plain") && *g == HighlightGroup::String),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
+    fn html_in_a_template_literal_is_highlighted_as_html() {
+        let text = "const t = `
+<div class=\"a\" data-x=\"${x}\">
+  <select name=\"p\">
+    <option value=\"1\">Jan</option>
+  </select>
+</div>
+`;
+const n = 5;
+";
+        for language in [Language::JavaScript, Language::TypeScript, Language::Tsx] {
+            let syntax = lang(language, text);
+            assert_eq!(
+                syntax.layer_languages(),
+                [language, Language::Html],
+                "{language:?}"
+            );
+            let spans = all(&syntax);
+            for tag in ["div", "select", "option"] {
+                assert!(
+                    has(&spans, tag, HighlightGroup::Tag),
+                    "{language:?} {tag}: {spans:?}"
+                );
+            }
+            assert!(has(&spans, "class", HighlightGroup::Attribute), "{spans:?}");
+            assert!(
+                has(&spans, "data-x", HighlightGroup::Attribute),
+                "{spans:?}"
+            );
+            // The code after the literal is still JavaScript.
+            assert!(has(&spans, "5", HighlightGroup::Number), "{spans:?}");
+        }
+    }
+
+    #[test]
+    fn the_expressions_of_the_literal_stay_javascript() {
+        let syntax = lang(
+            Language::JavaScript,
+            "const t = `<p title=\"${a + 1}\">${f(2)}</p>`;
+",
+        );
+        let spans = all(&syntax);
+        assert!(has(&spans, "p", HighlightGroup::Tag), "{spans:?}");
+        assert!(has(&spans, "1", HighlightGroup::Number), "{spans:?}");
+        assert!(has(&spans, "2", HighlightGroup::Number), "{spans:?}");
+        assert!(has(&spans, "f", HighlightGroup::Function), "{spans:?}");
+    }
+
+    #[test]
+    fn a_literal_that_is_not_html_gets_no_html_layer() {
+        for text in [
+            "const a = `hello ${name}, 1 < 2`;
+",
+            "const q = `SELECT * FROM t WHERE a > 1`;
+",
+            "const e = ``;
+",
+            "const m = `a <b`;
+",
+        ] {
+            let syntax = lang(Language::JavaScript, text);
+            assert_eq!(syntax.layer_languages(), [Language::JavaScript], "{text}");
+        }
+    }
+
+    #[test]
+    fn every_literal_is_parsed_on_its_own() {
+        // The `<b>` of the first literal is never closed; it must not reach the second.
+        let syntax = lang(
+            Language::JavaScript,
+            "const a = `<b>open`;
+const c = `<i>x</i>`;
+",
+        );
+        assert_eq!(
+            syntax.layer_languages(),
+            [Language::JavaScript, Language::Html, Language::Html]
+        );
+        let spans = all(&syntax);
+        assert!(has(&spans, "i", HighlightGroup::Tag), "{spans:?}");
+    }
+
+    #[test]
+    fn editing_inside_a_literal_keeps_the_html_colors() {
+        let mut syntax = lang(
+            Language::JavaScript,
+            "const a = `<p>x</p>`;
+",
+        );
+        let at = syntax.text().find('x').unwrap();
+        syntax
+            .edit(&TextEdit {
+                start: at,
+                end: at,
+                new_text: "<em>y</em>".to_owned(),
+            })
+            .unwrap();
+        let spans = all(&syntax);
+        assert!(has(&spans, "em", HighlightGroup::Tag), "{spans:?}");
+        assert!(has(&spans, "p", HighlightGroup::Tag), "{spans:?}");
+        // Typing the first character of a new tag outside any literal drops the layer again.
+        let literal = syntax.text().find("`<p>").unwrap();
+        syntax
+            .edit(&TextEdit {
+                start: literal + 1,
+                end: literal + 2,
+                new_text: String::new(),
+            })
+            .unwrap();
+        assert_eq!(syntax.layer_languages(), [Language::JavaScript]);
+    }
+
+    #[test]
+    fn a_tagged_html_template_is_html_too() {
+        let syntax = lang(
+            Language::JavaScript,
+            "const v = html`<span>${x}</span>`;
+const w = /* html */ `<em>y</em>`;
+",
+        );
+        let spans = all(&syntax);
+        assert!(has(&spans, "span", HighlightGroup::Tag), "{spans:?}");
+        assert!(has(&spans, "em", HighlightGroup::Tag), "{spans:?}");
     }
 
     #[test]
