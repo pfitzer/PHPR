@@ -49,6 +49,10 @@ impl Os {
     }
 }
 
+/// How often a failed read of the settings file is tried again, and the pause between the tries.
+const READ_RETRIES: u32 = 3;
+const READ_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// How loading went. Loading itself never fails; problems fall back to defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadNotice {
@@ -68,6 +72,13 @@ pub enum LoadNotice {
         reason: String,
         /// Where the broken file was moved.
         backup: Option<PathBuf>,
+    },
+    /// The file exists but could not be read, even after retries (for example locked by a virus
+    /// scanner). Defaults are used for this run. The file was left alone and must not be saved
+    /// over: the caller should not save the settings.
+    Unreadable {
+        /// Why the file could not be read.
+        reason: String,
     },
 }
 
@@ -108,9 +119,9 @@ impl SettingsStore {
     }
 
     /// Reads the settings. A missing file gives defaults; a corrupt, unreadable or too-new file is
-    /// moved aside and gives defaults. This never fails and never panics.
+    /// moved aside and gives defaults; a file that cannot be read stays where it is. This never fails and never panics.
     pub fn load(&self) -> LoadOutcome {
-        let bytes = match fs::read(&self.path) {
+        let bytes = match self.read_with_retries() {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return LoadOutcome {
@@ -118,7 +129,14 @@ impl SettingsStore {
                     notice: LoadNotice::Missing,
                 };
             }
-            Err(err) => return self.recover(format!("cannot read the file: {err}")),
+            Err(err) => {
+                let reason = format!("cannot read the file: {err}");
+                tracing::warn!(path = %self.path.display(), %reason, "settings file unreadable; using defaults without touching it");
+                return LoadOutcome {
+                    settings: Settings::default(),
+                    notice: LoadNotice::Unreadable { reason },
+                };
+            }
         };
         match parse(&bytes, MIGRATIONS, CURRENT_VERSION) {
             Ok((settings, None)) => LoadOutcome {
@@ -131,6 +149,22 @@ impl SettingsStore {
             },
             Err(reason) => self.recover(reason),
         }
+    }
+
+    /// Reads the file; an error other than "not found" is tried again a few times, because it is
+    /// often a short lock by another program.
+    fn read_with_retries(&self) -> std::io::Result<Vec<u8>> {
+        let mut result = fs::read(&self.path);
+        for _ in 0..READ_RETRIES {
+            match &result {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(READ_RETRY_DELAY);
+                    result = fs::read(&self.path);
+                }
+                _ => break,
+            }
+        }
+        result
     }
 
     /// Writes the settings atomically: the data goes to a temporary file in the same directory
@@ -152,7 +186,7 @@ impl SettingsStore {
         }
         let mut json = serde_json::to_string_pretty(settings)?;
         json.push('\n');
-        let temp = self.sibling(".tmp");
+        let temp = self.sibling(&format!(".tmp-{}", std::process::id()));
         let mut file = fs::File::create(&temp).map_err(io("create", &temp))?;
         file.write_all(json.as_bytes())
             .map_err(io("write", &temp))?;
@@ -445,6 +479,27 @@ mod tests {
     }
 
     #[test]
+    fn a_read_error_leaves_the_file_alone_and_is_reported_as_unreadable() {
+        let (dir, store) = temp_store("unreadable");
+        // A directory in place of the file: reading it fails with an error other than NotFound.
+        fs::create_dir_all(store.path()).expect("mkdir");
+        let outcome = store.load();
+        assert_eq!(outcome.settings, Settings::default());
+        assert!(
+            matches!(outcome.notice, LoadNotice::Unreadable { .. }),
+            "{:?}",
+            outcome.notice
+        );
+        assert!(store.path().is_dir(), "the entry must not be moved aside");
+        let aside = fs::read_dir(store.path().parent().expect("parent"))
+            .expect("list")
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains("corrupt"));
+        assert!(!aside, "nothing may be renamed to .corrupt-*");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
     fn corrupt_file_is_moved_aside_and_defaults_are_used() {
         let (dir, store) = temp_store("corrupt");
         fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
@@ -487,17 +542,6 @@ mod tests {
                 ..
             }
         ));
-        fs::remove_dir_all(dir).expect("cleanup");
-    }
-
-    #[test]
-    fn unreadable_path_does_not_panic() {
-        // A directory where the file should be: reading fails with an error other than NotFound.
-        let (dir, store) = temp_store("unreadable");
-        fs::create_dir_all(store.path()).expect("mkdir");
-        let outcome = store.load();
-        assert_eq!(outcome.settings, Settings::default());
-        assert!(matches!(outcome.notice, LoadNotice::Recovered { .. }));
         fs::remove_dir_all(dir).expect("cleanup");
     }
 }
