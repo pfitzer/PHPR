@@ -2868,8 +2868,8 @@ fn branches_are_listed_created_and_switched_from_the_popup(cx: &mut TestAppConte
     ui.wait("the local branches", |ui| {
         names(ui) == Some(vec!["main".to_owned()])
     });
-    // `New Branch...` is the first entry: type a name.
-    ui.keys("up enter");
+    // `New Branch...` follows the three actions: type a name.
+    ui.keys("down down down enter");
     ui.keys("f->f e->e a->a t->t enter");
     ui.wait("the branch popup to close after New Branch", |ui| {
         ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none())
@@ -2878,7 +2878,7 @@ fn branches_are_listed_created_and_switched_from_the_popup(cx: &mut TestAppConte
     // An invalid name stays in the popup and says why.
     open(&mut ui);
     ui.wait("the local branches", |ui| names(ui).is_some());
-    ui.keys("up enter");
+    ui.keys("down down down enter");
     ui.keys("x->x .->. .->. y->y enter");
     ui.wait("the problem of the invalid branch name", |ui| {
         ui.window.read_with(&ui.cx, |w, _| {
@@ -2898,6 +2898,71 @@ fn branches_are_listed_created_and_switched_from_the_popup(cx: &mut TestAppConte
         ui.window.read_with(&ui.cx, |w, _| w.branch_menu.is_none())
     });
     assert_eq!(current(), "main");
+}
+
+#[gpui_kit::test]
+fn the_branch_popup_lists_recent_branches_favorites_and_the_actions(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "branch groups",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    git(&dir, &["switch", "-qc", "topic"]);
+    git(&dir, &["switch", "-qc", "zeta"]);
+    git(&dir, &["switch", "-q", "main"]);
+    let window = ui.window.clone();
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_branch_menu(w, cx));
+    });
+    ui.wait("the branches", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.branch_menu
+                .as_ref()
+                .is_some_and(|m| m.local_names().is_some())
+        })
+    });
+    let rows = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.branch_menu.as_ref().map(|m| m.rows()))
+            .unwrap_or_default()
+    };
+    // Newest checkout first, the current branch not among them.
+    let listed = rows(&ui);
+    let recent: Vec<_> = listed.iter().filter(|r| r.starts_with("Recent")).collect();
+    assert_eq!(recent, [r#"Recent("zeta")"#, r#"Recent("topic")"#]);
+    assert_eq!(listed[3], "New");
+    // A favorite comes first among the local branches and is kept with the project.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| this.toggle_favorite("zeta", cx));
+    });
+    let locals: Vec<_> = rows(&ui)
+        .into_iter()
+        .filter(|r| r.starts_with("Local"))
+        .collect();
+    assert_eq!(locals[0], r#"Local("zeta")"#);
+    let saved = ui.window.read_with(&ui.cx, |w, cx| {
+        let key = w.project_view.read(cx).project_root().unwrap();
+        w.session.favorite_branches(&key.to_string_lossy())
+    });
+    assert_eq!(saved, ["zeta"]);
+    // `Commit...` closes the popup and shows the Commit tool window.
+    ui.keys("down enter");
+    ui.wait("the Commit tool window", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.branch_menu.is_none() && w.tool_windows.is_visible("Commit")
+        })
+    });
 }
 
 #[gpui_kit::test]

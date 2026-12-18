@@ -508,6 +508,8 @@ pub struct Settings {
     pub breakpoints: Vec<Breakpoint>,
     /// The watched expressions of the debugger, per project folder.
     pub watches: BTreeMap<String, Vec<String>>,
+    /// The branches marked as favorite in the branch popup, per project folder.
+    pub favorite_branches: BTreeMap<String, Vec<String>>,
     /// The path mappings of the debugger, per project folder.
     pub path_mappings: BTreeMap<String, Vec<PathMapping>>,
     /// The run configurations, per project folder. They are the user's: a project cannot choose
@@ -546,6 +548,7 @@ impl Default for Settings {
             bookmarks: Vec::new(),
             breakpoints: Vec::new(),
             watches: BTreeMap::new(),
+            favorite_branches: BTreeMap::new(),
             path_mappings: BTreeMap::new(),
             run_configurations: BTreeMap::new(),
             data_sources: BTreeMap::new(),
@@ -611,6 +614,19 @@ mod tests {
             height,
             maximized: false,
         }
+    }
+
+    #[test]
+    fn favorite_branches_round_trip_and_older_files_have_none() {
+        let mut settings = Settings::default();
+        settings
+            .favorite_branches
+            .insert("/p".to_owned(), vec!["main".to_owned()]);
+        let json = serde_json::to_string(&settings).expect("serialize");
+        let back: Settings = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back.favorite_branches, settings.favorite_branches);
+        let older: Settings = serde_json::from_str(r#"{"version":1}"#).expect("parse");
+        assert!(older.favorite_branches.is_empty());
     }
 
     #[test]

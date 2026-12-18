@@ -209,6 +209,23 @@ impl Session {
         }
     }
 
+    /// The branches of a project marked as favorite.
+    pub(crate) fn favorite_branches(&self, project: &str) -> Vec<String> {
+        self.settings
+            .favorite_branches
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_favorite_branches(&mut self, project: String, branches: Vec<String>) {
+        if branches.is_empty() {
+            self.settings.favorite_branches.remove(&project);
+        } else {
+            self.settings.favorite_branches.insert(project, branches);
+        }
+    }
+
     pub(crate) fn set_log_dir(&mut self, dir: Option<std::path::PathBuf>) {
         self.log_dir = dir;
     }

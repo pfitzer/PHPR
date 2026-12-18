@@ -190,11 +190,24 @@ deleted. The history lists at most 1,000 commits. Not compared with PhpStorm sid
 Reference: PhpStorm's `Git | Branches...` (`Git.Branches`) and the branch widget of the status
 bar. Texts are those of the installed PhpStorm (`GitBundle.properties`).
 
-- Clicking the branch in the status bar, or `Git | Branches...`, opens a popup: a search field,
-  `New Branch...`, then `Local Branches` (the checked out one marked) and `Remote Branches`.
-  Typing filters; Up/Down, Enter and Escape work as in a menu, Escape goes one step back.
-- Enter on a branch shows its actions: `Checkout`, `New Branch from '<branch>'...`, and for local
-  branches `Rename...` and `Delete`. `Checkout` and `Delete` are disabled for the current branch.
+- Clicking the branch in the header widget or the status bar, or `Git | Branches...`, opens a
+  popup. Layout (#421, observed in PhpStorm): a search field ("Search for branches and actions")
+  with a button that folds all groups; then the actions `Update Project...` (`Ctrl+T`),
+  `Commit...` (`Ctrl+K`) and `Push...` (`Ctrl+Shift+K`), which run the window's own actions;
+  `New Branch...`; then the groups `Recent` (the last five branches checked out, from the reflog,
+  without the current one), `Local` and `Remote`. A click on a group's heading folds it.
+- Branch rows: a star (click to mark a branch as favorite; favorites come first in their group and
+  are saved per project), a tag icon on the checked out branch, the tracked branch muted on the
+  right, how far it is from it (a down-left arrow and the number of commits behind, an up-right
+  arrow and the number ahead; `99+` above 99) and an arrow for the menu of the branch. Typing
+  filters actions and branches; a folded group is shown while something is typed.
+- While a merge or rebase is stopped, `Continue Merge` and `Abort Merge` (or `Rebase`) come first.
+- The header's branch widget stays pressed while the popup is open.
+- Up/Down, Enter and Escape work as in a menu, Escape goes one step back. `Right` (with an empty
+  search field) opens the menu of a branch.
+- Enter on a branch shows its actions: `Checkout`, `New Branch from '<branch>'...`, `Rebase`,
+  `Merge`, for local branches `Rename...` and `Delete`, and `Mark as Favorite` / `Remove from
+  Favorites`. `Checkout` and `Delete` are disabled for the current branch.
 - Checking out a remote branch creates a local one that tracks it.
 - Names are checked with `git check-ref-format` before anything runs; the popup stays open and
   shows git's message when it fails (for example changes that would be overwritten).
@@ -202,8 +215,11 @@ bar. Texts are those of the installed PhpStorm (`GitBundle.properties`).
 - Commands run in the user's shell environment and appear in the console tab; afterwards the
   tree and the markers update.
 
-Not there: `Checkout Tag or Revision...`, recent branches, grouping, favorites, smart checkout
-(stash and reapply), `Checkout and Rebase onto Current`, and the incoming/outgoing counters.
+Not there: `New Worktree...` and `Checkout Tag or Revision...` in the popup, smart checkout
+(stash and reapply), `Checkout and Rebase onto Current`, the settings button next to the search
+field (there is nothing to configure yet), a shortcut text on `New Branch...` (no action for it
+exists in the keymap), a filled star (the icon set only has outlines; favorites are yellow), and
+the other entries of a branch's menu (`Compare`, `Show Diff with Working Tree`, `Push...`).
 
 ## Fetch, pull and update (#191)
 
