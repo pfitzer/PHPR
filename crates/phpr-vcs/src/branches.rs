@@ -36,6 +36,38 @@ pub struct Branches {
     pub remote: Vec<String>,
     /// A merge or rebase that has not ended.
     pub operation: Option<Operation>,
+    /// The local branches checked out most recently, newest first, without the current one; at
+    /// most [`RECENT_BRANCHES`].
+    pub recent: Vec<String>,
+}
+
+/// How many recently checked out branches `Branches::recent` holds.
+const RECENT_BRANCHES: usize = 5;
+
+/// The branches that `git reflog --format=%gs` shows as checked out (`checkout: moving from a
+/// to b` moves to `b`): newest first, only existing local ones, each once, not the current one.
+fn recent_from_reflog(reflog: &str, branches: &Branches) -> Vec<String> {
+    let mut recent: Vec<String> = Vec::new();
+    for line in reflog.lines() {
+        let Some(target) = line
+            .strip_prefix("checkout: moving from ")
+            .and_then(|rest| rest.rsplit_once(" to "))
+            .map(|(_, to)| to.trim())
+        else {
+            continue;
+        };
+        let known = branches.local.iter().any(|branch| branch.name == target);
+        if known
+            && branches.current.as_deref() != Some(target)
+            && !recent.iter().any(|r| r == target)
+        {
+            recent.push(target.to_owned());
+            if recent.len() == RECENT_BRANCHES {
+                break;
+            }
+        }
+    }
+    recent
 }
 
 /// Reads `git for-each-ref` with the format of [`Repository::branches`].
@@ -101,6 +133,10 @@ impl Repository {
         } else {
             None
         };
+        // A repository without commits has no reflog; the list is only a convenience.
+        if let Ok(reflog) = self.read(&["reflog", "--format=%gs", "-n", "300"]) {
+            branches.recent = recent_from_reflog(&reflog, &branches);
+        }
         Ok(branches)
     }
 
@@ -258,5 +294,29 @@ mod tests {
         assert_eq!(branches.local[1].upstream, None);
         assert_eq!(branches.local[2].upstream, None);
         assert_eq!(branches.remote, ["origin/main", "origin/topic"]);
+    }
+
+    #[test]
+    fn recent_branches_come_from_the_checkouts_in_the_reflog() {
+        let output = [
+            "refs/heads/main\u{1f}\u{1f}\u{1f}*",
+            "refs/heads/a\u{1f}\u{1f}\u{1f} ",
+            "refs/heads/b\u{1f}\u{1f}\u{1f} ",
+            "refs/heads/c\u{1f}\u{1f}\u{1f} ",
+        ]
+        .join("\n");
+        let branches = parse_branches(&output);
+        let reflog = [
+            "checkout: moving from b to main",
+            "commit: work",
+            "checkout: moving from a to b",
+            "checkout: moving from main to a",
+            // A revision and a branch that is gone are no recent branches.
+            "checkout: moving from c to 0123abcd",
+            "checkout: moving from main to deleted",
+            "checkout: moving from b to a",
+        ]
+        .join("\n");
+        assert_eq!(recent_from_reflog(&reflog, &branches), ["b", "a"]);
     }
 }

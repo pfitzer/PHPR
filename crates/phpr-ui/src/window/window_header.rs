@@ -260,8 +260,12 @@ impl MainWindow {
                 })),
         );
         if let Some(branch) = self.git.branch.clone() {
+            // While its popup is shown the widget stays pressed.
+            let open = self.branch_menu.is_some();
+            let pressed = color(ui.pressed_background);
             widgets.push(
                 widget("branch-widget")
+                    .when(open, move |widget| widget.bg(pressed))
                     .child(icon(
                         IconName::GitBranch,
                         SMALL_ICON_SIZE,
