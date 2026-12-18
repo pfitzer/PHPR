@@ -75,6 +75,39 @@ pub(super) struct PrepaintState {
     line_height: Pixels,
 }
 
+/// The smallest height of the scrollbar thumb, in pixels.
+const MIN_THUMB: f32 = 24.0;
+
+/// The top and height of the scrollbar thumb inside a view `view_height` high, for a document
+/// that scrolls `max_top` and is scrolled `scroll_top`. The thumb is as high as the view relative
+/// to the document, at least [`MIN_THUMB`] but never higher than the view: the first layout can be
+/// shorter than that, and a value that is not a number must not stop the program.
+fn scrollbar_thumb(view_height: f32, max_top: f32, scroll_top: f32) -> (f32, f32) {
+    let finite = |value: f32| {
+        if value.is_finite() {
+            value.max(0.0)
+        } else {
+            0.0
+        }
+    };
+    let view = finite(view_height);
+    let max_top = finite(max_top);
+    let content = max_top + view;
+    let thumb = if content > 0.0 {
+        view * view / content
+    } else {
+        view
+    };
+    // `f32::clamp` panics when the minimum is above the maximum, so this is `max` then `min`.
+    let thumb = thumb.max(MIN_THUMB.min(view)).min(view);
+    let position = if max_top > 0.0 {
+        (finite(scroll_top) / max_top).min(1.0)
+    } else {
+        0.0
+    };
+    (position * (view - thumb), thumb)
+}
+
 fn hsla(color: Color) -> Hsla {
     rgba(color.to_rgba_u32()).into()
 }
@@ -676,9 +709,7 @@ impl Element for EditorElement {
         // Scrollbar thumb.
         let max_top = Scroll::max_top(total_rows, line_height);
         let scrollbar = (max_top > 0.0).then(|| {
-            let content = max_top + view_height;
-            let thumb = (view_height * view_height / content).clamp(24.0, view_height);
-            let y = scroll_top / max_top * (view_height - thumb);
+            let (y, thumb) = scrollbar_thumb(view_height, max_top, scroll_top);
             fill(
                 Bounds::new(
                     point(
@@ -776,6 +807,31 @@ mod tests {
     use phpr_syntax::Rgb;
 
     use super::*;
+
+    #[test]
+    fn the_scrollbar_thumb_never_panics_and_stays_inside_the_view() {
+        // The first layout can be shorter than the smallest thumb, or not a number at all.
+        for view in [14.0, 0.0, 1.0, f32::NAN, f32::INFINITY, -5.0] {
+            for (max_top, top) in [(100.0, 50.0), (100.0, f32::NAN), (f32::NAN, 0.0)] {
+                let (y, height) = scrollbar_thumb(view, max_top, top);
+                assert!(
+                    y.is_finite() && height.is_finite(),
+                    "{view} {max_top} {top}"
+                );
+                let view = if view.is_finite() { view.max(0.0) } else { 0.0 };
+                assert!(y >= 0.0 && height >= 0.0 && y + height <= view + 0.001);
+            }
+        }
+        // A small view gets a thumb as high as the view.
+        assert_eq!(scrollbar_thumb(14.0, 100.0, 50.0), (0.0, 14.0));
+        // The usual case: a long document has the smallest thumb, and the position follows.
+        let (y, height) = scrollbar_thumb(600.0, 100_000.0, 50_000.0);
+        assert_eq!(height, 24.0);
+        assert!((y - 288.0).abs() < 0.01, "{y}");
+        // A document a little longer than the view has a long thumb at the end.
+        let (y, height) = scrollbar_thumb(600.0, 300.0, 300.0);
+        assert!((height - 400.0).abs() < 0.01 && (y - 200.0).abs() < 0.01);
+    }
 
     fn style(bold: bool) -> TextStyle {
         TextStyle {
