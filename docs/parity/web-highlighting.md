@@ -90,6 +90,22 @@ No syntax errors and no folding for Twig: the grammar fails on valid input (obse
 Not verified against PhpStorm: the delimiter colors (`TWIG_*` entries of its color scheme) and
 which names it treats as built-in. No completion.
 
+## HTML in template literals (ticket #424)
+
+PhpStorm injects HTML into the template literals of JavaScript and TypeScript (language injection
+`HTML` for template strings that look like HTML). PHPR does the same for `.js`, `.jsx`, `.mjs`,
+`.cjs`, `.ts` and `.tsx`, in the editor and in diffs:
+
+- A literal is HTML if it is tagged with the function name `html`, follows a `/* html */` comment, or its
+  text starts with a tag (`<div`, `</p>`, `<!--`) and has a `>` after it. Text with a `<` that does
+  not open a tag (`1 < 2`, SQL, plain sentences) is left alone.
+- The `${...}` expressions are cut out of the HTML and stay JavaScript; the rest of the literal is
+  parsed as HTML (tags, attribute names, values, comments) over the string color.
+- Every literal is its own HTML layer, so an unclosed tag in one literal does not reach the next.
+  At most 256 literals per file get a layer.
+- A `<script>` or `<style>` inside such a literal gets its language as in an HTML file.
+- Not covered: other injections (SQL, `css` tagged templates, regular expressions).
+
 ## Not yet verified (plain text color)
 
 - Light `HTML_TAG_NAME`, YAML key colors in both schemes, CSS property/class/id colors, JS/TS

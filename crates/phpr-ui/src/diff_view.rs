@@ -788,3 +788,32 @@ impl Render for DiffView {
             )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use phpr_syntax::HighlightGroup;
+
+    use super::*;
+
+    const TEMPLATE: &str =
+        "const html = `\n<div class=\"a\">\n  <option value=\"1\">Jan</option>\n</div>\n`;\n";
+
+    fn groups(side: &Side, line: usize) -> Vec<HighlightGroup> {
+        side.colors
+            .get(line)
+            .map(|spans| spans.iter().map(|(_, group)| *group).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_lines_of_a_template_literal_are_colored_in_the_diff() {
+        let side = Side::new(TEMPLATE, Some(Language::JavaScript));
+        // Inside the literal there is a tag, an attribute and the string around them.
+        let middle = groups(&side, 1);
+        assert!(middle.contains(&HighlightGroup::Tag), "{middle:?}");
+        assert!(middle.contains(&HighlightGroup::Attribute), "{middle:?}");
+        let option = groups(&side, 2);
+        assert!(option.contains(&HighlightGroup::Tag), "{option:?}");
+        assert!(option.contains(&HighlightGroup::String), "{option:?}");
+    }
+}
