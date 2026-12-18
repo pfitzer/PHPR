@@ -4,6 +4,34 @@ All notable changes to PHPR, generated from the Conventional Commits with
 [git-cliff](https://git-cliff.org). Versions follow [Semantic Versioning](https://semver.org);
 see `docs/releasing.md`.
 
+## [0.4.0-alpha.1] - 2026-12-18
+
+### Features
+
+- **db:** Add the phpr-db crate with connection tests for MariaDB, MySQL and SQLite ([#412](https://github.com/pfitzer/PHPR/issues/412))
+- **ui:** Add data sources to the Database tool window ([#412](https://github.com/pfitzer/PHPR/issues/412))
+- **ui:** Add the context menu to the Changes tree of the Commit window ([#410](https://github.com/pfitzer/PHPR/issues/410))
+- **ui:** Show the window title in the integrated title bar ([#27](https://github.com/pfitzer/PHPR/issues/27))
+- **ui:** Replace the header title with project and branch widgets ([#27](https://github.com/pfitzer/PHPR/issues/27))
+- **ui:** Add the recent projects popup to the header project widget ([#420](https://github.com/pfitzer/PHPR/issues/420))
+- **terminal:** Open URLs and file paths with Ctrl+Click ([#422](https://github.com/pfitzer/PHPR/issues/422))
+- **ui:** Align the branch popup with PhpStorm's ([#421](https://github.com/pfitzer/PHPR/issues/421))
+- **syntax:** Highlight HTML in JavaScript and TypeScript template literals ([#424](https://github.com/pfitzer/PHPR/issues/424))
+- **editor:** Show images in an image viewer instead of raw bytes ([#423](https://github.com/pfitzer/PHPR/issues/423))
+- **ui:** Select several files in the project tree and act on all of them ([#409](https://github.com/pfitzer/PHPR/issues/409))
+
+### Bug fixes
+
+- **project:** Do not pass an empty argument to wsl.exe ([#407](https://github.com/pfitzer/PHPR/issues/407))
+- **terminal:** Map WSL paths without relying on Windows path prefixes ([#422](https://github.com/pfitzer/PHPR/issues/422))
+- **ui:** Open a submenu to the left where the right edge has no room ([#433](https://github.com/pfitzer/PHPR/issues/433))
+- **db:** Try every address of a host, IPv4 first, for MariaDB and MySQL ([#435](https://github.com/pfitzer/PHPR/issues/435))
+- **ui:** Focus a field of the data source dialog with a click ([#436](https://github.com/pfitzer/PHPR/issues/436))
+
+### Maintenance
+
+- **release:** Add a Linux AppImage to the release packages ([#405](https://github.com/pfitzer/PHPR/issues/405))
+- **release:** Use absolute paths in the AppImage smoke test ([#405](https://github.com/pfitzer/PHPR/issues/405))
 ## [0.3.0-alpha.1] - 2026-12-17
 
 ### Features
@@ -39,6 +67,7 @@ see `docs/releasing.md`.
 - **project:** Check the test runner against a real PHPUnit ([#353](https://github.com/pfitzer/PHPR/issues/353))
 - **project:** Retry stand-in programs reported as busy ([#391](https://github.com/pfitzer/PHPR/issues/391))
 - **ui:** Wait until the stand-in runner has written its arguments ([#396](https://github.com/pfitzer/PHPR/issues/396))
+- **release:** 0.3.0-alpha.1 ([#403](https://github.com/pfitzer/PHPR/issues/403))
 ## [0.2.0-alpha.1] - 2026-12-16
 
 ### Features
@@ -296,6 +325,7 @@ see `docs/releasing.md`.
 - **release:** Make the release scripts executable ([#21](https://github.com/pfitzer/PHPR/issues/21))
 - **release:** Install the MSI per user without administrator rights ([#278](https://github.com/pfitzer/PHPR/issues/278))
 - **release:** Prepare 0.1.0-alpha.1 ([#231](https://github.com/pfitzer/PHPR/issues/231))
+[0.4.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.3.0-alpha.1...v0.4.0-alpha.1
 [0.3.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.2.0-alpha.1...v0.3.0-alpha.1
 [0.2.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.1.1-alpha.1...v0.2.0-alpha.1
 [0.1.1-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.1.0-alpha.1...v0.1.1-alpha.1
