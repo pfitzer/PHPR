@@ -7616,6 +7616,74 @@ fn the_worktrees_tab_lists_adds_and_deletes_worktrees(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_new_worktree_starts_at_a_branch_and_copies_the_listed_files(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git worktree start", "one\n", Settings::default(), true);
+    let (dir, linked) = repository_with_worktree(&mut ui);
+    // `topic` is one commit ahead of `main`; `.env` is ignored, so only `.worktreeinclude` brings
+    // it along.
+    std::fs::write(linked.join("topic.php"), "<?php\n").unwrap();
+    git(&linked, &["add", "topic.php"]);
+    git(&linked, &["commit", "-qm", "topic"]);
+    std::fs::write(dir.join(".gitignore"), ".env\n").unwrap();
+    std::fs::write(dir.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(dir.join(".worktreeinclude"), ".env\n").unwrap();
+
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_new_worktree(w, cx)));
+    ui.wait("the branches and the include file", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.worktree_dialog
+                .as_ref()
+                .is_some_and(|d| d.offers_include())
+        })
+    });
+    ui.type_text("from-topic");
+    // `Tab` goes to the start point, which completes from the branches; `Down` and `Enter` take
+    // a suggestion instead of creating.
+    ui.keys("tab");
+    ui.type_text("top");
+    let suggested = ui.window.read_with(&ui.cx, |w, _| {
+        w.worktree_dialog.as_ref().map(|d| d.suggested())
+    });
+    assert_eq!(suggested, Some(vec!["topic".to_owned()]));
+    ui.keys("down");
+    ui.keys("enter");
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.worktree_dialog.as_ref().and_then(|d| d.start_text())
+        }),
+        Some("topic".to_owned())
+    );
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.worktree_dialog.is_some())
+    );
+
+    let added = dir.with_file_name(format!(
+        "{}-from-topic",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = std::fs::remove_dir_all(&added);
+    ui.keys("enter");
+    ui.wait("the new worktree", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.worktree_dialog.is_none())
+            && added.join("test.php").is_file()
+    });
+    assert!(added.join("topic.php").is_file(), "starts at topic");
+    ui.wait("the copied file", |_| added.join(".env").is_file());
+    assert_eq!(
+        std::fs::read_to_string(added.join(".env")).unwrap(),
+        "SECRET=1\n"
+    );
+    // The list itself is not copied; git does not know it either.
+    assert!(!added.join(".worktreeinclude").exists());
+    std::fs::remove_dir_all(&added).ok();
+    std::fs::remove_dir_all(&linked).ok();
+}
+
+#[gpui_kit::test]
 fn pruning_removes_the_records_of_missing_worktrees(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,
