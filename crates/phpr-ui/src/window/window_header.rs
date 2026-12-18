@@ -254,7 +254,10 @@ impl MainWindow {
             widget("project-widget")
                 .child(tile)
                 .child(name.to_owned())
-                .child(chevron()),
+                .child(chevron())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_project_popup(window, cx);
+                })),
         );
         if let Some(branch) = self.git.branch.clone() {
             widgets.push(

@@ -33,6 +33,25 @@ pub(super) enum PlacePopup {
         /// What choosing a row does.
         choice: super::running::RunChoice,
     },
+    /// The project widget of the header: recent projects and the actions to open or create one;
+    /// `shown` are the choices of the rows in the list.
+    Projects {
+        all: Vec<(ProjectChoice, PopupItem)>,
+        shown: Vec<ProjectChoice>,
+    },
+}
+
+/// What a row of the project popup does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ProjectChoice {
+    /// Opens the recent project in this folder.
+    Recent(String),
+    /// `Open...`.
+    Open,
+    /// `New Project...`.
+    New,
+    /// `Clone Repository...`.
+    Clone,
 }
 
 /// `line` or `line:column`, from 1.
@@ -297,6 +316,36 @@ impl MainWindow {
         self.open_place_popup(kind, "Recent Locations", window, cx);
     }
 
+    /// The popup of the project widget: the recent projects (the open one marked), then `Open...`,
+    /// `New Project...` and `Clone Repository...`.
+    pub(super) fn open_project_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.project_view.read(cx).project_root();
+        let mut all: Vec<(ProjectChoice, PopupItem)> = self
+            .session
+            .recent_projects()
+            .into_iter()
+            .map(|path| {
+                let is_current = current.as_deref() == Some(Path::new(&path));
+                let item = project_item(&path, is_current);
+                (ProjectChoice::Recent(path), item)
+            })
+            .collect();
+        let action = |title: &str| PopupItem {
+            title: title.to_owned(),
+            detail: String::new(),
+            highlights: Vec::new(),
+            badge: None,
+        };
+        all.push((ProjectChoice::Open, action("Open...")));
+        all.push((ProjectChoice::New, action("New Project...")));
+        all.push((ProjectChoice::Clone, action("Clone Repository...")));
+        let kind = PlacePopup::Projects {
+            all,
+            shown: Vec::new(),
+        };
+        self.open_place_popup(kind, "Projects", window, cx);
+    }
+
     /// The bookmarks of the open project, or all of them without a project.
     fn project_bookmarks(&self, cx: &Context<Self>) -> Vec<Bookmark> {
         let root = self.project_view.read(cx).project_root();
@@ -434,6 +483,19 @@ impl MainWindow {
                     "No run configurations: run a file with Ctrl+Shift+F10",
                 )
             }
+            Some(PlacePopup::Projects { all, shown }) => {
+                let query = query.to_lowercase();
+                let (choices, items): (Vec<ProjectChoice>, Vec<PopupItem>) = all
+                    .iter()
+                    .filter(|(_, item)| {
+                        item.title.to_lowercase().contains(&query)
+                            || item.detail.to_lowercase().contains(&query)
+                    })
+                    .cloned()
+                    .unzip();
+                *shown = choices;
+                (items, "Nothing to show")
+            }
             None => return,
         };
         popup.update(cx, |popup, cx| {
@@ -487,8 +549,29 @@ impl MainWindow {
                     }
                 }
             }
+            Some(PlacePopup::Projects { shown, .. }) => match shown.get(index) {
+                Some(ProjectChoice::Recent(path)) => self.open_recent(path, window, cx),
+                Some(ProjectChoice::Open) => self.open_dialog(window, cx),
+                Some(ProjectChoice::New) => self.open_new_project_dialog(window, cx),
+                Some(ProjectChoice::Clone) => self.open_clone_dialog(window, cx),
+                None => {}
+            },
             None => {}
         }
+    }
+}
+
+/// The row of a recent project: its folder name, the path muted, a check mark on the open one.
+fn project_item(path: &str, is_current: bool) -> PopupItem {
+    let name = Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    PopupItem {
+        title: name,
+        detail: path.to_owned(),
+        highlights: Vec::new(),
+        badge: is_current.then_some(('\u{2713}', 0x0035_74F0)),
     }
 }
 
@@ -504,6 +587,15 @@ fn mnemonic_of(query: &str) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_row_shows_the_folder_name_and_marks_the_open_project() {
+        let item = project_item("/home/me/shop", true);
+        assert_eq!(item.title, "shop");
+        assert_eq!(item.detail, "/home/me/shop");
+        assert!(item.badge.is_some());
+        assert!(project_item("/home/me/shop", false).badge.is_none());
+    }
 
     #[test]
     fn parses_positions_and_mnemonics() {

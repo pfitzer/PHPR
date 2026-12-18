@@ -126,8 +126,11 @@ All sizes are logical pixels; GPUI scales them with the display's scale factor. 
   bar stays. Modelled on the PhpStorm New UI header from the descriptions in #140 and #27; button
   sizes and the Windows close colors are placeholders, not measured. After the menus the header shows the project widget (letter tile, name, drop-down arrow) and,
   in a Git repository, the branch widget, which opens the branch popup (#27; PhpStorm New UI shows
-  no window title there, the system title stays `Project – file`). The project widget does not
-  open a popup yet.
+  no window title there, the system title stays `Project – file`). The project widget opens a
+  popup (#420) that lists the recent projects (folder name, path muted, the open project marked
+  with a check mark) followed by `Open...`, `New Project...` and `Clone Repository...`; typing
+  filters, `Enter` or a click chooses, `Escape` closes. Choosing a project opens it in this window
+  (the "Confirm Window to Open Project in" setting does not exist yet).
 - Placeholders: stripe buttons and the tree use letters instead of icons (see `project-view.md`
   and `editor-view.md`), the
   most menu items do nothing yet, there is no toolbar/navigation bar row, only the Project tool window has content (see
