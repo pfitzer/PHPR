@@ -1494,7 +1494,7 @@ fn a_binary_file_is_not_shown_as_text_and_is_never_written(cx: &mut TestAppConte
         true,
     );
     let file = ui.dir.join("data.bin");
-    let bytes = b"MZ   binary".to_vec();
+    let bytes = b"MZ\0\0 binary".to_vec();
     std::fs::write(&file, &bytes).unwrap();
     let (window, opened) = (ui.window.clone(), file.clone());
     ui.cx.update(|w, cx| {
@@ -1568,6 +1568,49 @@ fn a_submenu_with_room_on_the_right_opens_there(cx: &mut TestAppContext) {
         submenu.left() >= parent.right() - px(2.0),
         "{parent:?} {submenu:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_click_into_a_field_of_the_data_source_dialog_focuses_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "data source click",
+        "<?php
+",
+    );
+    ui.cx.simulate_resize(size(px(1200.0), px(800.0)));
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::MariaDb, w, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    let focused = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.data_source_dialog.as_ref().map(|d| d.focused_field())
+        })
+    };
+    assert_eq!(focused(&ui).as_deref(), Some("Name"));
+    // A click moves the focus to the field, and typing goes into it.
+    for (selector, field) in [
+        ("data-source-field-User", "User"),
+        ("data-source-field-Host", "Host"),
+        ("data-source-field-Password", "Password"),
+    ] {
+        let bounds = ui.cx.debug_bounds(selector).expect("the field");
+        ui.cx.simulate_click(bounds.center(), Modifiers::default());
+        ui.cx.run_until_parked();
+        assert_eq!(focused(&ui).as_deref(), Some(field));
+    }
+    let bounds = ui.cx.debug_bounds("data-source-field-User").unwrap();
+    ui.cx.simulate_click(bounds.center(), Modifiers::default());
+    ui.cx.run_until_parked();
+    ui.type_text("dbadmin");
+    let typed = ui.window.read_with(&ui.cx, |w, _| {
+        w.data_source_dialog.as_ref().map(|d| d.text_of("user"))
+    });
+    assert_eq!(typed.as_deref(), Some("dbadmin"));
 }
 
 #[gpui_kit::test]

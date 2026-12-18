@@ -306,7 +306,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             path
         };
-        assert!(is_binary(&write("a.bin", b"MZ  data")));
+        assert!(is_binary(&write("a.bin", b"MZ\0\0data")));
         assert!(!is_binary(&write("a.txt", b"plain text")));
         assert!(!is_binary(&write("u.txt", &[0xFF, 0xFE, b'a', 0, b'b', 0])));
         assert!(!is_binary(&dir.join("missing")));

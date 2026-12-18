@@ -147,6 +147,24 @@ impl DataSourceDialog {
         *target = TextField::with_text(text);
     }
 
+    /// The text of a field (`host`, `user`, ...), and the one that has the focus.
+    #[cfg(test)]
+    pub(super) fn text_of(&self, field: &str) -> String {
+        match field {
+            "name" => self.name.text(),
+            "host" => self.host.text(),
+            "port" => self.port.text(),
+            "user" => self.user.text(),
+            "password" => self.password.text(),
+            _ => self.database.text(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn focused_field(&self) -> String {
+        format!("{:?}", self.focused)
+    }
+
     #[cfg(test)]
     pub(super) fn tested(&self) -> Option<&Result<String, String>> {
         self.result.as_ref()
@@ -485,7 +503,12 @@ impl MainWindow {
         true
     }
 
-    fn data_source_field(&self, dialog: &DataSourceDialog, field: Field) -> AnyElement {
+    fn data_source_field(
+        &self,
+        dialog: &DataSourceDialog,
+        field: Field,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ui = &self.theme.ui;
         let focused = dialog.focused == field;
         let (before, selected, after) = dialog.field(field).split3();
@@ -497,6 +520,8 @@ impl MainWindow {
             }
         };
         let mut input = div()
+            .id(SharedString::from(format!("data-source-field-{field:?}")))
+            .debug_selector(move || format!("data-source-field-{field:?}"))
             .flex()
             .flex_row()
             .items_center()
@@ -511,6 +536,18 @@ impl MainWindow {
             } else {
                 ui.popup_border
             }))
+            // A click moves the focus here, as `Tab` does.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _window, cx| {
+                    if let Some(dialog) = &mut this.data_source_dialog
+                        && !dialog.testing
+                    {
+                        dialog.focused = field;
+                        cx.notify();
+                    }
+                }),
+            )
             .child(SharedString::from(hide(before)));
         if !selected.is_empty() {
             input = input.child(
@@ -562,7 +599,7 @@ impl MainWindow {
             .text_color(color(ui.foreground))
             .child(div().text_size(px(15.0)).child(SharedString::from(title)));
         for field in fields_of(dialog.kind) {
-            panel = panel.child(self.data_source_field(dialog, *field));
+            panel = panel.child(self.data_source_field(dialog, *field, cx));
         }
         if dialog.testing {
             panel = panel.child(
