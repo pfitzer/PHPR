@@ -37,8 +37,9 @@ circle), not PhpStorm's icon.
 - `Run | Start Listening for PHP Debug Connections` starts listening, the same item stops it. The
   status bar says `Listening for PHP debug connections on port 9003`. Nothing listens until it is
   asked to, and a project must be trusted to be opened at all.
-- The listener binds `127.0.0.1:9003`; for a project in WSL `0.0.0.0:9003`, because WSL 2 in its
-  default network mode cannot reach the loopback address of Windows (ADR 0007). `PHPR_DEBUG_ADDR`
+- The listener binds `127.0.0.1:9003`; for a project in WSL or with a Docker target `0.0.0.0:9003`,
+  because WSL 2 in its default network mode cannot reach the loopback address of Windows (ADR 0007)
+  and a container on Linux reaches only the bridge of the host, not its loopback address (#460). `PHPR_DEBUG_ADDR`
   (`host:port`) overrides it. Connections from public addresses are closed; local, private and
   link-local networks (containers, WSL, a LAN) are allowed.
 - When Xdebug connects, a saved path mapping that covers the entry script starts the session at
