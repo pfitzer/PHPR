@@ -1479,7 +1479,7 @@ impl MainWindow {
     }
 
     /// `File | Open...`: asks for a directory or file and opens it.
-    fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: true,

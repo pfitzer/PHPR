@@ -1804,6 +1804,38 @@ fn the_header_shows_the_project_widget_between_menus_and_buttons(cx: &mut TestAp
     assert!(widget.right() <= close.left());
 }
 
+#[gpui_kit::test]
+fn the_project_widget_lists_recent_projects_and_the_actions(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join(format!("phpr-widget-{}", std::process::id()));
+    let shop = base.join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    let mut ui = Ui::start(
+        cx,
+        "header-popup",
+        "<?php
+",
+        recent(&[&shop]),
+        true,
+    );
+    ui.cx.simulate_resize(size(px(1400.0), px(800.0)));
+    ui.cx.run_until_parked();
+    let widget = ui.cx.debug_bounds("project-widget").unwrap();
+    ui.cx.simulate_click(widget.center(), Modifiers::default());
+    ui.cx.run_until_parked();
+    let titles = popup_titles(&ui).unwrap();
+    assert_eq!(
+        titles[titles.len() - 3..],
+        ["Open...", "New Project...", "Clone Repository..."]
+    );
+    assert!(titles.contains(&"shop".to_owned()), "{titles:?}");
+    // The actions reuse the existing dialogs.
+    ui.type_text("clone");
+    ui.keys("enter");
+    ui.cx.run_until_parked();
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.clone_dialog.is_some()));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // On Windows the system, not PHPR, handles the click.
 #[cfg(not(target_os = "windows"))]
 #[gpui_kit::test]
