@@ -3,12 +3,14 @@
 //! The behavior (which menu is open, which item is highlighted) lives in
 //! `phpr_keymap::MenuNavigator`; this module only draws it and forwards input.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::gpui::{
-    Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, StyledText, UnderlineStyle, Window, deferred, div, prelude::FluentBuilder as _, px,
+    Bounds, Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, StyledText, UnderlineStyle, Window, canvas, deferred, div,
+    prelude::FluentBuilder as _, px,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuHost, MenuItem, MenuNavigator, is_item_available};
 
@@ -18,6 +20,55 @@ use crate::metrics;
 
 /// How long the mouse has to stay on another row before an open submenu gives way.
 const SUBMENU_SWITCH_DELAY: Duration = Duration::from_millis(300);
+
+/// How many levels of submenus are tracked.
+const MENU_LEVELS: usize = 8;
+
+/// Whether a submenu of `width` opens to the left of its parent popup (which spans `parent`,
+/// from left to right edge): when it does not fit to the right in a window of `window_width` but
+/// does fit to the left, as PhpStorm's menus do.
+pub(super) fn opens_left(parent: (f32, f32), width: f32, window_width: f32) -> bool {
+    let fits_right = parent.1 + width <= window_width + 0.5;
+    let fits_left = parent.0 - width >= -0.5;
+    !fits_right && fits_left
+}
+
+/// Where the popups of the shown menu were drawn and on which side the submenus open. It is
+/// filled while painting (the width of a popup is only known then) and read when the next frame
+/// is built.
+#[derive(Default)]
+pub(super) struct MenuSides {
+    /// Left and right edge of the popup of every level, from the last painting.
+    edges: [Option<(f32, f32)>; MENU_LEVELS],
+    /// The submenu of a level opens to the left of its parent.
+    left: [bool; MENU_LEVELS],
+}
+
+impl MenuSides {
+    /// Takes over the bounds of the popup of `level`. Returns whether a submenu has to change
+    /// its side, so that the window is drawn again.
+    fn measured(
+        &mut self,
+        level: usize,
+        bounds: Bounds<gpui_kit::gpui::Pixels>,
+        window: f32,
+    ) -> bool {
+        let Some(slot) = self.edges.get_mut(level) else {
+            return false;
+        };
+        let edges = (f32::from(bounds.left()), f32::from(bounds.right()));
+        *slot = Some(edges);
+        let Some(parent) = level.checked_sub(1).and_then(|up| self.edges[up]) else {
+            return false;
+        };
+        let left = opens_left(parent, edges.1 - edges.0, window);
+        std::mem::replace(&mut self.left[level], left) != left
+    }
+
+    fn opens_left(&self, level: usize) -> bool {
+        self.left.get(level).copied().unwrap_or(false)
+    }
+}
 
 impl MainWindow {
     /// The menu bar with the open popup (if any), after the `leading` elements.
@@ -143,8 +194,25 @@ impl MainWindow {
                     .into_any_element_row()
             })
             .collect();
+        // The popup measures itself, so that its submenu knows on which side there is room.
+        let sides = Rc::clone(&self.menu_sides);
+        let view = cx.entity();
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let width = f32::from(window.viewport_size().width);
+                if sides.borrow_mut().measured(level, bounds, width) {
+                    // The submenu changes its side with the next frame.
+                    view.update(cx, |_, cx| cx.notify());
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
         div()
             .absolute()
+            .debug_selector(move || format!("menu-popup-{level}"))
+            .child(measure)
             .min_w(px(metrics::MENU_POPUP_MIN_WIDTH))
             .py(px(metrics::MENU_POPUP_PADDING))
             .flex()
@@ -222,11 +290,16 @@ impl MainWindow {
                     ]
                 });
                 if shows_submenu {
-                    row = row.child(
-                        self.popup(level + 1, &menu.items, cx)
-                            .left_full()
-                            .top(px(-(metrics::MENU_POPUP_PADDING + 1.0))),
-                    );
+                    let submenu = self
+                        .popup(level + 1, &menu.items, cx)
+                        .top(px(-(metrics::MENU_POPUP_PADDING + 1.0)));
+                    // Where there is no room to the right of the menu, it opens to the left.
+                    let submenu = if self.menu_sides.borrow().opens_left(level + 1) {
+                        submenu.right_full()
+                    } else {
+                        submenu.left_full()
+                    };
+                    row = row.child(submenu);
                 }
                 Row::Item(row)
             }
@@ -508,5 +581,17 @@ mod tests {
         let _ = menu_label("Save All", Some('x'), true, foreground);
         let _ = menu_label("Größe", Some('ö'), true, foreground);
         let _ = menu_label("Plain", None, true, foreground);
+    }
+
+    #[test]
+    fn a_submenu_opens_to_the_left_only_where_the_right_has_no_room() {
+        // A parent from 700 to 820 in a window of 900: 120 wide fits to the right (940 > 900 does
+        // not), so it goes left; 60 wide fits.
+        assert!(opens_left((700.0, 820.0), 120.0, 900.0));
+        assert!(!opens_left((700.0, 820.0), 60.0, 900.0));
+        // Room on the right: stays there.
+        assert!(!opens_left((100.0, 220.0), 120.0, 900.0));
+        // No room on either side: the right (the window clips it as before).
+        assert!(!opens_left((50.0, 150.0), 400.0, 300.0));
     }
 }
