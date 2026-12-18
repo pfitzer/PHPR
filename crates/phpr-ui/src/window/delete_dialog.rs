@@ -15,7 +15,9 @@ use crate::metrics;
 
 /// The open question.
 pub(super) struct DeleteDialog {
-    path: PathBuf,
+    /// What is deleted: one or several files and folders, none inside another.
+    paths: Vec<PathBuf>,
+    /// The single item is a folder.
     directory: bool,
     disposal: Disposal,
     /// Open files below `path` with changes that are not saved.
@@ -26,11 +28,40 @@ pub(super) struct DeleteDialog {
     problem: Option<String>,
 }
 
+/// The name of the last part of a path.
+fn name_of(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// What the dialog asks: for one item its kind and name, for several how many there are.
+fn question(paths: &[PathBuf], directory: bool) -> String {
+    match paths {
+        [one] if directory => format!(
+            "Delete directory '{}' and everything inside it?",
+            name_of(one)
+        ),
+        [one] => format!("Delete file '{}'?", name_of(one)),
+        many => format!("Delete {} items and everything inside them?", many.len()),
+    }
+}
+
+/// The disposal for several items: permanent if one of them cannot go to the recycle bin.
+fn disposal_of(paths: &[PathBuf]) -> Disposal {
+    if paths
+        .iter()
+        .any(|path| Disposal::of(path) == Disposal::Permanent)
+    {
+        Disposal::Permanent
+    } else {
+        Disposal::RecycleBin
+    }
+}
+
 impl DeleteDialog {
-    fn name(&self) -> String {
-        self.path
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    #[cfg(test)]
+    pub(super) fn question_text(&self) -> String {
+        question(&self.paths, self.directory)
     }
 
     #[cfg(test)]
@@ -42,9 +73,9 @@ impl DeleteDialog {
 impl MainWindow {
     /// Whether `path` is being deleted right now, so nothing may write it.
     pub(super) fn is_being_deleted(&self, path: &Path) -> bool {
-        self.delete_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.deleting && path.starts_with(&dialog.path))
+        self.delete_dialog.as_ref().is_some_and(|dialog| {
+            dialog.deleting && dialog.paths.iter().any(|p| path.starts_with(p))
+        })
     }
 
     /// Asks whether to delete a file or folder of the project.
@@ -54,14 +85,28 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ask_delete_many(vec![path], window, cx);
+    }
+
+    /// Asks whether to delete the selected files and folders, once for all of them.
+    pub(super) fn ask_delete_many(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.delete_dialog.is_some() {
             return;
         }
         let Some(root) = self.project_view.read(cx).project_root() else {
             return;
         };
-        if path == root {
+        let wanted = paths.len();
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|path| *path != root).collect();
+        if paths.len() != wanted {
             self.show_message("The project folder cannot be deleted here".to_owned(), cx);
+        }
+        if paths.is_empty() {
             return;
         }
         let unsaved = self
@@ -69,16 +114,20 @@ impl MainWindow {
             .iter()
             .filter(|editor| {
                 let editor = editor.read(cx);
-                editor.path().is_some_and(|p| p.starts_with(&path))
+                editor
+                    .path()
+                    .is_some_and(|p| paths.iter().any(|path| p.starts_with(path)))
                     && editor.document().is_modified()
             })
             .count();
-        let disposal = Disposal::of(&path);
-        let directory = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+        let disposal = disposal_of(&paths);
+        let directory = paths
+            .first()
+            .is_some_and(|path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()));
         self.popup = None;
         self.find_dialog = None;
         self.delete_dialog = Some(DeleteDialog {
-            path,
+            paths,
             directory,
             disposal,
             unsaved,
@@ -108,35 +157,51 @@ impl MainWindow {
             return;
         }
         dialog.deleting = true;
-        let (path, disposal) = (dialog.path.clone(), dialog.disposal);
+        let (paths, disposal) = (dialog.paths.clone(), dialog.disposal);
         // What goes to the recycle bin should be what the editors show.
         if disposal == Disposal::RecycleBin {
             for editor in self.tabs.all().cloned().collect::<Vec<_>>() {
-                if editor.read(cx).path().is_some_and(|p| p.starts_with(&path)) {
+                if editor
+                    .read(cx)
+                    .path()
+                    .is_some_and(|p| paths.iter().any(|path| p.starts_with(path)))
+                {
                     editor.update(cx, |editor, _cx| editor.save_now());
                 }
             }
         }
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let target = path.clone();
-            let result = cx
-                .background_spawn(async move { delete(&root, &target) })
+            let targets = paths.clone();
+            // One after the other; a failure does not stop the rest.
+            let results = cx
+                .background_spawn(async move {
+                    targets
+                        .into_iter()
+                        .map(|target| {
+                            let result = delete(&root, &target);
+                            (target, result)
+                        })
+                        .collect::<Vec<_>>()
+                })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                this.close_deleted_tabs(&path, window, cx);
-                if let Some(folder) = path.parent() {
-                    this.project_view
-                        .update(cx, |view, cx| view.reload(folder, cx));
-                }
-                match result {
-                    Ok(_) => this.delete_dialog = None,
-                    Err(err) => {
-                        if let Some(dialog) = &mut this.delete_dialog {
-                            dialog.deleting = false;
-                            dialog.problem = Some(err.to_string());
-                        }
+                let mut failures = Vec::new();
+                for (path, result) in results {
+                    this.close_deleted_tabs(&path, window, cx);
+                    if let Some(folder) = path.parent() {
+                        this.project_view
+                            .update(cx, |view, cx| view.reload(folder, cx));
                     }
+                    if let Err(err) = result {
+                        failures.push(err.to_string());
+                    }
+                }
+                if failures.is_empty() {
+                    this.delete_dialog = None;
+                } else if let Some(dialog) = &mut this.delete_dialog {
+                    dialog.deleting = false;
+                    dialog.problem = Some(failures.join("\n"));
                 }
                 this.sync_focus(window, cx);
                 cx.notify();
@@ -201,15 +266,9 @@ impl MainWindow {
         let dialog = self.delete_dialog.as_ref()?;
         let ui = &self.theme.ui;
         let hover = color(ui.hover_background);
-        let question = if dialog.directory {
-            format!(
-                "Delete directory '{}' and everything inside it?",
-                dialog.name()
-            )
-        } else {
-            format!("Delete file '{}'?", dialog.name())
-        };
+        let question = question(&dialog.paths, dialog.directory);
         let consequence = match dialog.disposal {
+            Disposal::RecycleBin if dialog.paths.len() > 1 => "They are moved to the recycle bin.",
             Disposal::RecycleBin => "It is moved to the recycle bin.",
             Disposal::Permanent => {
                 "This cannot be undone: there is no recycle bin here, it is deleted permanently."
@@ -246,8 +305,16 @@ impl MainWindow {
             .child(SharedString::from(question))
             .child(
                 div()
+                    .id("delete-paths")
+                    .max_h(px(160.0))
+                    .overflow_y_scroll()
                     .text_color(color(ui.menu_disabled_foreground))
-                    .child(SharedString::from(dialog.path.display().to_string())),
+                    .children(
+                        dialog
+                            .paths
+                            .iter()
+                            .map(|path| SharedString::from(path.display().to_string())),
+                    ),
             )
             .child(consequence);
         if dialog.unsaved > 0 && dialog.disposal == Disposal::Permanent {

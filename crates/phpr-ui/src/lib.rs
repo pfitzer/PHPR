@@ -48,6 +48,7 @@ mod terminal_view;
 mod text_field;
 mod theme;
 mod tool_window;
+mod tree_selection;
 mod window;
 mod worktrees_view;
 

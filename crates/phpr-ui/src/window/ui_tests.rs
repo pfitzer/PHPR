@@ -5353,7 +5353,7 @@ fn move_puts_a_file_into_another_folder_and_drag_and_drop_opens_it(cx: &mut Test
     ui.cx.update(|_, cx| {
         view.update(cx, |_, cx| {
             cx.emit(crate::project_view::ProjectViewEvent::MoveInto {
-                path: old.clone(),
+                paths: vec![old.clone()],
                 folder: folder.clone(),
             });
         });
@@ -5504,6 +5504,194 @@ fn project_event(ui: &mut Ui, event: crate::project_view::ProjectViewEvent) {
     ui.cx.run_until_parked();
 }
 
+/// A project with `a.txt` to `d.txt`, a folder `dir` and the tree showing them.
+fn multi_select_project(cx: &mut TestAppContext, name: &str) -> Ui {
+    let mut ui = Ui::start(cx, name, "<?php\n", Settings::default(), true);
+    for file in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+        std::fs::write(ui.dir.join(file), file).unwrap();
+    }
+    std::fs::create_dir_all(ui.dir.join("dir")).unwrap();
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let dir = ui.dir.clone();
+    ui.cx
+        .update(|_, cx| view.update(cx, |view, cx| view.reload(&dir, cx)));
+    ui.cx.simulate_resize(size(px(1400.0), px(800.0)));
+    ui.cx.run_until_parked();
+    ui
+}
+
+/// Clicks the row of `name` in the tree with the modifiers.
+fn click_row(ui: &mut Ui, name: &str, modifiers: Modifiers) {
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let index = view
+        .read_with(&ui.cx, |v, _| v.row_names())
+        .iter()
+        .position(|row| row == name)
+        // The first row, the project folder, is not in the list of names.
+        .map(|index| index + 1)
+        .unwrap_or_else(|| panic!("no row {name}"));
+    let bounds = ui
+        .cx
+        .debug_bounds(Box::leak(format!("row-{index}").into_boxed_str()))
+        .unwrap();
+    ui.cx.simulate_click(bounds.center(), modifiers);
+    ui.cx.run_until_parked();
+}
+
+fn selected_names(ui: &Ui) -> Vec<String> {
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    view.read_with(&ui.cx, |v, _| {
+        v.selected_paths()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn the_tree_selects_several_rows_with_ctrl_shift_and_the_keyboard(cx: &mut TestAppContext) {
+    let mut ui = multi_select_project(cx, "multi select keys");
+    let ctrl = Modifiers {
+        control: true,
+        ..Modifiers::default()
+    };
+    click_row(&mut ui, "b.txt", Modifiers::default());
+    assert_eq!(selected_names(&ui), ["b.txt"]);
+    // `Ctrl+Click` adds and removes single rows.
+    click_row(&mut ui, "d.txt", ctrl);
+    assert_eq!(selected_names(&ui), ["b.txt", "d.txt"]);
+    click_row(&mut ui, "b.txt", ctrl);
+    assert_eq!(selected_names(&ui), ["d.txt"]);
+    // `Shift+Click` selects from the anchor, which `Ctrl+Click` set.
+    click_row(&mut ui, "a.txt", Modifiers::default());
+    click_row(&mut ui, "c.txt", Modifiers::shift());
+    assert_eq!(selected_names(&ui), ["a.txt", "b.txt", "c.txt"]);
+    // A plain click selects one row again.
+    click_row(&mut ui, "d.txt", Modifiers::default());
+    assert_eq!(selected_names(&ui), ["d.txt"]);
+    // `Shift+Up` extends from the anchor, `Shift+Down` takes back.
+    ui.keys("shift-up shift-up");
+    assert_eq!(selected_names(&ui), ["b.txt", "c.txt", "d.txt"]);
+    ui.keys("shift-down");
+    assert_eq!(selected_names(&ui), ["c.txt", "d.txt"]);
+    // A plain arrow ends the multiple selection.
+    ui.keys("up");
+    assert_eq!(selected_names(&ui).len(), 1);
+    // `Ctrl+A` selects the rows in the folder of the lead.
+    ui.keys("ctrl-a");
+    let all = selected_names(&ui);
+    assert!(
+        all.contains(&"a.txt".to_owned()) && all.contains(&"dir".to_owned()),
+        "{all:?}"
+    );
+    assert!(!all.contains(&"README".to_owned()));
+}
+
+#[gpui_kit::test]
+fn delete_asks_once_for_the_whole_selection(cx: &mut TestAppContext) {
+    let mut ui = multi_select_project(cx, "multi delete");
+    click_row(&mut ui, "a.txt", Modifiers::default());
+    click_row(&mut ui, "c.txt", Modifiers::shift());
+    ui.keys("delete");
+    let asked = ui.window.read_with(&ui.cx, |w, _| {
+        w.delete_dialog.as_ref().map(|d| d.question_text())
+    });
+    assert_eq!(
+        asked.as_deref(),
+        Some("Delete 3 items and everything inside them?")
+    );
+    // Nothing is deleted before the answer; Escape keeps everything.
+    ui.keys("escape");
+    for file in ["a.txt", "b.txt", "c.txt"] {
+        assert!(ui.dir.join(file).is_file(), "{file}");
+    }
+}
+
+#[gpui_kit::test]
+fn copy_and_cut_take_the_whole_selection_and_paste_puts_it_into_the_folder(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = multi_select_project(cx, "multi paste");
+    let dir = ui.dir.clone();
+    click_row(&mut ui, "a.txt", Modifiers::default());
+    click_row(&mut ui, "b.txt", Modifiers::shift());
+    ui.keys("ctrl-x");
+    click_row(&mut ui, "dir", Modifiers::default());
+    ui.keys("ctrl-v");
+    ui.wait("both files in the folder", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.paste_job_is_none())
+    });
+    for file in ["a.txt", "b.txt"] {
+        assert!(dir.join("dir").join(file).is_file(), "{file} arrived");
+        assert!(!dir.join(file).exists(), "{file} left");
+    }
+    // Copy keeps the originals.
+    click_row(&mut ui, "c.txt", Modifiers::default());
+    click_row(&mut ui, "d.txt", Modifiers::shift());
+    ui.keys("ctrl-c");
+    click_row(&mut ui, "dir", Modifiers::default());
+    ui.keys("ctrl-v");
+    ui.wait("both copies", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.paste_job_is_none())
+    });
+    for file in ["c.txt", "d.txt"] {
+        assert!(dir.join("dir").join(file).is_file(), "{file} copied");
+        assert!(dir.join(file).is_file(), "{file} stays");
+    }
+}
+
+#[gpui_kit::test]
+fn a_selection_dropped_on_a_folder_moves_all_and_a_failure_does_not_stop_the_rest(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = multi_select_project(cx, "multi drop");
+    let dir = ui.dir.clone();
+    // The second item is gone (deleted meanwhile): its move fails, the others go on.
+    let paths = vec![dir.join("a.txt"), dir.join("gone.txt"), dir.join("c.txt")];
+    project_event(
+        &mut ui,
+        crate::project_view::ProjectViewEvent::MoveInto {
+            paths,
+            folder: dir.join("dir"),
+        },
+    );
+    ui.wait("the end of the move", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.paste_job_is_none())
+    });
+    for file in ["a.txt", "c.txt"] {
+        assert!(dir.join("dir").join(file).is_file(), "{file} arrived");
+        assert!(!dir.join(file).exists(), "{file} left");
+    }
+    assert!(dir.join("b.txt").is_file());
+}
+
+#[gpui_kit::test]
+fn the_menu_of_a_multiple_selection_leaves_out_what_needs_one_item(cx: &mut TestAppContext) {
+    let mut ui = multi_select_project(cx, "multi menu");
+    click_row(&mut ui, "a.txt", Modifiers::default());
+    click_row(&mut ui, "b.txt", Modifiers::shift());
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let lead = view.read_with(&ui.cx, |v, _| v.selected_path()).unwrap();
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_project_menu(lead, Point::default(), cx);
+        });
+    });
+    let (_, off) = context_menu_entries(&ui).expect("the menu");
+    assert!(off.contains(&"RenameElement".to_owned()), "{off:?}");
+    assert!(!off.contains(&"$Delete".to_owned()), "{off:?}");
+    assert!(!off.contains(&"$Copy".to_owned()), "{off:?}");
+    // `Copy` of the menu takes both files; the path forms give one line each.
+    choose_in_context_menu(&mut ui, "CopyAbsolutePath");
+    let text = ui
+        .cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap();
+    assert_eq!(text.lines().count(), 2, "{text}");
+}
+
 fn read_file(path: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
@@ -5516,7 +5704,7 @@ fn a_copied_file_is_pasted_into_a_folder_and_the_original_stays(cx: &mut TestApp
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(ui.dir.join("a.php"), "<?php // a\n").unwrap();
     let a = ui.dir.join("a.php");
-    project_event(&mut ui, Copy(a));
+    project_event(&mut ui, Copy(vec![a]));
     project_event(&mut ui, Paste(folder.clone()));
     ui.wait("the pasted file", |_| folder.join("a.php").is_file());
     assert_eq!(
@@ -5528,7 +5716,7 @@ fn a_copied_file_is_pasted_into_a_folder_and_the_original_stays(cx: &mut TestApp
     std::fs::create_dir_all(ui.dir.join("lib/inner")).unwrap();
     std::fs::write(ui.dir.join("lib/inner/x.php"), "x").unwrap();
     let lib = ui.dir.join("lib");
-    project_event(&mut ui, Copy(lib));
+    project_event(&mut ui, Copy(vec![lib]));
     project_event(&mut ui, Paste(folder.clone()));
     ui.wait("the pasted folder", |_| {
         folder.join("lib/inner/x.php").is_file()
@@ -5541,7 +5729,7 @@ fn a_name_that_is_taken_asks_for_a_new_one(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "paste conflict", "<?php\n", Settings::default(), true);
     let file = ui.dir.join("a.php");
     std::fs::write(&file, "<?php // a\n").unwrap();
-    project_event(&mut ui, Copy(file.clone()));
+    project_event(&mut ui, Copy(vec![file.clone()]));
     // Pasting onto the file means its folder, which has `a.php` already.
     project_event(&mut ui, Paste(file.clone()));
     let (text, selection, problem) = file_op_state(&ui).expect("the dialog asks");
@@ -5585,7 +5773,7 @@ fn leaving_the_question_of_a_paste_pastes_nothing(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "paste cancel", "<?php\n", Settings::default(), true);
     let file = ui.dir.join("a.php");
     std::fs::write(&file, "a").unwrap();
-    project_event(&mut ui, Copy(file.clone()));
+    project_event(&mut ui, Copy(vec![file.clone()]));
     project_event(&mut ui, Paste(file));
     assert!(file_op_state(&ui).is_some());
     ui.keys("escape");
@@ -5602,7 +5790,7 @@ fn a_cut_file_moves_and_its_tab_follows(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&folder).unwrap();
     open_tabs(&mut ui, &["a.php"]);
     let (old, new) = (ui.dir.join("a.php"), folder.join("a.php"));
-    project_event(&mut ui, Cut(old.clone()));
+    project_event(&mut ui, Cut(vec![old.clone()]));
     project_event(&mut ui, Paste(folder.clone()));
     ui.wait("the moved file", |_| new.is_file() && !old.exists());
     ui.wait("the tab to follow", |ui| editor_paths(ui) == [new.clone()]);
@@ -5619,7 +5807,7 @@ fn a_cut_file_pasted_into_its_own_folder_stays_where_it_is(cx: &mut TestAppConte
     let mut ui = Ui::start(cx, "paste cut same", "<?php\n", Settings::default(), true);
     let file = ui.dir.join("a.php");
     std::fs::write(&file, "a").unwrap();
-    project_event(&mut ui, Cut(file.clone()));
+    project_event(&mut ui, Cut(vec![file.clone()]));
     project_event(&mut ui, Paste(file.clone()));
     assert!(file_op_state(&ui).is_none(), "no question");
     assert_eq!(read_file(&file).as_deref(), Some("a"));
@@ -5631,7 +5819,7 @@ fn nothing_is_pasted_when_the_clipboard_holds_no_files(cx: &mut TestAppContext) 
     let mut ui = Ui::start(cx, "paste other", "<?php\n", Settings::default(), true);
     let file = ui.dir.join("a.php");
     std::fs::write(&file, "a").unwrap();
-    project_event(&mut ui, Copy(file.clone()));
+    project_event(&mut ui, Copy(vec![file.clone()]));
     // Something else is on the clipboard now.
     ui.cx
         .update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hello".to_owned())));
