@@ -69,6 +69,16 @@ fn taken(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
+/// Whether the folder lists an entry under exactly the file name of `target`. A file system that
+/// ignores case lists only the name a file was created with.
+fn listed(folder: &Path, target: &Path) -> bool {
+    let Some(name) = target.file_name() else {
+        return false;
+    };
+    std::fs::read_dir(folder)
+        .is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name() == name))
+}
+
 fn do_move(from: &Path, to: &Path) -> Result<(), MoveError> {
     std::fs::rename(from, to).map_err(|err| MoveError::Failed {
         path: from.to_owned(),
@@ -100,8 +110,9 @@ pub fn rename(root: &Path, path: &Path, new_name: &str) -> Result<PathBuf, MoveE
         .is_some_and(|(new, old)| {
             new.to_string_lossy().to_lowercase() == old.to_string_lossy().to_lowercase()
         });
-    // On a file system that ignores case the old name is the new one; that is not "taken".
-    if taken(&target) && !only_case {
+    // On a file system that ignores case the old name is the new one; that is not "taken". On a
+    // case-sensitive one a sibling that is listed under exactly the new name is another file.
+    if taken(&target) && !(only_case && !listed(parent, &target)) {
         return Err(MoveError::Exists(new_name.to_owned()));
     }
     do_move(path, &target)?;
@@ -290,6 +301,25 @@ mod tests {
         // A folder with its content.
         let folder = rename(&root, &root.join("src"), "lib").unwrap();
         assert!(folder.join("c.php").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_case_only_rename_never_replaces_a_sibling_of_that_name() {
+        let root = project("case-sibling");
+        std::fs::write(root.join("A.php"), "upper").unwrap();
+        if root.join("a.php").metadata().unwrap().len() != 1 {
+            // The file system ignores case: `A.php` was the same file as `a.php`.
+            std::fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        let result = rename(&root, &root.join("A.php"), "a.php");
+        assert!(matches!(result, Err(MoveError::Exists(name)) if name == "a.php"));
+        assert_eq!(std::fs::read_to_string(root.join("a.php")).unwrap(), "a");
+        assert_eq!(
+            std::fs::read_to_string(root.join("A.php")).unwrap(),
+            "upper"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
