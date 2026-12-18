@@ -16,9 +16,15 @@ pub(crate) fn prepare(cli: CliOptions) -> AppOptions {
         }
     };
     let loaded = store.as_ref().map(SettingsStore::load);
+    let mut store = store;
     let settings = match loaded {
         Some(outcome) => {
             log_notice(&outcome.notice);
+            if matches!(outcome.notice, LoadNotice::Unreadable { .. }) {
+                // The file is still there; saving the defaults would replace the user's settings.
+                tracing::warn!("settings will not be saved in this run");
+                store = None;
+            }
             outcome.settings
         }
         None => Settings::default(),
@@ -74,6 +80,9 @@ fn log_notice(notice: &LoadNotice) {
         LoadNotice::Loaded | LoadNotice::Missing => {}
         LoadNotice::Migrated { from } => {
             tracing::info!(from, "settings upgraded from an older format")
+        }
+        LoadNotice::Unreadable { reason } => {
+            tracing::warn!(%reason, "settings were unreadable; started with defaults");
         }
         LoadNotice::Recovered { reason, backup } => {
             tracing::warn!(%reason, backup = ?backup, "settings were unusable; started with defaults");
