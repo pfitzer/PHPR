@@ -29,10 +29,12 @@ impl IgnoreRules {
         vfs: &dyn Vfs,
     ) -> IgnoreRules {
         let mut layers = parent.layers.clone();
-        let mut candidates: Vec<PathBuf> = vec![dir.join(".gitignore")];
+        // Later lines win, and git ranks `.gitignore` above `.git/info/exclude`.
+        let mut candidates: Vec<PathBuf> = Vec::new();
         if is_root {
             candidates.push(dir.join(".git").join("info").join("exclude"));
         }
+        candidates.push(dir.join(".gitignore"));
         let mut builder = GitignoreBuilder::new(dir);
         let mut any = false;
         for file in candidates {
@@ -64,5 +66,39 @@ impl IgnoreRules {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test code")]
+
+    use super::*;
+    use crate::vfs::OsFs;
+
+    #[test]
+    fn gitignore_wins_over_info_exclude() {
+        let root = std::env::temp_dir().join(format!("phpr-ignore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git/info")).unwrap();
+        std::fs::write(
+            root.join(".git/info/exclude"),
+            "x.log
+y.log
+",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(".gitignore"),
+            "!x.log
+z.log
+",
+        )
+        .unwrap();
+        let rules = IgnoreRules::for_directory(&IgnoreRules::none(), &root, true, &OsFs);
+        assert!(!rules.is_ignored(&root.join("x.log"), false));
+        assert!(rules.is_ignored(&root.join("y.log"), false));
+        assert!(rules.is_ignored(&root.join("z.log"), false));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
