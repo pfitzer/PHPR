@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::ignore_rules::IgnoreRules;
 use crate::local_watch::{self, LocalWatch};
@@ -24,6 +24,13 @@ const MAX_DEPTH: usize = 40;
 
 /// Events that arrive within this time are handled together.
 const DEBOUNCE: Duration = Duration::from_millis(200);
+
+/// The longest time events are collected before the index is updated, however busy the file system
+/// is (a build or a dev server writing continuously must not starve the update).
+const MAX_WINDOW: Duration = Duration::from_secs(1);
+
+/// The most directories collected in one window.
+const MAX_CHANGED: usize = 2000;
 
 /// A file of the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,13 +198,11 @@ fn run(shared: &Shared, root: &Path, vfs: &dyn Vfs, watch: bool) {
     while !shared.stop.load(Ordering::Acquire) {
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(first) => {
-                let mut changed: BTreeSet<PathBuf> = BTreeSet::new();
-                changed.insert(directory_of(&first));
-                // Collect what follows in the debounce window.
-                while let Ok(path) = receiver.recv_timeout(DEBOUNCE) {
-                    changed.insert(directory_of(&path));
-                }
+                let changed = collect_changes(&first, &receiver, &shared.stop);
                 for directory in changed {
+                    if shared.stop.load(Ordering::Acquire) {
+                        break;
+                    }
                     update_directory(shared, vfs, root, &directory);
                 }
             }
@@ -207,6 +212,39 @@ fn run(shared: &Shared, root: &Path, vfs: &dyn Vfs, watch: bool) {
     }
     // Ends the watching.
     drop(source);
+}
+
+/// The directories that changed: that of `first` and of what follows in the debounce window. The
+/// window ends after [`DEBOUNCE`] of silence, but also after [`MAX_WINDOW`] or [`MAX_CHANGED`]
+/// directories, and when the index is stopped.
+fn collect_changes(
+    first: &Path,
+    receiver: &Receiver<PathBuf>,
+    stop: &AtomicBool,
+) -> BTreeSet<PathBuf> {
+    collect_within(first, receiver, stop, DEBOUNCE, MAX_WINDOW)
+}
+
+fn collect_within(
+    first: &Path,
+    receiver: &Receiver<PathBuf>,
+    stop: &AtomicBool,
+    debounce: Duration,
+    window: Duration,
+) -> BTreeSet<PathBuf> {
+    let started = Instant::now();
+    let mut changed = BTreeSet::new();
+    changed.insert(directory_of(first));
+    while changed.len() < MAX_CHANGED && started.elapsed() < window && !stop.load(Ordering::Acquire)
+    {
+        match receiver.recv_timeout(debounce) {
+            Ok(path) => {
+                changed.insert(directory_of(&path));
+            }
+            Err(_) => break,
+        }
+    }
+    changed
 }
 
 /// What keeps the events coming.
@@ -320,16 +358,15 @@ fn rules_for(vfs: &dyn Vfs, root: &Path, dir: &Path) -> Option<IgnoreRules> {
 /// Brings the index in line with the current content of `dir`: files that appeared or vanished
 /// directly in it, new subdirectories (scanned recursively) and removed ones.
 fn update_directory(shared: &Shared, vfs: &dyn Vfs, root: &Path, dir: &Path) {
-    let Ok(mut files) = shared.files.write() else {
-        return;
-    };
+    // Everything that reads the file system happens before the lock is taken, so that searches
+    // are only held up for the swap itself.
     let Some(rules) = rules_for(vfs, root, dir) else {
         // Inside an ignored or hidden directory: nothing to do, but forget stale entries.
-        files.retain(|file| !file.path.starts_with(dir));
+        forget_below(shared, dir);
         return;
     };
     let Ok(entries) = vfs.read_dir(dir) else {
-        files.retain(|file| !file.path.starts_with(dir));
+        forget_below(shared, dir);
         return;
     };
     let directory = relative_directory(root, dir);
@@ -349,6 +386,27 @@ fn update_directory(shared: &Shared, vfs: &dyn Vfs, root: &Path, dir: &Path) {
             wanted_files.insert(entry.path.clone());
         }
     }
+    // A subdirectory without any entry is new (or empty): scan it.
+    let unscanned: Vec<PathBuf> = {
+        let Ok(files) = shared.files.read() else {
+            return;
+        };
+        wanted_dirs
+            .iter()
+            .filter(|subdirectory| !files.iter().any(|file| file.path.starts_with(subdirectory)))
+            .cloned()
+            .collect()
+    };
+    let mut scanned = Vec::new();
+    for subdirectory in &unscanned {
+        if shared.stop.load(Ordering::Acquire) {
+            return;
+        }
+        scan_directory(vfs, root, subdirectory, &rules, 1, &mut scanned);
+    }
+    let Ok(mut files) = shared.files.write() else {
+        return;
+    };
     // Forget what is gone: direct files and everything below vanished subdirectories.
     files.retain(|file| match file.path.parent() {
         Some(parent) if parent == dir => wanted_files.contains(&file.path),
@@ -374,14 +432,13 @@ fn update_directory(shared: &Shared, vfs: &dyn Vfs, root: &Path, dir: &Path) {
             });
         }
     }
-    // A subdirectory without any entry is new (or empty): scan it.
-    for subdirectory in wanted_dirs {
-        if !files
-            .iter()
-            .any(|file| file.path.starts_with(&subdirectory))
-        {
-            scan_directory(vfs, root, &subdirectory, &rules, 1, &mut files);
-        }
+    files.append(&mut scanned);
+}
+
+/// Forgets the indexed files at and below `dir`.
+fn forget_below(shared: &Shared, dir: &Path) {
+    if let Ok(mut files) = shared.files.write() {
+        files.retain(|file| !file.path.starts_with(dir));
     }
 }
 
@@ -413,6 +470,48 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_constant_event_stream_still_ends_the_window() {
+        let (sender, receiver) = channel::<PathBuf>();
+        let quit = Arc::new(AtomicBool::new(false));
+        let writer_quit = Arc::clone(&quit);
+        let writer = std::thread::spawn(move || {
+            let mut n = 0;
+            while !writer_quit.load(Ordering::Acquire) {
+                if sender.send(PathBuf::from(format!("/p/d{n}/f"))).is_err() {
+                    break;
+                }
+                n += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let stop = AtomicBool::new(false);
+        let started = Instant::now();
+        let changed = collect_within(
+            Path::new("/p/first"),
+            &receiver,
+            &stop,
+            Duration::from_millis(200),
+            Duration::from_millis(300),
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(changed.len() > 1);
+        // A stopped index does not collect at all.
+        stop.store(true, Ordering::Release);
+        let started = Instant::now();
+        let changed = collect_within(
+            Path::new("/p/first"),
+            &receiver,
+            &stop,
+            Duration::from_millis(200),
+            Duration::from_secs(60),
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(changed.len(), 1);
+        quit.store(true, Ordering::Release);
+        writer.join().expect("writer thread");
     }
 
     fn wait_until(what: &str, condition: impl Fn() -> bool) {
