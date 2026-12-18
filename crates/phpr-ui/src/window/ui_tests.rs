@@ -1512,6 +1512,64 @@ fn a_binary_file_is_not_shown_as_text_and_is_never_written(cx: &mut TestAppConte
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
 }
 
+/// Opens the `+` menu of the Database window at `x`, and its submenu `Data Source`.
+fn open_data_source_submenu(ui: &mut Ui, x: f32) {
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_data_source_menu(point(px(x), px(100.0)), cx);
+        });
+    });
+    ui.keys("down right");
+    ui.cx.run_until_parked();
+    // The popups measure themselves while they are painted, and the next frame puts the submenu
+    // on its side; a test has to ask for the frames.
+    let size = ui.cx.update(|w, _| w.viewport_size());
+    for _ in 0..2 {
+        ui.cx.simulate_resize(size);
+        ui.cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn a_submenu_at_the_right_edge_opens_to_the_left_and_stays_in_the_window(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "submenu edge",
+        "<?php
+",
+    );
+    ui.cx.simulate_resize(size(px(800.0), px(600.0)));
+    ui.cx.run_until_parked();
+    open_data_source_submenu(&mut ui, 700.0);
+    let parent = ui.cx.debug_bounds("menu-popup-0").expect("the menu");
+    let submenu = ui.cx.debug_bounds("menu-popup-1").expect("the submenu");
+    assert!(submenu.right() <= px(800.0) + px(1.0), "{submenu:?}");
+    assert!(
+        submenu.right() <= parent.left() + px(2.0),
+        "left of {parent:?}: {submenu:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_submenu_with_room_on_the_right_opens_there(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "submenu room",
+        "<?php
+",
+    );
+    ui.cx.simulate_resize(size(px(1000.0), px(600.0)));
+    ui.cx.run_until_parked();
+    open_data_source_submenu(&mut ui, 100.0);
+    let parent = ui.cx.debug_bounds("menu-popup-0").expect("the menu");
+    let submenu = ui.cx.debug_bounds("menu-popup-1").expect("the submenu");
+    assert!(
+        submenu.left() >= parent.right() - px(2.0),
+        "{parent:?} {submenu:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn a_test_runs_with_its_runner_as_a_tree_and_failed_tests_run_again(cx: &mut TestAppContext) {
     let (settings, dir) = test_project("tests-run");

@@ -168,6 +168,8 @@ pub struct MainWindow {
     focus: FocusHandle,
     main_menu: MainMenu,
     navigator: MenuNavigator,
+    /// Where the popups of the shown menu were drawn, for the side its submenus open on.
+    menu_sides: std::rc::Rc<std::cell::RefCell<menu_bar::MenuSides>>,
     /// The open branch popup.
     branch_menu: Option<branch_menu::BranchMenu>,
     /// The open `Pull` dialog.
@@ -567,6 +569,7 @@ impl MainWindow {
             focus,
             main_menu,
             navigator: MenuNavigator::new(),
+            menu_sides: std::rc::Rc::default(),
             context_menu: None,
             new_element: None,
             git_tabs: git_tabs::GitTabs::default(),
