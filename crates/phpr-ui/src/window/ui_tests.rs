@@ -1417,6 +1417,101 @@ fn runner_args_written(dir: &std::path::Path) -> bool {
     runner_args(dir).ends_with('\n')
 }
 
+/// A PNG file that has only a header: enough for its size, not for drawing.
+fn png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+    bytes.extend(b"IHDR");
+    bytes.extend(width.to_be_bytes());
+    bytes.extend(height.to_be_bytes());
+    bytes.extend([8, 6, 0, 0, 0]);
+    bytes
+}
+
+#[gpui_kit::test]
+fn an_image_opens_in_the_viewer_and_is_never_written_as_text(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "image viewer",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let file = ui.dir.join("pixel.png");
+    let bytes = png_header(640, 480);
+    std::fs::write(&file, &bytes).unwrap();
+    let (window, opened) = (ui.window.clone(), file.clone());
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&opened, w, cx));
+    });
+    ui.wait("the image tab", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).path() == Some(opened.as_path()))
+        })
+    });
+    let editor = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.active_editor().cloned())
+        .unwrap();
+    assert!(editor.read_with(&ui.cx, |e, _| e.is_image()));
+    assert_eq!(ui.text(), "");
+    // The zoom actions of PhpStorm and the keys of the region actions step through the zoom.
+    let zoom = |ui: &Ui| editor.read_with(&ui.cx, |e, _| e.image_zoom());
+    assert_eq!(zoom(&ui), Some(crate::media::Zoom::Fit));
+    ui.cx.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.perform("Images.Editor.ActualSize", cx);
+        });
+    });
+    assert_eq!(zoom(&ui), Some(crate::media::Zoom::Factor(1.0)));
+    ui.cx.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.perform("ExpandRegion", cx);
+        });
+    });
+    assert_eq!(zoom(&ui), Some(crate::media::Zoom::Factor(1.5)));
+    ui.cx.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.perform("Images.Editor.FitZoomToWindow", cx);
+        });
+    });
+    assert_eq!(zoom(&ui), Some(crate::media::Zoom::Fit));
+    // Typing and saving leave the file as it is.
+    ui.type_text("x");
+    ui.keys("ctrl-s");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+}
+
+#[gpui_kit::test]
+fn a_binary_file_is_not_shown_as_text_and_is_never_written(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "binary file",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let file = ui.dir.join("data.bin");
+    let bytes = b"MZ   binary".to_vec();
+    std::fs::write(&file, &bytes).unwrap();
+    let (window, opened) = (ui.window.clone(), file.clone());
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&opened, w, cx));
+    });
+    ui.wait("the tab of the binary file", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).path() == Some(opened.as_path()))
+        })
+    });
+    assert_eq!(ui.text(), "");
+    ui.type_text("x");
+    ui.keys("ctrl-s");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+}
+
 #[gpui_kit::test]
 fn a_test_runs_with_its_runner_as_a_tree_and_failed_tests_run_again(cx: &mut TestAppContext) {
     let (settings, dir) = test_project("tests-run");

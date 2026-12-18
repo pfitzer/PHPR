@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{AppContext as _, Context, Entity, ScrollHandle, Window};
 use phpr_editor::TextChange;
-use phpr_project::{LoadedFile, project_key, read_file};
+use phpr_project::{LoadedFile, project_key};
 use phpr_settings::{SavedEditors, SavedGroup, SavedLayout, SavedTab};
 
 use super::MainWindow;
@@ -199,7 +199,9 @@ impl MainWindow {
         }
         cx.spawn_in(window, async move |this, cx| {
             let source = path.clone();
-            let result = cx.background_spawn(async move { read_file(&source) }).await;
+            let result = cx
+                .background_spawn(async move { crate::media::read_for_editor(&source) })
+                .await;
             this.update_in(cx, |this, window, cx| {
                 this.opening.remove(&path);
                 match result {
@@ -398,7 +400,11 @@ impl MainWindow {
                         .map(|group| {
                             group
                                 .into_iter()
-                                .map(|path| read_file(&path).ok().map(|file| (path, file)))
+                                .map(|path| {
+                                    crate::media::read_for_editor(&path)
+                                        .ok()
+                                        .map(|file| (path, file))
+                                })
                                 .collect::<Vec<_>>()
                         })
                         .collect::<Vec<_>>()
