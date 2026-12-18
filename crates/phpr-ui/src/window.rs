@@ -19,7 +19,7 @@ use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
 use phpr_lsp::{Location, ServerSet};
 use phpr_project::{
     FileIndex, LoadedFile, Pattern, Project, SearchEvent, SearchFile, SearchHandle, SearchQuery,
-    read_file, replace_in_file, start_search,
+    replace_in_file, start_search,
 };
 use phpr_settings::LayoutState;
 
@@ -1254,7 +1254,9 @@ impl MainWindow {
                 // Reading (and decoding) runs off the UI thread; the tab appears when it is done.
                 cx.spawn_in(window, async move |this, cx| {
                     let source = target.clone();
-                    let result = cx.background_spawn(async move { read_file(&source) }).await;
+                    let result = cx
+                        .background_spawn(async move { crate::media::read_for_editor(&source) })
+                        .await;
                     this.update_in(cx, |this, window, cx| {
                         this.opening.remove(&target);
                         match result {
