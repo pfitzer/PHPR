@@ -11,6 +11,7 @@ use gpui_kit::gpui::{
 use phpr_terminal::{Choice, Launch, Section, detect, docker_section, menu};
 
 use super::{MainWindow, color, home_directory};
+use crate::terminal_links::Target;
 use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::text_field::TextField;
 
@@ -102,6 +103,18 @@ impl MainWindow {
             .unwrap_or_else(|| PathBuf::from("."))
     }
 
+    /// `Ctrl+Click` on a link of the terminal: a URL opens in the browser, a file in the editor at
+    /// the place the text names.
+    fn open_terminal_link(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            Target::Url(url) => cx.open_url(url),
+            Target::File { path, line, column } => {
+                self.pending_goto = Some((path.clone(), *line, *column));
+                self.open_file(path, window, cx);
+            }
+        }
+    }
+
     fn add_terminal_tab(
         &mut self,
         directory: PathBuf,
@@ -116,6 +129,7 @@ impl MainWindow {
                 this.close_terminal_view(view.entity_id(), window, cx);
             }
             TerminalEvent::ContextMenu(position) => this.open_terminal_menu(*position, cx),
+            TerminalEvent::OpenLink(target) => this.open_terminal_link(target, window, cx),
         })
         .detach();
         let base = choice.as_ref().map_or(DEFAULT_NAME, |c| c.tab.as_str());
