@@ -40,6 +40,10 @@ License of every icon below: ISC (Lucide); icons derived from Feather are MIT. B
 
 Git console toolbar: `text-wrap`, `arrow-down-to-line`, `trash`.
 
+Branch popup: `star` (favorite), `tag` (checked out branch), `plus` (`New Branch...`),
+`chevrons-down-up` (fold all groups). Image viewer toolbar: `grid-2x2` (transparency chessboard),
+`zoom-in`, `zoom-out`, `scan` (fit to window).
+
 Stripe icons are 20 px, tree and tab icons 16 px. In the tree, a focused selection tints the icon
 like its text and ignored files are greyed out.
 

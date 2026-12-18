@@ -30,6 +30,8 @@ alacritty_terminal = "=0.26.0"
 anyhow = "1.0.105"
 base64 = "0.23.1"
 chardetng = "1.0.0"
+# Image sizes from the header, for the image viewer.
+imagesize = "0.15.0"
 encoding_rs = "0.8.44"
 ignore = "0.4.35"
 jiff = "1.1.0"

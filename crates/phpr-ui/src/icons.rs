@@ -34,18 +34,25 @@ icon_assets!(
         Folder,
         GitBranch,
         GitCommitHorizontal,
+        Grid2x2,
         Hash,
         RotateCcwClock,
         ListTree,
         Minus,
         Play,
+        Plus,
         RedoDot,
+        Scan,
         Search,
         Square,
         SquareTerminal,
+        Star,
+        Tag,
         TextWrap,
         Trash,
         X,
+        ZoomIn,
+        ZoomOut,
     ]
 );
 
@@ -201,6 +208,19 @@ mod tests {
         }
         assert_embedded(IconName::ChevronDown);
         assert_embedded(IconName::ChevronRight);
+        // The branch popup and the image viewer.
+        for name in [
+            IconName::ChevronsDownUp,
+            IconName::Grid2x2,
+            IconName::Plus,
+            IconName::Scan,
+            IconName::Star,
+            IconName::Tag,
+            IconName::ZoomIn,
+            IconName::ZoomOut,
+        ] {
+            assert_embedded(name);
+        }
     }
 
     #[test]
