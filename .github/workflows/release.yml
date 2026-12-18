@@ -129,7 +129,8 @@ jobs:
           test -x "$work/home/.local/bin/phpr"
       - name: The AppImage is there and holds the same program
         run: |
-          dist=target/package-linux/dist
+          # Absolute: the extraction below runs in another folder.
+          dist="$PWD/target/package-linux/dist"
           image="$(ls "$dist"/PHPR-*-linux-x86_64.AppImage)"
           test -x "$image"
           grep -q "AppImage" "$dist/SHA256SUMS-linux.txt"
