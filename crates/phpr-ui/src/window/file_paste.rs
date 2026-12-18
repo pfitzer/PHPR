@@ -17,15 +17,14 @@ pub(super) struct PasteJob {
     remaining: Vec<PathBuf>,
     /// The last file that arrived, to show in the tree.
     last: Option<PathBuf>,
+    /// What went wrong with single files; the others went on.
+    failures: Vec<String>,
 }
 
 impl MainWindow {
-    /// `Cut` or `Copy` of the selected file or folder.
-    pub(super) fn copy_files(&mut self, path: PathBuf, cut: bool, cx: &mut Context<Self>) {
-        let copied = Copied {
-            paths: vec![path],
-            cut,
-        };
+    /// `Cut` or `Copy` of the selected files and folders.
+    pub(super) fn copy_files(&mut self, paths: Vec<PathBuf>, cut: bool, cx: &mut Context<Self>) {
+        let copied = Copied { paths, cut };
         file_clipboard::write(cx, &copied);
         self.file_clipboard = Some(copied);
         cx.notify();
@@ -57,6 +56,28 @@ impl MainWindow {
             cut: source.cut,
             remaining: source.paths,
             last: None,
+            failures: Vec::new(),
+        });
+        self.paste_next(window, cx);
+    }
+
+    /// Moves files and folders into `folder`, as a paste of a cut does: the drop of a selection.
+    pub(super) fn move_into_folder(
+        &mut self,
+        paths: Vec<PathBuf>,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.paste_job.is_some() || self.file_op_dialog.is_some() {
+            return;
+        }
+        self.paste_job = Some(PasteJob {
+            folder,
+            cut: true,
+            remaining: paths,
+            last: None,
+            failures: Vec::new(),
         });
         self.paste_next(window, cx);
     }
@@ -127,8 +148,11 @@ impl MainWindow {
             this.update_in(cx, |this, window, cx| match result {
                 Ok(new_path) => this.paste_item_done(&source, &new_path, cut, window, cx),
                 Err(err) => {
-                    this.paste_job = None;
-                    this.show_message(err.to_string(), cx);
+                    // The other files still go.
+                    if let Some(job) = &mut this.paste_job {
+                        job.failures.push(err.to_string());
+                    }
+                    this.paste_next(window, cx);
                 }
             })
             .ok();
@@ -159,8 +183,12 @@ impl MainWindow {
         let Some(job) = self.paste_job.take() else {
             return;
         };
-        if job.cut {
+        // A cut is used up, unless something stayed where it was.
+        if job.cut && job.failures.is_empty() {
             self.file_clipboard = None;
+        }
+        if !job.failures.is_empty() {
+            self.show_message(job.failures.join("; "), cx);
         }
         if let Some(last) = job.last {
             self.project_view.update(cx, |view, cx| {

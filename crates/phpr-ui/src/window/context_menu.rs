@@ -329,6 +329,16 @@ fn changed_option(action: &str, mut options: ProjectViewSettings) -> Option<Proj
 }
 
 /// PhpStorm's menu of the Project view, with the entries PHPR can perform, in its order.
+/// The entries of the Project view's menu that need exactly one item.
+const SINGLE_ITEM_ACTIONS: [&str; 6] = [
+    "RenameElement",
+    "FindInPath",
+    "ReplaceInPath",
+    "Vcs.ShowTabbedFileHistory",
+    "Terminal.OpenInTerminal",
+    "RevealIn",
+];
+
 fn project_menu() -> MainMenu {
     MainMenu {
         menus: vec![Menu {
@@ -610,6 +620,11 @@ impl MainWindow {
         if WslPath::parse(&path).is_none() {
             unavailable.push(ActionId::new("PHPR.CopyWslPath"));
         }
+        // What needs exactly one item is not offered for several.
+        if self.project_selection(&path, cx).len() > 1 {
+            unavailable.extend(SINGLE_ITEM_ACTIONS.iter().map(|id| ActionId::new(id)));
+            unavailable.extend(TEMPLATE_ACTIONS.iter().map(|(id, _)| ActionId::new(id)));
+        }
         self.context_menu = Some(ContextMenu {
             menu,
             navigator,
@@ -619,6 +634,17 @@ impl MainWindow {
             texts: Vec::new(),
         });
         cx.notify();
+    }
+
+    /// The files and folders a menu of the Project view acts on: the selection if `path` is in
+    /// it, else `path` alone.
+    fn project_selection(&self, path: &Path, cx: &Context<Self>) -> Vec<PathBuf> {
+        let view = self.project_view.read(cx);
+        if view.in_selection(path) {
+            view.selected_paths()
+        } else {
+            vec![path.to_owned()]
+        }
     }
 
     /// Opens the menu of a file of the Commit window's Changes tree (`path` is its path in the
@@ -1083,6 +1109,7 @@ impl MainWindow {
         };
         let root = self.project_view.read(cx).project_root();
         let directory = path.is_dir();
+        let selection = self.project_selection(&path, cx);
         match action.as_str() {
             "FindInPath" | "ReplaceInPath" => {
                 let mode = if action.as_str() == "FindInPath" {
@@ -1096,14 +1123,22 @@ impl MainWindow {
                 self.last_find.file_mask = previous;
             }
             "ShowBookmarks" => self.open_bookmarks(window, cx),
-            "$Delete" => self.ask_delete(path.clone(), window, cx),
+            "$Delete" => self.ask_delete_many(selection, window, cx),
             "RenameElement" => self.ask_rename(path.clone(), window, cx),
-            "$Cut" => self.copy_files(path.clone(), true, cx),
-            "$Copy" => self.copy_files(path.clone(), false, cx),
+            "$Cut" => self.copy_files(selection, true, cx),
+            "$Copy" => self.copy_files(selection, false, cx),
             "$Paste" => self.paste_files(&path, window, cx),
             "CopyAbsolutePath" | "CopyFileName" | "CopyContentRootPath" | "PHPR.CopyWslPath" => {
-                if let Some(text) = copied_text(action.as_str(), &path, root.as_deref()) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                // One line for every item of the selection.
+                let lines: Vec<String> = selection
+                    .iter()
+                    .filter_map(|item| copied_text(action.as_str(), item, root.as_deref()))
+                    .collect();
+                if !lines.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(lines.join(
+                        "
+",
+                    )));
                 }
             }
             "Vcs.ShowTabbedFileHistory" => self.show_file_history(&path, window, cx),

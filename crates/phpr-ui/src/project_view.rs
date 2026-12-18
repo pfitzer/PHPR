@@ -4,6 +4,7 @@
 //! watcher that observes the expanded directories.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -11,8 +12,8 @@ use std::time::{Duration, SystemTime};
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
     AppContext as _, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
-    Rgba, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Render, Rgba, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
     UniformListScrollHandle, Window, canvas, div, point, px, uniform_list,
 };
 use phpr_project::{EntryKind, Project, ProjectWatcher, Row, SortBy, Sorting};
@@ -36,24 +37,24 @@ pub(crate) enum ProjectViewEvent {
     OpenFile(PathBuf),
     /// A single click on a file, with `Open Files with Single Click`: opens it as a preview.
     OpenPreview(PathBuf),
-    /// `Delete` on the selected file or folder.
-    Delete(PathBuf),
+    /// `Delete` on the selection.
+    Delete(Vec<PathBuf>),
     /// `Shift+F6` on the selected file or folder.
     Rename(PathBuf),
-    /// `Ctrl+X` on the selected file or folder.
-    Cut(PathBuf),
-    /// `Ctrl+C` on the selected file or folder.
-    Copy(PathBuf),
+    /// `Ctrl+X` on the selection.
+    Cut(Vec<PathBuf>),
+    /// `Ctrl+C` on the selection.
+    Copy(Vec<PathBuf>),
     /// `Ctrl+V`: paste into the selected folder, or the folder of the selected file.
     Paste(PathBuf),
-    /// `Ctrl+Shift+C`: the absolute path of the selected file or folder as text.
-    CopyPath(PathBuf),
-    /// `F6` on the selected file or folder.
-    Move(PathBuf),
-    /// A file or folder was dropped on a folder.
+    /// `Ctrl+Shift+C`: the absolute paths of the selection as text, one per line.
+    CopyPath(Vec<PathBuf>),
+    /// `F6` on the selection.
+    Move(Vec<PathBuf>),
+    /// Files and folders were dropped on a folder.
     MoveInto {
-        /// What was dragged.
-        path: PathBuf,
+        /// What was dragged: the whole selection if a selected row was.
+        paths: Vec<PathBuf>,
         /// Where it was dropped.
         folder: PathBuf,
     },
@@ -129,9 +130,9 @@ fn matching_rows(rows: &[Row], text: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The file or folder being dragged in the tree.
+/// The files and folders being dragged in the tree: the selection, if the row dragged is in it.
 #[derive(Clone)]
-struct DraggedPath(PathBuf);
+struct DraggedPaths(Vec<PathBuf>);
 
 /// What follows the mouse while something is dragged.
 struct DragGhost {
@@ -156,13 +157,38 @@ fn drop_moves(dragged: &Path, folder: &Path) -> bool {
     dragged.parent() != Some(folder) && !folder.starts_with(dragged)
 }
 
+/// What dropping `dragged` on `folder` moves: everything that goes somewhere else.
+fn dropped_on(dragged: &[PathBuf], folder: &Path) -> Vec<PathBuf> {
+    dragged
+        .iter()
+        .filter(|path| drop_moves(path, folder))
+        .cloned()
+        .collect()
+}
+
+/// The text a drag shows: the name of one item, else how many there are.
+fn ghost_text(names: &[String]) -> String {
+    match names {
+        [one] => one.clone(),
+        many => format!("{} items", many.len()),
+    }
+}
+
 /// The file tree.
 pub(crate) struct ProjectView {
     theme: Theme,
     project: Option<Project>,
     watcher: Option<ProjectWatcher>,
     rows: Vec<Row>,
+    /// The lead of the selection: the row with the caret.
     selected: Option<PathBuf>,
+    /// All selected rows including the lead, while there are several; else empty.
+    marked: HashSet<PathBuf>,
+    /// Where a range with `Shift` starts.
+    anchor: Option<PathBuf>,
+    /// A click on a selected row of a multiple selection selects only that row, but only when the
+    /// button comes up without a drag.
+    release_to: Option<PathBuf>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     /// The Git status of the changed files.
@@ -191,6 +217,9 @@ impl ProjectView {
             watcher: None,
             rows: Vec::new(),
             selected: None,
+            marked: HashSet::new(),
+            anchor: None,
+            release_to: None,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             statuses: FileStatuses::default(),
@@ -234,7 +263,8 @@ impl ProjectView {
             return;
         };
         project.collapse_all();
-        self.selected = Some(project.root().to_owned());
+        let root = project.root().to_owned();
+        self.select_only(root);
         self.rebuild();
         self.scroll_to_selection();
         cx.notify();
@@ -297,8 +327,9 @@ impl ProjectView {
                 None
             }
         };
-        self.selected = Some(project.root().to_owned());
+        let root = project.root().to_owned();
         self.project = Some(project);
+        self.select_only(root);
         self.rebuild();
         cx.notify();
     }
@@ -308,6 +339,8 @@ impl ProjectView {
         self.search = None;
         self.watcher = None;
         self.selected = None;
+        self.marked.clear();
+        self.anchor = None;
         self.project = None;
         self.rebuild();
         cx.notify();
@@ -373,9 +406,94 @@ impl ProjectView {
             .is_some_and(|project| project.expanded_directories().iter().any(|dir| dir == path))
     }
 
-    /// The file or folder under the selection.
+    /// The file or folder under the caret of the selection.
     pub(crate) fn selected_path(&self) -> Option<PathBuf> {
         self.selected.clone()
+    }
+
+    /// What an action takes of the selection: all selected files and folders in the order of the
+    /// tree, those inside another selected folder left out.
+    pub(crate) fn selected_paths(&self) -> Vec<PathBuf> {
+        if self.marked.len() > 1 {
+            crate::tree_selection::top_most(&self.rows, &self.marked)
+        } else {
+            self.selected.iter().cloned().collect()
+        }
+    }
+
+    /// Whether the row is part of the selection.
+    pub(crate) fn in_selection(&self, path: &Path) -> bool {
+        self.is_selected(path)
+    }
+
+    fn is_selected(&self, path: &Path) -> bool {
+        self.selected.as_deref() == Some(path) || self.marked.contains(path)
+    }
+
+    /// Selects this one row.
+    fn select_only(&mut self, path: PathBuf) {
+        self.marked.clear();
+        self.anchor = Some(path.clone());
+        self.selected = Some(path);
+    }
+
+    /// `Ctrl+Click`: adds the row to the selection, or takes it out again.
+    fn toggle_selected(&mut self, path: &Path) {
+        if self.marked.len() <= 1 {
+            self.marked = self.selected.iter().cloned().collect();
+        }
+        if !self.marked.remove(path) {
+            self.marked.insert(path.to_owned());
+            self.selected = Some(path.to_owned());
+        } else if self.selected.as_deref() == Some(path) {
+            // The lead goes to the row that is selected last in the tree.
+            self.selected = self
+                .rows
+                .iter()
+                .rev()
+                .map(|row| &row.path)
+                .find(|candidate| self.marked.contains(*candidate))
+                .cloned();
+        }
+        self.anchor = Some(path.to_owned());
+        if self.marked.len() <= 1
+            && let Some(only) = self.marked.drain().next()
+        {
+            self.selected = Some(only);
+        }
+    }
+
+    /// `Shift+Click` and `Shift+Up/Down`: selects the rows from the anchor to `path`; with `add`
+    /// (`Ctrl+Shift`) what was selected stays.
+    fn extend_to(&mut self, path: &Path, add: bool) {
+        let anchor = self.anchor.clone().or_else(|| self.selected.clone());
+        let Some(anchor) = anchor else {
+            return;
+        };
+        let range = crate::tree_selection::range(&self.rows, &anchor, path);
+        if range.is_empty() {
+            return;
+        }
+        if !add || self.marked.len() <= 1 {
+            self.marked.clear();
+        }
+        self.marked.extend(range);
+        self.anchor = Some(anchor);
+        self.selected = Some(path.to_owned());
+        if self.marked.len() <= 1 {
+            self.marked.clear();
+        }
+    }
+
+    /// `Ctrl+A`: all the rows in the folder of the lead.
+    fn select_siblings(&mut self) {
+        let Some(lead) = self.selected.clone() else {
+            return;
+        };
+        let siblings = crate::tree_selection::siblings(&self.rows, &lead);
+        if siblings.len() > 1 {
+            self.marked = siblings.into_iter().collect();
+        }
     }
 
     /// Selects the file in the tree and expands its ancestors.
@@ -384,7 +502,7 @@ impl ProjectView {
             return;
         };
         if project.reveal(path) {
-            self.selected = Some(path.to_owned());
+            self.select_only(path.to_owned());
             self.rebuild();
             self.scroll_to_selection();
             cx.notify();
@@ -400,13 +518,23 @@ impl ProjectView {
         if let Some(watcher) = &mut self.watcher {
             watcher.set_directories(&project.expanded_directories());
         }
-        // Keep the selection on a row that still exists.
+        // Keep the selection on rows that still exist.
         if self
             .selected
             .as_ref()
             .is_none_or(|path| !self.rows.iter().any(|row| &row.path == path))
         {
-            self.selected = self.rows.first().map(|row| row.path.clone());
+            let first = self.rows.first().map(|row| row.path.clone());
+            self.marked.clear();
+            self.anchor = first.clone();
+            self.selected = first;
+        } else if !self.marked.is_empty() {
+            let rows = &self.rows;
+            self.marked
+                .retain(|path| rows.iter().any(|row| &row.path == path));
+            if self.marked.len() <= 1 {
+                self.marked.clear();
+            }
         }
     }
 
@@ -423,7 +551,8 @@ impl ProjectView {
 
     fn select_index(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(row) = self.rows.get(index) {
-            self.selected = Some(row.path.clone());
+            let path = row.path.clone();
+            self.select_only(path);
             self.scroll.scroll_to_item(index, ScrollStrategy::Top);
             cx.notify();
         }
@@ -564,10 +693,16 @@ impl ProjectView {
         }
         // The clipboard keys.
         if m.control && !m.alt && !m.platform {
+            let paths = self.selected_paths();
             let event = match (event.keystroke.key.as_str(), m.shift) {
-                ("x", false) => self.selected.clone().map(ProjectViewEvent::Cut),
-                ("c", false) => self.selected.clone().map(ProjectViewEvent::Copy),
-                ("c", true) => self.selected.clone().map(ProjectViewEvent::CopyPath),
+                ("a", false) => {
+                    self.select_siblings();
+                    cx.notify();
+                    return true;
+                }
+                ("x", false) if !paths.is_empty() => Some(ProjectViewEvent::Cut(paths)),
+                ("c", false) if !paths.is_empty() => Some(ProjectViewEvent::Copy(paths)),
+                ("c", true) if !paths.is_empty() => Some(ProjectViewEvent::CopyPath(paths)),
                 ("v", false) => self.selected.clone().map(ProjectViewEvent::Paste),
                 _ => None,
             };
@@ -578,19 +713,42 @@ impl ProjectView {
         }
         // `Rename...` and `Move...`, the keys of the refactorings.
         if event.keystroke.key == "f6" && !m.control && !m.alt && !m.platform {
-            if let Some(path) = self.selected.clone() {
-                cx.emit(if m.shift {
-                    ProjectViewEvent::Rename(path)
-                } else {
-                    ProjectViewEvent::Move(path)
-                });
+            if m.shift {
+                if let Some(path) = self.selected.clone() {
+                    cx.emit(ProjectViewEvent::Rename(path));
+                }
+            } else {
+                let paths = self.selected_paths();
+                if !paths.is_empty() {
+                    cx.emit(ProjectViewEvent::Move(paths));
+                }
             }
             return true;
         }
         if event.keystroke.key == "delete" && !m.modified() {
-            if let Some(path) = self.selected.clone() {
-                cx.emit(ProjectViewEvent::Delete(path));
+            let paths = self.selected_paths();
+            if !paths.is_empty() {
+                cx.emit(ProjectViewEvent::Delete(paths));
             }
+            return true;
+        }
+        // `Shift+Up/Down` extends the selection from the anchor.
+        if m.shift
+            && !m.control
+            && !m.alt
+            && !m.platform
+            && matches!(event.keystroke.key.as_str(), "up" | "down")
+            && let Some(index) = self.selected_index()
+        {
+            let target = if event.keystroke.key == "down" {
+                (index + 1).min(self.rows.len() - 1)
+            } else {
+                index.saturating_sub(1)
+            };
+            let path = self.rows[target].path.clone();
+            self.extend_to(&path, false);
+            self.scroll.scroll_to_item(target, ScrollStrategy::Nearest);
+            cx.notify();
             return true;
         }
         // Typing starts the speed search.
@@ -653,7 +811,7 @@ impl ProjectView {
         let Some(row) = self.rows.get(index) else {
             return div().into_any_element();
         };
-        let selected = self.selected.as_ref() == Some(&row.path);
+        let selected = self.is_selected(&row.path);
         let is_dir = row.kind == EntryKind::Directory;
         let chevron = match (is_dir, row.expanded) {
             (true, true) => Some(IconName::ChevronDown),
@@ -689,6 +847,7 @@ impl ProjectView {
         }
         let mut element = div()
             .id(SharedString::from(format!("row-{index}")))
+            .debug_selector(move || format!("row-{index}"))
             .flex()
             .flex_row()
             .items_center()
@@ -700,7 +859,13 @@ impl ProjectView {
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
-                    this.selected = Some(menu_path.clone());
+                    // A row outside the selection becomes the selection; the menu then acts on
+                    // it. A row inside keeps it.
+                    if !this.is_selected(&menu_path) {
+                        this.select_only(menu_path.clone());
+                    } else {
+                        this.selected = Some(menu_path.clone());
+                    }
                     cx.emit(ProjectViewEvent::ContextMenu(
                         menu_path.clone(),
                         event.position,
@@ -712,11 +877,34 @@ impl ProjectView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
-                    this.selected = Some(path.clone());
                     this.search = None;
+                    this.release_to = None;
+                    let m = event.modifiers;
                     let target = path.clone();
-                    this.clicked(&target, event.click_count, cx);
+                    if m.shift {
+                        // A range; with `Ctrl` as well it is added to what is selected.
+                        this.extend_to(&target, m.control || m.platform);
+                    } else if m.control || m.platform {
+                        this.toggle_selected(&target);
+                    } else if this.marked.len() > 1 && this.marked.contains(&target) {
+                        // Maybe the start of a drag of the whole selection: it is narrowed to
+                        // this row when the button comes up.
+                        this.selected = Some(target.clone());
+                        this.release_to = Some(target.clone());
+                    } else {
+                        this.select_only(target.clone());
+                        this.clicked(&target, event.click_count, cx);
+                    }
                     cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _event: &MouseUpEvent, _window, cx| {
+                    if let Some(path) = this.release_to.take() {
+                        this.select_only(path);
+                        cx.notify();
+                    }
                 }),
             )
             .child(
@@ -730,7 +918,7 @@ impl ProjectView {
                         MouseButton::Left,
                         cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                             window.focus(&this.focus, cx);
-                            this.selected = Some(chevron_path.clone());
+                            this.select_only(chevron_path.clone());
                             let target = chevron_path.clone();
                             this.toggle(&target, cx);
                             cx.stop_propagation();
@@ -758,9 +946,24 @@ impl ProjectView {
                     }),
             );
         // Dragging a row onto a folder (or onto a file, which means its folder) moves it there.
-        let dragged = DraggedPath(row.path.clone());
+        // Dragging a selected row takes the whole selection along.
+        let (dragged_paths, dragged_names) =
+            if self.marked.len() > 1 && self.marked.contains(&row.path) {
+                let paths = self.selected_paths();
+                let names = paths
+                    .iter()
+                    .map(|path| {
+                        path.file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                    })
+                    .collect();
+                (paths, names)
+            } else {
+                (vec![row.path.clone()], vec![row.name.clone()])
+            };
+        let dragged = DraggedPaths(dragged_paths);
         let ghost = (
-            SharedString::from(row.name.clone()),
+            SharedString::from(ghost_text(&dragged_names)),
             color(ui.selection_background),
             color(ui.selection_foreground),
         );
@@ -781,18 +984,20 @@ impl ProjectView {
                 })
             })
             .on_drop(
-                cx.listener(move |_this, dragged: &DraggedPath, _window, cx| {
-                    if let Some(folder) = &target
-                        && drop_moves(&dragged.0, folder)
-                    {
-                        cx.emit(ProjectViewEvent::MoveInto {
-                            path: dragged.0.clone(),
-                            folder: folder.clone(),
-                        });
+                cx.listener(move |this, dragged: &DraggedPaths, _window, cx| {
+                    this.release_to = None;
+                    if let Some(folder) = &target {
+                        let paths = dropped_on(&dragged.0, folder);
+                        if !paths.is_empty() {
+                            cx.emit(ProjectViewEvent::MoveInto {
+                                paths,
+                                folder: folder.clone(),
+                            });
+                        }
                     }
                 }),
             )
-            .drag_over::<DraggedPath>(move |style, _, _, _| style.bg(hover));
+            .drag_over::<DraggedPaths>(move |style, _, _, _| style.bg(hover));
         let status = self.statuses.get(&row.path);
         let foreground = match status {
             Some(&status) if !is_dir => self.theme.file_status_color(status),
