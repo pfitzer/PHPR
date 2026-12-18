@@ -4557,6 +4557,49 @@ fn right_click_terminal(ui: &mut Ui) {
     });
 }
 
+#[gpui_kit::test]
+fn a_file_link_of_the_terminal_opens_the_file_at_the_line(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "terminal-link",
+        "<?php
+",
+    );
+    std::fs::write(
+        ui.dir.join("other.php"),
+        "<?php
+a();
+b();
+",
+    )
+    .unwrap();
+    ui.keys("alt-f12");
+    let view = ui
+        .window
+        .read_with(&ui.cx, |w, _| {
+            w.terminals.active().map(|tab| tab.view.clone())
+        })
+        .unwrap();
+    let target = crate::terminal_links::Target::File {
+        path: ui.dir.join("other.php"),
+        line: 3,
+        column: Some(1),
+    };
+    ui.cx.update(|_, cx| {
+        view.update(cx, |_, cx| {
+            cx.emit(crate::terminal_view::TerminalEvent::OpenLink(target));
+        });
+    });
+    ui.wait("the file at the line", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor().is_some_and(|e| {
+                let e = e.read(cx);
+                e.path().is_some_and(|p| p.ends_with("other.php")) && e.caret_position().line == 2
+            })
+        })
+    });
+}
+
 /// Chooses an entry of the open context menu.
 fn choose_in_context_menu(ui: &mut Ui, action: &str) {
     let window = ui.window.clone();

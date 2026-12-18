@@ -17,6 +17,7 @@ use phpr_terminal::{
     encode_key, start_shell,
 };
 
+use crate::terminal_links::{Target, existing_file, links_of};
 use crate::theme::{Color, Theme};
 
 /// The key context of the terminal.
@@ -81,6 +82,88 @@ pub(crate) enum TerminalEvent {
     Exited,
     /// A right click: the window shows the context menu at this position.
     ContextMenu(Point<Pixels>),
+    /// `Ctrl+Click` on a link: the window opens it.
+    OpenLink(Target),
+}
+
+/// The color of a link under the mouse.
+fn link_color(theme: &Theme) -> Color {
+    Color::rgb(if theme.dark { 0x0053_94EC } else { 0x0024_70B3 })
+}
+
+/// A link under the mouse while the modifier is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Hover {
+    /// Cell columns of the link, per screen line; more than one where the shell wrapped it.
+    spans: Vec<(usize, Range<usize>)>,
+    /// What it opens; a file is the one found on disk.
+    target: Target,
+}
+
+/// Whether a line of cells reaches the right edge, so that the text goes on in the next line.
+fn is_full(cells: &[Cell]) -> bool {
+    cells.last().is_some_and(|cell| cell.c != ' ')
+}
+
+/// The link at `cell` (line, column) of `screen`. Lines the shell wrapped count as one. `exists`
+/// turns the file of a link into the one on disk; links without one are skipped.
+fn link_in(
+    screen: &Screen,
+    cell: (usize, usize),
+    exists: impl Fn(&std::path::Path) -> Option<PathBuf>,
+) -> Option<Hover> {
+    let (line, column) = cell;
+    let lines = &screen.lines;
+    // Wrapped lines are bounded, so that a screen full of dashes stays cheap.
+    const MAX_WRAPPED: usize = 8;
+    let mut first = line;
+    while first > 0 && line - first < MAX_WRAPPED && is_full(lines.get(first - 1)?) {
+        first -= 1;
+    }
+    let mut last = line;
+    while last + 1 < lines.len() && last - line < MAX_WRAPPED && is_full(lines.get(last)?) {
+        last += 1;
+    }
+    let mut text = String::new();
+    // The cell of every char; a wide char is followed by a filler cell without one.
+    let mut cells = Vec::new();
+    for (number, row) in lines.iter().enumerate().take(last + 1).skip(first) {
+        for (index, cell) in row.iter().enumerate() {
+            if cell.c != '\0' {
+                text.push(cell.c);
+                cells.push((number, index));
+            }
+        }
+    }
+    let under = cells
+        .iter()
+        .rposition(|&(number, index)| number == line && index <= column)?;
+    // Not past the end of the text of its line.
+    if text.chars().nth(under).is_none_or(char::is_whitespace) {
+        return None;
+    }
+    for link in links_of(&text) {
+        if !link.range.contains(&under) {
+            continue;
+        }
+        let target = match link.target {
+            Target::File { path, line, column } => Target::File {
+                path: exists(&path)?,
+                line,
+                column,
+            },
+            url => url,
+        };
+        let mut spans: Vec<(usize, Range<usize>)> = Vec::new();
+        for &(number, index) in &cells[link.range] {
+            match spans.last_mut() {
+                Some((n, columns)) if *n == number => columns.end = index + 1,
+                _ => spans.push((number, index..index + 1)),
+            }
+        }
+        return Some(Hover { spans, target });
+    }
+    None
 }
 
 /// Where the cells were drawn last, to find the cell under the mouse.
@@ -145,6 +228,8 @@ pub(crate) struct TerminalView {
     autoscroll: i32,
     /// A task scrolls on while `autoscroll` is not 0.
     autoscrolling: bool,
+    /// The link under the mouse while `Ctrl` is held.
+    hover: Option<Hover>,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -173,6 +258,7 @@ impl TerminalView {
             pointer: None,
             autoscroll: 0,
             autoscrolling: false,
+            hover: None,
         }
     }
 
@@ -446,6 +532,38 @@ impl TerminalView {
         }
     }
 
+    /// The link at `position`, if there is one and a file of it exists.
+    fn link_at(&self, position: Point<Pixels>) -> Option<Hover> {
+        let (session, grid) = (self.session.as_ref()?, self.grid?);
+        let directory = self.directory.as_deref();
+        link_in(&session.screen(), grid.cell_at(position), |path| {
+            existing_file(path, directory)
+        })
+    }
+
+    /// Follows the mouse: with the modifier held the link under it is underlined.
+    fn update_hover(&mut self, position: Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
+        let inside = self.track.is_some_and(|track| track.contains(&position));
+        let hover = if modifier && inside && !self.selecting {
+            self.link_at(position)
+        } else {
+            None
+        };
+        if hover != self.hover {
+            self.hover = hover;
+            cx.notify();
+        }
+    }
+
+    /// A click with the modifier on a link opens it instead of selecting. Returns whether it did.
+    fn open_link_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some(hover) = self.link_at(position) else {
+            return false;
+        };
+        cx.emit(TerminalEvent::OpenLink(hover.target));
+        true
+    }
+
     pub(crate) fn mouse_down(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if let (Some(session), Some(grid)) = (&self.session, self.grid) {
             let (line, column) = grid.cell_at(position);
@@ -459,6 +577,8 @@ impl TerminalView {
     /// The mouse moved anywhere in the window: drags the thumb or the selection, which go on
     /// outside of the terminal.
     fn pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let modifier = event.modifiers.secondary(cx);
+        self.update_hover(event.position, modifier, cx);
         if event.pressed_button != Some(MouseButton::Left) {
             self.pointer_released();
             return;
@@ -740,6 +860,19 @@ fn paint_screen(
             texts.push((point(x(start), y), SharedString::from(text), run));
         }
     }
+    // The link under the mouse is underlined in the color of links.
+    if let Some(hover) = &this.hover {
+        let color = hsla(link_color(&this.theme));
+        for (line, columns) in &hover.spans {
+            let top = grid.origin.y + px(*line as f32 * LINE_HEIGHT + LINE_HEIGHT - 2.0);
+            let left = grid.origin.x + px(columns.start as f32 * grid.cell_width);
+            let width = px(columns.len() as f32 * grid.cell_width);
+            backgrounds.push(fill(
+                Bounds::new(point(left, top), size(width, px(1.0))),
+                color,
+            ));
+        }
+    }
     let cursor = screen.cursor.map(|(line, column)| {
         let bounds = Bounds::new(
             point(
@@ -879,6 +1012,9 @@ impl Render for TerminalView {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
+                    if event.modifiers.secondary(cx) && this.open_link_at(event.position, cx) {
+                        return;
+                    }
                     this.mouse_down(event.position, cx);
                 }),
             )
@@ -893,6 +1029,9 @@ impl Render for TerminalView {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
                 this.wheel(event, cx);
             }));
+        if self.hover.is_some() {
+            root = root.cursor_pointer();
+        }
         if let Some(error) = &self.error {
             return root.p(px(PADDING)).child(SharedString::from(error.clone()));
         }
@@ -972,6 +1111,77 @@ impl Render for TerminalView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn screen(lines: &[&str], width: usize) -> Screen {
+        Screen {
+            lines: lines
+                .iter()
+                .map(|line| {
+                    let mut row = cells(line);
+                    row.resize(width, cells(" ")[0]);
+                    row
+                })
+                .collect(),
+            cursor: None,
+            scrolled: 0,
+        }
+    }
+
+    fn found(_: &std::path::Path) -> Option<PathBuf> {
+        Some(PathBuf::from("found.rs"))
+    }
+
+    #[test]
+    fn a_link_is_found_under_any_of_its_cells_and_nowhere_else() {
+        let screen = screen(&["see https://x.org/a ok"], 30);
+        let hover = link_in(&screen, (0, 10), found).unwrap();
+        assert_eq!(hover.spans, [(0, 4..19)]);
+        assert_eq!(hover.target, Target::Url("https://x.org/a".to_owned()));
+        assert!(link_in(&screen, (0, 1), found).is_none());
+        assert!(link_in(&screen, (0, 25), found).is_none());
+    }
+
+    #[test]
+    fn a_url_wrapped_by_the_shell_is_one_link_over_two_lines() {
+        let screen = screen(&["go https://exa", "mple.org/p now"], 14);
+        let hover = link_in(&screen, (1, 2), found).unwrap();
+        assert_eq!(
+            hover.target,
+            Target::Url("https://example.org/p".to_owned())
+        );
+        assert_eq!(hover.spans, [(0, 3..14), (1, 0..10)]);
+        // The same link from its first line.
+        assert_eq!(link_in(&screen, (0, 5), found), Some(hover));
+    }
+
+    #[test]
+    fn a_path_is_only_a_link_when_the_file_exists() {
+        let screen = screen(&["at src/main.rs:12:5"], 30);
+        let hover = link_in(&screen, (0, 5), found).unwrap();
+        assert_eq!(
+            hover.target,
+            Target::File {
+                path: PathBuf::from("found.rs"),
+                line: 12,
+                column: Some(5)
+            }
+        );
+        assert!(link_in(&screen, (0, 5), |_| None).is_none());
+    }
+
+    #[test]
+    fn a_wide_character_does_not_shift_the_columns() {
+        let mut row = cells("\u{4e2d}");
+        row.push(Cell { c: '\0', ..row[0] });
+        row.extend(cells(" https://x.org"));
+        let screen = Screen {
+            lines: vec![row],
+            cursor: None,
+            scrolled: 0,
+        };
+        let hover = link_in(&screen, (0, 5), found).unwrap();
+        assert_eq!(hover.spans, [(0, 3..16)]);
+    }
 
     fn cells(text: &str) -> Vec<Cell> {
         text.chars()

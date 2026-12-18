@@ -43,6 +43,7 @@ mod shortcuts;
 mod shutdown;
 mod stash_view;
 mod tabs;
+mod terminal_links;
 mod terminal_view;
 mod text_field;
 mod theme;
