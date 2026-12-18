@@ -10,10 +10,87 @@ pub use credentials::{Keychain, MemoryStore, PasswordStore};
 pub use error::DbError;
 pub use settings::{DataSource, Kind, Password};
 
+use std::net::{IpAddr, ToSocketAddrs as _};
 use std::time::Duration;
 
 /// How long to wait for a server before giving up.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long one address of a host that has several gets: the next one is tried after it.
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The addresses of `host`, IPv4 first and each once (as the JDBC drivers of PhpStorm prefer
+/// IPv4). `localhost` is both `::1` and `127.0.0.1`; a server that listens on one of them must
+/// not fail because the other does not answer.
+fn addresses(host: &str, port: u16) -> Result<Vec<IpAddr>, DbError> {
+    let found = (host, port)
+        .to_socket_addrs()
+        .map_err(|err| DbError::Connect {
+            message: format!("cannot find the host '{host}': {err}"),
+        })?;
+    Ok(ipv4_first(found.map(|address| address.ip()).collect()))
+}
+
+fn ipv4_first(mut found: Vec<IpAddr>) -> Vec<IpAddr> {
+    let mut seen = Vec::new();
+    found.retain(|ip| {
+        let new = !seen.contains(ip);
+        seen.push(*ip);
+        new
+    });
+    // A stable sort keeps the order the system gave within each family.
+    found.sort_by_key(|ip| ip.is_ipv6());
+    found
+}
+
+/// Whether the server was not reached, so that another address may do: no connection, or no
+/// answer in time. Anything else came from a server (a login, a protocol error).
+fn unreachable(err: &mysql::Error) -> bool {
+    matches!(
+        err,
+        mysql::Error::IoError(_)
+            | mysql::Error::DriverError(
+                mysql::DriverError::ConnectTimeout | mysql::DriverError::CouldNotConnect(_)
+            )
+    )
+}
+
+/// Opens a connection, trying the addresses of the host one after the other. The error of the
+/// first address is the one reported if none answers.
+fn connect_mysql(source: &DataSource, password: Option<&Password>) -> Result<mysql::Conn, DbError> {
+    let candidates = addresses(&source.host, source.port)?;
+    let timeout = if candidates.len() > 1 {
+        ATTEMPT_TIMEOUT
+    } else {
+        CONNECT_TIMEOUT
+    };
+    let mut first = None;
+    for ip in candidates {
+        let options = mysql::OptsBuilder::new()
+            .ip_or_hostname(Some(ip.to_string()))
+            .tcp_port(source.port)
+            .user(Some(source.user.clone()))
+            .pass(password.map(|password| password.expose().to_owned()))
+            .db_name((!source.database.is_empty()).then(|| source.database.clone()))
+            .tcp_connect_timeout(Some(timeout))
+            .read_timeout(Some(CONNECT_TIMEOUT))
+            .write_timeout(Some(CONNECT_TIMEOUT));
+        match mysql::Conn::new(options) {
+            Ok(connection) => return Ok(connection),
+            Err(err) if unreachable(&err) => {
+                first.get_or_insert(err);
+            }
+            Err(err) => {
+                return Err(DbError::Connect {
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+    Err(DbError::Connect {
+        message: first.map_or_else(|| "no address".to_owned(), |err| err.to_string()),
+    })
+}
 
 /// What a successful connection says about the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,18 +119,7 @@ pub fn test_connection(
 fn test_mysql(source: &DataSource, password: Option<&Password>) -> Result<ServerInfo, DbError> {
     use mysql::prelude::Queryable as _;
 
-    let options = mysql::OptsBuilder::new()
-        .ip_or_hostname(Some(source.host.clone()))
-        .tcp_port(source.port)
-        .user(Some(source.user.clone()))
-        .pass(password.map(|password| password.expose().to_owned()))
-        .db_name((!source.database.is_empty()).then(|| source.database.clone()))
-        .tcp_connect_timeout(Some(CONNECT_TIMEOUT))
-        .read_timeout(Some(CONNECT_TIMEOUT))
-        .write_timeout(Some(CONNECT_TIMEOUT));
-    let mut connection = mysql::Conn::new(options).map_err(|err| DbError::Connect {
-        message: err.to_string(),
-    })?;
+    let mut connection = connect_mysql(source, password)?;
     let version: Option<String> =
         connection
             .query_first("SELECT VERSION()")
@@ -155,6 +221,49 @@ mod tests {
             test_connection(&source, None),
             Err(DbError::Connect { .. })
         ));
+    }
+
+    #[test]
+    fn addresses_are_ipv4_first_and_once() {
+        let v6: IpAddr = "::1".parse().unwrap();
+        let v4: IpAddr = "127.0.0.1".parse().unwrap();
+        let other: IpAddr = "10.0.0.2".parse().unwrap();
+        assert_eq!(ipv4_first(vec![v6, v4, v6, other, v4]), [v4, other, v6]);
+        assert_eq!(ipv4_first(Vec::new()), Vec::<IpAddr>::new());
+    }
+
+    #[test]
+    fn only_a_missing_connection_lets_another_address_try() {
+        let io = mysql::Error::IoError(std::io::Error::other("reset"));
+        assert!(unreachable(&io));
+        assert!(unreachable(&mysql::Error::DriverError(
+            mysql::DriverError::ConnectTimeout
+        )));
+        assert!(unreachable(&mysql::Error::DriverError(
+            mysql::DriverError::CouldNotConnect(None)
+        )));
+        assert!(!unreachable(&mysql::Error::DriverError(
+            mysql::DriverError::PacketOutOfSync
+        )));
+    }
+
+    /// `localhost` is `::1` and `127.0.0.1`: a server on the IPv4 address is reached, whatever the
+    /// system tries first.
+    #[test]
+    fn localhost_reaches_a_server_that_listens_on_ipv4_only() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || listener.accept().is_ok());
+        let mut source = DataSource::server(Kind::MariaDb, "Local");
+        source.host = "localhost".to_owned();
+        source.port = port;
+        source.user = "root".to_owned();
+        // The stand-in closes the connection: no login, but it was reached.
+        assert!(test_connection(&source, None).is_err());
+        assert!(
+            server.join().unwrap(),
+            "the listener on 127.0.0.1 was never reached"
+        );
     }
 
     /// Runs against a real server named by `PHPR_TEST_MYSQL` (`host:port:user:password`).
