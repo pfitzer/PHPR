@@ -403,6 +403,16 @@ refresh, delete and prune), and the texts and action ids of the installed PhpSto
 - `Add` and `Git | New Worktree...`: the dialog `New Worktree` with `Branch:` and `Path:` and
   `Create new branch` (`Alt+N`; off checks out an existing branch). The path follows the branch
   (`<folder of the repository>-<branch>` next to it) until it is typed. `Enter` creates.
+- `Start point:` (#318, shown while `Create new branch` is on; PhpStorm's `From branch:`) is the
+  branch, tag or commit the new branch starts at; empty is the current head. `Branch:` (for an
+  existing branch) and `Start point:` complete from the branches of the repository: a list of up
+  to six matches appears below the field, `Down`/`Up` choose and `Enter` takes the choice (and
+  does not create). `Tab` moves between the fields.
+- `Copy files listed in .worktreeinclude` (`Alt+C`, PhpStorm's group `Copy local project setup`)
+  appears when the repository has a `.worktreeinclude` (patterns in `.gitignore` syntax, one per
+  line) and is on by default. After the worktree is added the matching files, for example an
+  ignored `.env`, are copied into it. Files that exist there are not overwritten. The message
+  says how many files were copied, or which could not be.
 - `Open Worktree` opens the folder as the project (the trust question comes first).
 - `Delete...` asks `Delete worktree at `path`?`. If git refuses because the worktree has changes
   or files it does not know, the dialog shows what git said and the button becomes `Delete
@@ -412,8 +422,9 @@ refresh, delete and prune), and the texts and action ids of the installed PhpSto
 - A repository in WSL shows the paths as `\\wsl.localhost\...`; git gets the Linux form.
 
 Not there: `Lock`/`Unlock`, `Open Review`, deleting several worktrees at once, the question to
-close the project first (the open worktree is refused instead), choosing a start point for a new
-branch, and copying settings into a new worktree.
+close the project first (the open worktree is refused instead), `Create and Open Worktree`, the
+`Project name:` field, `Add Idea Settings` and the editor for `.worktreeinclude`, the setup script,
+and copying other settings of the IDE (the `GitWorktreeAdditionalConfigCopier` extension point).
 
 ## Log (#175)
 

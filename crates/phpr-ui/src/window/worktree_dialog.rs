@@ -9,7 +9,7 @@ use gpui_kit::gpui::{
     KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
     Window, div, px,
 };
-use phpr_vcs::NewWorktree;
+use phpr_vcs::{NewWorktree, WORKTREE_INCLUDE, copy_worktree_include};
 
 use super::{MainWindow, color};
 use crate::metrics;
@@ -18,10 +18,15 @@ use crate::text_field::{FieldKey, TextField};
 /// The key context of the window while the dialog is open.
 pub(crate) const KEY_CONTEXT: &str = "WorktreeDialog";
 
-/// The two fields of `New Worktree`.
+/// The most branches the list below a field offers.
+const SUGGESTIONS: usize = 6;
+
+/// The three fields of `New Worktree`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Field {
     Branch,
+    /// Where a new branch starts; only there while `Create new branch` is on.
+    Start,
     Path,
 }
 
@@ -29,12 +34,17 @@ enum Field {
 enum Mode {
     New {
         branch: TextField,
+        start: TextField,
         path: TextField,
         focused: Field,
         /// The path was typed, so the branch does not name it any more.
         path_edited: bool,
         /// Create the branch; else check out an existing one.
         create: bool,
+        /// Copy the files that `.worktreeinclude` lists into the new worktree.
+        copy_include: bool,
+        /// The entry of the list of branches below the field that `Down` and `Up` chose.
+        selected: Option<usize>,
     },
     Delete {
         path: PathBuf,
@@ -51,6 +61,12 @@ pub(super) struct WorktreeDialog {
     mode: Mode,
     /// The folder of the repository, whose sibling a new worktree goes to.
     root: PathBuf,
+    /// The local branches, then those of remotes: what the fields complete.
+    branches: Vec<String>,
+    /// How many of `branches` are local ones.
+    local: usize,
+    /// The repository has a `.worktreeinclude`.
+    has_include: bool,
     running: bool,
     problem: Option<String>,
 }
@@ -77,7 +93,82 @@ fn suggested_path(root: &Path, branch: &str) -> String {
     }
 }
 
+/// Copies what `.worktreeinclude` lists and tells what came of it; `None` when there was nothing
+/// to say.
+fn copy_note(from: &Path, to: &Path) -> Option<String> {
+    let files = |n: usize| if n == 1 { "file" } else { "files" };
+    match copy_worktree_include(from, to) {
+        Ok(report) if report.failed.is_empty() => (report.copied > 0).then(|| {
+            format!(
+                "Added the worktree and copied {} {}",
+                report.copied,
+                files(report.copied)
+            )
+        }),
+        Ok(report) => {
+            let names: Vec<String> = report
+                .failed
+                .iter()
+                .map(|file| file.to_string_lossy().into_owned())
+                .collect();
+            Some(format!(
+                "Added the worktree; {} {} could not be copied: {}",
+                names.len(),
+                files(names.len()),
+                names.join(", ")
+            ))
+        }
+        Err(err) => Some(format!(
+            "Added the worktree; {WORKTREE_INCLUDE} could not be read: {err}"
+        )),
+    }
+}
+
 impl WorktreeDialog {
+    /// The branches that match what the focused field holds, at most [`SUGGESTIONS`]. Only the
+    /// start point and the name of an existing branch complete; a new name does not.
+    fn suggestions(&self) -> Vec<String> {
+        let Mode::New {
+            branch,
+            start,
+            focused,
+            create,
+            ..
+        } = &self.mode
+        else {
+            return Vec::new();
+        };
+        let (text, pool) = match focused {
+            Field::Start if *create => (start.text(), &self.branches[..]),
+            Field::Branch if !*create => (branch.text(), &self.branches[..self.local]),
+            _ => return Vec::new(),
+        };
+        let needle = text.trim().to_lowercase();
+        pool.iter()
+            .filter(|name| name.to_lowercase().contains(&needle) && name.as_str() != text.trim())
+            .take(SUGGESTIONS)
+            .cloned()
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn suggested(&self) -> Vec<String> {
+        self.suggestions()
+    }
+
+    #[cfg(test)]
+    pub(super) fn start_text(&self) -> Option<String> {
+        match &self.mode {
+            Mode::New { start, .. } => Some(start.text()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn offers_include(&self) -> bool {
+        self.has_include && !self.branches.is_empty()
+    }
+
     #[cfg(test)]
     pub(super) fn path_text(&self) -> Option<String> {
         match &self.mode {
@@ -112,6 +203,9 @@ impl MainWindow {
         self.worktree_dialog = Some(WorktreeDialog {
             mode,
             root,
+            branches: Vec::new(),
+            local: 0,
+            has_include: false,
             running: false,
             problem: None,
         });
@@ -136,14 +230,51 @@ impl MainWindow {
         self.open_worktree_dialog(
             Mode::New {
                 branch: TextField::new(),
+                start: TextField::new(),
                 path: TextField::with_text(&suggested_path(&root, "")),
                 focused: Field::Branch,
                 path_edited: false,
                 create: true,
+                copy_include: false,
+                selected: None,
             },
             window,
             cx,
         );
+        self.load_worktree_sources(root, cx);
+    }
+
+    /// Asks git for the branches to complete and the disk for a `.worktreeinclude`, off the UI
+    /// thread.
+    fn load_worktree_sources(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let (branches, has_include) = cx
+                .background_spawn(async move {
+                    let branches = repository.branches().ok();
+                    (branches, root.join(WORKTREE_INCLUDE).is_file())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let Some(dialog) = &mut this.worktree_dialog else {
+                    return;
+                };
+                if let Some(branches) = branches {
+                    dialog.local = branches.local.len();
+                    dialog.branches = branches.local.into_iter().map(|b| b.name).collect();
+                    dialog.branches.extend(branches.remote);
+                }
+                dialog.has_include = has_include;
+                if let Mode::New { copy_include, .. } = &mut dialog.mode {
+                    *copy_include = has_include;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// `Delete...` for a worktree.
@@ -193,23 +324,29 @@ impl MainWindow {
             return;
         }
         enum Job {
-            Add(NewWorktree),
+            Add(NewWorktree, Option<PathBuf>),
             Delete(PathBuf, bool),
             Prune,
         }
         let (job, done) = match &dialog.mode {
             Mode::New {
                 branch,
+                start,
                 path,
                 create,
+                copy_include,
                 ..
             } => (
-                Job::Add(NewWorktree {
-                    path: PathBuf::from(path.text().trim()),
-                    branch: branch.text(),
-                    create: *create,
-                    start: None,
-                }),
+                Job::Add(
+                    NewWorktree {
+                        path: PathBuf::from(path.text().trim()),
+                        branch: branch.text(),
+                        create: *create,
+                        start: Some(start.text().trim().to_owned())
+                            .filter(|start| *create && !start.is_empty()),
+                    },
+                    (*copy_include && dialog.has_include).then(|| dialog.root.clone()),
+                ),
                 "Added the worktree".to_owned(),
             ),
             Mode::Delete { path, force } => (
@@ -222,20 +359,26 @@ impl MainWindow {
         dialog.problem = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let result: Result<Option<String>, phpr_vcs::GitError> = cx
                 .background_spawn(async move {
                     match job {
-                        Job::Add(new) => repository.add_worktree(&new),
-                        Job::Delete(path, force) => repository.remove_worktree(&path, force),
-                        Job::Prune => repository.prune_worktrees(),
+                        Job::Add(new, copy_from) => {
+                            repository.add_worktree(&new)?;
+                            // The worktree exists now; a file that stays behind is only said.
+                            Ok(copy_from.and_then(|from| copy_note(&from, &new.path)))
+                        }
+                        Job::Delete(path, force) => {
+                            repository.remove_worktree(&path, force).map(|()| None)
+                        }
+                        Job::Prune => repository.prune_worktrees().map(|()| None),
                     }
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 match result {
-                    Ok(()) => {
+                    Ok(note) => {
                         this.worktree_dialog = None;
-                        this.show_message(done, cx);
+                        this.show_message(note.unwrap_or(done), cx);
                         this.show_worktrees(window, cx);
                     }
                     Err(err) => {
@@ -256,6 +399,44 @@ impl MainWindow {
         .detach();
     }
 
+    /// Puts the suggestion `index`, else the one that `Down` chose, into the focused field.
+    /// Returns whether there was one.
+    fn take_worktree_suggestion(&mut self, index: Option<usize>) -> bool {
+        let Some(dialog) = &mut self.worktree_dialog else {
+            return false;
+        };
+        let list = dialog.suggestions();
+        let root = dialog.root.clone();
+        let Mode::New {
+            branch,
+            start,
+            path,
+            focused,
+            path_edited,
+            selected,
+            ..
+        } = &mut dialog.mode
+        else {
+            return false;
+        };
+        let Some(name) = index.or(*selected).and_then(|i| list.get(i)) else {
+            return false;
+        };
+        *selected = None;
+        match focused {
+            Field::Branch => {
+                *branch = TextField::with_text(name);
+                if !*path_edited {
+                    *path = TextField::with_text(&suggested_path(&root, name));
+                }
+            }
+            Field::Start => *start = TextField::with_text(name),
+            Field::Path => return false,
+        }
+        dialog.problem = None;
+        true
+    }
+
     /// The dialog is modal and takes every key. Returns whether it is open.
     pub(super) fn worktree_key_down(
         &mut self,
@@ -268,30 +449,60 @@ impl MainWindow {
         };
         let modifiers = event.keystroke.modifiers;
         let root = dialog.root.clone();
+        let count = dialog.suggestions().len();
         match event.keystroke.key.as_str() {
             "escape" => self.close_worktree_dialog(window, cx),
-            "enter" if !event.is_held => self.run_worktree(window, cx),
+            "enter" if !event.is_held => {
+                if !self.take_worktree_suggestion(None) {
+                    self.run_worktree(window, cx);
+                }
+            }
             _ if dialog.running => {}
             key => {
                 if let Mode::New {
                     branch,
+                    start,
                     path,
                     focused,
                     path_edited,
                     create,
+                    copy_include,
+                    selected,
                 } = &mut dialog.mode
                 {
                     match key {
                         "tab" => {
                             *focused = match focused {
-                                Field::Branch => Field::Path,
+                                Field::Branch if *create => Field::Start,
+                                Field::Branch | Field::Start => Field::Path,
                                 Field::Path => Field::Branch,
                             };
+                            *selected = None;
                         }
-                        "n" if modifiers.alt => *create = !*create,
+                        "n" if modifiers.alt => {
+                            *create = !*create;
+                            if !*create && *focused == Field::Start {
+                                *focused = Field::Branch;
+                            }
+                            *selected = None;
+                        }
+                        "c" if modifiers.alt && dialog.has_include => {
+                            *copy_include = !*copy_include;
+                        }
+                        "down" | "up" => {
+                            *selected = match (count, *selected, key) {
+                                (0, ..) => None,
+                                (_, None, "down") => Some(0),
+                                (n, None, _) => Some(n - 1),
+                                (n, Some(i), "down") => Some((i + 1) % n),
+                                (n, Some(i), _) => Some((i + n - 1) % n),
+                            };
+                        }
                         _ => {
+                            *selected = None;
                             let field = match focused {
                                 Field::Branch => &mut *branch,
+                                Field::Start => &mut *start,
                                 Field::Path => &mut *path,
                             };
                             let changed = match event
@@ -312,7 +523,7 @@ impl MainWindow {
                                             &branch.text(),
                                         ));
                                     }
-                                    Field::Branch => {}
+                                    Field::Branch | Field::Start => {}
                                     Field::Path => *path_edited = true,
                                 }
                             }
@@ -363,7 +574,7 @@ impl MainWindow {
             .gap(px(8.0))
             .child(
                 div()
-                    .w(px(64.0))
+                    .w(px(72.0))
                     .text_color(color(ui.menu_disabled_foreground))
                     .child(label),
             )
@@ -398,23 +609,45 @@ impl MainWindow {
         match &dialog.mode {
             Mode::New {
                 branch,
+                start,
                 path,
                 focused,
                 create,
+                copy_include,
+                selected,
                 ..
             } => {
-                let mark = if *create { "\u{2713}" } else { "" };
+                let checkbox = |id: &'static str, label: &'static str, on: bool| {
+                    div()
+                        .id(id)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .w(px(14.0))
+                                .h(px(14.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(3.0))
+                                .border_1()
+                                .border_color(color(ui.popup_border))
+                                .child(if on { "\u{2713}" } else { "" }),
+                        )
+                        .child(label)
+                };
                 panel = panel
                     .child(self.worktree_field("Branch:", branch, *focused == Field::Branch))
-                    .child(self.worktree_field("Path:", path, *focused == Field::Path))
                     .child(
-                        div()
-                            .id("worktree-create-branch")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        checkbox(
+                            "worktree-create-branch",
+                            "Create new branch (Alt+N)",
+                            *create,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
                                 if let Some(WorktreeDialog {
                                     mode: Mode::New { create, .. },
                                     ..
@@ -423,21 +656,67 @@ impl MainWindow {
                                     *create = !*create;
                                     cx.notify();
                                 }
-                            }))
-                            .child(
-                                div()
-                                    .w(px(14.0))
-                                    .h(px(14.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(3.0))
-                                    .border_1()
-                                    .border_color(color(ui.popup_border))
-                                    .child(mark),
-                            )
-                            .child("Create new branch (Alt+N)"),
+                            },
+                        )),
                     );
+                if *create {
+                    panel = panel.child(self.worktree_field(
+                        "Start point:",
+                        start,
+                        *focused == Field::Start,
+                    ));
+                }
+                let suggestions = dialog.suggestions();
+                if !suggestions.is_empty() {
+                    let mut list = div()
+                        .flex()
+                        .flex_col()
+                        .ml(px(72.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(color(ui.popup_border));
+                    for (index, name) in suggestions.into_iter().enumerate() {
+                        let mut row = div()
+                            .id(("worktree-suggestion", index))
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .hover(move |style| style.bg(hover))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.take_worktree_suggestion(Some(index));
+                                cx.notify();
+                            }))
+                            .child(SharedString::from(name));
+                        if *selected == Some(index) {
+                            row = row
+                                .bg(color(ui.selection_background))
+                                .text_color(color(ui.selection_foreground));
+                        }
+                        list = list.child(row);
+                    }
+                    panel = panel.child(list);
+                }
+                panel = panel.child(self.worktree_field("Path:", path, *focused == Field::Path));
+                if dialog.has_include {
+                    panel = panel.child(
+                        checkbox(
+                            "worktree-copy-include",
+                            "Copy files listed in .worktreeinclude (Alt+C)",
+                            *copy_include,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                if let Some(WorktreeDialog {
+                                    mode: Mode::New { copy_include, .. },
+                                    ..
+                                }) = &mut this.worktree_dialog
+                                {
+                                    *copy_include = !*copy_include;
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                    );
+                }
             }
             Mode::Delete { path, .. } => {
                 panel = panel.child(SharedString::from(format!(
