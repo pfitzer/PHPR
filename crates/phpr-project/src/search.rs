@@ -115,7 +115,7 @@ impl CompiledQuery {
     pub fn accepts(&self, path: &Path) -> bool {
         self.mask
             .as_ref()
-            .is_none_or(|mask| mask.matched(path, false).is_whitelist())
+            .is_none_or(|mask| !mask.matched(path, false).is_ignore())
     }
 
     /// The byte ranges of the matches in `text`, each with its replacement. In regex mode `$1`
@@ -581,6 +581,26 @@ mod tests {
         assert!(compiled.accepts(Path::new("/p/b.js")));
         assert!(!compiled.accepts(Path::new("/p/c.txt")));
         assert!(compile("x").accepts(Path::new("/p/anything")));
+    }
+
+    #[test]
+    fn a_mask_of_only_exclusions_searches_the_other_files() {
+        let compiled = |mask: &str| {
+            SearchQuery {
+                text: "x".to_owned(),
+                file_mask: mask.to_owned(),
+                ..SearchQuery::default()
+            }
+            .compile(Path::new("/p"))
+            .expect("compiles")
+        };
+        let only = compiled("!*.min.js");
+        assert!(only.accepts(Path::new("/p/a.php")));
+        assert!(!only.accepts(Path::new("/p/a.min.js")));
+        let mixed = compiled("*.php, !vendor/**");
+        assert!(mixed.accepts(Path::new("/p/src/a.php")));
+        assert!(!mixed.accepts(Path::new("/p/vendor/x/a.php")));
+        assert!(!mixed.accepts(Path::new("/p/a.js")));
     }
 
     struct TempDir(PathBuf);
