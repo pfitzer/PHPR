@@ -74,7 +74,22 @@ impl SearchQuery {
             regex::escape(&self.text)
         };
         if self.whole_word {
-            pattern = format!(r"\b(?:{pattern})\b");
+            // `\b` needs a word character on one side, so in literal mode it is only placed at an
+            // edge that is a word character (`$name` is bounded at `n`, not at `$`).
+            let is_word = |c: Option<char>| c.is_none_or(|c| c.is_alphanumeric() || c == '_');
+            let (start, end) = if self.regex {
+                (true, true)
+            } else {
+                (
+                    is_word(self.text.chars().next()),
+                    is_word(self.text.chars().next_back()),
+                )
+            };
+            pattern = format!(
+                "{}(?:{pattern}){}",
+                if start { r"\b" } else { "" },
+                if end { r"\b" } else { "" }
+            );
         }
         let regex = RegexBuilder::new(&pattern)
             .case_insensitive(!self.case_sensitive)
@@ -468,6 +483,21 @@ mod tests {
         let lines: Vec<usize> = found.iter().map(|m| m.line).collect();
         assert_eq!(lines, vec![1, 2]);
         assert_eq!(found[0].text, "a");
+    }
+
+    #[test]
+    fn whole_word_bounds_only_word_character_edges() {
+        let count = |needle: &str, text: &str, regex: bool| {
+            query(needle, true, true, regex).find(text).len()
+        };
+        assert_eq!(count("$name", "echo $name;", false), 1);
+        assert_eq!(count("$name", "echo ($name)", false), 1);
+        assert_eq!(count("$name", "echo $names;", false), 0);
+        assert_eq!(count("->name", "$a->name;", false), 1);
+        assert_eq!(count("->name", "$a->names;", false), 0);
+        assert_eq!(count("name", "a name b", false), 1);
+        assert_eq!(count("name", "$names", false), 0);
+        assert_eq!(count("na.e", "a name", true), 1);
     }
 
     #[test]
