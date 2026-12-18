@@ -34,6 +34,16 @@ const POLL: Duration = Duration::from_millis(50);
 /// The environment variable that overrides the address to listen on (`host:port`).
 const ADDRESS_ENV: &str = "PHPR_DEBUG_ADDR";
 
+/// The interface to listen on: all of them where the debugged PHP is not on the loopback of the
+/// host, else only the loopback. The listener closes connections from public addresses anyway.
+fn listen_ip(in_wsl: bool, in_docker: bool) -> [u8; 4] {
+    if in_wsl || in_docker {
+        [0, 0, 0, 0]
+    } else {
+        [127, 0, 0, 1]
+    }
+}
+
 /// Who asked for an evaluation and gets the answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum EvalTarget {
@@ -178,18 +188,22 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Loopback, except for a project in WSL, which cannot reach the loopback address of Windows.
+    /// Loopback, except for a project in WSL or one that runs PHP in a container: neither can
+    /// reach the loopback address of the host (a container only the address of its bridge).
     fn listen_address(&self, cx: &Context<Self>) -> SocketAddr {
         if let Some(address) = self.debugging.address {
             return address;
         }
-        let in_wsl = self
-            .project_view
-            .read(cx)
-            .project_root()
-            .is_some_and(|root| WslPath::parse(&root).is_some());
-        let ip = if in_wsl { [0, 0, 0, 0] } else { [127, 0, 0, 1] };
-        SocketAddr::from((ip, DEFAULT_PORT))
+        let root = self.project_view.read(cx).project_root();
+        let in_wsl = root
+            .as_ref()
+            .is_some_and(|root| WslPath::parse(root).is_some());
+        let in_docker = root.as_ref().is_some_and(|root| {
+            self.session
+                .docker_target(&phpr_project::project_key(root))
+                .is_some()
+        });
+        SocketAddr::from((listen_ip(in_wsl, in_docker), DEFAULT_PORT))
     }
 
     /// Keeps the text of the menu item in line with the state.
@@ -1008,5 +1022,17 @@ fn frame_row(frame: &StackFrame) -> FrameRow {
         level: frame.level,
         function: frame.function.clone(),
         place: format!("{file}:{}", frame.line),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn php_in_wsl_or_a_container_needs_more_than_the_loopback() {
+        assert_eq!(listen_ip(false, false), [127, 0, 0, 1]);
+        assert_eq!(listen_ip(true, false), [0, 0, 0, 0]);
+        assert_eq!(listen_ip(false, true), [0, 0, 0, 0]);
     }
 }
