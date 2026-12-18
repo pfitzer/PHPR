@@ -44,9 +44,14 @@ The workflow fails if the tag is not `v` plus the version in `Cargo.toml`.
 - **Linux package** on `ubuntu-22.04` (the oldest hosted runner, for the glibc): `cargo build
   --release`, `scripts/typescript.sh install`, the static language server from the job above, then
   `scripts/package-linux.sh`. It makes `PHPR-<version>-linux-x86_64.tar.gz` (the program, the
-  language servers, the notices, the desktop entry and icon, and `install.sh`), checks that the
-  libraries are found, that the backend starts and that the install script works, and passes the
-  archive and `SHA256SUMS-linux.txt` on.
+  language servers, the notices, the desktop entry and icon, and `install.sh`) and
+  `PHPR-<version>-linux-x86_64.AppImage` (the same files below `usr/lib/phpr/`, started by
+  `packaging/linux/AppRun`, which leaves the environment alone), checks that the libraries are
+  found, that the backend starts, that the install script works and that the AppImage unpacks and
+  starts its program, and passes both files and `SHA256SUMS-linux.txt` on. The AppImage is made by
+  `appimagetool` 1.9.1 with the type2 runtime 20251108, both MIT licensed and downloaded with a
+  pinned SHA-256 (the job stops if a file differs; to update them, change the URLs and checksums
+  in the `Download appimagetool` step). It needs FUSE only to run, not to be built.
 - **Windows packages** on `windows-latest`: `cargo build --release`, `scripts/backend.sh install`,
   `scripts/typescript.sh install` and `linux`, then `scripts/package-windows.sh`. It stages all of
   it with the notices and the license, and makes

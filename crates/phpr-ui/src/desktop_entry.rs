@@ -139,7 +139,19 @@ pub(crate) fn install_for_current_user() -> Result<Installed, DesktopEntryError>
     let data_home =
         data_home(|name| std::env::var_os(name)).ok_or(DesktopEntryError::NoDataDirectory)?;
     let exe = std::env::current_exe().map_err(DesktopEntryError::NoLauncher)?;
-    install(&data_home, &exe)
+    install(
+        &data_home,
+        &launcher(std::env::var_os("APPIMAGE").as_deref(), exe),
+    )
+}
+
+/// The program the entry starts: inside an AppImage (which names its file in `APPIMAGE`) that file,
+/// since the running program lies in a mount that is gone when the AppImage ends.
+pub(crate) fn launcher(appimage: Option<&std::ffi::OsStr>, exe: PathBuf) -> PathBuf {
+    appimage
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or(exe)
 }
 
 fn write(path: &Path, contents: &[u8]) -> Result<(), DesktopEntryError> {
@@ -174,6 +186,20 @@ mod tests {
             assert!(!part.is_empty() && !part.starts_with(|c: char| c.is_ascii_digit()));
             assert!(part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
         }
+    }
+
+    #[test]
+    fn inside_an_appimage_the_entry_starts_the_appimage() {
+        let exe = std::env::temp_dir().join("mount").join("phpr");
+        let image = std::env::temp_dir().join("PHPR.AppImage");
+        assert_eq!(launcher(Some(image.as_os_str()), exe.clone()), image);
+        // Not in one, or an unusable value: the running program.
+        assert_eq!(launcher(None, exe.clone()), exe);
+        assert_eq!(
+            launcher(Some("relative.AppImage".as_ref()), exe.clone()),
+            exe
+        );
+        assert_eq!(launcher(Some("".as_ref()), exe.clone()), exe);
     }
 
     #[test]

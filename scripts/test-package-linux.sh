@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the Linux packaging (ticket #149) with stand-ins for the big files: the archive, its
-# checksum, the install script (install, install again, uninstall) and the desktop entry it writes.
+# Tests the Linux packaging (tickets #149 and #405) with stand-ins for the big files: the archive,
+# the AppDir and the call of appimagetool, the checksums, the install script (install, install again, uninstall) and the desktop entry it writes.
 # Linux only (tar --sort, a shell for the stand-in program).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,6 +42,54 @@ done
 cp "$dist/$name.tar.gz" "$work/first.tar.gz"
 "$root/scripts/package-linux.sh" --version 3.4.5-alpha.2 >/dev/null 2>&1
 cmp "$work/first.tar.gz" "$dist/$name.tar.gz" || fail "the archive is not reproducible"
+
+# --- the AppDir: the same payload below usr/lib/phpr, started by AppRun
+appdir="$work/package/PHPR.AppDir"
+for file in AppRun io.github.pfitzer.PHPR.desktop io.github.pfitzer.PHPR.svg .DirIcon usr/bin/phpr     usr/lib/phpr/phpr usr/lib/phpr/phpantom_lsp usr/lib/phpr/typescript/lib/lib.d.ts     usr/lib/phpr/THIRD_PARTY_NOTICES.md usr/lib/phpr/LICENSE     usr/share/applications/io.github.pfitzer.PHPR.desktop     usr/share/icons/hicolor/scalable/apps/io.github.pfitzer.PHPR.svg; do
+    [ -e "$appdir/$file" ] || fail "$file is not in the AppDir"
+done
+[ -x "$appdir/AppRun" ] || fail "AppRun is not executable"
+[ ! -e "$appdir/usr/lib/phpr/install.sh" ] || fail "install.sh is in the AppImage"
+# AppRun starts the program next to it and passes the arguments on, with the environment as it is.
+printf '#!/bin/sh
+echo "phpr $*|${PHPR_TEST_VARIABLE:-}|${LD_LIBRARY_PATH:-}"
+' > "$appdir/usr/lib/phpr/phpr"
+[ "$(PHPR_TEST_VARIABLE=kept "$appdir/AppRun" --theme light a.php)" = "phpr --theme light a.php|kept|" ]     || fail "AppRun does not start phpr with its arguments and the environment unchanged"
+# Starting it through a link works too, as the desktop does with the file of the image.
+ln -s "$appdir/AppRun" "$work/linked-apprun"
+[ "$("$work/linked-apprun" x)" = "phpr x||" ] || fail "AppRun does not find the program through a link"
+[ ! -e "$dist/$name.AppImage" ] || fail "an AppImage was made without the tool"
+
+# --- the AppImage is made by the tool, with the pinned runtime; stand-in for it
+fake="$work/appimagetool"
+cat > "$fake" <<'FAKE'
+#!/bin/sh
+# Records how it was called and writes the AppDir as the "image".
+echo "$APPIMAGE_EXTRACT_AND_RUN $ARCH $*" > "$FAKE_LOG"
+for last; do :; done
+tar -cf "$last" -C "$(eval echo "${FAKE_APPDIR}")" .
+FAKE
+chmod 755 "$fake"
+echo runtime > "$work/runtime"
+export FAKE_LOG="$work/fake.log" FAKE_APPDIR="$work/package/PHPR.AppDir"
+printf '#!/bin/sh
+echo phpr stand-in
+' > "$release/phpr"
+PHPR_APPIMAGETOOL="$fake" PHPR_APPIMAGE_RUNTIME="$work/runtime"     "$root/scripts/package-linux.sh" --version 3.4.5-alpha.2 >/dev/null 2>&1 || fail "packaging with the tool failed"
+image="$dist/$name.AppImage"
+[ -x "$image" ] || fail "the AppImage was not made or is not executable"
+grep -q "^1 x86_64 --runtime-file $work/runtime $work/package/PHPR.AppDir $image$" "$work/fake.log"     || fail "the tool was called with: $(cat "$work/fake.log")"
+(cd "$dist" && sha256sum --check --quiet SHA256SUMS-linux.txt) || fail "the checksums do not match"
+[ "$(wc -l < "$dist/SHA256SUMS-linux.txt")" = 2 ] || fail "the checksums are not those of the archive and the AppImage"
+grep -q "$name.AppImage" "$dist/SHA256SUMS-linux.txt" || fail "the AppImage has no checksum"
+# A tool that makes nothing is an error.
+printf '#!/bin/sh
+exit 0
+' > "$fake"
+if PHPR_APPIMAGETOOL="$fake" "$root/scripts/package-linux.sh" --version 3.4.5-alpha.2 >/dev/null 2>&1; then
+    fail "a tool that made no AppImage was accepted"
+fi
+"$root/scripts/package-linux.sh" --version 3.4.5-alpha.2 >/dev/null 2>&1 || fail "packaging failed again"
 
 # --- installing from the unpacked archive
 mkdir "$work/unpacked"

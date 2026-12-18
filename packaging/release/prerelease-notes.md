@@ -44,4 +44,10 @@ Ubuntu: `sudo apt-get install libxkbcommon0 libxkbcommon-x11-0 libwayland-client
 libxcb1 libfontconfig1 libvulkan1`, and a Vulkan driver for your GPU. Linux is less tested than
 Windows. Check the file with `sha256sum -c` against the checksums below.
 
+Or use the AppImage, which needs no installation: `chmod +x PHPR-<version>-linux-x86_64.AppImage`
+and run it. It needs the same libraries and Vulkan driver, and `libfuse2` (on Debian and Ubuntu:
+`sudo apt-get install libfuse2`; without it run it with `--appimage-extract-and-run`). It is not
+sandboxed: the terminal, PHP, Composer, Docker and Git of your system work as they do for the
+archive. There is no automatic update.
+
 ## Changes
