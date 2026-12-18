@@ -47,6 +47,7 @@ against the checksums in the notes of the release.
 |---|---|---|
 | Windows 10/11, x64 | `PHPR-<version>-windows-x64.msi` or `.zip` | Run the installer (per user, no administrator rights) or unpack the ZIP and start `phpr.exe`. SmartScreen warns about an unsigned program: *More info*, then *Run anyway*. |
 | Linux, x86_64 | `PHPR-<version>-linux-x86_64.tar.gz` | Unpack it and run `./install.sh` (per user; `--uninstall` removes it). Needs the [libraries of the UI toolkit](docs/development.md#system-libraries) and a Vulkan driver. |
+| Linux, x86_64 | `PHPR-<version>-linux-x86_64.AppImage` | `chmod +x` it and run it: nothing to install, no administrator rights, no sandbox (the terminal, `php`, Composer, Docker and Git of the host work unchanged). Needs `libfuse2` (or run it with `--appimage-extract-and-run`) and the same libraries and Vulkan driver as the archive. `Tools \| Create Desktop Entry` points the entry at the AppImage file. |
 | Windows with projects in WSL | the Windows package | The language servers for the distribution are in the package. |
 | Any | [from source](#build-from-source) | `cargo build --release`. |
 
@@ -137,7 +138,7 @@ PHPR is a Cargo workspace:
 
 Design decisions are recorded as [ADRs](docs/adr/), PhpStorm reference behavior in
 [docs/parity](docs/parity/), and performance numbers in [docs/benchmarks](docs/benchmarks/).
-Releases (a Windows installer, a ZIP and a Linux `tar.gz` from every version tag) are described in
+Releases (a Windows installer, a ZIP, and a Linux `tar.gz` and AppImage from every version tag) are described in
 [docs/releasing.md](docs/releasing.md); the changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing

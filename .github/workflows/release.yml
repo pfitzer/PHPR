@@ -96,6 +96,24 @@ jobs:
         run: scripts/typescript.sh install
       - name: Test the packaging scripts
         run: scripts/test-package-linux.sh
+      # The AppImage tool and the runtime it embeds, in the versions that were checked (#405). A
+      # file with another checksum stops the job.
+      - name: Download appimagetool
+        env:
+          APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+        run: |
+          tools="$RUNNER_TEMP/appimage"
+          mkdir -p "$tools"
+          curl -fsSL --retry 3 -o "$tools/appimagetool" "$APPIMAGETOOL_URL"
+          curl -fsSL --retry 3 -o "$tools/runtime-x86_64" "$RUNTIME_URL"
+          echo "$APPIMAGETOOL_SHA256  $tools/appimagetool" | sha256sum --check
+          echo "$RUNTIME_SHA256  $tools/runtime-x86_64" | sha256sum --check
+          chmod 755 "$tools/appimagetool"
+          echo "PHPR_APPIMAGETOOL=$tools/appimagetool" >> "$GITHUB_ENV"
+          echo "PHPR_APPIMAGE_RUNTIME=$tools/runtime-x86_64" >> "$GITHUB_ENV"
       - name: Package
         run: scripts/package-linux.sh --version "${{ needs.version.outputs.version }}"
       - name: The archive starts and the install script works
@@ -109,6 +127,25 @@ jobs:
           "$work"/PHPR-*/phpantom_lsp --version
           HOME="$work/home" "$work"/PHPR-*/install.sh
           test -x "$work/home/.local/bin/phpr"
+      - name: The AppImage is there and holds the same program
+        run: |
+          # Absolute: the extraction below runs in another folder.
+          dist="$PWD/target/package-linux/dist"
+          image="$(ls "$dist"/PHPR-*-linux-x86_64.AppImage)"
+          test -x "$image"
+          grep -q "AppImage" "$dist/SHA256SUMS-linux.txt"
+          (cd "$dist" && sha256sum --check --quiet SHA256SUMS-linux.txt)
+          # The runtime answers without FUSE, and the files are extracted without it.
+          "$image" --appimage-version
+          work="$(mktemp -d)"
+          (cd "$work" && "$image" --appimage-extract >/dev/null)
+          app="$work/squashfs-root"
+          test -x "$app/AppRun"
+          if ldd "$app/usr/lib/phpr/phpr" | grep "not found"; then exit 1; fi
+          "$app/usr/lib/phpr/phpantom_lsp" --version
+          # AppRun starts the program in the image; it is a window, so `--bogus` stops it at once.
+          if "$app/AppRun" --bogus 2>"$work/err"; then exit 1; fi
+          grep -qi "bogus" "$work/err"
       - uses: actions/upload-artifact@v7
         with:
           name: linux-packages

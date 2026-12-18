@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts PHPR from the inside of an AppImage (ticket #405). The environment stays as it is: the
+# terminal, PHP, Composer, Docker and Git of the host must work as if PHPR was installed, so no
+# library path or PATH is added. PHPR finds the language servers next to itself.
+here="$(dirname "$(readlink -f "$0")")"
+exec "$here/usr/lib/phpr/phpr" "$@"
