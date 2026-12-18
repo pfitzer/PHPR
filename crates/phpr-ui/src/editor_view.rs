@@ -40,6 +40,7 @@ mod element;
 mod folds;
 pub(crate) mod highlight;
 mod hovering;
+mod imaging;
 mod problems;
 mod reformatting;
 pub(crate) use reformatting::Reformatted;
@@ -280,6 +281,10 @@ pub(crate) struct EditorView {
     path: Option<PathBuf>,
     encoding: FileEncoding,
     read_only: bool,
+    /// What the tab shows if it is an image (the text is empty then).
+    image: Option<imaging::ImageState>,
+    /// The file has bytes no text has: it is not shown, only said so.
+    binary: bool,
     /// The stamp of the file when it was last read or written.
     stamp: Option<FileStamp>,
     disk_change: Option<DiskChange>,
@@ -436,6 +441,8 @@ impl EditorView {
             path: Some(path),
             encoding: file.encoding,
             read_only: file.read_only,
+            image: None,
+            binary: false,
             stamp: file.stamp,
             disk_change: None,
             lossy: file.lossy,
@@ -450,8 +457,20 @@ impl EditorView {
             scratch: false,
             tints: Vec::new(),
         };
-        view.start_highlighting();
-        view.request_analysis(cx);
+        // An image is drawn from the disk: nothing to highlight or analyze.
+        let image = view
+            .path
+            .as_deref()
+            .filter(|path| crate::media::is_image(path))
+            .map(|path| imaging::ImageState::new(crate::media::ImageInfo::read(path)));
+        if image.is_some() {
+            view.image = image;
+        } else if view.path.as_deref().is_some_and(crate::media::is_binary) {
+            view.binary = true;
+        } else {
+            view.start_highlighting();
+            view.request_analysis(cx);
+        }
         view.start_blinking(cx);
         view.start_watching_disk(cx);
         view
@@ -1370,6 +1389,12 @@ impl EditorView {
             DocumentEnd, DocumentStart, Down, Left, LineEnd, LineStart, PageDown, PageUp, Right,
             Up, WordLeft, WordRight,
         };
+        if self.image.is_some() {
+            return self.perform_image(action, cx);
+        }
+        if self.binary {
+            return false;
+        }
         if self.completion_action(action, cx) {
             return true;
         }
@@ -1897,6 +1922,13 @@ impl EditorView {
     /// Replaces the text with the file's current content. The replacement is an undo step, so a
     /// reload over unsaved changes can be undone.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.image.is_some() {
+            self.refresh_image(cx);
+            return;
+        }
+        if self.binary {
+            return;
+        }
         let Some(path) = self.path.clone() else {
             return;
         };
@@ -1971,6 +2003,17 @@ impl EditorView {
         }
         let now = FileStamp::of(path);
         if now == self.stamp {
+            return;
+        }
+        // The viewer shows the new file, or says that it is gone.
+        if self.image.is_some() {
+            self.stamp = now;
+            self.refresh_image(cx);
+            return;
+        }
+        // Its bytes are never read into the text.
+        if self.binary {
+            self.stamp = now;
             return;
         }
         match now {
@@ -2186,6 +2229,12 @@ impl EntityInputHandler for EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.image.is_some() {
+            return self.image_view(window, cx);
+        }
+        if self.binary {
+            return self.binary_view();
+        }
         let change_popup = self.change_popup(cx);
         let this: Entity<EditorView> = cx.entity();
         let popup = self.completion_popup(window, cx);
@@ -2268,6 +2317,7 @@ impl Render for EditorView {
             .child(EditorElement::new(this))
             .children(popup)
             .children(change_popup)
+            .into_any_element()
     }
 }
 
