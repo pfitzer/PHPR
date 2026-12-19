@@ -188,6 +188,9 @@ pub struct EditorColors {
     pub indent_guide: Color,
     /// Syntax errors: the underline and the mark on the error stripe.
     pub error: Color,
+    /// Error output in consoles (Run, Git console): `Console | Error output` of the color scheme,
+    /// a color of its own that stays readable on the tool window background.
+    pub console_error: Color,
     /// The places of a symbol marked by `Highlight Usages in File`.
     pub usage_highlight: Color,
     /// Warnings of the language server: the underline and the mark on the error stripe.
@@ -402,6 +405,40 @@ mod tests {
         assert_eq!(light.ui.tab_selected_underline, Color::rgb(0x4083C9));
         assert_eq!(light.editor.caret_row, Color::rgb(0xFCFAED));
         assert_eq!(light.editor.selection_background, Color::rgb(0xA6D2FF));
+    }
+
+    /// Error output in the consoles is painted on the tool window background, so it must be
+    /// readable there: the editor's error color (`#BC3F3C`) is not (about 2:1 in Darcula).
+    #[test]
+    fn console_error_output_is_readable_on_the_tool_window_background() {
+        fn luminance(c: Color) -> f64 {
+            let linear = |channel: u8| {
+                let value = f64::from(channel) / 255.0;
+                if value <= 0.03928 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        }
+        fn contrast(a: Color, b: Color) -> f64 {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+        let darcula = Theme::builtin(ThemeKind::Darcula).unwrap();
+        let light = Theme::builtin(ThemeKind::Light).unwrap();
+        // The values of `Console | Error output` in PhpStorm's Darcula and Default schemes.
+        assert_eq!(darcula.editor.console_error, Color::rgb(0xFF6B68));
+        assert_eq!(light.editor.console_error, Color::rgb(0x7F0000));
+        for theme in [&darcula, &light] {
+            let ratio = contrast(theme.editor.console_error, theme.ui.tree_background);
+            assert!(ratio >= 3.5, "{}: {ratio:.2}:1", theme.name);
+        }
+        assert!(
+            contrast(darcula.editor.error, darcula.ui.tree_background) < 3.0,
+            "the editor error color is the one that was too dark"
+        );
     }
 
     #[test]
