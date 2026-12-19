@@ -355,6 +355,7 @@
         "AutoIndentLines",
         "OptimizeImports",
         "RearrangeCode",
+        "PhprCsFixerFixFile",
         "-",
         "MoveStatementDown",
         "MoveStatementUp",

@@ -32,6 +32,8 @@ pub(in crate::window) enum Control {
     StandardsPathCheck,
     StandardsPath,
     Standard,
+    AllowRisky,
+    Ruleset,
     RunMode,
     IdleThreshold,
     MinimumInterval,
@@ -60,6 +62,15 @@ const PHPSTAN: [Control; 11] = [
     Control::MinimumInterval,
 ];
 
+const PHPCSFIXER: [Control; 6] = [
+    Control::Inspection,
+    Control::Path,
+    Control::AllowRisky,
+    Control::Ruleset,
+    Control::RunMode,
+    Control::IdleThreshold,
+];
+
 const PHPCS: [Control; 12] = [
     Control::Inspection,
     Control::Path,
@@ -83,7 +94,8 @@ impl Control {
             | Control::EditorMode
             | Control::ShowWarning
             | Control::SniffName
-            | Control::StandardsPathCheck => Kind::Check,
+            | Control::StandardsPathCheck
+            | Control::AllowRisky => Kind::Check,
             Control::Level | Control::IdleThreshold | Control::MinimumInterval => Kind::Number,
             Control::WarningAs | Control::RunMode => Kind::Choice,
             _ => Kind::Text,
@@ -107,6 +119,8 @@ impl Control {
             Control::StandardsPathCheck => "Installed standards path:".to_owned(),
             Control::StandardsPath => "Installed standards path".to_owned(),
             Control::Standard => "Coding standard:".to_owned(),
+            Control::AllowRisky => "Allow risky rules for built-in rulesets".to_owned(),
+            Control::Ruleset => "Ruleset:".to_owned(),
             Control::RunMode => "Run mode".to_owned(),
             Control::IdleThreshold => "Idle threshold (ms):".to_owned(),
             Control::MinimumInterval => "Minimum interval (ms):".to_owned(),
@@ -130,6 +144,8 @@ impl Control {
             Control::StandardsPathCheck => "quality-standards-check",
             Control::StandardsPath => "quality-standards-path",
             Control::Standard => "quality-standard",
+            Control::AllowRisky => "quality-risky",
+            Control::Ruleset => "quality-ruleset",
             Control::RunMode => "quality-run-mode",
             Control::IdleThreshold => "quality-idle",
             Control::MinimumInterval => "quality-interval",
@@ -137,11 +153,13 @@ impl Control {
     }
 }
 
-/// The two tools.
+/// The tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names, reason = "the names of the tools")]
 pub(in crate::window) enum Tool {
     PhpStan,
     PhpCs,
+    PhpCsFixer,
 }
 
 impl Tool {
@@ -149,6 +167,7 @@ impl Tool {
         match self {
             Tool::PhpStan => "PHPStan",
             Tool::PhpCs => "PHP_CodeSniffer",
+            Tool::PhpCsFixer => "PHP CS Fixer",
         }
     }
 
@@ -157,6 +176,7 @@ impl Tool {
         match self {
             Tool::PhpStan => "phpstan",
             Tool::PhpCs => "phpcs",
+            Tool::PhpCsFixer => "php-cs-fixer",
         }
     }
 
@@ -164,6 +184,7 @@ impl Tool {
         match self {
             Tool::PhpStan => &PHPSTAN,
             Tool::PhpCs => &PHPCS,
+            Tool::PhpCsFixer => &PHPCSFIXER,
         }
     }
 
@@ -171,6 +192,7 @@ impl Tool {
         match page {
             Page::PhpStan => Some(Tool::PhpStan),
             Page::PhpCs => Some(Tool::PhpCs),
+            Page::PhpCsFixer => Some(Tool::PhpCsFixer),
             _ => None,
         }
     }
@@ -181,9 +203,9 @@ pub(in crate::window) struct QualityForm {
     tools: QualityTools,
     texts: BTreeMap<(u8, Control), TextField>,
     /// The control with the keyboard, per tool.
-    focused: [usize; 2],
+    focused: [usize; 3],
     /// Whether `vendor/bin/<tool>` exists, per tool.
-    found: [bool; 2],
+    found: [bool; 3],
     project: std::path::PathBuf,
 }
 
@@ -191,6 +213,7 @@ fn slot(tool: Tool) -> usize {
     match tool {
         Tool::PhpStan => 0,
         Tool::PhpCs => 1,
+        Tool::PhpCsFixer => 2,
     }
 }
 
@@ -206,14 +229,15 @@ impl QualityForm {
         let mut form = QualityForm {
             tools,
             texts: BTreeMap::new(),
-            focused: [0; 2],
+            focused: [0; 3],
             found: [
                 vendor_binary(project, Tool::PhpStan),
                 vendor_binary(project, Tool::PhpCs),
+                vendor_binary(project, Tool::PhpCsFixer),
             ],
             project: project.to_owned(),
         };
-        for tool in [Tool::PhpStan, Tool::PhpCs] {
+        for tool in [Tool::PhpStan, Tool::PhpCs, Tool::PhpCsFixer] {
             for &control in tool.controls() {
                 if matches!(control.kind(), Kind::Text | Kind::Number) {
                     let text = form.text_of(tool, control);
@@ -229,6 +253,7 @@ impl QualityForm {
         match tool {
             Tool::PhpStan => &self.tools.phpstan.run,
             Tool::PhpCs => &self.tools.phpcs.run,
+            Tool::PhpCsFixer => &self.tools.php_cs_fixer.run,
         }
     }
 
@@ -236,15 +261,19 @@ impl QualityForm {
         match tool {
             Tool::PhpStan => &mut self.tools.phpstan.run,
             Tool::PhpCs => &mut self.tools.phpcs.run,
+            Tool::PhpCsFixer => &mut self.tools.php_cs_fixer.run,
         }
     }
 
     /// The text a control starts with.
     fn text_of(&self, tool: Tool, control: Control) -> String {
         let (stan, cs) = (&self.tools.phpstan, &self.tools.phpcs);
+        let fixer = &self.tools.php_cs_fixer;
         match (tool, control) {
             (Tool::PhpStan, Control::Path) => stan.path.clone(),
             (Tool::PhpCs, Control::Path) => cs.path.clone(),
+            (Tool::PhpCsFixer, Control::Path) => fixer.path.clone(),
+            (_, Control::Ruleset) => fixer.ruleset.clone(),
             (_, Control::Level) => stan.level.to_string(),
             (_, Control::ConfigurationFile) => stan.configuration_file.clone(),
             (_, Control::AutoloadFile) => stan.autoload_file.clone(),
@@ -261,9 +290,12 @@ impl QualityForm {
     /// Whether a check box is on.
     fn checked(&self, tool: Tool, control: Control) -> bool {
         let (stan, cs) = (&self.tools.phpstan, &self.tools.phpcs);
+        let fixer = &self.tools.php_cs_fixer;
         match (tool, control) {
             (Tool::PhpStan, Control::Inspection) => stan.inspection,
             (Tool::PhpCs, Control::Inspection) => cs.inspection,
+            (Tool::PhpCsFixer, Control::Inspection) => fixer.inspection,
+            (_, Control::AllowRisky) => fixer.allow_risky,
             (_, Control::FullProjectRun) => stan.full_project_run,
             (_, Control::EditorMode) => stan.editor_mode,
             (_, Control::ShowWarning) => cs.show_warning_as.is_some(),
@@ -275,9 +307,12 @@ impl QualityForm {
 
     fn toggle(&mut self, tool: Tool, control: Control) {
         let (stan, cs) = (&mut self.tools.phpstan, &mut self.tools.phpcs);
+        let fixer = &mut self.tools.php_cs_fixer;
         match (tool, control) {
             (Tool::PhpStan, Control::Inspection) => stan.inspection = !stan.inspection,
             (Tool::PhpCs, Control::Inspection) => cs.inspection = !cs.inspection,
+            (Tool::PhpCsFixer, Control::Inspection) => fixer.inspection = !fixer.inspection,
+            (_, Control::AllowRisky) => fixer.allow_risky = !fixer.allow_risky,
             (_, Control::FullProjectRun) => stan.full_project_run = !stan.full_project_run,
             (_, Control::EditorMode) => stan.editor_mode = !stan.editor_mode,
             (_, Control::ShowWarning) => {
@@ -374,7 +409,7 @@ impl QualityForm {
         let number = |tool, control, default: u32| {
             text(tool, control).trim().parse::<u32>().unwrap_or(default)
         };
-        let (stan, cs) = (Tool::PhpStan, Tool::PhpCs);
+        let (stan, cs, fixer) = (Tool::PhpStan, Tool::PhpCs, Tool::PhpCsFixer);
         tools.phpstan.path = text(stan, Control::Path).trim().to_owned();
         tools.phpstan.level = u8::try_from(number(stan, Control::Level, 4))
             .unwrap_or(PHPSTAN_MAX_LEVEL)
@@ -393,6 +428,10 @@ impl QualityForm {
         }
         tools.phpcs.run.idle_threshold_ms = number(cs, Control::IdleThreshold, 1500);
         tools.phpcs.run.minimum_interval_ms = number(cs, Control::MinimumInterval, 5000);
+        tools.php_cs_fixer.path = text(fixer, Control::Path).trim().to_owned();
+        tools.php_cs_fixer.ruleset = text(fixer, Control::Ruleset).trim().to_owned();
+        tools.php_cs_fixer.run.idle_threshold_ms = number(fixer, Control::IdleThreshold, 1500);
+        tools.php_cs_fixer.run.minimum_interval_ms = number(fixer, Control::MinimumInterval, 5000);
         tools
     }
 
@@ -446,6 +485,7 @@ impl SettingsDialog {
         self.page = match tool {
             Tool::PhpStan => Page::PhpStan,
             Tool::PhpCs => Page::PhpCs,
+            Tool::PhpCsFixer => Page::PhpCsFixer,
         };
         self.focus = Focus::Page;
     }

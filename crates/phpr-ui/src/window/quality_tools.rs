@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::gpui::{AppContext as _, Context, Entity};
 use phpr_lsp::{Diagnostic, FileDiagnostics, Severity};
 use phpr_project::{
-    FileFindings, FindingSeverity, PhpCsOptions, PhpInterpreter, PhpStanOptions, QualityError,
-    QualityTool, Target, ToolReport, find_program, project_key, run_phpcs, run_phpstan,
+    FileFindings, FindingSeverity, PhpCsFixerOptions, PhpCsOptions, PhpInterpreter, PhpStanOptions,
+    QualityError, QualityTool, Target, ToolReport, find_program, fix_file, project_key,
+    run_csfixer, run_phpcs, run_phpstan,
 };
 use phpr_settings::{QualityRun, QualityRunMode, QualityTools, WarningSeverity};
 
@@ -33,12 +34,17 @@ pub(super) enum Trigger {
 }
 
 /// The tools in the order of the state arrays.
-const TOOLS: [QualityTool; 2] = [QualityTool::PhpStan, QualityTool::PhpCs];
+const TOOLS: [QualityTool; 3] = [
+    QualityTool::PhpStan,
+    QualityTool::PhpCs,
+    QualityTool::PhpCsFixer,
+];
 
 fn slot(tool: QualityTool) -> usize {
     match tool {
         QualityTool::PhpStan => 0,
         QualityTool::PhpCs => 1,
+        QualityTool::PhpCsFixer => 2,
     }
 }
 
@@ -46,15 +52,15 @@ fn slot(tool: QualityTool) -> usize {
 #[derive(Debug, Default)]
 pub(super) struct QualityState {
     /// Identifies the latest request of a tool, so that an older wait does nothing.
-    seq: [u64; 2],
+    seq: [u64; 3],
     /// A run is going on.
-    running: [bool; 2],
+    running: [bool; 3],
     /// A file that wanted a run while one was going on.
-    pending: [Option<PathBuf>; 2],
+    pending: [Option<PathBuf>; 3],
     /// When the last run started.
-    last_start: [Option<Instant>; 2],
+    last_start: [Option<Instant>; 3],
     /// What was last said about a failure of the tool, so that it is said once.
-    last_error: [Option<String>; 2],
+    last_error: [Option<String>; 3],
     /// What the tools found in the files of the project, from the last project run.
     pub(super) project: Vec<FileDiagnostics>,
     /// What the language server found in the files of the project, from the last refresh.
@@ -70,6 +76,18 @@ fn run_of(tools: &QualityTools, tool: QualityTool) -> (&QualityRun, bool, &str) 
             &tools.phpstan.path,
         ),
         QualityTool::PhpCs => (&tools.phpcs.run, tools.phpcs.inspection, &tools.phpcs.path),
+        QualityTool::PhpCsFixer => (
+            &tools.php_cs_fixer.run,
+            tools.php_cs_fixer.inspection,
+            &tools.php_cs_fixer.path,
+        ),
+    }
+}
+
+fn fixer_options(tools: &QualityTools) -> PhpCsFixerOptions {
+    PhpCsFixerOptions {
+        ruleset: tools.php_cs_fixer.ruleset.clone(),
+        allow_risky: tools.php_cs_fixer.allow_risky,
     }
 }
 
@@ -98,7 +116,7 @@ fn checks(tools: &QualityTools, tool: QualityTool, path: &Path) -> bool {
         .map(|extension| extension.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     match tool {
-        QualityTool::PhpStan => extension == "php",
+        QualityTool::PhpStan | QualityTool::PhpCsFixer => extension == "php",
         QualityTool::PhpCs => tools.phpcs.extensions.split(',').any(|wanted| {
             wanted
                 .trim()
@@ -128,6 +146,8 @@ fn diagnostics(tools: &QualityTools, tool: QualityTool, file: &FileFindings) -> 
     for finding in &file.findings {
         let severity = match (tool, finding.severity) {
             (_, FindingSeverity::Error) => Severity::Error,
+            // PHP CS Fixer's validation is a weak warning in PhpStorm.
+            (QualityTool::PhpCsFixer, FindingSeverity::Warning) => Severity::Information,
             (_, FindingSeverity::Warning) => match tools.phpcs.show_warning_as {
                 Some(WarningSeverity::Error) => Severity::Error,
                 Some(WarningSeverity::Warning) => Severity::Warning,
@@ -141,7 +161,11 @@ fn diagnostics(tools: &QualityTools, tool: QualityTool, file: &FileFindings) -> 
             // The whole line: the editor cuts the end at the line.
             None => (0, u32::MAX / 2),
         };
-        let show_code = tool == QualityTool::PhpStan || tools.phpcs.show_sniff_name;
+        let show_code = match tool {
+            QualityTool::PhpStan => true,
+            QualityTool::PhpCs => tools.phpcs.show_sniff_name,
+            QualityTool::PhpCsFixer => false,
+        };
         items.push(Diagnostic {
             line: finding.line.saturating_sub(1),
             character,
@@ -302,6 +326,14 @@ impl MainWindow {
                             run_phpcs(&interpreter, &root, &program, &cs_options(&tools), target)
                                 .map(|report| (report, tools))
                         }
+                        QualityTool::PhpCsFixer => run_csfixer(
+                            &interpreter,
+                            &root,
+                            &program,
+                            &fixer_options(&tools),
+                            target,
+                        )
+                        .map(|report| (report, tools)),
                     }
                 })
                 .await;
@@ -471,6 +503,13 @@ impl MainWindow {
                                     &cs_options(&tools),
                                     Target::Project,
                                 ),
+                                QualityTool::PhpCsFixer => run_csfixer(
+                                    &interpreter,
+                                    &root,
+                                    &program,
+                                    &fixer_options(&tools),
+                                    Target::Project,
+                                ),
                             });
                         results.push((tool, report));
                     }
@@ -510,6 +549,60 @@ fn failed(message: String) -> QualityError {
     QualityError::Failed {
         tool: "the tool",
         message,
+    }
+}
+
+impl MainWindow {
+    /// `PHP CS Fixer: fix the whole file`: saves the file, lets PHP CS Fixer change it on disk, and
+    /// loads the result into the editor (one undo step).
+    pub(super) fn fix_with_cs_fixer(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        let Some(path) = editor.read(cx).path().map(Path::to_owned) else {
+            return;
+        };
+        let Some(project) = self.project_view.read(cx).project_root() else {
+            self.show_message("Open a project to use PHP CS Fixer".to_owned(), cx);
+            return;
+        };
+        if !self.session.is_trusted(&project) {
+            self.show_message(
+                "Trust the project to run PHP CS Fixer (it runs code of the project)".to_owned(),
+                cx,
+            );
+            return;
+        }
+        if !checks(&QualityTools::default(), QualityTool::PhpCsFixer, &path) {
+            self.show_message("PHP CS Fixer fixes PHP files".to_owned(), cx);
+            return;
+        }
+        let tools = self.session.quality_tools(&project_key(&project));
+        // What is fixed is what the editor shows.
+        editor.update(cx, |editor, _| editor.save_now());
+        let environment = self.quality_environment(&project, &path, cx);
+        let (file, root) = (path.clone(), project.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let interpreter = environment()?;
+                    let program =
+                        find_program(&root, QualityTool::PhpCsFixer, &tools.php_cs_fixer.path)?;
+                    fix_file(&interpreter, &root, &program, &fixer_options(&tools), &file)
+                })
+                .await;
+            this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    editor.update(cx, |editor, cx| editor.reload(cx));
+                    this.show_message("PHP CS Fixer: the file is fixed".to_owned(), cx);
+                }
+                Err(err) => {
+                    this.report_quality_failure(QualityTool::PhpCsFixer, err.to_string(), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 

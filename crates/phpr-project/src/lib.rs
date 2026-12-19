@@ -60,9 +60,10 @@ pub use move_file::{
 };
 pub use new_file::{CreateError, Template, create, namespace_of};
 pub use quality::{
-    FileFindings, Finding, FindingSeverity, PhpCsOptions, PhpStanOptions, QualityError,
-    QualityTool, RUN_LIMIT, Target, ToolReport, find_program, parse_phpcs, parse_phpstan,
-    phpcs_arguments, phpstan_arguments, run_phpcs, run_phpstan,
+    FileFindings, Finding, FindingSeverity, PhpCsFixerOptions, PhpCsOptions, PhpStanOptions,
+    QualityError, QualityTool, RUN_LIMIT, Target, ToolReport, csfixer_arguments, find_program,
+    fix_file, parse_csfixer, parse_phpcs, parse_phpstan, phpcs_arguments, phpstan_arguments,
+    run_csfixer, run_phpcs, run_phpstan,
 };
 pub use run::{OutputStream, RunEvent, RunningProcess, split_arguments, xdebug_options};
 pub use search::{

@@ -173,6 +173,34 @@ impl Default for PhpCsSettings {
     }
 }
 
+/// `Settings | PHP | Quality Tools | PHP CS Fixer`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhpCsFixerSettings {
+    /// `PHP CS Fixer inspection`.
+    pub inspection: bool,
+    /// The executable; empty means `vendor/bin/php-cs-fixer` of the project.
+    pub path: String,
+    /// `Allow risky rules for built-in rulesets`.
+    pub allow_risky: bool,
+    /// `Ruleset`: a built-in one (`PSR2`) or a configuration file.
+    pub ruleset: String,
+    /// When it runs.
+    pub run: QualityRun,
+}
+
+impl Default for PhpCsFixerSettings {
+    fn default() -> PhpCsFixerSettings {
+        PhpCsFixerSettings {
+            inspection: false,
+            path: String::new(),
+            allow_risky: false,
+            ruleset: "PSR2".to_owned(),
+            run: QualityRun::default(),
+        }
+    }
+}
+
 /// The quality tools of one project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -181,6 +209,8 @@ pub struct QualityTools {
     pub phpstan: PhpStanSettings,
     /// PHP_CodeSniffer.
     pub phpcs: PhpCsSettings,
+    /// PHP CS Fixer.
+    pub php_cs_fixer: PhpCsFixerSettings,
 }
 
 #[cfg(test)]
@@ -199,6 +229,8 @@ mod tests {
         assert_eq!(tools.phpcs.standard, "PSR2");
         assert_eq!(tools.phpcs.show_warning_as, Some(WarningSeverity::Warning));
         assert_eq!(tools.phpcs.run.mode, QualityRunMode::OnIdle);
+        assert!(!tools.php_cs_fixer.inspection && !tools.php_cs_fixer.allow_risky);
+        assert_eq!(tools.php_cs_fixer.ruleset, "PSR2");
     }
 
     #[test]

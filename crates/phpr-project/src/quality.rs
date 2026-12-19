@@ -22,6 +22,8 @@ pub enum QualityTool {
     PhpStan,
     /// PHP_CodeSniffer.
     PhpCs,
+    /// PHP CS Fixer.
+    PhpCsFixer,
 }
 
 impl QualityTool {
@@ -31,6 +33,7 @@ impl QualityTool {
         match self {
             QualityTool::PhpStan => "PHPStan",
             QualityTool::PhpCs => "PHP_CodeSniffer",
+            QualityTool::PhpCsFixer => "PHP CS Fixer",
         }
     }
 
@@ -40,6 +43,7 @@ impl QualityTool {
         match self {
             QualityTool::PhpStan => "phpstan",
             QualityTool::PhpCs => "phpcs",
+            QualityTool::PhpCsFixer => "php-cs-fixer",
         }
     }
 
@@ -48,6 +52,7 @@ impl QualityTool {
         match self {
             QualityTool::PhpStan => "phpstan/phpstan",
             QualityTool::PhpCs => "squizlabs/php_codesniffer",
+            QualityTool::PhpCsFixer => "friendsofphp/php-cs-fixer",
         }
     }
 }
@@ -153,6 +158,16 @@ pub struct PhpCsOptions {
     pub extensions: String,
     /// `installed_paths` of `--runtime-set`.
     pub installed_standards_path: Option<String>,
+}
+
+/// The settings of PHP CS Fixer for a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhpCsFixerOptions {
+    /// A built-in ruleset (`PSR2`, `@Symfony`) or the path of a configuration file; empty leaves
+    /// the choice to the configuration file of the project.
+    pub ruleset: String,
+    /// `--allow-risky=yes`.
+    pub allow_risky: bool,
 }
 
 /// What a run covers.
@@ -323,6 +338,184 @@ pub fn phpcs_arguments(
         }
     }
     Ok(args)
+}
+
+/// Whether PHP CS Fixer finds its configuration by itself or from the ruleset.
+fn csfixer_config(root: &Path, options: &PhpCsFixerOptions) -> CsFixerConfig {
+    let ruleset = options.ruleset.trim();
+    let as_file = Path::new(ruleset);
+    if !ruleset.is_empty()
+        && (ruleset.ends_with(".php") || ruleset.ends_with(".dist"))
+        && (as_file.is_file() || root.join(as_file).is_file())
+    {
+        return CsFixerConfig::File(ruleset.to_owned());
+    }
+    if !ruleset.is_empty() {
+        // A bare name is a built-in set: `PSR2` is `@PSR2`; a list of rules is passed as it is.
+        let rules = if ruleset.starts_with('@') || ruleset.contains([',', '{', '=']) {
+            ruleset.to_owned()
+        } else {
+            format!("@{ruleset}")
+        };
+        return CsFixerConfig::Rules(rules);
+    }
+    if has_file(
+        root,
+        &[
+            ".php-cs-fixer.php",
+            ".php-cs-fixer.dist.php",
+            ".php_cs",
+            ".php_cs.dist",
+        ],
+    ) {
+        CsFixerConfig::Discovered
+    } else {
+        CsFixerConfig::None
+    }
+}
+
+enum CsFixerConfig {
+    File(String),
+    Rules(String),
+    Discovered,
+    None,
+}
+
+/// The arguments for PHP CS Fixer, after `php`. A `dry_run` only reports what would change (as a
+/// JSON report with the diff); without it the file is fixed.
+///
+/// # Errors
+/// [`QualityError::NoPaths`] for a project run without a configuration file or source folders.
+pub fn csfixer_arguments(
+    root: &Path,
+    program: &str,
+    options: &PhpCsFixerOptions,
+    target: &Path,
+    dry_run: bool,
+) -> Result<Vec<OsString>, QualityError> {
+    let mut args: Vec<OsString> = vec![
+        program.into(),
+        "fix".into(),
+        "--using-cache=no".into(),
+        "--no-interaction".into(),
+    ];
+    if dry_run {
+        args.push("--dry-run".into());
+        args.push("--diff".into());
+        args.push("--format=json".into());
+    }
+    if options.allow_risky {
+        args.push("--allow-risky=yes".into());
+    }
+    match csfixer_config(root, options) {
+        CsFixerConfig::File(file) => args.push(format!("--config={file}").into()),
+        CsFixerConfig::Rules(rules) => args.push(format!("--rules={rules}").into()),
+        CsFixerConfig::Discovered | CsFixerConfig::None => {}
+    }
+    args.push(target.into());
+    Ok(args)
+}
+
+/// The arguments of a run over the project: its configuration decides the files, else the usual
+/// source folders.
+fn csfixer_project_arguments(
+    root: &Path,
+    program: &str,
+    options: &PhpCsFixerOptions,
+) -> Result<Vec<OsString>, QualityError> {
+    let mut args = csfixer_arguments(root, program, options, Path::new(""), true)?;
+    // The empty target of the common builder goes: the configuration or the folders follow.
+    args.pop();
+    if matches!(
+        csfixer_config(root, options),
+        CsFixerConfig::Rules(_) | CsFixerConfig::None
+    ) {
+        let folders = source_folders(root);
+        if folders.is_empty() {
+            return Err(QualityError::NoPaths {
+                tool: QualityTool::PhpCsFixer.name(),
+            });
+        }
+        args.extend(folders);
+    }
+    Ok(args)
+}
+
+/// The line of the first change of every hunk of a unified `diff`, counted in the old file.
+fn changed_lines(diff: &str) -> Vec<u32> {
+    let mut lines = Vec::new();
+    let mut old = 0u32;
+    let mut in_hunk_changed = false;
+    for line in diff.lines() {
+        if let Some(rest) = line.strip_prefix("@@ -") {
+            let start = rest
+                .split([',', ' '])
+                .next()
+                .and_then(|n| n.parse::<u32>().ok())
+                .unwrap_or(1);
+            old = start;
+            in_hunk_changed = false;
+        } else if line.starts_with("---") || line.starts_with("+++") {
+            continue;
+        } else if line.starts_with('-') || line.starts_with('+') {
+            if !in_hunk_changed {
+                lines.push(old.max(1));
+                in_hunk_changed = true;
+            }
+            if line.starts_with('-') {
+                old += 1;
+            }
+        } else {
+            in_hunk_changed = false;
+            old += 1;
+        }
+    }
+    lines
+}
+
+/// Reads the report of `php-cs-fixer fix --dry-run --diff --format=json`: one finding for every
+/// changed region of a file, named after the fixers that apply to the file.
+///
+/// # Errors
+/// [`QualityError::Failed`] if `json` is no PHP CS Fixer report.
+pub fn parse_csfixer(
+    json: &str,
+    path_of: &dyn Fn(&str) -> PathBuf,
+) -> Result<ToolReport, QualityError> {
+    let value: Value = serde_json::from_str(json).map_err(|err| QualityError::Failed {
+        tool: QualityTool::PhpCsFixer.name(),
+        message: format!("the report is not JSON ({err})"),
+    })?;
+    let mut report = ToolReport::default();
+    for file in value["files"].as_array().into_iter().flatten() {
+        let fixers: Vec<&str> = file["appliedFixers"]
+            .as_array()
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let message = if fixers.is_empty() {
+            "The file does not follow the ruleset".to_owned()
+        } else {
+            format!("Should be fixed: {}", fixers.join(", "))
+        };
+        let mut lines = changed_lines(file["diff"].as_str().unwrap_or_default());
+        if lines.is_empty() {
+            lines.push(1);
+        }
+        report.files.push(FileFindings {
+            path: path_of(file["name"].as_str().unwrap_or_default()),
+            findings: lines
+                .into_iter()
+                .map(|line| Finding {
+                    line,
+                    column: None,
+                    severity: FindingSeverity::Warning,
+                    message: message.clone(),
+                    identifier: fixers.join(","),
+                })
+                .collect(),
+        });
+    }
+    Ok(report)
 }
 
 fn number(value: &Value) -> Option<u32> {
@@ -551,6 +744,100 @@ pub fn run_phpcs(
         (Some(path), "STDIN") => path.clone(),
         _ => local_path(interpreter, root, name),
     })
+}
+
+/// Runs PHP CS Fixer on `target` without changing anything and reads what it would change.
+/// Blocks: call it off the UI thread.
+///
+/// # Errors
+/// [`QualityError`] if there is no PHP CS Fixer, PHP cannot run it, or it gives no report.
+pub fn run_csfixer(
+    interpreter: &PhpInterpreter,
+    root: &Path,
+    program: &str,
+    options: &PhpCsFixerOptions,
+    target: Target<'_>,
+) -> Result<ToolReport, QualityError> {
+    // The text of the editor goes through a temporary file, which only a program on this
+    // system can read.
+    let local =
+        matches!(interpreter.location(), crate::Location::Local) && interpreter.forwards_input();
+    let (args, temp, original) = match target {
+        Target::File { path, text } => {
+            let temp = match text {
+                Some(text) if local => {
+                    let temp = std::env::temp_dir().join(format!(
+                        "phpr-csfixer-{}-{}.php",
+                        std::process::id(),
+                        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    ));
+                    fs::write(&temp, text).map_err(|err| QualityError::Failed {
+                        tool: QualityTool::PhpCsFixer.name(),
+                        message: format!("cannot write a temporary file: {err}"),
+                    })?;
+                    Some(temp)
+                }
+                _ => None,
+            };
+            let checked = temp.as_deref().unwrap_or(path);
+            (
+                csfixer_arguments(root, program, options, checked, true),
+                temp,
+                Some(path.to_owned()),
+            )
+        }
+        Target::Project => (
+            csfixer_project_arguments(root, program, options),
+            None,
+            None,
+        ),
+    };
+    let output = args.and_then(|args| {
+        interpreter
+            .run_within(args, Some(RUN_LIMIT))
+            .map_err(QualityError::from)
+    });
+    if let Some(temp) = &temp {
+        let _ = fs::remove_file(temp);
+    }
+    let output = output?;
+    // 0: nothing to fix, 8: something to fix; anything else is the tool's own trouble.
+    let json = output.stdout.trim_start();
+    if !matches!(output.code, Some(0 | 8)) || !json.starts_with('{') {
+        return Err(failure(QualityTool::PhpCsFixer, &output));
+    }
+    let mut report = parse_csfixer(&output.stdout, &|name| match (&temp, &original) {
+        (Some(temp), Some(original)) if Path::new(name) == temp => original.clone(),
+        _ => local_path(interpreter, root, name),
+    })?;
+    // A temporary file may be reported under a name this system spells differently.
+    if let (Some(original), true) = (&original, temp.is_some()) {
+        for file in &mut report.files {
+            file.path.clone_from(original);
+        }
+    }
+    Ok(report)
+}
+
+/// Fixes the file with PHP CS Fixer, in place. Blocks: call it off the UI thread.
+///
+/// # Errors
+/// [`QualityError`] if there is no PHP CS Fixer, PHP cannot run it, or it fails.
+pub fn fix_file(
+    interpreter: &PhpInterpreter,
+    root: &Path,
+    program: &str,
+    options: &PhpCsFixerOptions,
+    path: &Path,
+) -> Result<(), QualityError> {
+    let args = csfixer_arguments(root, program, options, path, false)?;
+    let output = interpreter.run_within(args, Some(RUN_LIMIT))?;
+    // 0: fixed or nothing to fix.
+    if output.code == Some(0) {
+        Ok(())
+    } else {
+        Err(failure(QualityTool::PhpCsFixer, &output))
+    }
 }
 
 #[cfg(test)]
@@ -793,6 +1080,68 @@ mod tests {
         );
         assert_eq!(args.last().map(String::as_str), Some("-"));
         assert!(args.iter().any(|arg| arg.starts_with("--stdin-path=")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    const CSFIXER: &str = r#"{"about":{"version":"3.0"},"files":[{"name":"src/A.php","appliedFixers":["braces","single_blank_line_at_eof"],"diff":"--- /p/src/A.php\n+++ /p/src/A.php\n@@ -1,6 +1,6 @@\n <?php\n \n-class A{\n+class A\n+{\n     function f() {}\n }\n@@ -20,3 +21,3 @@\n x\n-y\n+z\n"}],"time":{"total":0.1},"memory":10}"#;
+
+    #[test]
+    fn a_php_cs_fixer_report_marks_every_changed_region_with_the_fixers() {
+        let report =
+            parse_csfixer(CSFIXER, &|name| PathBuf::from("/p").join(name)).unwrap_or_default();
+        assert_eq!(report.files.len(), 1);
+        assert_eq!(report.files[0].path, PathBuf::from("/p/src/A.php"));
+        let lines: Vec<u32> = report.files[0].findings.iter().map(|f| f.line).collect();
+        assert_eq!(lines, [3, 21]);
+        assert_eq!(
+            report.files[0].findings[0].message,
+            "Should be fixed: braces, single_blank_line_at_eof"
+        );
+        assert!(parse_csfixer("nope", &identity).is_err());
+    }
+
+    #[test]
+    fn the_ruleset_is_a_built_in_set_a_rule_list_or_a_configuration_file() {
+        let root = temp("fixer-args");
+        let run = |ruleset: &str, risky: bool| {
+            let options = PhpCsFixerOptions {
+                ruleset: ruleset.to_owned(),
+                allow_risky: risky,
+            };
+            strings(
+                &csfixer_arguments(
+                    &root,
+                    "vendor/bin/php-cs-fixer",
+                    &options,
+                    Path::new("a.php"),
+                    true,
+                )
+                .unwrap_or_default(),
+            )
+        };
+        let args = run("PSR2", true);
+        assert_eq!(args[..2], ["vendor/bin/php-cs-fixer", "fix"]);
+        assert!(args.contains(&"--rules=@PSR2".to_owned()));
+        assert!(args.contains(&"--allow-risky=yes".to_owned()));
+        assert!(args.contains(&"--dry-run".to_owned()));
+        assert!(args.contains(&"--format=json".to_owned()));
+        assert_eq!(args.last().map(String::as_str), Some("a.php"));
+        assert!(run("@Symfony", false).contains(&"--rules=@Symfony".to_owned()));
+        assert!(
+            run("@PSR12,array_syntax", false).contains(&"--rules=@PSR12,array_syntax".to_owned())
+        );
+        assert!(!run("PSR2", false).contains(&"--allow-risky=yes".to_owned()));
+        // A file that exists is the configuration.
+        fs::write(root.join("my.php-cs-fixer.php"), "").unwrap_or_default();
+        assert!(
+            run("my.php-cs-fixer.php", false).contains(&"--config=my.php-cs-fixer.php".to_owned())
+        );
+        // Without a ruleset the project's own file decides.
+        assert!(
+            !run("", false)
+                .iter()
+                .any(|a| a.starts_with("--rules") || a.starts_with("--config"))
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -42,11 +42,13 @@ enum Page {
     PhpStan,
     /// `Quality Tools | PHP_CodeSniffer`.
     PhpCs,
+    /// `Quality Tools | PHP CS Fixer`.
+    PhpCsFixer,
 }
 
 /// The pages in the order of the tree, with the group they stand under (none for a page at the
 /// top) and what else finds them.
-const PAGES: [(Page, Option<&str>, &str, &str); 5] = [
+const PAGES: [(Page, Option<&str>, &str, &str); 6] = [
     (
         Page::System,
         Some("Appearance & Behavior"),
@@ -76,6 +78,12 @@ const PAGES: [(Page, Option<&str>, &str, &str); 5] = [
         Some("Quality Tools"),
         "PHP_CodeSniffer",
         "phpcs codesniffer sniff coding standard extensions warning run mode idle",
+    ),
+    (
+        Page::PhpCsFixer,
+        Some("Quality Tools"),
+        "PHP CS Fixer",
+        "php-cs-fixer fixer ruleset risky rules run mode idle",
     ),
 ];
 
@@ -168,7 +176,7 @@ impl SettingsDialog {
         match self.page {
             Page::Git => Some(Tool::Git),
             Page::Php => Some(Tool::Php),
-            Page::System | Page::PhpStan | Page::PhpCs => None,
+            Page::System | Page::PhpStan | Page::PhpCs | Page::PhpCsFixer => None,
         }
     }
 
@@ -1049,6 +1057,7 @@ impl MainWindow {
             Page::Php => self.executable_page(Tool::Php, dialog, cx),
             Page::PhpStan => self.quality_page(quality::Tool::PhpStan, dialog, cx),
             Page::PhpCs => self.quality_page(quality::Tool::PhpCs, dialog, cx),
+            Page::PhpCsFixer => self.quality_page(quality::Tool::PhpCsFixer, dialog, cx),
         };
         let left = div()
             .flex()

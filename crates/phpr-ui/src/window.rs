@@ -1983,6 +1983,7 @@ impl MainWindow {
                 "RunClass" => self.run_current_file(running::RunMode::Run, window, cx),
                 "DebugClass" => self.run_current_file(running::RunMode::Debug, window, cx),
                 "Rerun" => self.rerun(window, cx),
+                "PhprCsFixerFixFile" => self.fix_with_cs_fixer(cx),
                 id if composer_command(id).is_some() => {
                     if let Some(command) = composer_command(id) {
                         self.run_composer(&command, window, cx);
