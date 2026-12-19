@@ -210,14 +210,37 @@ impl MainWindow {
     }
 
     /// `Debug`: listens for Xdebug if PHPR does not yet and starts the script so that it connects.
-    /// For a project in WSL the script reaches Windows by the address of the gateway of the
-    /// distribution, which is asked for first.
     fn start_debug(
         &mut self,
         configuration: &RunConfiguration,
         project: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
+    ) {
+        let working = working_folder(configuration, project);
+        let configuration = configuration.clone();
+        self.with_debug_host(
+            project,
+            &working,
+            window,
+            cx,
+            move |this, host, port, window, cx| {
+                this.launch_debug(&configuration, host, port, window, cx);
+            },
+        );
+    }
+
+    /// Listens for Xdebug if PHPR does not yet, finds the name under which the PHP that is started
+    /// reaches the listener, and calls `then` with it and the port. A container reaches the
+    /// listener by the name Docker gives it; for a project in WSL the script reaches Windows by the
+    /// address of the gateway of the distribution, which is asked for first.
+    fn with_debug_host(
+        &mut self,
+        project: &Path,
+        working: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &str, u16, &mut Window, &mut Context<Self>) + 'static,
     ) {
         if !self.is_listening() {
             self.toggle_listening(window, cx);
@@ -230,16 +253,13 @@ impl MainWindow {
         else {
             return;
         };
-        let working = working_folder(configuration, project);
-        // A container reaches the listener on this system by the name Docker gives it.
         if self.session.docker_target(&project_key(project)).is_some() {
-            self.launch_debug(configuration, DOCKER_HOST, port, window, cx);
+            then(self, DOCKER_HOST, port, window, cx);
             return;
         }
-        match WslPath::parse(&working) {
+        match WslPath::parse(working) {
             Some(wsl) => {
                 let distro = wsl.distro().to_owned();
-                let configuration = configuration.clone();
                 cx.spawn_in(window, async move |this, cx| {
                     let host = cx
                         .background_spawn(async move { windows_host(&distro) })
@@ -247,13 +267,13 @@ impl MainWindow {
                     this.update_in(cx, |this, window, cx| {
                         // Without an answer the loopback address works under mirrored networking.
                         let host = host.unwrap_or_else(|| "127.0.0.1".to_owned());
-                        this.launch_debug(&configuration, &host, port, window, cx);
+                        then(this, &host, port, window, cx);
                     })
                     .ok();
                 })
                 .detach();
             }
-            None => self.launch_debug(configuration, "127.0.0.1", port, window, cx),
+            None => then(self, "127.0.0.1", port, window, cx),
         }
     }
 
@@ -377,7 +397,7 @@ impl MainWindow {
         let docker = self.docker_for(&project);
         let (working, variables) = (working.to_owned(), variables.to_vec());
         // A debug run needs Xdebug in the container: without it nothing would connect.
-        let needs_xdebug = self.debugging.debug_run && !tests;
+        let needs_xdebug = self.debugging.debug_run;
         cx.spawn_in(window, async move |this, cx| {
             let interpreter = cx
                 .background_spawn(async move {
@@ -497,9 +517,9 @@ impl MainWindow {
             return;
         };
         // A test of PHPUnit or Pest runs with its runner, the method at the caret alone.
-        if mode == RunMode::Run && is_test_file(&file) && Runner::detect(&project).is_some() {
+        if is_test_file(&file) && Runner::detect(&project).is_some() {
             let selection = self.test_selection(&file, cx);
-            self.start_tests(selection, window, cx);
+            self.start_tests(selection, mode, window, cx);
             return;
         }
         let fresh = configuration_for_file(&file, &project);
@@ -535,6 +555,7 @@ impl MainWindow {
     pub(super) fn start_tests(
         &mut self,
         selection: Selection,
+        mode: RunMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -562,29 +583,48 @@ impl MainWindow {
             Selection::Failed { .. } => "failed tests".to_owned(),
             Selection::Path(path) => display_name(path),
             Selection::Method { file, name } => format!("{}::{name}", display_name(file)),
+            Selection::Described { file, description } => {
+                format!("{}: {description}", display_name(file))
+            }
         };
-        let arguments = runner
+        let arguments: Vec<OsString> = runner
             .arguments(&selection)
             .into_iter()
             .map(OsString::from)
             .collect();
-        self.debugging.debug_run = false;
+        self.debugging.debug_run = mode == RunMode::Debug;
         self.debugging.launch.clear();
         self.last_tests = Some(selection);
-        self.spawn(
-            format!("{}: {what}", runner.kind.name()),
-            &project,
-            arguments,
-            &[],
-            true,
+        self.last_tests_debug = mode == RunMode::Debug;
+        let title = format!("{}: {what}", runner.kind.name());
+        if mode == RunMode::Run {
+            self.spawn(title, &project, arguments, &[], true, window, cx);
+            return;
+        }
+        // Debugging: the runner is started with the Xdebug options, as a script is.
+        let script = runner.script.clone();
+        let working = project.clone();
+        self.with_debug_host(
+            &working,
+            &working,
             window,
             cx,
+            move |this, host, port, window, cx| {
+                let docker = this.session.docker_target(&project_key(&project));
+                this.debugging.launch = launch_mappings(&project, Some(&script), docker.as_ref());
+                let mut options = xdebug_options(host, port);
+                options.extend(arguments);
+                this.spawn(title, &project, options, &[], true, window, cx);
+                if docker.is_some() {
+                    this.expect_connection_from_container(window, cx);
+                }
+            },
         );
     }
 
     /// `Run All Tests`: every test of the project.
     pub(super) fn run_all_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_tests(Selection::All, window, cx);
+        self.start_tests(Selection::All, RunMode::Run, window, cx);
     }
 
     /// `Rerun Failed Tests`: the methods that failed in the run shown.
@@ -594,7 +634,12 @@ impl MainWindow {
             self.show_message("No failed tests to run again".to_owned(), cx);
             return;
         }
-        self.start_tests(Selection::Failed { tests: failed }, window, cx);
+        self.start_tests(
+            Selection::Failed { tests: failed },
+            RunMode::Run,
+            window,
+            cx,
+        );
     }
 
     /// Opens the file of a test at its method.
@@ -627,7 +672,12 @@ impl MainWindow {
         }
         // The same tests again.
         if tests && let Some(selection) = self.last_tests.clone() {
-            self.start_tests(selection, window, cx);
+            let mode = if self.last_tests_debug {
+                RunMode::Debug
+            } else {
+                RunMode::Run
+            };
+            self.start_tests(selection, mode, window, cx);
             return;
         }
         let mode = if self.debugging.debug_run {

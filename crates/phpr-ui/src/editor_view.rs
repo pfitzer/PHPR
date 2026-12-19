@@ -21,6 +21,7 @@ use phpr_editor::{
     Movement, Position, Scroll, Selections, visual_column,
 };
 use phpr_project::CompiledQuery;
+use phpr_project::testing::{TestMark, is_test_file, test_marks};
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
 use phpr_settings::EditorSettings;
 use phpr_syntax::{StatementMove, SyntaxTheme, SyntaxWorker, TextEdit, statement_move};
@@ -272,6 +273,8 @@ pub(crate) struct EditorView {
     hover: hovering::Hover,
     /// Lines with a breakpoint.
     breakpoints: Vec<usize>,
+    /// The run icons of a test file: test classes, methods and Pest tests.
+    test_marks: Vec<TestMark>,
     /// The line where the debugged script stands.
     execution_line: Option<usize>,
     /// The search of the `Find` bar.
@@ -347,6 +350,13 @@ pub(crate) enum EditorViewEvent {
     CommitClicked(String),
     /// A click on the breakpoint area of the gutter: toggle the breakpoint on this line.
     ToggleBreakpoint(usize),
+    /// A click on the run icon of a test: the menu with `Run` and `Debug` opens there.
+    TestMarkClicked {
+        /// The line of the icon.
+        line: usize,
+        /// Where the mouse is, in window coordinates.
+        at: Point<Pixels>,
+    },
     /// The mouse rests on a variable while a script is stopped: show its value there.
     ValueHover {
         /// The expression, such as `$this->items`.
@@ -435,6 +445,7 @@ impl EditorView {
             bookmarked: Vec::new(),
             hover: hovering::Hover::default(),
             breakpoints: Vec::new(),
+            test_marks: Vec::new(),
             execution_line: None,
             caret_visible: true,
             last_activity: Instant::now(),
@@ -473,6 +484,7 @@ impl EditorView {
         }
         view.start_blinking(cx);
         view.start_watching_disk(cx);
+        view.refresh_test_marks();
         view
     }
 
@@ -606,6 +618,7 @@ impl EditorView {
     /// follows the new extension.
     pub(crate) fn set_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.path = Some(path);
+        self.refresh_test_marks();
         self.start_highlighting();
         self.text_revision += 1;
         cx.notify();
@@ -946,6 +959,7 @@ impl EditorView {
         self.usage_highlights.clear();
         self.goal_column = None;
         self.extensions.clear();
+        self.refresh_test_marks();
         self.sync_syntax();
         self.request_analysis(cx);
         self.request_changes(cx);
@@ -1120,6 +1134,32 @@ impl EditorView {
         self.breakpoints.contains(&line)
     }
 
+    /// Finds the run icons of a test file again; any other file has none.
+    fn refresh_test_marks(&mut self) {
+        // A very large file is not scanned on every keystroke.
+        const LIMIT: usize = 2_000_000;
+        let marks = match self.path.as_deref() {
+            Some(path) if is_test_file(path) && self.document.buffer().len_chars() <= LIMIT => {
+                let text = self.document.buffer().text();
+                let lines: Vec<&str> = text.lines().collect();
+                test_marks(&lines)
+            }
+            _ => Vec::new(),
+        };
+        self.test_marks = marks;
+    }
+
+    /// The run icon on a line, if the line declares a test.
+    pub(crate) fn test_mark_at(&self, line: usize) -> Option<&TestMark> {
+        self.test_marks.iter().find(|mark| mark.line == line)
+    }
+
+    /// The run icons of the file.
+    #[cfg(test)]
+    pub(crate) fn test_marks(&self) -> &[TestMark] {
+        &self.test_marks
+    }
+
     /// Sets the line where the debugged script stands.
     pub(crate) fn set_execution_line(&mut self, line: Option<usize>, cx: &mut Context<Self>) {
         if self.execution_line != line {
@@ -1263,7 +1303,15 @@ impl EditorView {
             && !event.modifiers.shift
             && f32::from(event.position.x - layout.bounds.left()) < element::BREAKPOINT_ZONE
         {
-            cx.emit(EditorViewEvent::ToggleBreakpoint(position.line));
+            // The run icon of a test opens its menu; with a breakpoint on the line the dot wins.
+            if self.test_mark_at(position.line).is_some() && !self.has_breakpoint(position.line) {
+                cx.emit(EditorViewEvent::TestMarkClicked {
+                    line: position.line,
+                    at: event.position,
+                });
+            } else {
+                cx.emit(EditorViewEvent::ToggleBreakpoint(position.line));
+            }
             return;
         }
         // A click on a change marker opens its popup.

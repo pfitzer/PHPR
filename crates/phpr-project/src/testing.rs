@@ -63,6 +63,11 @@ impl Runner {
                 arguments.push(method_filter(&[name.as_str()]));
                 arguments.push(file.to_string_lossy().into_owned());
             }
+            Selection::Described { file, description } => {
+                arguments.push("--filter".to_owned());
+                arguments.push(format!("/{}/", escape_regex(description)));
+                arguments.push(file.to_string_lossy().into_owned());
+            }
             Selection::Failed { tests } => {
                 let names: Vec<&str> = tests.iter().map(String::as_str).collect();
                 arguments.push("--filter".to_owned());
@@ -86,6 +91,13 @@ pub enum Selection {
         file: PathBuf,
         /// The name of the method.
         name: String,
+    },
+    /// One test of a Pest file, by its description (`it does x`, or `does x` for `test()`).
+    Described {
+        /// The test file.
+        file: PathBuf,
+        /// The description as the runner names the test.
+        description: String,
     },
     /// The tests that failed in the last run, by method name.
     Failed {
@@ -144,11 +156,23 @@ pub fn test_method_at(lines: &[&str], line: usize) -> Option<String> {
     let last = line.min(lines.len().saturating_sub(1));
     // The header of the method that holds the line: the nearest `function` above it at the
     // indentation of a method (a method of a class is indented, a closure is deeper or inline).
-    let header = (0..=last).rev().find(|&index| {
-        let text = lines[index].trim_start();
-        let indent = lines[index].len() - text.len();
-        indent > 0 && indent <= 4 + 4 && is_method_header(text)
-    })?;
+    let header = (0..=last)
+        .rev()
+        .find(|&index| is_member_header(lines, index))?;
+    test_method_named_at(lines, header)
+}
+
+/// Whether the line is the header of a member of a class: a `function` at the indentation of a
+/// method.
+fn is_member_header(lines: &[&str], index: usize) -> bool {
+    let text = lines[index].trim_start();
+    let indent = lines[index].len() - text.len();
+    indent > 0 && indent <= 4 + 4 && is_method_header(text)
+}
+
+/// The name of the test method whose header is at `header`: a `test` prefix, an `@test`
+/// annotation or a `#[Test]` attribute makes a method a test.
+fn test_method_named_at(lines: &[&str], header: usize) -> Option<String> {
     let name = method_name(lines[header])?;
     // The docblock and the attributes right above the header, up to the end of the member before.
     let mut annotated = false;
@@ -162,6 +186,123 @@ pub fn test_method_at(lines: &[&str], line: usize) -> Option<String> {
         }
     }
     (name.starts_with("test") || annotated).then_some(name)
+}
+
+/// What a run icon in the gutter runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestMarkKind {
+    /// A test class, by its name: its tests are the file.
+    Class(String),
+    /// A test method of a class, by its name.
+    Method(String),
+    /// A test of Pest, by its description (`it does x`, or `does x` for `test()`).
+    Pest(String),
+}
+
+/// A run icon of the gutter: a test class, test method or Pest test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestMark {
+    /// Zero-based line of the declaration.
+    pub line: usize,
+    /// What it runs.
+    pub kind: TestMarkKind,
+}
+
+/// The run icons of a test file: a class with at least one test method, each test method, and
+/// each `it()` / `test()` of Pest. `lines` are the lines of the file.
+#[must_use]
+pub fn test_marks(lines: &[&str]) -> Vec<TestMark> {
+    let mut marks: Vec<TestMark> = Vec::new();
+    // The class that is open and the position of its mark, once it has a test.
+    let mut class: Option<(usize, String, bool)> = None;
+    for (index, text) in lines.iter().enumerate() {
+        if let Some(declared) = type_declared(text) {
+            // An abstract class, interface, trait or enum has no run icon, and its methods are not
+            // those of the class before it.
+            class = declared.map(|name| (index, name, false));
+            continue;
+        }
+        if let Some(description) = pest_description(text) {
+            marks.push(TestMark {
+                line: index,
+                kind: TestMarkKind::Pest(description),
+            });
+            continue;
+        }
+        if class.is_some()
+            && is_member_header(lines, index)
+            && let Some(name) = test_method_named_at(lines, index)
+        {
+            if let Some((line, class_name, marked)) = &mut class
+                && !*marked
+            {
+                *marked = true;
+                marks.push(TestMark {
+                    line: *line,
+                    kind: TestMarkKind::Class(class_name.clone()),
+                });
+            }
+            marks.push(TestMark {
+                line: index,
+                kind: TestMarkKind::Method(name),
+            });
+        }
+    }
+    marks.sort_by_key(|mark| mark.line);
+    marks
+}
+
+/// What a line declares if it declares a type: `Some(Some(name))` for a class that can be a test,
+/// `Some(None)` for an abstract class, interface, trait or enum, `None` for any other line.
+fn type_declared(text: &str) -> Option<Option<String>> {
+    let mut words = text.split_whitespace();
+    let mut first = words.next()?;
+    // `final` and `readonly` may come before `class`.
+    while matches!(first, "final" | "readonly") {
+        first = words.next()?;
+    }
+    let concrete = match first {
+        "class" => true,
+        "abstract" | "interface" | "trait" | "enum" => false,
+        _ => return None,
+    };
+    // `abstract class Name`: the name follows the second keyword.
+    let name_word = if first == "abstract" {
+        let _ = words.next();
+        words.next()
+    } else {
+        words.next()
+    };
+    let name: String = name_word?
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    if name.is_empty() {
+        return None;
+    }
+    Some(concrete.then_some(name))
+}
+
+/// The description of the Pest test a line starts: `it('does x')` is `it does x`, `test('does x')`
+/// is `does x`.
+fn pest_description(text: &str) -> Option<String> {
+    let trimmed = text.trim_start();
+    let (prefix, rest) = match trimmed.strip_prefix("it(") {
+        Some(rest) => ("it ", rest),
+        None => ("", trimmed.strip_prefix("test(")?),
+    };
+    let rest = rest.trim_start();
+    let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let mut description = String::new();
+    let mut chars = rest[1..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => description.push(chars.next()?),
+            c if c == quote => return Some(format!("{prefix}{description}")),
+            c => description.push(c),
+        }
+    }
+    None
 }
 
 fn is_method_header(text: &str) -> bool {
@@ -532,6 +673,114 @@ fn worst(children: &[TestNode]) -> Status {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_test_class_and_its_test_methods_get_run_icons() {
+        let text = "<?php
+final class CartTest extends TestCase
+{
+    public function setUp(): void {}
+
+    public function testAdd(): void
+    {
+    }
+
+    /** @test */
+    public function it_removes(): void {}
+
+    #[Test]
+    public function other(): void {}
+
+    private function helper(): void {}
+}
+";
+        let lines: Vec<&str> = text.lines().collect();
+        let marks = test_marks(&lines);
+        let summary: Vec<(usize, TestMarkKind)> = marks
+            .into_iter()
+            .map(|mark| (mark.line, mark.kind))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (1, TestMarkKind::Class("CartTest".to_owned())),
+                (5, TestMarkKind::Method("testAdd".to_owned())),
+                (10, TestMarkKind::Method("it_removes".to_owned())),
+                (13, TestMarkKind::Method("other".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_abstract_class_and_a_class_without_tests_get_no_icon() {
+        let text = "<?php
+abstract class Base
+{
+    public function testShared(): void {}
+}
+class Helper
+{
+    public function run(): void {}
+}
+interface Contract
+{
+    public function testNot(): void;
+}
+";
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(test_marks(&lines), []);
+    }
+
+    #[test]
+    fn pest_tests_are_found_by_their_description() {
+        let text = "<?php
+
+it('adds an item', function () {
+});
+
+test(\"it's a cart\", function () {});
+
+$this->test('x');
+it(foo());
+";
+        let lines: Vec<&str> = text.lines().collect();
+        let marks = test_marks(&lines);
+        assert_eq!(
+            marks,
+            [
+                TestMark {
+                    line: 2,
+                    kind: TestMarkKind::Pest("it adds an item".to_owned())
+                },
+                TestMark {
+                    line: 5,
+                    kind: TestMarkKind::Pest("it's a cart".to_owned())
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pest_test_runs_with_a_filter_on_its_description() {
+        let runner = Runner {
+            kind: RunnerKind::Pest,
+            script: PathBuf::from("vendor/bin/pest"),
+        };
+        let arguments = runner.arguments(&Selection::Described {
+            file: PathBuf::from("tests/CartTest.php"),
+            description: "it adds (an) item".to_owned(),
+        });
+        assert_eq!(
+            arguments,
+            [
+                "vendor/bin/pest",
+                "--teamcity",
+                "--filter",
+                r"/it adds \(an\) item/",
+                "tests/CartTest.php"
+            ]
+        );
+    }
+
     use super::*;
 
     fn feed(lines: &[&str]) -> TestTree {
