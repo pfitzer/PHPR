@@ -186,3 +186,23 @@ has (they stay in the list so that they can be unchecked).
   it; PHPR shows plain monospaced text in a dialog. No `SQL Generator...` (a dialog to pick objects
   and options), no DDL of a whole schema or of columns and indexes alone, no DDL for other
   databases than MariaDB, MySQL and SQLite.
+
+## Drop, truncate and rename (#520)
+
+- `Delete` or `Drop...` on a table, view, column or index drops it, `Shift+F6` or `Rename...`
+  renames it, `Object Actions | Truncate...` empties a table (in SQLite as `DELETE FROM`: it has
+  no `TRUNCATE`). Each opens a dialog that names the object and the data source, shows the SQL that
+  will run (quoted for the database) and asks. A drop or a truncate starts on `Cancel`: `Enter`
+  closes the dialog; `Tab` or `Shift+Tab` moves to the button, `Enter` or `Space` presses it. The
+  new name of a rename is typed in the dialog, `Enter` renames.
+- The statements: `DROP TABLE`/`DROP VIEW`, `ALTER TABLE ... DROP COLUMN`, `DROP INDEX` (with
+  `ON table` in MariaDB and MySQL), `TRUNCATE TABLE`, `RENAME TABLE` (MariaDB, MySQL; also views),
+  `ALTER TABLE ... RENAME TO` (SQLite), `ALTER TABLE ... RENAME COLUMN`, `ALTER TABLE ... RENAME
+  INDEX`. SQLite cannot rename a view or an index (the entry is not offered and the shortcut says
+  so). SQLite runs the change in a transaction; every change is one statement.
+- A failing statement keeps the dialog open with the database's message and changes nothing; after a
+  success the tree of the data source is read again.
+- Not there yet: dropping keys and foreign keys, dropping several objects at once, the list of
+  what else is dropped (dependent objects), `Show SQL` as a separate button (the SQL is always
+  shown), the other entries of `Object Actions`, keeping an open table editor or console in step
+  with the change (reload it).

@@ -8,6 +8,7 @@ mod data;
 mod error;
 mod schema;
 mod settings;
+mod structure;
 
 pub use console::{
     Console, Outcome, RESULT_ROW_LIMIT, RunReport, StatementResult, statement_at, statement_ranges,
@@ -22,6 +23,10 @@ pub use schema::{
     server_schemas, table_details, tables,
 };
 pub use settings::{DataSource, Kind, Password, SchemaSelection};
+pub use structure::{
+    Change as StructureChange, Object, apply as apply_structure, can_rename,
+    statements as structure_statements,
+};
 
 use std::net::{IpAddr, ToSocketAddrs as _};
 use std::time::Duration;

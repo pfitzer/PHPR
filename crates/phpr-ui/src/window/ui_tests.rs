@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::database_view::StructureAction;
 use gpui_kit::gpui::Context as ViewContext;
 use gpui_kit::gpui::Entity as ViewEntity;
 use gpui_kit::gpui::{
@@ -5431,6 +5432,137 @@ fn the_ddl_of_a_table_is_shown_in_a_dialog_and_can_be_copied(cx: &mut TestAppCon
         .cx
         .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some(text.as_str()));
+}
+
+#[gpui_kit::test]
+fn objects_are_renamed_truncated_and_dropped_only_after_a_confirmation(cx: &mut TestAppContext) {
+    use phpr_db::Object;
+    let mut ui = Ui::start(
+        cx,
+        "structure",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("structure.sqlite");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE zeta (id INTEGER PRIMARY KEY, note TEXT);
+             INSERT INTO zeta (note) VALUES ('a'), ('b');",
+        )
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Structure");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    let tables = || -> Vec<String> {
+        let connection = rusqlite::Connection::open(&file).unwrap();
+        let mut statement = connection
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let table = |name: &str| Object::Table {
+        schema: "main".to_owned(),
+        table: name.to_owned(),
+    };
+    let open = |ui: &mut Ui, action: StructureAction, object: Object| {
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, cx| {
+                this.open_structure_dialog(&id, action, object, cx);
+            });
+        });
+    };
+    let focus = |ui: &Ui| ui.window.read_with(&ui.cx, |w, _| w.structure_focus());
+    let is_open = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.structure_dialog_open())
+    };
+
+    // `Drop` starts on `Cancel`: `Enter` closes the dialog and nothing is dropped.
+    open(&mut ui, StructureAction::Drop, table("zeta"));
+    assert_eq!(focus(&ui), Some("cancel"));
+    assert_eq!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.structure_statements_text()),
+        Some(vec!["DROP TABLE \"zeta\"".to_owned()])
+    );
+    ui.keys("enter");
+    assert!(!is_open(&ui));
+    assert_eq!(tables(), ["zeta"]);
+
+    // `Rename` takes a name and shows the statement; `Enter` runs it.
+    open(&mut ui, StructureAction::Rename, table("zeta"));
+    assert_eq!(focus(&ui), Some("name"));
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, _| this.structure_type_name("omega"));
+    });
+    assert_eq!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.structure_statements_text()),
+        Some(vec!["ALTER TABLE \"zeta\" RENAME TO \"omega\"".to_owned()])
+    );
+    ui.keys("enter");
+    ui.wait("the rename", |ui| !is_open(ui));
+    assert_eq!(tables(), ["omega"]);
+
+    // `Truncate` removes the rows after the button was pressed.
+    open(&mut ui, StructureAction::Truncate, table("omega"));
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.structure_confirm(w, cx));
+    });
+    ui.wait("the truncate", |ui| !is_open(ui));
+    let rows: i64 = rusqlite::Connection::open(&file)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM omega", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+
+    // `Drop` after `Tab` to the button and `Enter`; a failing statement keeps the dialog open.
+    open(&mut ui, StructureAction::Drop, table("nowhere"));
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.structure_confirm(w, cx));
+    });
+    ui.wait("the failure", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.structure_dialog_open() && !w.structure_running()
+        })
+    });
+    assert!(is_open(&ui));
+    ui.keys("escape");
+    open(&mut ui, StructureAction::Drop, table("omega"));
+    ui.keys("shift-tab");
+    assert_eq!(focus(&ui), Some("primary"));
+    ui.keys("enter");
+    ui.wait("the drop", |ui| !is_open(ui));
+    assert!(tables().is_empty());
+    // A view cannot be renamed in SQLite, and nothing but a table is truncated.
+    open(
+        &mut ui,
+        StructureAction::Rename,
+        Object::View {
+            schema: "main".to_owned(),
+            view: "v".to_owned(),
+        },
+    );
+    assert!(!is_open(&ui));
 }
 
 #[gpui_kit::test]

@@ -18,6 +18,17 @@ use crate::metrics;
 use crate::theme::Theme;
 use crate::window::color;
 
+/// What is done to an object of the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StructureAction {
+    /// `Drop...`.
+    Drop,
+    /// `Truncate...`.
+    Truncate,
+    /// `Rename...`.
+    Rename,
+}
+
 /// What the window is asked to read from a database.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SchemaRequest {
@@ -59,8 +70,8 @@ pub(crate) enum DatabaseEvent {
         id: String,
         /// The name of the row if it is not the data source itself.
         name: Option<String>,
-        /// The schema, name and kind (view) if the row is a table or a view.
-        table: Option<(String, String, bool)>,
+        /// The object the row is, if it is a table, a view, a column or an index.
+        object: Option<phpr_db::Object>,
         /// Where the menu opens.
         position: Point<Pixels>,
     },
@@ -78,6 +89,15 @@ pub(crate) enum DatabaseEvent {
         is_view: bool,
         /// Put it on the clipboard instead of showing it.
         copy: bool,
+    },
+    /// Change the structure of an object: `Delete` drops it, `Shift+F6` renames it.
+    Structure {
+        /// The id of the data source.
+        source: String,
+        /// What to do.
+        action: StructureAction,
+        /// To what.
+        object: phpr_db::Object,
     },
     /// Open the SQL console of the data source with this id (`Ctrl+Shift+F10`).
     OpenConsole(String),
@@ -122,6 +142,16 @@ enum Node {
         is_view: bool,
     },
     Group,
+    Column {
+        schema: String,
+        table: String,
+        column: String,
+    },
+    Index {
+        schema: String,
+        table: String,
+        index: String,
+    },
     Leaf,
     Message,
 }
@@ -535,7 +565,9 @@ impl DatabaseView {
         match loaded {
             None | Some(Load::Loading) => rows.push(message(&id, 4, "Loading\u{2026}")),
             Some(Load::Failed(text)) => rows.push(failure(&id, 4, text)),
-            Some(Load::Ready(details)) => self.detail_rows(source, &id, details, rows),
+            Some(Load::Ready(details)) => {
+                self.detail_rows(source, &id, (schema, &table.name), details, rows);
+            }
         }
     }
 
@@ -543,10 +575,14 @@ impl DatabaseView {
         &self,
         source: &DataSource,
         table: &str,
+        (schema_name, table_name): (&str, &str),
         details: &TableDetails,
         rows: &mut Vec<Row>,
     ) {
-        let mut group = |name: &str, glyph: Glyph, leaves: Vec<(String, String)>| {
+        let mut group = |name: &str,
+                         glyph: Glyph,
+                         leaves: Vec<(String, String)>,
+                         node_of: &dyn Fn(&str) -> Node| {
             if leaves.is_empty() {
                 return;
             }
@@ -570,7 +606,7 @@ impl DatabaseView {
                     rows.push(Row {
                         id: child_id(&id, &label),
                         source: source.id.clone(),
-                        node: Node::Leaf,
+                        node: node_of(&label),
                         depth: 5,
                         label,
                         detail,
@@ -591,6 +627,11 @@ impl DatabaseView {
                 .iter()
                 .map(|column| (column.name.clone(), column_detail(column)))
                 .collect(),
+            &|name| Node::Column {
+                schema: schema_name.to_owned(),
+                table: table_name.to_owned(),
+                column: name.to_owned(),
+            },
         );
         group(
             "keys",
@@ -600,6 +641,7 @@ impl DatabaseView {
                 .iter()
                 .map(|key| (key.name.clone(), key_detail(key)))
                 .collect(),
+            &|_| Node::Leaf,
         );
         group(
             "indexes",
@@ -609,6 +651,11 @@ impl DatabaseView {
                 .iter()
                 .map(|index| (index.name.clone(), index_detail(index)))
                 .collect(),
+            &|name| Node::Index {
+                schema: schema_name.to_owned(),
+                table: table_name.to_owned(),
+                index: name.to_owned(),
+            },
         );
     }
 
@@ -633,7 +680,12 @@ impl DatabaseView {
                     schema: schema.clone(),
                     table: table.clone(),
                 }),
-            Node::Schema(_) | Node::Group | Node::Leaf | Node::Message => None,
+            Node::Schema(_)
+            | Node::Group
+            | Node::Column { .. }
+            | Node::Index { .. }
+            | Node::Leaf
+            | Node::Message => None,
         }
     }
 
@@ -926,10 +978,33 @@ impl DatabaseView {
                 }
             }
             "delete" => {
-                let Some(row) = self.selected_row().filter(|row| row.node == Node::Source) else {
+                let Some(row) = self.selected_row() else {
                     return false;
                 };
-                cx.emit(DatabaseEvent::Remove(row.source));
+                if row.node == Node::Source {
+                    cx.emit(DatabaseEvent::Remove(row.source));
+                } else if let Some(object) = object_of(&row.node) {
+                    cx.emit(DatabaseEvent::Structure {
+                        source: row.source,
+                        action: StructureAction::Drop,
+                        object,
+                    });
+                } else {
+                    return false;
+                }
+            }
+            "f6" if modifiers.shift => {
+                let Some(row) = self.selected_row() else {
+                    return false;
+                };
+                let Some(object) = object_of(&row.node) else {
+                    return false;
+                };
+                cx.emit(DatabaseEvent::Structure {
+                    source: row.source,
+                    action: StructureAction::Rename,
+                    object,
+                });
             }
             _ => return false,
         }
@@ -957,14 +1032,7 @@ impl DatabaseView {
         let source = row.source.clone();
         let name =
             (row.node != Node::Source && row.node != Node::Message).then(|| row.label.clone());
-        let table = match &row.node {
-            Node::Table {
-                schema,
-                table,
-                is_view,
-            } => Some((schema.clone(), table.clone(), *is_view)),
-            _ => None,
-        };
+        let object = object_of(&row.node);
         let toggle_id = row.id.clone();
         let chevron: AnyElement = if row.expandable {
             div()
@@ -1033,7 +1101,7 @@ impl DatabaseView {
                     cx.emit(DatabaseEvent::Menu {
                         id: source.clone(),
                         name: name.clone(),
-                        table: table.clone(),
+                        object: object.clone(),
                         position: event.position,
                     });
                 }),
@@ -1074,6 +1142,47 @@ impl DatabaseView {
             };
         }
         line.into_any_element()
+    }
+}
+
+/// The object of the database a row is, if it is one the structure can be changed of.
+fn object_of(node: &Node) -> Option<phpr_db::Object> {
+    match node {
+        Node::Table {
+            schema,
+            table,
+            is_view: false,
+        } => Some(phpr_db::Object::Table {
+            schema: schema.clone(),
+            table: table.clone(),
+        }),
+        Node::Table {
+            schema,
+            table,
+            is_view: true,
+        } => Some(phpr_db::Object::View {
+            schema: schema.clone(),
+            view: table.clone(),
+        }),
+        Node::Column {
+            schema,
+            table,
+            column,
+        } => Some(phpr_db::Object::Column {
+            schema: schema.clone(),
+            table: table.clone(),
+            column: column.clone(),
+        }),
+        Node::Index {
+            schema,
+            table,
+            index,
+        } => Some(phpr_db::Object::Index {
+            schema: schema.clone(),
+            table: table.clone(),
+            index: index.clone(),
+        }),
+        _ => None,
     }
 }
 
