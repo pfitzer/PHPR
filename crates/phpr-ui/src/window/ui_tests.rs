@@ -9603,6 +9603,135 @@ fn a_local_interpreter_sets_the_path_of_the_project_and_default_clears_it_again(
     assert_eq!(values(&ui).0, "");
 }
 
+/// Draws a frame, so that the fields have their places.
+fn draw(ui: &mut Ui) {
+    ui.cx
+        .simulate_resize(size(px(1000.0), px(crate::metrics::WINDOW_MIN_SIZE.1)));
+    ui.cx.run_until_parked();
+}
+
+/// A click in the middle of the element that the test selector `selector` marks.
+#[track_caller]
+fn click_field(ui: &mut Ui, selector: &'static str) {
+    let bounds = ui
+        .cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("no field {selector}"));
+    ui.cx.simulate_click(bounds.center(), Modifiers::default());
+    ui.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_fields_of_the_settings_dialog_take_the_keyboard_when_they_are_clicked(
+    cx: &mut TestAppContext,
+) {
+    use crate::session::Tool;
+
+    let mut ui = Ui::start(
+        cx,
+        "settings click fields",
+        "one
+",
+        Settings::default(),
+        true,
+    );
+    open_settings(&mut ui);
+    let window = ui.window.clone();
+    // The PHP page: the path has the keyboard first.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, _| {
+            this.settings_dialog
+                .as_mut()
+                .unwrap()
+                .type_path(Tool::Php, true, "");
+        });
+    });
+    draw(&mut ui);
+    let search = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            let dialog = w.settings_dialog.as_ref().unwrap();
+            (dialog.search_has_keyboard(), dialog.search_text())
+        })
+    };
+    assert!(!search(&ui).0);
+    // A click on the search of the tree gives it the keyboard.
+    click_field(&mut ui, "settings-field-Search");
+    ui.keys("p->p h->h");
+    assert_eq!(search(&ui), (true, "ph".to_owned()));
+    // A click on the path takes it back: the typing goes there.
+    click_field(&mut ui, "settings-field-empty: php as it is found");
+    ui.keys("/->/ u->u");
+    let (has_search, typed) = search(&ui);
+    assert!(!has_search && typed == "ph", "the search keeps what it had");
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .path_text(Tool::Php)),
+        "/u"
+    );
+}
+
+#[gpui_kit::test]
+fn the_fields_of_cli_interpreters_take_the_keyboard_when_they_are_clicked(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "cli click fields",
+        "one
+",
+        Settings::default(),
+        true,
+    );
+    open_settings(&mut ui);
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_cli_interpreters(cx);
+            this.add_local_interpreter(cx);
+        });
+    });
+    draw(&mut ui);
+    let name_has_keyboard = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.settings_dialog.as_ref().unwrap().cli_name_has_keyboard()
+        })
+    };
+    // A new local interpreter starts with the path.
+    assert!(!name_has_keyboard(&ui));
+    click_field(&mut ui, "settings-field-Interpreter name");
+    assert!(name_has_keyboard(&ui));
+    click_field(&mut ui, "settings-field-empty: php as it is found");
+    assert!(!name_has_keyboard(&ui));
+}
+
+#[gpui_kit::test]
+fn the_fields_of_new_worktree_take_the_keyboard_when_they_are_clicked(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "worktree click fields",
+        "one
+",
+        Settings::default(),
+        true,
+    );
+    let (_dir, _linked) = repository_with_worktree(&mut ui);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_new_worktree(w, cx)));
+    draw(&mut ui);
+    let focused = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.worktree_dialog.as_ref().unwrap().focused_field()
+        })
+    };
+    assert_eq!(focused(&ui), Some("branch"));
+    click_field(&mut ui, "worktree-field-Path:");
+    assert_eq!(focused(&ui), Some("path"));
+    click_field(&mut ui, "worktree-field-Branch:");
+    assert_eq!(focused(&ui), Some("branch"));
+}
+
 #[gpui_kit::test]
 fn the_docker_test_names_a_docker_that_is_not_installed(cx: &mut TestAppContext) {
     use phpr_settings::PhpInterpreterKind;
