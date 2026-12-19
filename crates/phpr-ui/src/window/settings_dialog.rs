@@ -52,7 +52,12 @@ const PAGES: [(Page, Option<&str>, &str, &str); 4] = [
         "Git",
         "path to git executable",
     ),
-    (Page::Php, None, "PHP", "cli interpreter php executable"),
+    (
+        Page::Php,
+        None,
+        "PHP",
+        "cli interpreter php executable docker container compose service image",
+    ),
     (
         Page::Docker,
         None,
@@ -367,6 +372,14 @@ impl MainWindow {
             reopen: self.session.reopen_last_project(),
             project,
         });
+        // A saved container shows the names Docker lists for its kind right away.
+        if self
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.docker.has_container())
+        {
+            self.load_settings_docker_sources(cx);
+        }
         self.sync_focus(window, cx);
         cx.notify();
     }
@@ -540,7 +553,12 @@ impl MainWindow {
                     None => dialog.search.handle_key(event, cx) == FieldKey::Changed,
                 };
             }
-            _ if dialog.page == Page::Docker => {
+            // The PHP page edits the same container as the Docker page while one is chosen.
+            _ if dialog.page == Page::Docker
+                || (dialog.page == Page::Php
+                    && dialog.project.is_some()
+                    && dialog.docker.has_container()) =>
+            {
                 if dialog.docker.has_container() {
                     let field = dialog.docker.active_field();
                     let changed = match altgr {
@@ -680,6 +698,15 @@ impl MainWindow {
             .flex_col()
             .gap(px(10.0))
             .child(div().text_size(px(15.0)).child(heading));
+        // The interpreter of a project can run in Docker: the same choice as on the Docker page.
+        if tool == Tool::Php && dialog.project.is_some() {
+            page = page.child(self.docker_choice(dialog, cx));
+            if dialog.docker.has_container() {
+                return page
+                    .child(self.docker_details(dialog, cx))
+                    .into_any_element();
+            }
+        }
         // For whom the path is set.
         if let Some(project) = &dialog.project {
             let everywhere = match Location::of(project) {

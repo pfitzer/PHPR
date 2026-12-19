@@ -19,11 +19,17 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
 - `System Settings`: `Reopen projects on startup` (`reopen_last_project`); click or `Space`. Takes
   effect at the next start.
 - `Git`: `Path to Git executable:`, `...` and `Test`.
-- `PHP`: `CLI Interpreter:`, `...` and `Test`. The interpreter runs scripts (`Run`,
+- `PHP`: with a project open, first `Run PHP, Composer and tests in:` `This system`, `Compose
+  service`, `Container` or `Image` (#458). `This system` shows `CLI Interpreter:`, `...` and `Test`;
+  a container kind replaces them with the name, `Folder in the container:`, `Detect` and `Test` of
+  the `Docker` page below. A saved container is shown again when the dialog opens (the names of
+  its kind are asked at once). The interpreter runs scripts (`Run`,
   `docs/parity/run.md`).
-- `Docker` (#391, ADR 0010): a page of its own at the top of the tree (PhpStorm sets Docker as a
-  remote CLI interpreter on the PHP page; PHPR keeps it apart because the interpreter list is not
-  there yet). With a project open it asks `Run PHP, Composer and tests in:` `This system`, `Compose
+- `Docker` (#391, ADR 0010): the container that runs the tools of the project.
+  PhpStorm lists Docker next to the other interpreters (`Settings | PHP | CLI Interpreter | ... |
+  From Docker, Vagrant, VM, WSL, Remote...`), so since #458 the `PHP` page asks the same question
+  first and shows the same controls below it; the `Docker` page at the top of the tree stays and
+  edits the same container (one state, saved once). With a project open it asks `Run PHP, Composer and tests in:` `This system`, `Compose
   service`, `Container` or `Image`. For a container kind: the name (typed, or a click on one of the
   names Docker lists for the project folder, the daemon or its images) and `Folder in the
   container:`. `Detect` reads that folder from the bind mounts and warns when a volume covers a
@@ -67,10 +73,25 @@ case, `\wsl$` and `\wsl.localhost` the same, lower case on Windows). The order i
 distribution or, for a local folder, the general path, then the default. A path is **never** read
 from a file of the project: a cloned repository must not choose a program PHPR starts.
 
+## PhpStorm reference for the PHP interpreter (seen in PhpStorm, #458)
+
+- `Settings | PHP | CLI Interpreter | ...` opens `CLI Interpreters`: a list of named interpreters at the
+  left (`+`, `-`, copy) and, at the right, `Name`, `Visible only for this project`, `PHP executable`,
+  `Configuration file`, `PHP version` and `Debugger`.
+- `+ | Remote...` opens `Configure Remote PHP Interpreter` with the types `SSH`, `Docker`, `Docker
+  Compose`, `Vagrant`, `WSL` and `DDEV`. `Docker Compose` has `Server` (with `New...`),
+  `Configuration files`, `Service`, `Environment variables` and `PHP interpreter path` (`php`).
+- `Open File or Project` has the tabs `Local`, `WSL` and `Docker`; the Docker tab lists the
+  containers and uses paths like `\\docker.ij\<container id>@\`.
+- Deviation (intentional, for now): PHPR has one interpreter per project and chooses its place
+  (`This system`, `Compose service`, `Container`, `Image`) on the `PHP` page. The list of named
+  interpreters, the type dialog, `Configuration files`, `Environment variables` and the interpreter
+  path are follow-up work.
+
 ## Not there yet
 
 - Other pages (editor, keymap, themes, plugins, `Languages & Frameworks`), a list of several PHP
-  interpreters with names, and the check of `php.ini`, Composer and the language level.
+  interpreters with names (the `PHP` page offers one choice per project), and the check of `php.ini`, Composer and the language level.
 - `Detect`. The chooser does not start in the folder of the path in the field (the platform
   interface has no starting folder).
 - Keyboard use of the scope buttons (a click chooses), a `Reset` and the hint `Not saved` while
