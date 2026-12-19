@@ -47,6 +47,9 @@ impl StructureDialog {
             StructureAction::Rename => {
                 StructureChange::Rename(self.object.clone(), self.name.text().trim().to_owned())
             }
+            StructureAction::Copy => {
+                StructureChange::Copy(self.object.clone(), self.name.text().trim().to_owned())
+            }
         }
     }
 
@@ -55,12 +58,18 @@ impl StructureDialog {
         phpr_db::structure_statements(self.kind, &self.change()).map_err(|err| err.to_string())
     }
 
+    /// Whether the dialog asks for a name.
+    fn takes_name(&self) -> bool {
+        matches!(self.action, StructureAction::Rename | StructureAction::Copy)
+    }
+
     fn title(&self) -> String {
         let what = self.object.describe();
         match self.action {
             StructureAction::Drop => format!("Drop {what}?"),
             StructureAction::Truncate => format!("Truncate {what}?"),
             StructureAction::Rename => format!("Rename {what}"),
+            StructureAction::Copy => format!("Copy {what}"),
         }
     }
 
@@ -71,6 +80,9 @@ impl StructureDialog {
                 Some("This removes all rows of the table and cannot be undone.")
             }
             StructureAction::Rename => None,
+            StructureAction::Copy => Some(
+                "The copy gets the columns and the rows; use schema.name to copy into another schema.",
+            ),
         }
     }
 
@@ -79,12 +91,13 @@ impl StructureDialog {
             StructureAction::Drop => "Drop",
             StructureAction::Truncate => "Truncate",
             StructureAction::Rename => "Rename",
+            StructureAction::Copy => "Copy",
         }
     }
 
     /// The controls in the order `Tab` goes through them.
     fn controls(&self) -> Vec<Control> {
-        if self.action == StructureAction::Rename {
+        if self.takes_name() {
             vec![Control::Name, Control::Primary, Control::Cancel]
         } else {
             vec![Control::Primary, Control::Cancel]
@@ -133,19 +146,26 @@ impl MainWindow {
             );
             return;
         }
-        if action == StructureAction::Truncate && !matches!(object, Object::Table { .. }) {
+        if matches!(action, StructureAction::Truncate | StructureAction::Copy)
+            && !matches!(object, Object::Table { .. })
+        {
             return;
         }
         self.popup = None;
-        let rename = action == StructureAction::Rename;
+        let rename = matches!(action, StructureAction::Rename | StructureAction::Copy);
         self.structure_dialog = Some(StructureDialog {
             source_id: source.id,
             source_name: source.name,
             kind: source.kind,
             action,
             name: if rename {
-                let mut field = TextField::with_text(object.name());
-                let length = object.name().chars().count();
+                let start = if action == StructureAction::Copy {
+                    format!("{}_copy", object.name())
+                } else {
+                    object.name().to_owned()
+                };
+                let mut field = TextField::with_text(&start);
+                let length = start.chars().count();
                 field.select(0, length);
                 field
             } else {
@@ -300,7 +320,7 @@ impl MainWindow {
         if let Some(warning) = dialog.warning() {
             panel = panel.child(div().child(warning));
         }
-        if dialog.action == StructureAction::Rename {
+        if dialog.takes_name() {
             let (before, after) = dialog.name.split();
             let focused = dialog.focus == Control::Name;
             panel = panel.child(
@@ -313,7 +333,11 @@ impl MainWindow {
                         div()
                             .w(px(76.0))
                             .text_color(color(ui.menu_disabled_foreground))
-                            .child("New name:"),
+                            .child(if dialog.action == StructureAction::Copy {
+                                "Copy as:"
+                            } else {
+                                "New name:"
+                            }),
                     )
                     .child(
                         div()

@@ -983,7 +983,7 @@ impl TableView {
             )
             .child(separator())
             .child(
-                self.button("table-csv", "Export CSV", true, cx, |this, cx| {
+                self.button("table-csv", "Export\u{2026}", true, cx, |this, cx| {
                     cx.emit(TableEvent::Export {
                         source: this.source.clone(),
                         query: this.query(),

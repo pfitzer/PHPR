@@ -76,6 +76,9 @@ pub enum Change {
     Truncate(Object),
     /// Give it another name.
     Rename(Object, String),
+    /// Copy a table with its rows under another name (`schema.name` for another schema of a
+    /// server). SQLite copies the columns and rows but not the keys and indexes.
+    Copy(Object, String),
 }
 
 fn quote(kind: Kind, name: &str) -> String {
@@ -153,6 +156,35 @@ pub fn statements(kind: Kind, change: &Change) -> Result<Vec<String>, DbError> {
             format!("TRUNCATE TABLE {}", qualified(kind, schema, table))
         }]),
         Change::Truncate(_) => Err(invalid("Only a table can be truncated")),
+        Change::Copy(Object::Table { schema, table }, name) => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(invalid("The name of the copy is empty"));
+            }
+            let (target_schema, target) = match name.split_once('.') {
+                Some((other, target)) if !sqlite => (other.trim(), target.trim()),
+                _ => (schema.as_str(), name),
+            };
+            if target.is_empty() {
+                return Err(invalid("The name of the copy is empty"));
+            }
+            if target_schema == schema && target == table {
+                return Err(invalid("The copy needs another name than the table"));
+            }
+            let (from, to) = (
+                qualified(kind, schema, table),
+                qualified(kind, target_schema, target),
+            );
+            Ok(if sqlite {
+                vec![format!("CREATE TABLE {to} AS SELECT * FROM {from}")]
+            } else {
+                vec![
+                    format!("CREATE TABLE {to} LIKE {from}"),
+                    format!("INSERT INTO {to} SELECT * FROM {from}"),
+                ]
+            })
+        }
+        Change::Copy(..) => Err(invalid("Only a table can be copied")),
         Change::Rename(object, new_name) => {
             let new_name = new_name.trim();
             if new_name.is_empty() {
@@ -300,6 +332,29 @@ mod tests {
             drop(Kind::MySql, tricky),
             ["DROP TABLE `a``b`.`c``; DROP TABLE x; --`"]
         );
+    }
+
+    #[test]
+    fn a_table_is_copied_with_its_structure_where_the_database_can() {
+        let copy = |kind, name: &str| statements(kind, &Change::Copy(table(), name.to_owned()));
+        assert_eq!(
+            copy(Kind::MySql, "order_copy").unwrap(),
+            [
+                "CREATE TABLE `shop`.`order_copy` LIKE `shop`.`order`",
+                "INSERT INTO `shop`.`order_copy` SELECT * FROM `shop`.`order`"
+            ]
+        );
+        assert_eq!(
+            copy(Kind::MariaDb, "archive.order").unwrap()[0],
+            "CREATE TABLE `archive`.`order` LIKE `shop`.`order`"
+        );
+        assert_eq!(
+            copy(Kind::Sqlite, "order_copy").unwrap(),
+            ["CREATE TABLE \"order_copy\" AS SELECT * FROM \"order\""]
+        );
+        assert!(copy(Kind::MySql, "order").is_err());
+        assert!(copy(Kind::MySql, " ").is_err());
+        assert!(statements(Kind::MySql, &Change::Copy(column(), "x".to_owned())).is_err());
     }
 
     #[test]

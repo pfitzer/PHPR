@@ -5696,6 +5696,131 @@ fn tables_columns_and_indexes_are_created_from_a_dialog_with_a_preview(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn tables_are_imported_and_copied(cx: &mut TestAppContext) {
+    use phpr_db::Object;
+    let mut ui = Ui::start(cx, "transfer", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("transfer.sqlite");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT);
+             INSERT INTO person (name) VALUES ('Ann'), ('Bob, Jr.');",
+        )
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Transfer");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    let count = |table: &str| -> i64 {
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+
+    // A CSV file is imported after the dialog showed how its columns match.
+    let csv = ui.dir.join("people.csv");
+    std::fs::write(&csv, "NAME,id\nCid,10\n\"Dee, Dr.\",11\n,12\n").unwrap();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_import_dialog(&id, "main", "person", csv.clone(), cx);
+        });
+    });
+    ui.wait("the import dialog", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.import_dialog_open())
+    });
+    // The header was recognized: three rows, both columns match.
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.import_summary()),
+        Some((3, 2, true))
+    );
+    // Without the header every row is data and the columns go by position.
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, _| this.import_toggle_header()));
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.import_summary()),
+        Some((4, 2, false))
+    );
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, _| this.import_toggle_header()));
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.import_confirm(w, cx)));
+    ui.wait("the import", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| !w.import_dialog_open())
+    });
+    assert_eq!(count("person"), 5);
+    let empty_name: Option<String> = rusqlite::Connection::open(&file)
+        .unwrap()
+        .query_row("SELECT name FROM person WHERE id = 12", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(empty_name, None, "an empty field is NULL");
+
+    // A file the table refuses writes nothing and keeps the dialog.
+    let bad = ui.dir.join("bad.csv");
+    std::fs::write(&bad, "id,name\n20,Eve\n1,Duplicate\n").unwrap();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_import_dialog(&id, "main", "person", bad.clone(), cx);
+        });
+    });
+    ui.wait("the dialog", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.import_dialog_open())
+    });
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.import_confirm(w, cx)));
+    ui.wait("the refusal", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.import_dialog_open() && !w.import_running())
+    });
+    assert_eq!(count("person"), 5);
+    ui.keys("escape");
+    assert!(!ui.window.read_with(&ui.cx, |w, _| w.import_dialog_open()));
+
+    // `Copy Table to...` copies the rows under another name.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_structure_dialog(
+                &id,
+                StructureAction::Copy,
+                Object::Table {
+                    schema: "main".to_owned(),
+                    table: "person".to_owned(),
+                },
+                cx,
+            );
+        });
+    });
+    assert_eq!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.structure_statements_text()),
+        Some(vec![
+            "CREATE TABLE \"person_copy\" AS SELECT * FROM \"person\"".to_owned()
+        ])
+    );
+    ui.keys("enter");
+    ui.wait("the copy", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| !w.structure_dialog_open())
+    });
+    assert_eq!(count("person_copy"), 5);
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,

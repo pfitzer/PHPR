@@ -10,6 +10,7 @@ mod error;
 mod schema;
 mod settings;
 mod structure;
+mod transfer;
 
 pub use console::{
     Console, Outcome, RESULT_ROW_LIMIT, RunReport, StatementResult, statement_at, statement_ranges,
@@ -31,6 +32,7 @@ pub use structure::{
     Change as StructureChange, Object, apply as apply_structure, can_rename,
     statements as structure_statements,
 };
+pub use transfer::{Format, export, import_rows, map_columns, parse_csv};
 
 use std::net::{IpAddr, ToSocketAddrs as _};
 use std::time::Duration;

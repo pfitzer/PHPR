@@ -90,14 +90,14 @@ fn query_error(err: impl std::fmt::Display) -> DbError {
 }
 
 /// A name as an identifier of the database: quoted, with the quote doubled.
-fn quote(kind: Kind, name: &str) -> String {
+pub(crate) fn quote(kind: Kind, name: &str) -> String {
     match kind {
         Kind::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
         Kind::MariaDb | Kind::MySql => format!("`{}`", name.replace('`', "``")),
     }
 }
 
-fn table_ref(kind: Kind, schema: &str, table: &str) -> String {
+pub(crate) fn table_ref(kind: Kind, schema: &str, table: &str) -> String {
     match kind {
         Kind::Sqlite => quote(kind, table),
         Kind::MariaDb | Kind::MySql => format!("{}.{}", quote(kind, schema), quote(kind, table)),
@@ -121,6 +121,11 @@ fn clauses(kind: Kind, query: &TableQuery) -> String {
         }
     }
     sql
+}
+
+/// `SELECT *` with the filter and the order of the query, without paging.
+pub(crate) fn select_all_sql(kind: Kind, query: &TableQuery) -> String {
+    select_sql(kind, query, 0, None)
 }
 
 fn select_sql(kind: Kind, query: &TableQuery, offset: u64, limit: Option<u32>) -> String {
@@ -173,7 +178,7 @@ fn sqlite_cell(value: rusqlite::types::ValueRef<'_>) -> Cell {
 }
 
 /// Feeds the rows of a query to `each`, one at a time, so that the whole table never is in memory.
-fn stream_rows(
+pub(crate) fn stream_rows(
     source: &DataSource,
     password: Option<&Password>,
     sql: &str,
