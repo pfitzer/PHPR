@@ -38,6 +38,9 @@ impl MainWindow {
         let Some(key) = self.data_source_key(cx) else {
             return;
         };
+        if !self.release_table(cx) {
+            return;
+        }
         let Some(found) = self
             .session
             .data_sources(&key)
@@ -69,6 +72,7 @@ impl MainWindow {
         .detach();
         view.update(cx, |view, cx| view.start(cx));
         self.diff = None;
+        self.sql_console = None;
         self.table = Some(view);
         self.change_tool_windows(window, cx, ToolWindows::deactivate);
     }

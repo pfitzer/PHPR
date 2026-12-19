@@ -52,6 +52,7 @@ mod places;
 mod problems;
 mod push_dialog;
 mod quality_tools;
+mod query_console;
 mod quick_doc;
 mod recent_menu;
 mod reformat;
@@ -105,6 +106,7 @@ use crate::metrics;
 use crate::popup_list::{PopupEvent, PopupItem, PopupList};
 use crate::problems_view::{ProblemsEvent, ProblemsTab, ProblemsView};
 use crate::project_view::{ProjectView, ProjectViewEvent};
+use crate::query_console::QueryConsole;
 use crate::run_view::{RunView, RunViewEvent};
 use crate::search_bar::SearchBar;
 use crate::session::Session;
@@ -257,6 +259,8 @@ pub struct MainWindow {
     diff: Option<Entity<DiffView>>,
     /// The table editor of the Database tool window; it stands in for the editor area.
     table: Option<Entity<TableView>>,
+    /// The SQL console of the Database tool window; it stands in for the editor area.
+    sql_console: Option<Entity<QueryConsole>>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
@@ -552,6 +556,7 @@ impl MainWindow {
                     this.open_data_source_row_menu(id, name.clone(), table.clone(), *position, cx);
                 }
                 DatabaseEvent::Load(request) => this.load_schema(request.clone(), cx),
+                DatabaseEvent::OpenConsole(source) => this.open_console(source, window, cx),
                 DatabaseEvent::OpenTable {
                     source,
                     schema,
@@ -654,6 +659,7 @@ impl MainWindow {
             commit,
             diff: None,
             table: None,
+            sql_console: None,
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -1226,6 +1232,7 @@ impl MainWindow {
         // A shell of the previous project ends; a visible terminal starts again in the new one.
         self.diff = None;
         self.table = None;
+        self.sql_console = None;
         self.close_all_terminals(cx);
         self.sync_terminal(window, cx);
         self.session.add_recent_project(&root);
@@ -1676,7 +1683,15 @@ impl MainWindow {
             window.defer(cx, move |window, cx| window.focus(&target, cx));
             return;
         }
-        // The table editor and the diff stand in for the editor.
+        // The console, the table editor and the diff stand in for the editor.
+        if self.tool_windows.active().is_none()
+            && let Some(console) = self.console_editor(cx)
+        {
+            self.shortcuts.set_focus(Focus::Editor);
+            let target = console.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+            return;
+        }
         if self.tool_windows.active().is_none()
             && let Some(table) = &self.table
         {
@@ -1872,6 +1887,14 @@ impl MainWindow {
             return;
         }
         for action in performed {
+            // The console's editor takes the editing actions.
+            if self.console_focused(window, cx)
+                && EDITOR_ACTIONS.contains(&action.as_str())
+                && let Some(editor) = self.console_editor(cx)
+            {
+                editor.update(cx, |editor, cx| editor.perform(action.as_str(), cx));
+                continue;
+            }
             // The merge dialog's result is an editor; the rest of the window waits.
             if self.merge_dialog.is_some() && action.as_str() != "Exit" {
                 if EDITOR_ACTIONS.contains(&action.as_str())
@@ -2403,6 +2426,9 @@ impl MainWindow {
         ) else {
             return;
         };
+        if !self.release_table(cx) {
+            return;
+        }
         // What is compared is what the editors show.
         self.save_all_now(cx);
         let theme = self.theme.clone();
@@ -2437,6 +2463,7 @@ impl MainWindow {
         .detach();
         self.diff = Some(diff);
         self.table = None;
+        self.sql_console = None;
         self.change_tool_windows(window, cx, ToolWindows::deactivate);
     }
 
@@ -2665,18 +2692,23 @@ impl Render for MainWindow {
                     }
                 }),
             )
-            .child(match (&self.table, &self.diff) {
-                (Some(table), _) => div()
+            .child(match (&self.sql_console, &self.table, &self.diff) {
+                (Some(console), _, _) => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(console.clone())
+                    .into_any_element(),
+                (None, Some(table), _) => div()
                     .flex_1()
                     .min_h(px(0.0))
                     .child(table.clone())
                     .into_any_element(),
-                (None, Some(diff)) => div()
+                (None, None, Some(diff)) => div()
                     .flex_1()
                     .min_h(px(0.0))
                     .child(diff.clone())
                     .into_any_element(),
-                (None, None) => self.editor_area(cx).into_any_element(),
+                (None, None, None) => self.editor_area(cx).into_any_element(),
             });
         let mut upper = div().flex().flex_row().flex_1().min_h(px(0.0));
         if let Some(panel) = self.tool_window_panel(Anchor::Left, window, cx) {
@@ -2800,6 +2832,10 @@ impl Render for MainWindow {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.alt_pending = false;
                 this.shift_held = event.keystroke.modifiers.shift;
+                if this.console_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.paste_history_key_down(event, window, cx)
                     || this.switcher_key_down(event, window, cx)
                     || this.welcome_key_down(event, window, cx)

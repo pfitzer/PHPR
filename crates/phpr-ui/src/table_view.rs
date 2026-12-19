@@ -14,6 +14,7 @@ use gpui_kit::gpui::{
 };
 use phpr_db::{Cell, Change, Order, Page, TableDetails, TableQuery};
 
+use crate::grid::{COLUMN_WIDTH, NUMBER_WIDTH, ROW_HEIGHT, grouped, value_cell};
 use crate::metrics;
 use crate::text_field::{FieldKey, TextField};
 use crate::theme::Theme;
@@ -21,10 +22,6 @@ use crate::window::color;
 
 /// How many rows a page has.
 pub(crate) const PAGE_SIZE: u32 = 500;
-
-const COLUMN_WIDTH: f32 = 160.0;
-const NUMBER_WIDTH: f32 = 56.0;
-const ROW_HEIGHT: f32 = 22.0;
 
 /// What the window is asked to read or write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,19 +139,6 @@ impl Focusable for TableView {
     }
 }
 
-/// `1234567` as `1,234,567`.
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
-
 impl TableView {
     pub(crate) fn new(
         theme: Theme,
@@ -254,6 +238,11 @@ impl TableView {
                 .key_names
                 .iter()
                 .all(|name| self.columns.contains(name))
+    }
+
+    /// Whether changes wait for `Submit`.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.pending_count() > 0
     }
 
     fn pending_count(&self) -> usize {
@@ -1217,23 +1206,7 @@ impl TableView {
                         .child(div().w(px(1.0)).h(px(14.0)).bg(color(ui.foreground)))
                         .child(SharedString::from(after))
                 }
-                (None, Some(Cell::Null)) => cell
-                    .text_color(color(ui.menu_disabled_foreground))
-                    .italic()
-                    .child("NULL"),
-                (None, None) => cell
-                    .text_color(color(ui.menu_disabled_foreground))
-                    .italic()
-                    .child("<default>"),
-                (None, Some(value @ Cell::Binary(_))) => cell
-                    .text_color(color(ui.menu_disabled_foreground))
-                    .child(SharedString::from(value.to_text())),
-                (None, Some(Cell::Text(text))) => {
-                    // A long text shows its first line; the whole is in the cell.
-                    cell.child(SharedString::from(
-                        text.lines().next().unwrap_or_default().to_owned(),
-                    ))
-                }
+                (None, value) => value_cell(cell, color(ui.menu_disabled_foreground), value),
             };
             line = line.child(cell);
         }

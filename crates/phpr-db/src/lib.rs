@@ -2,12 +2,16 @@
 //! MariaDB, MySQL and SQLite. Everything here blocks, so callers run it off the UI thread (see
 //! ADR 0011).
 
+mod console;
 mod credentials;
 mod data;
 mod error;
 mod schema;
 mod settings;
 
+pub use console::{
+    Console, Outcome, RESULT_ROW_LIMIT, RunReport, StatementResult, statement_at, statement_ranges,
+};
 pub use credentials::{Keychain, MemoryStore, PasswordStore};
 pub use data::{
     Cell, Change, Order, Page, TableQuery, apply_changes, count_rows, export_csv, read_page,

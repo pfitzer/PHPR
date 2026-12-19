@@ -1192,6 +1192,24 @@ const w = /* html */ `<em>y</em>`;
     }
 
     #[test]
+    fn highlights_sql() {
+        let syntax = lang(
+            Language::Sql,
+            "-- c
+SELECT u.name, COUNT(*) AS n FROM users u WHERE u.age > 18 AND u.city = 'Bonn' ORDER BY n DESC;
+",
+        );
+        let spans = all(&syntax);
+        assert!(has(&spans, "-- c", HighlightGroup::Comment), "{spans:?}");
+        assert!(has(&spans, "SELECT", HighlightGroup::Keyword), "{spans:?}");
+        assert!(has(&spans, "FROM", HighlightGroup::Keyword), "{spans:?}");
+        assert!(has(&spans, "'Bonn'", HighlightGroup::String), "{spans:?}");
+        assert!(has(&spans, "18", HighlightGroup::Number), "{spans:?}");
+        assert!(has(&spans, "COUNT", HighlightGroup::Function), "{spans:?}");
+        assert!(!syntax.has_errors());
+    }
+
+    #[test]
     fn highlights_xml() {
         let syntax = lang(
             Language::Xml,

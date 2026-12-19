@@ -88,3 +88,37 @@ column widths and hiding columns, transposed view, editing binary data and long 
 `Set NULL` for a whole selection, `Clone Row`, paging by keyboard, `Rows per page`, cell value
 conversions (dates, JSON) and editing of tables through foreign key lookups. The shortcuts above
 were set from memory of PhpStorm and still have to be compared with the installed one.
+
+## SQL console (#415)
+
+- Open it with `Ctrl+Shift+F10` on a data source in the tree or `Query Console` in its menu. Like
+  the table editor and the diff it takes the place of the editor area and closes with `x`; it is
+  **not** an editor tab and one console is open at a time (a deviation from PhpStorm, which has
+  consoles as tabs and shows results in the `Services` window).
+- The editor highlights SQL (`tree-sitter-sequel`, one grammar for all dialects: a statement that
+  only one dialect knows may show a syntax error that the database does not). `.sql` files are
+  highlighted as well.
+- `Ctrl+Enter` (`Execute`) runs the selection, else the statement at the caret. Statements are
+  separated by `;`; a `;` inside a string, a quoted name or a comment does not count. At the caret
+  behind a `;` or between statements it is the statement before. PhpStorm also splits at empty
+  lines; PHPR does not. `Ctrl+Shift+Enter` runs the selection, else the whole console statement by
+  statement (stops at the first error; what ran before stays).
+- Below the editor: `Output` (each statement, then `3 rows retrieved in 12 ms` or `1 row affected
+  in 3 ms`, errors in the error color), one tab `Result N` per statement that returns rows (also
+  several sets of a procedure) with the grid of the table editor, and `History`. A result keeps
+  the first 1,000 rows and says how many there were; the rest is read and dropped.
+- Statements run on one connection that stays open, off the UI thread. `Cancel` stops the running
+  statement (`KILL QUERY` on a second connection for MariaDB and MySQL, `sqlite3_interrupt` for
+  SQLite).
+- `Tx: Auto` / `Tx: Manual` switches the transaction mode. In `Manual` statements form a
+  transaction until `Commit` or `Rollback` (which start the next one); switching back to `Auto`
+  commits. Closing the console with an open transaction rolls it back (PhpStorm asks).
+- `History`: the statements of a data source, newest first, each once, up to 200, kept in the
+  settings. A click appends the statement to the console. `Ctrl+Alt+E` shows the tab (from
+  memory of PhpStorm, to be verified).
+
+Not there yet: SQL completion and inspections, running the statement under the caret with
+parameters (`:name` asks for values), `Explain Plan`, stored procedures with `DELIMITER`, several
+consoles per data source, the `Output` timestamps and the fetch/execution timing, paging of a
+result (use the table editor for that), a popup for the history, `Services` window, console
+files that are kept between runs.

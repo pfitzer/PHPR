@@ -66,6 +66,8 @@ pub(crate) enum DatabaseEvent {
     },
     /// Something has to be read from the database.
     Load(SchemaRequest),
+    /// Open the SQL console of the data source with this id (`Ctrl+Shift+F10`).
+    OpenConsole(String),
     /// Open a table or view in the table editor (`F4`, `Enter`, double click).
     OpenTable {
         /// The id of the data source.
@@ -815,6 +817,13 @@ impl DatabaseView {
         let modifiers = event.keystroke.modifiers;
         if modifiers.alt || modifiers.platform {
             return false;
+        }
+        if modifiers.control && modifiers.shift && event.keystroke.key == "f10" {
+            let Some(row) = self.selected_row() else {
+                return false;
+            };
+            cx.emit(DatabaseEvent::OpenConsole(row.source));
+            return true;
         }
         if modifiers.control {
             return match event.keystroke.key.as_str() {

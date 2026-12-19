@@ -5040,6 +5040,159 @@ fn a_table_opens_pages_sorts_filters_and_writes_its_changes_in_one_transaction(
 }
 
 #[gpui_kit::test]
+fn the_sql_console_runs_statements_keeps_a_history_and_has_a_manual_transaction_mode(
+    cx: &mut TestAppContext,
+) {
+    use crate::query_console::QueryConsole;
+    let mut ui = Ui::start(cx, "sql console", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("console.sqlite");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);
+             INSERT INTO t (name) VALUES ('one'), ('two');",
+        )
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Lite");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_console(&id, w, cx));
+    });
+    let console = |ui: &Ui| -> ViewEntity<QueryConsole> {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.sql_console.clone())
+            .expect("the console is open")
+    };
+    let act = |ui: &mut Ui, f: &dyn Fn(&mut QueryConsole, &mut ViewContext<QueryConsole>)| {
+        let view = console(ui);
+        ui.cx.update(|_, cx| view.update(cx, f));
+    };
+    let idle = |ui: &Ui| console(ui).read_with(&ui.cx, |v, _| v.is_ready() && !v.is_running());
+    let count = || -> i64 {
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0))
+            .unwrap()
+    };
+    ui.wait("the connection", |ui| idle(ui));
+
+    // `Execute` runs the statement at the caret and shows its rows in a result tab.
+    act(&mut ui, &|v, cx| {
+        v.set_text(
+            "DELETE FROM t WHERE 0;\n\nSELECT id, name FROM t ORDER BY id;",
+            cx,
+        );
+        v.run_statement(cx);
+    });
+    ui.wait("the statement", |ui| idle(ui));
+    let tabs = console(&ui).read_with(&ui.cx, |v, _| v.result_tabs());
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].0, "Result 1");
+    assert_eq!(tabs[0].1, ["id", "name"]);
+    assert_eq!(tabs[0].2.len(), 2);
+    let output = console(&ui).read_with(&ui.cx, |v, _| v.output_lines());
+    assert!(
+        output
+            .iter()
+            .any(|line| line.starts_with("2 rows retrieved in")),
+        "{output:?}"
+    );
+
+    // `Execute All` runs everything: a statement that changes data says how many rows.
+    act(&mut ui, &|v, cx| {
+        v.set_text(
+            "INSERT INTO t (name) VALUES ('three');\nSELECT COUNT(*) FROM t;",
+            cx,
+        );
+        v.run_script(cx);
+    });
+    ui.wait("the script", |ui| idle(ui));
+    let output = console(&ui).read_with(&ui.cx, |v, _| v.output_lines());
+    assert!(
+        output
+            .iter()
+            .any(|line| line.starts_with("1 row affected in")),
+        "{output:?}"
+    );
+    assert_eq!(count(), 3);
+
+    // The history: newest first, each statement once, and it reaches the settings.
+    let history = console(&ui).read_with(&ui.cx, |v, _| v.history().to_vec());
+    assert_eq!(history[0], "SELECT COUNT(*) FROM t");
+    assert_eq!(history[1], "INSERT INTO t (name) VALUES ('three')");
+    assert!(history.contains(&"SELECT id, name FROM t ORDER BY id".to_owned()));
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.query_history(&id));
+    assert_eq!(saved, history);
+    act(&mut ui, &|v, cx| {
+        v.set_text("", cx);
+        v.use_history_for_test(1, cx);
+    });
+    assert_eq!(
+        console(&ui).read_with(&ui.cx, |v, cx| v.text(cx)),
+        "INSERT INTO t (name) VALUES ('three');"
+    );
+
+    // An error is shown in the output and writes no result tab.
+    act(&mut ui, &|v, cx| {
+        v.set_text("SELECT * FROM nowhere", cx);
+        v.run_statement(cx);
+    });
+    ui.wait("the error", |ui| idle(ui));
+    let output = console(&ui).read_with(&ui.cx, |v, _| v.output_lines());
+    assert!(
+        output.last().is_some_and(|line| line.starts_with("! ")),
+        "{output:?}"
+    );
+    assert!(
+        console(&ui)
+            .read_with(&ui.cx, |v, _| v.result_tabs())
+            .is_empty()
+    );
+
+    // Manual mode: nothing is written before `Commit`, `Rollback` throws the changes away.
+    act(&mut ui, &|v, cx| v.toggle_manual(cx));
+    ui.wait("the mode", |ui| idle(ui));
+    assert!(console(&ui).read_with(&ui.cx, |v, _| v.is_manual()));
+    act(&mut ui, &|v, cx| {
+        v.set_text("INSERT INTO t (name) VALUES ('four')", cx);
+        v.run_statement(cx);
+    });
+    ui.wait("the insert", |ui| idle(ui));
+    assert_eq!(count(), 3, "not written yet");
+    act(&mut ui, &|v, cx| v.commit(cx));
+    ui.wait("the commit", |ui| idle(ui));
+    assert_eq!(count(), 4);
+    act(&mut ui, &|v, cx| {
+        v.set_text("DELETE FROM t", cx);
+        v.run_statement(cx);
+    });
+    ui.wait("the delete", |ui| idle(ui));
+    act(&mut ui, &|v, cx| v.rollback(cx));
+    ui.wait("the rollback", |ui| idle(ui));
+    assert_eq!(count(), 4);
+
+    // Closing the console gives the editor area back.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.close_console(w, cx)));
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.sql_console.is_none()));
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,
