@@ -57,7 +57,9 @@ const CHANGES_ACTIONS: [&str; 10] = [
 ];
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 5] = [
+const DATABASE_ACTIONS: [&str; 7] = [
+    "PHPR.DataSource.Refresh",
+    "$Copy",
     "PHPR.DataSource.MariaDb",
     "PHPR.DataSource.MySql",
     "PHPR.DataSource.Sqlite",
@@ -137,6 +139,13 @@ enum ContextTarget {
     DataSourceNew,
     /// The data source with this id.
     DataSource(String),
+    /// A row below the data source with this id: its name is what `Copy` takes.
+    DataSourceNode {
+        /// The id of the data source.
+        id: String,
+        /// The name of the row.
+        name: String,
+    },
 }
 
 /// The open context menu.
@@ -487,9 +496,26 @@ fn data_source_menu() -> MainMenu {
             text: String::new(),
             mnemonic: None,
             items: vec![
+                action("PHPR.DataSource.Refresh"),
                 action("PHPR.DataSource.Properties"),
                 MenuItem::Separator,
                 action("$Delete"),
+            ],
+        }],
+    }
+}
+
+/// The menu of a schema, table, column, key or index.
+fn data_source_node_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "DatabaseViewPopupMenu.Node".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![
+                action("PHPR.DataSource.Refresh"),
+                MenuItem::Separator,
+                action("$Copy"),
             ],
         }],
     }
@@ -802,18 +828,28 @@ impl MainWindow {
     pub(super) fn open_data_source_row_menu(
         &mut self,
         id: &str,
+        name: Option<String>,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
         self.navigator.close_all();
-        let menu = data_source_menu();
+        let (menu, target) = match name {
+            Some(name) => (
+                data_source_node_menu(),
+                ContextTarget::DataSourceNode {
+                    id: id.to_owned(),
+                    name,
+                },
+            ),
+            None => (data_source_menu(), ContextTarget::DataSource(id.to_owned())),
+        };
         let mut navigator = MenuNavigator::new();
         navigator.click_menu(0, &menu);
         self.context_menu = Some(ContextMenu {
             menu,
             navigator,
             position,
-            target: ContextTarget::DataSource(id.to_owned()),
+            target,
             named: Vec::new(),
             unavailable: Vec::new(),
             texts: vec![(ActionId::new("$Delete"), "Remove Data Source")],
@@ -1209,9 +1245,25 @@ impl MainWindow {
                 cx.notify();
                 return;
             }
+            ContextTarget::DataSourceNode { id, name } => {
+                match action.as_str() {
+                    "PHPR.DataSource.Refresh" => {
+                        self.database.update(cx, |view, cx| view.refresh(&id, cx))
+                    }
+                    "$Copy" => cx.write_to_clipboard(ClipboardItem::new_string(name)),
+                    other => {
+                        tracing::debug!(action = other, "data source menu entry without behavior");
+                    }
+                }
+                cx.notify();
+                return;
+            }
             ContextTarget::DataSource(id) => {
                 match action.as_str() {
                     "PHPR.DataSource.Properties" => self.edit_data_source(&id, window, cx),
+                    "PHPR.DataSource.Refresh" => {
+                        self.database.update(cx, |view, cx| view.refresh(&id, cx))
+                    }
                     "$Delete" => self.remove_data_source(&id, cx),
                     other => {
                         tracing::debug!(action = other, "data source menu entry without behavior");

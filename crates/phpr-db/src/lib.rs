@@ -4,10 +4,15 @@
 
 mod credentials;
 mod error;
+mod schema;
 mod settings;
 
 pub use credentials::{Keychain, MemoryStore, PasswordStore};
 pub use error::DbError;
+pub use schema::{
+    Column, Index, Key, KeyKind, SQLITE_SCHEMA, TableDetails, TableEntry, TableKind, schemas,
+    table_details, tables,
+};
 pub use settings::{DataSource, Kind, Password};
 
 use std::net::{IpAddr, ToSocketAddrs as _};

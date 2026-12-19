@@ -2803,6 +2803,12 @@
       "description": "Edit the selected data source (not an action of PhpStorm)"
     },
     {
+      "id": "PHPR.DataSource.Refresh",
+      "group": "Database",
+      "text": "Refresh",
+      "description": "Read the selected data source again (PhpStorm: Synchronize)"
+    },
+    {
       "id": "PHPR.CopyWslPath",
       "group": "Edit",
       "text": "Path in WSL",
