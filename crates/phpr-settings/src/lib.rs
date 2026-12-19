@@ -11,8 +11,8 @@ mod store;
 
 pub use error::SettingsError;
 pub use quality::{
-    PHPSTAN_MAX_LEVEL, PhpCsSettings, PhpStanSettings, QualityRun, QualityRunMode, QualityTools,
-    WarningSeverity,
+    PHPSTAN_MAX_LEVEL, PhpCsFixerSettings, PhpCsSettings, PhpStanSettings, QualityRun,
+    QualityRunMode, QualityTools, WarningSeverity,
 };
 pub use settings::{
     Backend, Bookmark, Breakpoint, CURRENT_VERSION, CodeStyleSettings,

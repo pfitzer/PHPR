@@ -3136,6 +3136,12 @@
       "description": "Delete all content from Composer's cache directories"
     },
     {
+      "id": "PhprCsFixerFixFile",
+      "group": "Code",
+      "text": "PHP CS Fixer: fix the whole file",
+      "description": "Fix the code style of the file with PHP CS Fixer"
+    },
+    {
       "id": "CreateDesktopEntry",
       "group": "Tools",
       "text": "Create Desktop Entry…",

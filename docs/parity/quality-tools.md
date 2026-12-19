@@ -2,7 +2,7 @@
 
 Reference: screenshots of `Settings | PHP | Quality Tools` of PhpStorm 2026.3 taken by the
 maintainer. Epic #355. The settings pages of PHPStan and PHP_CodeSniffer exist (#503); running the tools
-and their findings are #504 (done), PHP CS Fixer is #505.
+and their findings are #504 (done), PHP CS Fixer is #505 (done).
 
 Tree: `PHP | Quality Tools` with `PHP_CodeSniffer`, `PHP CS Fixer`, `Laravel Pint`, `PHPStan`,
 `Psalm`, `Mess Detector`.
@@ -87,6 +87,28 @@ Failures are said, not swallowed: no `vendor/bin/<tool>` (`PHPStan is not instal
 a bad configuration or standard (the first lines of what the tool printed). The status bar says it
 once per message; the log has it too.
 
-Deviations: PhpStorm's separate `Full project run (batch mode only)` is not used (the project run
+PHP CS Fixer (#505): see below. Deviations: PhpStorm's separate `Full project run (batch mode only)` is not used (the project run
 is the tab `Project Errors`); named configurations, `Show ignored files`, and quick fixes (ignore
-the error, `Fix` of PHP_CodeSniffer) are not there; PHP CS Fixer is #505.
+the error, `Fix` of PHP_CodeSniffer) are not there.
+
+## PHP CS Fixer (#505)
+
+Settings page `Quality Tools | PHP CS Fixer`: `PHP CS Fixer inspection`, `Path to PHP CS Fixer
+executable`, `Allow risky rules for built-in rulesets`, `Ruleset` (a text field here; PhpStorm has a
+drop-down with `Custom`) and the run mode fields (`Run mode`, `Idle threshold (ms)`; the minimum
+interval is kept at its default).
+
+Findings: `php-cs-fixer fix --dry-run --diff --format=json --using-cache=no` on the file (the
+editor text through a temporary file on this system; the saved file elsewhere) or on the project
+(its configuration file, else `src`, `app`, `lib`). Every changed region of the diff is a weak
+warning at its first changed line: `PHP CS Fixer: Should be fixed: <fixers of the file>`
+(PhpStorm: `PHP CS Fixer validation`, level weak warning, off by default). Exit code 0 and 8 are
+reports; anything else is shown as a failure of the tool.
+
+`Ruleset`: a file that exists (`.php-cs-fixer.php`) is passed as `--config`; `PSR2` becomes
+`--rules=@PSR2`; text with `@`, `,`, `{` or `=` is a rule list and passed as it is; empty leaves
+it to the `.php-cs-fixer(.dist).php` of the project.
+
+The fix: `Code | PHP CS Fixer: fix the whole file` (PhpStorm's text of the quick fix; PHPR has no
+`Alt+Enter` list yet, #349) saves the file, runs `php-cs-fixer fix <file>` and loads the result
+into the editor as one undo step. The action id `PhprCsFixerFixFile` is PHPR's own.

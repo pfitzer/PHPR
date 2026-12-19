@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use phpr_project::{
-    FindingSeverity, PhpCsOptions, PhpInterpreter, PhpPaths, PhpStanOptions, QualityError, Target,
-    run_phpcs, run_phpstan,
+    FindingSeverity, PhpCsFixerOptions, PhpCsOptions, PhpInterpreter, PhpPaths, PhpStanOptions,
+    QualityError, Target, fix_file, run_csfixer, run_phpcs, run_phpstan,
 };
 
 fn project(name: &str, script: &str) -> (PathBuf, PhpInterpreter) {
@@ -175,4 +175,69 @@ fn phpcs_gets_the_text_of_the_editor_on_standard_input_and_names_it_stdin() {
     );
     assert_eq!(report.files[0].findings[0].line, 13);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn fixer_options() -> PhpCsFixerOptions {
+    PhpCsFixerOptions {
+        ruleset: "PSR2".to_owned(),
+        allow_risky: false,
+    }
+}
+
+#[test]
+fn php_cs_fixer_findings_name_the_changed_line_and_the_fixers() {
+    let json = r#"{"files":[{"name":"A.php","appliedFixers":["braces"],"diff":"@@ -3,2 +3,2 @@@@NL@@ x@@NL@@-a@@NL@@+b@@NL@@"}]}"#
+        .replace("@@NL@@", "\\n");
+    let (dir, interpreter) = project("fixer", &script(&json, 8));
+    let file = dir.join("A.php");
+    let report = run_csfixer(
+        &interpreter,
+        &dir,
+        "vendor/bin/php-cs-fixer",
+        &fixer_options(),
+        Target::File {
+            path: &file,
+            text: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.files[0].path, file);
+    assert_eq!(report.files[0].findings[0].line, 4);
+    assert_eq!(
+        report.files[0].findings[0].severity,
+        FindingSeverity::Warning
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn php_cs_fixer_without_findings_and_with_trouble() {
+    let (dir, interpreter) = project("fixer-clean", &script(r#"{"files":[]}"#, 0));
+    let file = dir.join("A.php");
+    let target = Target::File {
+        path: &file,
+        text: None,
+    };
+    let report = run_csfixer(&interpreter, &dir, "p", &fixer_options(), target).unwrap();
+    assert!(report.files.is_empty());
+    let (dir2, broken) = project("fixer-broken", &script("Configuration file not found", 32));
+    let error = run_csfixer(&broken, &dir2, "p", &fixer_options(), target).unwrap_err();
+    assert!(
+        error.to_string().contains("Configuration file not found"),
+        "{error}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[test]
+fn fixing_a_file_succeeds_with_code_zero_and_fails_otherwise() {
+    let (dir, interpreter) = project("fix-ok", &script("Fixed 1 of 1 files", 0));
+    let file = dir.join("A.php");
+    assert!(fix_file(&interpreter, &dir, "p", &fixer_options(), &file).is_ok());
+    let (dir2, broken) = project("fix-bad", &script("The ruleset is invalid", 16));
+    let error = fix_file(&broken, &dir2, "p", &fixer_options(), &file).unwrap_err();
+    assert!(error.to_string().contains("ruleset is invalid"), "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
 }

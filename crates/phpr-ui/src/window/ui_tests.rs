@@ -10535,3 +10535,101 @@ fn the_project_errors_tab_lists_what_phpstan_finds_in_the_project(cx: &mut TestA
         })
     });
 }
+
+/// A project like `quality_project`, with PHP CS Fixer switched on and PHPStan off.
+fn fixer_project(name: &str, json: &str, code: i32) -> Settings {
+    let (mut settings, dir) = quality_project(name, json, code, true);
+    std::fs::write(dir.join("vendor").join("bin").join("php-cs-fixer"), "").unwrap();
+    let tools = settings
+        .quality_tools
+        .get_mut(&phpr_project::project_key(&dir))
+        .unwrap();
+    tools.phpstan.inspection = false;
+    tools.php_cs_fixer.inspection = true;
+    tools.php_cs_fixer.run.idle_threshold_ms = 0;
+    tools.php_cs_fixer.run.minimum_interval_ms = 0;
+    settings
+}
+
+#[gpui_kit::test]
+fn php_cs_fixer_findings_are_weak_warnings_at_the_changed_line(cx: &mut TestAppContext) {
+    let json = r#"{"files":[{"name":"test.php","appliedFixers":["braces"],"diff":"@@ -2,1 +2,1 @@\n-a\n+b\n"}]}"#;
+    let settings = fixer_project("quality-fixer", json, 8);
+    let mut ui = Ui::start(cx, "quality-fixer", "<?php\necho 1;\n", settings, true);
+    open_test_file(&mut ui);
+    wait_run(&mut ui, "the findings of PHP CS Fixer", |ui| {
+        !editor_problems(ui).is_empty()
+    });
+    let problems = editor_problems(&ui);
+    assert_eq!(
+        problems,
+        [(2, "PHP CS Fixer: Should be fixed: braces".to_owned())]
+    );
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, cx| w
+            .active_editor()
+            .map(|editor| editor.read(cx).problem_counts())),
+        Some((0, 0)),
+        "a weak warning is neither an error nor a warning"
+    );
+}
+
+#[gpui_kit::test]
+fn the_action_fixes_the_whole_file_and_says_so(cx: &mut TestAppContext) {
+    let settings = fixer_project("quality-fix-file", "Fixed 1 of 1 files", 0);
+    let mut ui = Ui::start(cx, "quality-fix-file", "<?php\necho 1;\n", settings, true);
+    open_test_file(&mut ui);
+    perform(&mut ui, "PhprCsFixerFixFile");
+    wait_run(&mut ui, "the message", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.message
+                .as_ref()
+                .is_some_and(|(_, text)| text.contains("the file is fixed"))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn the_action_says_why_it_cannot_fix(cx: &mut TestAppContext) {
+    let settings = fixer_project("quality-fix-bad", "The ruleset is invalid", 16);
+    let mut ui = Ui::start(cx, "quality-fix-bad", "<?php\necho 1;\n", settings, true);
+    open_test_file(&mut ui);
+    perform(&mut ui, "PhprCsFixerFixFile");
+    wait_run(&mut ui, "the message", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.message
+                .as_ref()
+                .is_some_and(|(_, text)| text.contains("The ruleset is invalid"))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn the_php_cs_fixer_page_keeps_its_ruleset_and_risky_rules(cx: &mut TestAppContext) {
+    use super::settings_dialog::{QualityControl, QualityTool};
+
+    let mut ui = Ui::start(cx, "settings fixer", "one\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let key = phpr_project::project_key(&ui.dir);
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            dialog.show_quality_page(QualityTool::PhpCsFixer);
+            let form = dialog.quality_form().unwrap();
+            assert_eq!(
+                form.problem_for_test(QualityTool::PhpCsFixer).as_deref(),
+                Some("PHP CS Fixer path is empty for selected configuration")
+            );
+            form.type_into(QualityTool::PhpCsFixer, QualityControl::Ruleset, "@Symfony");
+            form.toggle_for_test(QualityTool::PhpCsFixer, QualityControl::AllowRisky);
+            form.toggle_for_test(QualityTool::PhpCsFixer, QualityControl::Inspection);
+        });
+    });
+    ui.keys("enter");
+    let tools = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.quality_tools(&key));
+    assert_eq!(tools.php_cs_fixer.ruleset, "@Symfony");
+    assert!(tools.php_cs_fixer.allow_risky && tools.php_cs_fixer.inspection);
+}
