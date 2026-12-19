@@ -4,6 +4,37 @@ All notable changes to PHPR, generated from the Conventional Commits with
 [git-cliff](https://git-cliff.org). Versions follow [Semantic Versioning](https://semver.org);
 see `docs/releasing.md`.
 
+## [0.4.1-alpha.1] - 2026-12-19
+
+### Features
+
+- **vcs:** Choose the start point and copy .worktreeinclude in New Worktree ([#318](https://github.com/pfitzer/PHPR/issues/318))
+- **ui:** Say when Xdebug is missing or does not connect in a container ([#459](https://github.com/pfitzer/PHPR/issues/459))
+- **ui:** Offer Docker targets on the PHP interpreter page ([#458](https://github.com/pfitzer/PHPR/issues/458))
+- **ui:** Named PHP interpreters with CLI Interpreters and remote dialogs ([#467](https://github.com/pfitzer/PHPR/issues/467))
+- **project:** Compose files, variables and the PHP path for Docker interpreters ([#478](https://github.com/pfitzer/PHPR/issues/478))
+
+### Bug fixes
+
+- **project:** Do not panic on regex matches at the LF of a CRLF ([#442](https://github.com/pfitzer/PHPR/issues/442))
+- **project:** Keep the file index updating under a constant event stream ([#446](https://github.com/pfitzer/PHPR/issues/446))
+- **project:** Never overwrite a sibling in a case-only rename ([#445](https://github.com/pfitzer/PHPR/issues/445))
+- **settings:** Keep settings.json on a read error and use unique temp names ([#447](https://github.com/pfitzer/PHPR/issues/447))
+- **project:** Give .gitignore precedence over .git/info/exclude ([#448](https://github.com/pfitzer/PHPR/issues/448))
+- **project:** Bound whole-word search only at word-character edges ([#443](https://github.com/pfitzer/PHPR/issues/443))
+- **project:** Accept files with a file mask of only exclusions ([#444](https://github.com/pfitzer/PHPR/issues/444))
+- **debug:** Listen on all interfaces for projects with a Docker target ([#460](https://github.com/pfitzer/PHPR/issues/460))
+- **editor:** Do not panic when the editor is shorter than the scrollbar thumb ([#463](https://github.com/pfitzer/PHPR/issues/463))
+- **ui:** Word the Xdebug hints, free the debug port in tests, document ([#459](https://github.com/pfitzer/PHPR/issues/459))
+
+### Documentation
+
+- **parity:** Record PhpStorm's CLI Interpreters dialog ([#458](https://github.com/pfitzer/PHPR/issues/458))
+- **parity:** Fix the Docker path in the settings reference ([#458](https://github.com/pfitzer/PHPR/issues/458))
+
+### Maintenance
+
+- **ui:** Make the merge UI tests independent of the Git locale ([#465](https://github.com/pfitzer/PHPR/issues/465))
 ## [0.4.0-alpha.1] - 2026-12-18
 
 ### Features
@@ -32,6 +63,7 @@ see `docs/releasing.md`.
 
 - **release:** Add a Linux AppImage to the release packages ([#405](https://github.com/pfitzer/PHPR/issues/405))
 - **release:** Use absolute paths in the AppImage smoke test ([#405](https://github.com/pfitzer/PHPR/issues/405))
+- **release:** 0.4.0-alpha.1 ([#440](https://github.com/pfitzer/PHPR/issues/440))
 ## [0.3.0-alpha.1] - 2026-12-17
 
 ### Features
@@ -325,6 +357,7 @@ see `docs/releasing.md`.
 - **release:** Make the release scripts executable ([#21](https://github.com/pfitzer/PHPR/issues/21))
 - **release:** Install the MSI per user without administrator rights ([#278](https://github.com/pfitzer/PHPR/issues/278))
 - **release:** Prepare 0.1.0-alpha.1 ([#231](https://github.com/pfitzer/PHPR/issues/231))
+[0.4.1-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.4.0-alpha.1...v0.4.1-alpha.1
 [0.4.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.3.0-alpha.1...v0.4.0-alpha.1
 [0.3.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.2.0-alpha.1...v0.3.0-alpha.1
 [0.2.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.1.1-alpha.1...v0.2.0-alpha.1
