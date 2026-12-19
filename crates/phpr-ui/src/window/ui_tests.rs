@@ -1961,6 +1961,59 @@ fn the_test_tree_hides_ignored_tests_searches_collapses_and_shows_the_difference
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[gpui_kit::test]
+fn the_root_of_the_test_tree_shows_the_whole_result_again(cx: &mut TestAppContext) {
+    let (settings, dir) = test_project("tests-root");
+    let mut ui = Ui::start(
+        cx,
+        "tests-root",
+        "<?php
+",
+        settings,
+        true,
+    );
+    open_cart_test(&mut ui, &dir);
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    let window = ui.window.clone();
+    let run_view = window.read_with(&ui.cx, |w, _| w.run_view.clone());
+    let overall = |ui: &Ui| {
+        run_view.read_with(&ui.cx, |view, _| {
+            (view.shows_overall(), view.detail_texts())
+        })
+    };
+    // The first failure is chosen by itself: the pane shows that test.
+    let (shown, detail) = overall(&ui);
+    assert!(!shown, "a failed test is chosen first");
+    assert!(
+        detail.iter().any(|line| line.starts_with("testTotal")),
+        "{detail:?}"
+    );
+    // The root `Test Results` goes back to the whole result: the output of the runner.
+    ui.cx
+        .update(|_, cx| run_view.update(cx, |view, cx| view.choose_overall(cx)));
+    let (shown, detail) = overall(&ui);
+    assert!(shown);
+    assert!(
+        detail.iter().any(|line| line.starts_with("PHPUnit 10")),
+        "{detail:?}"
+    );
+    // The rows of the tests are the same, and a test can be chosen again.
+    assert_eq!(
+        run_view.read_with(&ui.cx, |view, _| view.test_rows()).len(),
+        4
+    );
+    ui.cx.update(|_, cx| {
+        run_view.update(cx, |view, cx| view.choose_test("testAdds", cx));
+    });
+    assert!(!overall(&ui).0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn test_counts(ui: &Ui) -> Option<phpr_project::testing::Counts> {
     ui.window
         .read_with(&ui.cx, |w, cx| w.run_view.read(cx).test_counts())

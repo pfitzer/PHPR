@@ -120,7 +120,18 @@ impl TestRun {
         })
     }
 
-    /// The rows that are shown now.
+    /// The rows of the tree: the root `Test Results` (an empty way) with the nodes below it.
+    fn rows(&self) -> Vec<(Vec<usize>, usize)> {
+        std::iter::once((Vec::new(), 0))
+            .chain(
+                self.visible()
+                    .into_iter()
+                    .map(|(path, depth)| (path, depth + 1)),
+            )
+            .collect()
+    }
+
+    /// The nodes that are shown now.
     fn visible(&self) -> Vec<(Vec<usize>, usize)> {
         visible_nodes(
             &self.tree.roots,
@@ -305,6 +316,20 @@ impl RunView {
             .into_iter()
             .map(|line| line.text)
             .collect()
+    }
+
+    /// Chooses the root, the whole result, for tests.
+    #[cfg(test)]
+    pub(crate) fn choose_overall(&mut self, cx: &mut Context<Self>) {
+        self.select_test(Vec::new(), cx);
+    }
+
+    /// Whether the whole result is what the pane at the right shows, for tests.
+    #[cfg(test)]
+    pub(crate) fn shows_overall(&self) -> bool {
+        self.tests
+            .as_ref()
+            .is_some_and(|run| run.selected.is_none())
     }
 
     /// Chooses the row with this name, for tests.
@@ -730,9 +755,10 @@ impl RunView {
         lines
     }
 
+    /// Chooses a node; the empty way is the root, which shows the whole result.
     fn select_test(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
         if let Some(run) = &mut self.tests {
-            run.selected = Some(path);
+            run.selected = (!path.is_empty()).then_some(path);
             run.chosen_by_user = true;
             cx.notify();
         }
@@ -754,10 +780,7 @@ impl RunView {
         let Some(run) = &self.tests else {
             return;
         };
-        let rows = run.visible();
-        if rows.is_empty() {
-            return;
-        }
+        let rows = run.rows();
         let current = run
             .selected
             .as_ref()
@@ -775,6 +798,9 @@ impl RunView {
         let Some((path, depth)) = run.rows.get(index).cloned() else {
             return div().into_any_element();
         };
+        if path.is_empty() {
+            return self.root_row(index, cx);
+        }
         let Some(node) = node_at(&run.tree.roots, &path) else {
             return div().into_any_element();
         };
@@ -830,6 +856,71 @@ impl RunView {
                     .child(SharedString::from(millis)),
             );
         }
+        if selected {
+            row = row
+                .bg(color(ui.selection_background))
+                .text_color(color(ui.selection_foreground));
+        }
+        row.into_any_element()
+    }
+
+    /// The first row of the tree, `Test Results`: it shows the whole result of the run (the output
+    /// of the runner with its summary), which is what the pane at the right shows until a test
+    /// is chosen.
+    fn root_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let ui = &self.theme.ui;
+        let Some(run) = &self.tests else {
+            return div().into_any_element();
+        };
+        let counts = run.tree.counts();
+        let tint = if counts.failed > 0 {
+            self.theme.editor.error
+        } else if counts.running > 0 || self.status == RunStatus::Running {
+            ui.tab_selected_underline
+        } else {
+            Color::rgb(0x0062_B543)
+        };
+        let selected = run.selected.is_none();
+        let summary = format!(
+            "{} passed, {} failed, {} skipped",
+            counts.passed, counts.failed, counts.skipped
+        );
+        let mut row = div()
+            .id(SharedString::from(format!("test-row-{index}")))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(metrics::TREE_ROW_HEIGHT))
+            .w_full()
+            .pl(px(8.0))
+            .pr(px(8.0))
+            .whitespace_nowrap()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.select_test(Vec::new(), cx);
+                }),
+            )
+            .child(div().flex_none().w(px(10.0)))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(8.0))
+                    .rounded(px(4.0))
+                    .bg(color(tint)),
+            )
+            .child("Test Results")
+            .child(
+                div()
+                    .text_color(color(if selected {
+                        ui.selection_foreground
+                    } else {
+                        ui.menu_disabled_foreground
+                    }))
+                    .child(SharedString::from(summary)),
+            );
         if selected {
             row = row
                 .bg(color(ui.selection_background))
@@ -931,12 +1022,13 @@ impl RunView {
             }
             _ => return false,
         }
-        // What is chosen may be gone from the rows: the first row that is left takes its place.
+        // What is chosen may be gone from the rows: the first row that is left takes its place. The
+        // whole result (no choice) is always there.
         let rows = run.visible();
         let chosen_shown = run
             .selected
             .as_ref()
-            .is_some_and(|path| rows.iter().any(|(row, _)| row == path));
+            .is_none_or(|path| rows.iter().any(|(row, _)| row == path));
         if !chosen_shown {
             run.selected = rows.first().map(|(path, _)| path.clone());
         }
@@ -1121,6 +1213,15 @@ impl Render for RunView {
                 match event.keystroke.key.as_str() {
                     "up" => this.move_test_selection(-1, cx),
                     "down" => this.move_test_selection(1, cx),
+                    // With nothing typed in the search, `Escape` goes back to the whole result.
+                    "escape"
+                        if this
+                            .tests
+                            .as_ref()
+                            .is_some_and(|run| run.filter.is_empty() && run.selected.is_some()) =>
+                    {
+                        this.select_test(Vec::new(), cx);
+                    }
                     "left" | "right" => {
                         let selected = this.tests.as_ref().and_then(|run| run.selected.clone());
                         let closed = event.keystroke.key == "left";
@@ -1157,7 +1258,7 @@ impl RunView {
     fn test_body(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let ui = self.theme.ui.clone();
         if let Some(run) = &mut self.tests {
-            run.rows = run.visible();
+            run.rows = run.rows();
         }
         let count = self.tests.as_ref().map_or(0, |run| run.rows.len());
         let detail: Vec<AnyElement> = self
