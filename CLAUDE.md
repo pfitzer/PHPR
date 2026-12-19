@@ -105,3 +105,5 @@ gh issue list / gh pr list
 - `start-task` – take a ticket from issue to PR: branch, implement, gate, commit, PR.
 - `rust-quality-gate` – run fmt/clippy/test and fix findings.
 - `phpstorm-parity` – capture and verify PhpStorm reference behavior for a feature.
+- `desktop-ui-design` – build or change a dialog, tool window or form the PHPR way (PhpStorm parity,
+  click-to-focus, scrolling, keys, tests); use whenever UI code in `crates/phpr-ui` is written or reviewed.
