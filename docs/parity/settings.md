@@ -89,6 +89,8 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
   is not started: the answer says to choose `git.exe` in the folder `cmd` or `bin` instead; the `...`
   button says so as soon as such a file is chosen.
 
+- `Quality Tools | PHPStan` and `PHP_CodeSniffer` (#503): see [quality-tools.md](quality-tools.md).
+
 ## Where the paths are stored (#334)
 
 In `settings.json`: `git.path`, `git.wsl_paths.<distribution>`, `git.projects.<key>` and the same

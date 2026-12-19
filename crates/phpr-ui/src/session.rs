@@ -351,6 +351,28 @@ impl Session {
         }
     }
 
+    /// The quality tools of a project, by its key.
+    pub(crate) fn quality_tools(&self, project: &str) -> phpr_settings::QualityTools {
+        self.settings
+            .quality_tools
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Remembers the quality tools of a project; the defaults are not stored.
+    pub(crate) fn set_quality_tools(
+        &mut self,
+        project: String,
+        tools: phpr_settings::QualityTools,
+    ) {
+        if tools == phpr_settings::QualityTools::default() {
+            self.settings.quality_tools.remove(&project);
+        } else {
+            self.settings.quality_tools.insert(project, tools);
+        }
+    }
+
     /// The configured PHP interpreters.
     pub(crate) fn php_paths(&self) -> phpr_project::PhpPaths {
         phpr_project::PhpPaths {

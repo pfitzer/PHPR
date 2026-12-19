@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::quality::QualityTools;
+
 /// The current settings format version. Bump it together with a migration in the store.
 pub const CURRENT_VERSION: u32 = 1;
 
@@ -608,6 +610,9 @@ pub struct Settings {
     /// (`phpr_project::project_key`). Not in a file of the project: a repository must not choose
     /// what PHPR starts.
     pub docker: BTreeMap<String, DockerTarget>,
+    /// The quality tools (PHPStan, PHP_CodeSniffer) per project, by the key of the project. Not
+    /// in a file of the project: a repository must not choose what PHPR starts.
+    pub quality_tools: BTreeMap<String, QualityTools>,
     /// Folders whose projects may run git; their subfolders included.
     pub trusted_projects: Vec<String>,
     /// The folded header lines per file.
@@ -654,6 +659,7 @@ impl Default for Settings {
             git: GitSettings::default(),
             php: PhpSettings::default(),
             docker: BTreeMap::new(),
+            quality_tools: BTreeMap::new(),
             trusted_projects: Vec::new(),
             folds: BTreeMap::new(),
             editors: BTreeMap::new(),
