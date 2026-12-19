@@ -3,11 +3,15 @@
 //! ADR 0011).
 
 mod credentials;
+mod data;
 mod error;
 mod schema;
 mod settings;
 
 pub use credentials::{Keychain, MemoryStore, PasswordStore};
+pub use data::{
+    Cell, Change, Order, Page, TableQuery, apply_changes, count_rows, export_csv, read_page,
+};
 pub use error::DbError;
 pub use schema::{
     Column, Index, Key, KeyKind, SQLITE_SCHEMA, TableDetails, TableEntry, TableKind, schemas,

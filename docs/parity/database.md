@@ -51,6 +51,40 @@ Deviations: PHPR's entries are named `PHPR.DataSource.*` (PhpStorm has other act
 
 Differences from PhpStorm: the icons are placeholders from the Lucide set (a node's kind is not
 colored; #26), no `1 of N` schema filter, no per-schema `Refresh` of just one node, no sequences,
-routines, triggers, or check constraints, a double click toggles instead of opening the table
-editor (#414), `F4` on a table does nothing yet, and `Refresh` is `PHPR.DataSource.Refresh` (PhpStorm's
+routines, triggers, or check constraints, a double click on a table opens it, on other nodes it toggles, and `Refresh` is `PHPR.DataSource.Refresh` (PhpStorm's
 is `Synchronize`, whose shortcut `Ctrl+F5` it keeps).
+
+## Table editor (#414)
+
+- A table or view opens with a double click, `Enter` or `F4` on it, or `Open Table` in its menu. The
+  editor takes the place of the editor area (as the diff does) and closes with `Escape` or `x`; it
+  is **not** an editor tab yet, and one table is open at a time (a deviation from PhpStorm).
+- Toolbar: `|<`, `<`, `>`, `>|` page through the rows (500 per page; `Rows per page` is not
+  configurable yet), `1-500 of 12,345` shows where you are (the count is read in the background,
+  the first page does not wait for it), `Reload` (`Ctrl+F5`), `+` adds a row (`Insert` or
+  `Alt+Insert`), `-` deletes the selected row (`Ctrl+Delete`), `Revert`, `Submit` (`Ctrl+Enter`)
+  and `Export CSV`. The buttons are text, not icons (#26).
+- `WHERE` field below the toolbar: a condition without the keyword; `Enter` applies it and starts at
+  the first page. An invalid condition shows the database's message in the status line; the last page stays.
+- A click on a column header sorts: ascending, descending, unsorted. Primary key columns are bold.
+- Cells: `NULL` is shown in grey italics, a new row's columns that were not set as `<default>`,
+  binary data as `<binary N bytes>`, a long or multi-line text by its first line.
+- Editing (tables with a primary key only; views and tables without one are read-only and say so in
+  the status line): `F2`, `Enter` or a double click edits the cell, typing replaces it, `Enter`
+  stores, `Tab` stores and moves on, `Escape` cancels, `Delete` sets `NULL`. Changed cells are
+  tinted, new rows green, deleted rows red and struck through. Nothing is written before `Submit`;
+  paging, sorting, filtering, reloading and closing wait until the changes are submitted or
+  reverted.
+- `Submit` writes updates, deletes and inserts in **one transaction**: if the database refuses one
+  (a constraint, a type) or a row was removed meanwhile, nothing is written and the message
+  is shown, the changes stay to be corrected. Rows are found by their primary key values.
+- `Ctrl+C` copies the selected cell (`NULL` as empty text). `Export CSV` asks for a file and
+  writes **all** rows that match the filter and the order (not only the page), streamed, with a
+  header line and `NULL` as an empty field.
+- Keys: arrows, `Tab`, `Home`, `End`, `PageUp`/`PageDown` (20 rows) move the selection.
+
+Not there yet: several tables at once as editor tabs, selecting and copying ranges or rows,
+column widths and hiding columns, transposed view, editing binary data and long text in a dialog,
+`Set NULL` for a whole selection, `Clone Row`, paging by keyboard, `Rows per page`, cell value
+conversions (dates, JSON) and editing of tables through foreign key lookups. The shortcuts above
+were set from memory of PhpStorm and still have to be compared with the installed one.

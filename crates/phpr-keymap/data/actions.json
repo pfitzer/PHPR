@@ -2803,6 +2803,12 @@
       "description": "Edit the selected data source (not an action of PhpStorm)"
     },
     {
+      "id": "PHPR.DataSource.OpenTable",
+      "group": "Database",
+      "text": "Open Table",
+      "description": "Open the selected table or view in the table editor (PhpStorm: Jump to Source)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

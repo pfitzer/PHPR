@@ -59,11 +59,24 @@ pub(crate) enum DatabaseEvent {
         id: String,
         /// The name of the row if it is not the data source itself.
         name: Option<String>,
+        /// The schema, name and kind (view) if the row is a table or a view.
+        table: Option<(String, String, bool)>,
         /// Where the menu opens.
         position: Point<Pixels>,
     },
     /// Something has to be read from the database.
     Load(SchemaRequest),
+    /// Open a table or view in the table editor (`F4`, `Enter`, double click).
+    OpenTable {
+        /// The id of the data source.
+        source: String,
+        /// The schema.
+        schema: String,
+        /// The table or view.
+        table: String,
+        /// Whether it is a view.
+        is_view: bool,
+    },
 }
 
 /// The state of something that is read in the background.
@@ -88,7 +101,11 @@ enum Node {
     Source,
     Schema(String),
     Tables(String),
-    Table { schema: String, table: String },
+    Table {
+        schema: String,
+        table: String,
+        is_view: bool,
+    },
     Group,
     Leaf,
     Message,
@@ -326,6 +343,16 @@ impl DatabaseView {
             .map(|row| row.detail)
     }
 
+    /// `Enter` on the selected row: opens a table, else opens or closes the row, for the tests.
+    #[cfg(test)]
+    pub(crate) fn enter_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.selected_row()
+            && !self.open_table(&row, cx)
+        {
+            self.toggle(&row.id, cx);
+        }
+    }
+
     /// `Right`, `Enter` or a double click on the selected row, for the tests.
     #[cfg(test)]
     pub(crate) fn toggle_selected(&mut self, cx: &mut Context<Self>) {
@@ -450,6 +477,7 @@ impl DatabaseView {
             node: Node::Table {
                 schema: schema.to_owned(),
                 table: table.name.clone(),
+                is_view: table.kind == TableKind::View,
             },
             depth: 3,
             label: table.name.clone(),
@@ -559,7 +587,7 @@ impl DatabaseView {
                     source,
                     schema: schema.clone(),
                 }),
-            Node::Table { schema, table } => tree
+            Node::Table { schema, table, .. } => tree
                 .is_none_or(|tree| !tree.details.contains_key(&(schema.clone(), table.clone())))
                 .then(|| SchemaRequest::Details {
                     source,
@@ -636,7 +664,7 @@ impl DatabaseView {
             Node::Tables(schema) if matches!(tree.tables.get(schema), Some(Load::Failed(_))) => {
                 tree.tables.remove(schema);
             }
-            Node::Table { schema, table } => {
+            Node::Table { schema, table, .. } => {
                 let key = (schema.clone(), table.clone());
                 if matches!(tree.details.get(&key), Some(Load::Failed(_))) {
                     tree.details.remove(&key);
@@ -757,6 +785,25 @@ impl DatabaseView {
         }
     }
 
+    /// Opens the row in the table editor if it is a table or a view. Returns whether it was.
+    fn open_table(&mut self, row: &Row, cx: &mut Context<Self>) -> bool {
+        let Node::Table {
+            schema,
+            table,
+            is_view,
+        } = &row.node
+        else {
+            return false;
+        };
+        cx.emit(DatabaseEvent::OpenTable {
+            source: row.source.clone(),
+            schema: schema.clone(),
+            table: table.clone(),
+            is_view: *is_view,
+        });
+        true
+    }
+
     fn selected_row(&self) -> Option<Row> {
         let selected = self.selected.as_ref()?;
         self.rows().into_iter().find(|row| &row.id == selected)
@@ -797,13 +844,19 @@ impl DatabaseView {
                 let Some(row) = self.selected_row() else {
                     return false;
                 };
-                self.toggle(&row.id, cx);
+                if !self.open_table(&row, cx) {
+                    self.toggle(&row.id, cx);
+                }
             }
             "f4" => {
-                let Some(row) = self.selected_row().filter(|row| row.node == Node::Source) else {
+                let Some(row) = self.selected_row() else {
                     return false;
                 };
-                cx.emit(DatabaseEvent::Edit(row.source));
+                match row.node {
+                    Node::Source => cx.emit(DatabaseEvent::Edit(row.source)),
+                    _ if self.open_table(&row, cx) => {}
+                    _ => return false,
+                }
             }
             "delete" => {
                 let Some(row) = self.selected_row().filter(|row| row.node == Node::Source) else {
@@ -837,17 +890,37 @@ impl DatabaseView {
         let source = row.source.clone();
         let name =
             (row.node != Node::Source && row.node != Node::Message).then(|| row.label.clone());
+        let table = match &row.node {
+            Node::Table {
+                schema,
+                table,
+                is_view,
+            } => Some((schema.clone(), table.clone(), *is_view)),
+            _ => None,
+        };
+        let toggle_id = row.id.clone();
         let chevron: AnyElement = if row.expandable {
-            icon(
-                if row.expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                },
-                SMALL_ICON_SIZE,
-                muted,
-            )
-            .into_any_element()
+            div()
+                .flex_none()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.select_row(&toggle_id, cx);
+                        this.toggle(&toggle_id, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(icon(
+                    if row.expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    },
+                    SMALL_ICON_SIZE,
+                    muted,
+                ))
+                .into_any_element()
         } else {
             div()
                 .size(px(SMALL_ICON_SIZE))
@@ -873,7 +946,14 @@ impl DatabaseView {
                         window.focus(&this.focus, cx);
                         this.select_row(&id, cx);
                         if event.click_count >= 2 {
-                            this.toggle(&id, cx);
+                            let opened = this
+                                .rows()
+                                .into_iter()
+                                .find(|row| row.id == id)
+                                .is_some_and(|row| this.open_table(&row, cx));
+                            if !opened {
+                                this.toggle(&id, cx);
+                            }
                         }
                     }
                 }),
@@ -886,6 +966,7 @@ impl DatabaseView {
                     cx.emit(DatabaseEvent::Menu {
                         id: source.clone(),
                         name: name.clone(),
+                        table: table.clone(),
                         position: event.position,
                     });
                 }),
