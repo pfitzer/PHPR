@@ -152,6 +152,17 @@ impl SettingsDialog {
         self.docker.note.clone()
     }
 
+    /// Replaces the name of the container, as typing does.
+    #[cfg(test)]
+    pub(in crate::window) fn type_docker_name(&mut self, name: &str) {
+        self.docker.name = TextField::with_text(name);
+    }
+
+    #[cfg(test)]
+    pub(in crate::window) fn docker_name(&self) -> String {
+        self.docker.name.text()
+    }
+
     #[cfg(test)]
     pub(in crate::window) fn docker_workdir(&self) -> String {
         self.docker.workdir.text()
@@ -348,10 +359,8 @@ impl MainWindow {
         dialog: &SettingsDialog,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ui = &self.theme.ui;
-        let muted = color(ui.menu_disabled_foreground);
-        let page = &dialog.docker;
-        let mut content = div()
+        let muted = color(self.theme.ui.menu_disabled_foreground);
+        let content = div()
             .flex()
             .flex_col()
             .gap(px(10.0))
@@ -365,6 +374,31 @@ impl MainWindow {
                 )
                 .into_any_element();
         }
+        let content = content.child(self.docker_choice(dialog, cx));
+        if dialog.docker.kind.is_none() {
+            return content
+                .child(
+                    div()
+                        .text_color(muted)
+                        .child("PHP runs on this system, as set on the PHP page."),
+                )
+                .into_any_element();
+        }
+        content
+            .child(self.docker_details(dialog, cx))
+            .into_any_element()
+    }
+
+    /// `Run PHP, Composer and tests in:` with `This system` and the three kinds of container.
+    /// Shared by the `PHP` and the `Docker` page: both edit the same container.
+    pub(super) fn docker_choice(
+        &self,
+        dialog: &SettingsDialog,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = &self.theme.ui;
+        let muted = color(ui.menu_disabled_foreground);
+        let page = &dialog.docker;
         let radio = |id: String, label: &'static str, kind: Option<DockerKind>| {
             let on = page.kind == kind;
             div()
@@ -401,7 +435,10 @@ impl MainWindow {
                 )
                 .child(label)
         };
-        content = content
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
             .child(
                 div()
                     .text_color(muted)
@@ -429,15 +466,23 @@ impl MainWindow {
                         "Image",
                         Some(DockerKind::Image),
                     )),
-            );
+            )
+            .into_any_element()
+    }
+
+    /// The name, the folder in the container, `Detect`, `Test` and their answers, for a kind of
+    /// container that is chosen (empty without one).
+    pub(super) fn docker_details(
+        &self,
+        dialog: &SettingsDialog,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = &self.theme.ui;
+        let muted = color(ui.menu_disabled_foreground);
+        let page = &dialog.docker;
+        let mut content = div().flex().flex_col().gap(px(10.0));
         let Some(kind) = page.kind else {
-            return content
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child("PHP runs on this system, as set on the PHP page."),
-                )
-                .into_any_element();
+            return content.into_any_element();
         };
         let active = |field| dialog.focus == Focus::Page && page.field == field;
         let field = |id: &'static str, text: &TextField, which: DockerField, placeholder: &str| {
