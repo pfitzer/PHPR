@@ -636,7 +636,10 @@ fn formatting_and_code_actions_are_asked_for() {
     let actions = server
         .code_actions(file, range, phpr_lsp::ORGANIZE_IMPORTS, WAIT, || true)
         .unwrap();
-    assert_eq!(actions.len(), 1);
+    // The action without changes is resolved; the command without changes is left out.
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[1].title, "Needs resolve");
+    assert_eq!(actions[1].edit.files[0].edits[0].new_text, "id=7");
     assert_eq!(
         actions[0].edit.files[0].path,
         PathBuf::from("/project/A.php")

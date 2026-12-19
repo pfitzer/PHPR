@@ -21,8 +21,8 @@ use crate::diagnostics::{
 };
 use crate::error::LspError;
 use crate::format::{
-    CodeAction, FormatOptions, code_action_params, formatting_params, parse_code_actions,
-    parse_formatting, range_formatting_params,
+    CodeAction, FormatOptions, code_action_params, formatting_params, parse_formatting,
+    range_formatting_params,
 };
 use crate::hover::{Hover, SignatureHelp, parse_hover, parse_signature_help};
 use crate::intentions::{Intention, intention_params, parse_intentions, parse_resolved};
@@ -542,8 +542,25 @@ impl LanguageServer {
                 "textDocument/codeAction",
                 code_action_params(&uri, range, kind),
             )?
-            .wait_while(timeout, keep_waiting)?;
-        Ok(parse_code_actions(&answer, |uri| paths.path(uri)))
+            .wait_while(timeout, &keep_waiting)?;
+        // Actions that come without their changes (the client announces `resolveSupport`) are
+        // resolved here; the ones that cannot be are left out.
+        let mut actions = Vec::new();
+        for intention in parse_intentions(&answer, |uri| paths.path(uri)) {
+            let edit = match (intention.edit, intention.unresolved) {
+                (Some(edit), _) => edit,
+                (None, Some(raw)) => match self.resolve_intention(&raw, timeout, &keep_waiting)? {
+                    Some(edit) => edit,
+                    None => continue,
+                },
+                (None, None) => continue,
+            };
+            actions.push(CodeAction {
+                title: intention.title,
+                edit,
+            });
+        }
+        Ok(actions)
     }
 
     /// Every context action on `range` of the document at `path`: quick fixes and refactorings.
