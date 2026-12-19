@@ -489,8 +489,60 @@ pub struct TestNode {
     pub output: String,
     /// The file and the name of the method that the runner gave as the location.
     pub location: Option<(PathBuf, String)>,
+    /// What a failed `assertSame` / `assertEquals` expected and what it got, if the runner said.
+    pub comparison: Option<Comparison>,
     /// The nodes below this one.
     pub children: Vec<TestNode>,
+}
+
+/// The two values of a failed comparison (`type='comparisonFailure'`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparison {
+    /// What was expected.
+    pub expected: String,
+    /// What the test got.
+    pub actual: String,
+}
+
+/// How a line of a comparison stands in the difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffKind {
+    /// In both.
+    Same,
+    /// Only in the expected value.
+    Removed,
+    /// Only in the actual value.
+    Added,
+}
+
+/// A line of the difference between the expected and the actual value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLine {
+    /// Where it is.
+    pub kind: DiffKind,
+    /// The text, without its line break.
+    pub text: String,
+}
+
+impl Comparison {
+    /// The lines of the difference: what is only expected, what is only actual, and what both
+    /// have.
+    #[must_use]
+    pub fn diff(&self) -> Vec<DiffLine> {
+        use similar::{ChangeTag, TextDiff};
+
+        TextDiff::from_lines(self.expected.as_str(), self.actual.as_str())
+            .iter_all_changes()
+            .map(|change| DiffLine {
+                kind: match change.tag() {
+                    ChangeTag::Equal => DiffKind::Same,
+                    ChangeTag::Delete => DiffKind::Removed,
+                    ChangeTag::Insert => DiffKind::Added,
+                },
+                text: change.value().trim_end_matches(['\r', '\n']).to_owned(),
+            })
+            .collect()
+    }
 }
 
 impl TestNode {
@@ -504,6 +556,7 @@ impl TestNode {
             details: String::new(),
             output: String::new(),
             location,
+            comparison: None,
             children: Vec::new(),
         }
     }
@@ -621,6 +674,17 @@ impl TestTree {
                         node.message = message.get("message").to_owned();
                         node.details = message.get("details").to_owned();
                         node.millis = message.get("duration").parse().ok();
+                        // The values of `assertSame`, `assertEquals` and the like. A value may be
+                        // empty (an empty string is a value), so the type decides.
+                        if message.get("type") == "comparisonFailure"
+                            || message.attributes.contains_key("expected")
+                                && message.attributes.contains_key("actual")
+                        {
+                            node.comparison = Some(Comparison {
+                                expected: message.get("expected").to_owned(),
+                                actual: message.get("actual").to_owned(),
+                            });
+                        }
                     }
                     "testIgnored" => {
                         node.status = Status::Skipped;
@@ -847,6 +911,48 @@ it(foo());
         assert!(Runner::of(&dir, RunnerKind::PhpUnit).is_some());
         assert_eq!(Runner::of(&dir, RunnerKind::Pest), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_comparison_keeps_its_values_and_shows_the_difference() {
+        let mut tree = TestTree::default();
+        for line in [
+            "##teamcity[testSuiteStarted name='CartTest' flowId='1']",
+            "##teamcity[testStarted name='testTotal' flowId='1']",
+            "##teamcity[testFailed name='testTotal' message='Failed asserting that two strings are identical.' details=' x' type='comparisonFailure' actual='a|nb|nd' expected='a|nc|nd' duration='2' flowId='1']",
+            "##teamcity[testFinished name='testTotal' duration='2' flowId='1']",
+            "##teamcity[testStarted name='testOther' flowId='1']",
+            "##teamcity[testFailed name='testOther' message='boom' details=' x' duration='1' flowId='1']",
+            "##teamcity[testFinished name='testOther' duration='1' flowId='1']",
+            "##teamcity[testSuiteFinished name='CartTest' flowId='1']",
+        ] {
+            tree.apply(&parse_service_message(line).unwrap());
+        }
+        let suite = &tree.roots[0];
+        let comparison = suite.children[0].comparison.as_ref().unwrap();
+        assert_eq!(
+            comparison.expected,
+            "a
+c
+d"
+        );
+        assert_eq!(
+            comparison.actual,
+            "a
+b
+d"
+        );
+        let lines = comparison.diff();
+        let diff: Vec<(DiffKind, &str)> = lines
+            .iter()
+            .map(|line| (line.kind, line.text.as_str()))
+            .collect();
+        assert_eq!(diff.len(), 4);
+        assert!(diff.contains(&(DiffKind::Removed, "c")));
+        assert!(diff.contains(&(DiffKind::Added, "b")));
+        assert_eq!(diff.iter().filter(|(k, _)| *k == DiffKind::Same).count(), 2);
+        // A failure that is no comparison has no values.
+        assert_eq!(suite.children[1].comparison, None);
     }
 
     #[test]

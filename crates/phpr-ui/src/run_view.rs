@@ -1,6 +1,7 @@
 //! The content of the Run tool window: what a PHP script writes, with the paths in it as links,
 //! and the buttons to run it again and to stop it (`docs/parity/run.md`).
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
@@ -12,7 +13,7 @@ use gpui_kit::gpui::{
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
-use phpr_project::testing::{Status, TestNode, TestTree, parse_service_message};
+use phpr_project::testing::{DiffKind, Status, TestNode, TestTree, parse_service_message};
 use phpr_project::{OutputStream, PhpInterpreter, RunEvent, RunningProcess};
 
 use crate::icons::{SMALL_ICON_SIZE, icon};
@@ -59,6 +60,10 @@ enum Kind {
     Stderr,
     /// What PHPR says (`Process finished with exit code 0`).
     Info,
+    /// A line only the actual value of a failed comparison has.
+    Added,
+    /// A line only the expected value of a failed comparison has.
+    Removed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,31 +96,102 @@ struct TestRun {
     /// The first failure is chosen by itself until the user chooses.
     chosen_by_user: bool,
     show_passed: bool,
+    /// Skipped and incomplete tests are shown (`Show Ignored`, as in PhpStorm by default).
+    show_ignored: bool,
+    /// What was typed to search the tree: the tests whose name has it, with their suites.
+    filter: String,
+    /// The suites that are closed, by their way.
+    collapsed: HashSet<Vec<usize>>,
     /// The rows that are shown, as of the last frame.
     rows: Vec<(Vec<usize>, usize)>,
 }
 
-/// The nodes that are shown, with their way and depth: the passed tests only if `show_passed`.
-fn visible_nodes(nodes: &[TestNode], show_passed: bool) -> Vec<(Vec<usize>, usize)> {
+impl TestRun {
+    fn new(tests: bool) -> Option<TestRun> {
+        tests.then(|| TestRun {
+            tree: TestTree::default(),
+            selected: None,
+            chosen_by_user: false,
+            show_passed: true,
+            show_ignored: true,
+            filter: String::new(),
+            collapsed: HashSet::new(),
+            rows: Vec::new(),
+        })
+    }
+
+    /// The rows that are shown now.
+    fn visible(&self) -> Vec<(Vec<usize>, usize)> {
+        visible_nodes(
+            &self.tree.roots,
+            &View {
+                show_passed: self.show_passed,
+                show_ignored: self.show_ignored,
+                filter: &self.filter,
+                collapsed: &self.collapsed,
+            },
+        )
+    }
+}
+
+/// What decides which nodes of the tree are shown.
+struct View<'a> {
+    show_passed: bool,
+    show_ignored: bool,
+    filter: &'a str,
+    collapsed: &'a HashSet<Vec<usize>>,
+}
+
+/// Whether the name of a node has what was typed, without regard to case.
+fn matches_filter(node: &TestNode, filter: &str) -> bool {
+    filter.is_empty() || node.name.to_lowercase().contains(&filter.to_lowercase())
+}
+
+/// Whether a node or something below it has what was typed.
+fn subtree_matches(node: &TestNode, filter: &str) -> bool {
+    matches_filter(node, filter)
+        || node
+            .children
+            .iter()
+            .any(|child| subtree_matches(child, filter))
+}
+
+/// The nodes that are shown, with their way and depth. Passed tests are left out unless
+/// `show_passed`, skipped ones unless `show_ignored`. With something typed only the nodes whose
+/// name has it are shown, with the suites around them and what is below a suite that has it; the
+/// closed suites are open then. Below a closed suite nothing is shown.
+fn visible_nodes(nodes: &[TestNode], view: &View) -> Vec<(Vec<usize>, usize)> {
     fn walk(
         nodes: &[TestNode],
         prefix: &[usize],
         depth: usize,
-        show_passed: bool,
+        inside_match: bool,
+        view: &View,
         out: &mut Vec<(Vec<usize>, usize)>,
     ) {
         for (index, node) in nodes.iter().enumerate() {
-            if !node.is_suite && node.status == Status::Passed && !show_passed {
+            if !node.is_suite && node.status == Status::Passed && !view.show_passed {
+                continue;
+            }
+            if !node.is_suite && node.status == Status::Skipped && !view.show_ignored {
+                continue;
+            }
+            let own = matches_filter(node, view.filter);
+            if !view.filter.is_empty() && !inside_match && !subtree_matches(node, view.filter) {
                 continue;
             }
             let mut path = prefix.to_vec();
             path.push(index);
             out.push((path.clone(), depth));
-            walk(&node.children, &path, depth + 1, show_passed, out);
+            let closed = view.filter.is_empty() && view.collapsed.contains(&path);
+            if !closed {
+                let inside = inside_match || (own && !view.filter.is_empty());
+                walk(&node.children, &path, depth + 1, inside, view, out);
+            }
         }
     }
     let mut out = Vec::new();
-    walk(nodes, &[], 0, show_passed, &mut out);
+    walk(nodes, &[], 0, false, view, &mut out);
     out
 }
 
@@ -207,6 +283,75 @@ impl RunView {
         &self.status
     }
 
+    /// The names of the rows of the tree, indented by their depth, for tests.
+    #[cfg(test)]
+    pub(crate) fn test_rows(&self) -> Vec<String> {
+        let Some(run) = &self.tests else {
+            return Vec::new();
+        };
+        run.visible()
+            .iter()
+            .filter_map(|(path, depth)| {
+                node_at(&run.tree.roots, path)
+                    .map(|node| format!("{}{}", "  ".repeat(*depth), node.name))
+            })
+            .collect()
+    }
+
+    /// The text of the pane at the right, for tests.
+    #[cfg(test)]
+    pub(crate) fn detail_texts(&self) -> Vec<String> {
+        self.detail_lines()
+            .into_iter()
+            .map(|line| line.text)
+            .collect()
+    }
+
+    /// Chooses the row with this name, for tests.
+    #[cfg(test)]
+    pub(crate) fn choose_test(&mut self, name: &str, cx: &mut Context<Self>) {
+        let path = self.tests.as_ref().and_then(|run| {
+            run.visible()
+                .into_iter()
+                .find(|(path, _)| node_at(&run.tree.roots, path).is_some_and(|n| n.name == name))
+                .map(|(path, _)| path)
+        });
+        if let Some(path) = path {
+            self.select_test(path, cx);
+        }
+    }
+
+    /// Types into the search, closes or opens suites, as the keys and buttons do, for tests.
+    #[cfg(test)]
+    pub(crate) fn type_search(&mut self, text: &str, cx: &mut Context<Self>) {
+        for c in text.chars() {
+            self.search_key(&c.to_string(), Some(&c.to_string()), cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn press(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.search_key(key, None, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn collapse_all_for_test(&mut self, cx: &mut Context<Self>) {
+        self.collapse_all(cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expand_all_for_test(&mut self, cx: &mut Context<Self>) {
+        self.expand_all(cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn toggle_ignored_for_test(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.tests {
+            run.show_ignored = !run.show_ignored;
+            cx.notify();
+        }
+    }
+
     /// How many runs were shown so far, to tell a new one from the one before.
     #[cfg(test)]
     pub(crate) fn runs(&self) -> u64 {
@@ -258,13 +403,7 @@ impl RunView {
         tests: bool,
         cx: &mut Context<Self>,
     ) {
-        self.tests = tests.then(|| TestRun {
-            tree: TestTree::default(),
-            selected: None,
-            chosen_by_user: false,
-            show_passed: true,
-            rows: Vec::new(),
-        });
+        self.tests = TestRun::new(tests);
         self.title = title;
         self.lines.clear();
         self.open = None;
@@ -317,7 +456,7 @@ impl RunView {
             _ => text,
         };
         RunLine {
-            links: if kind == Kind::Info {
+            links: if matches!(kind, Kind::Info | Kind::Added | Kind::Removed) {
                 Vec::new()
             } else {
                 links_in(&shown)
@@ -487,7 +626,8 @@ impl RunView {
         let ui = &self.theme.ui;
         let tint = match line.kind {
             Kind::Stdout => editor.foreground,
-            Kind::Stderr => editor.error,
+            Kind::Stderr | Kind::Removed => editor.error,
+            Kind::Added => Color::rgb(0x0062_B543),
             Kind::Info => ui.menu_disabled_foreground,
         };
         let mut row = div()
@@ -573,6 +713,18 @@ impl RunView {
             Status::Skipped => add(self, Kind::Info, &node.message),
             _ => {}
         }
+        // The difference of a failed comparison: what is only expected (-) and only actual (+).
+        if let Some(comparison) = node.comparison.as_ref().filter(|c| c.expected != c.actual) {
+            add(self, Kind::Info, "Expected (-) and actual (+):");
+            for line in comparison.diff() {
+                let (kind, mark) = match line.kind {
+                    DiffKind::Same => (Kind::Stdout, "  "),
+                    DiffKind::Removed => (Kind::Removed, "- "),
+                    DiffKind::Added => (Kind::Added, "+ "),
+                };
+                add(self, kind, &format!("{mark}{}", line.text));
+            }
+        }
         add(self, Kind::Stdout, &node.details);
         add(self, Kind::Stdout, &node.output);
         lines
@@ -602,7 +754,7 @@ impl RunView {
         let Some(run) = &self.tests else {
             return;
         };
-        let rows = visible_nodes(&run.tree.roots, run.show_passed);
+        let rows = run.visible();
         if rows.is_empty() {
             return;
         }
@@ -658,6 +810,7 @@ impl RunView {
                     }
                 }),
             )
+            .child(self.fold_mark(index, &path, node.is_suite, cx))
             .child(
                 div()
                     .flex_none()
@@ -683,6 +836,112 @@ impl RunView {
                 .text_color(color(ui.selection_foreground));
         }
         row.into_any_element()
+    }
+
+    /// The arrow in front of a suite that closes and opens it; a test has an empty place of the
+    /// same width, so that the names line up.
+    fn fold_mark(
+        &self,
+        index: usize,
+        path: &[usize],
+        is_suite: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let place = div().flex_none().w(px(10.0));
+        let Some(run) = self.tests.as_ref().filter(|_| is_suite) else {
+            return place.into_any_element();
+        };
+        let closed = run.filter.is_empty() && run.collapsed.contains(path);
+        let target = path.to_vec();
+        place
+            .id(SharedString::from(format!("test-fold-{index}")))
+            .child(if closed { "▸" } else { "▾" })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                    this.toggle_suite(&target, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// Opens a closed suite and closes an open one.
+    fn toggle_suite(&mut self, path: &[usize], cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.tests
+            && node_at(&run.tree.roots, path).is_some_and(|node| node.is_suite)
+        {
+            if !run.collapsed.remove(path) {
+                run.collapsed.insert(path.to_vec());
+            }
+            cx.notify();
+        }
+    }
+
+    /// `Collapse All`: every suite is closed; the choice goes to the suite that holds it.
+    fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.tests {
+            fn walk(nodes: &[TestNode], prefix: &[usize], out: &mut HashSet<Vec<usize>>) {
+                for (index, node) in nodes.iter().enumerate() {
+                    if node.is_suite {
+                        let mut path = prefix.to_vec();
+                        path.push(index);
+                        walk(&node.children, &path, out);
+                        out.insert(path);
+                    }
+                }
+            }
+            let mut closed = HashSet::new();
+            walk(&run.tree.roots, &[], &mut closed);
+            // A chosen test below a closed suite would be out of sight: its suite is chosen.
+            if let Some(selected) = run.selected.clone() {
+                let top = (1..selected.len())
+                    .map(|length| selected[..length].to_vec())
+                    .find(|ancestor| closed.contains(ancestor));
+                if let Some(ancestor) = top {
+                    run.selected = Some(ancestor);
+                }
+            }
+            run.collapsed = closed;
+            cx.notify();
+        }
+    }
+
+    /// `Expand All`.
+    fn expand_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.tests {
+            run.collapsed.clear();
+            cx.notify();
+        }
+    }
+
+    /// Takes a typed character into the search of the tree, or a key that edits it. Returns
+    /// whether the key was for the search.
+    fn search_key(&mut self, key: &str, text: Option<&str>, cx: &mut Context<Self>) -> bool {
+        let Some(run) = &mut self.tests else {
+            return false;
+        };
+        match (key, text) {
+            ("escape", _) if !run.filter.is_empty() => run.filter.clear(),
+            ("backspace", _) if !run.filter.is_empty() => {
+                run.filter.pop();
+            }
+            (_, Some(text)) if !text.chars().any(char::is_control) && !text.is_empty() => {
+                run.filter.push_str(text);
+            }
+            _ => return false,
+        }
+        // What is chosen may be gone from the rows: the first row that is left takes its place.
+        let rows = run.visible();
+        let chosen_shown = run
+            .selected
+            .as_ref()
+            .is_some_and(|path| rows.iter().any(|(row, _)| row == path));
+        if !chosen_shown {
+            run.selected = rows.first().map(|(path, _)| path.clone());
+        }
+        cx.notify();
+        true
     }
 
     /// A text button of the toolbar of a test run.
@@ -783,7 +1042,39 @@ impl Render for RunView {
                                 cx.notify();
                             }
                         })),
+                )
+                .child(
+                    self.text_button("test-show-ignored", "Show Ignored", true, run.show_ignored)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            if let Some(run) = &mut this.tests {
+                                run.show_ignored = !run.show_ignored;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    self.text_button("test-collapse-all", "Collapse All", true, false)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.collapse_all(cx);
+                        })),
+                )
+                .child(
+                    self.text_button("test-expand-all", "Expand All", true, false)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.expand_all(cx);
+                        })),
                 );
+            if !run.filter.is_empty() {
+                toolbar = toolbar.child(
+                    div()
+                        .ml(px(8.0))
+                        .px(px(6.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(color(ui.popup_border))
+                        .child(SharedString::from(format!("Search: {}", run.filter))),
+                );
+            }
         }
         toolbar = toolbar
             .child(div().ml(px(8.0)).child(self.title.clone()))
@@ -830,13 +1121,29 @@ impl Render for RunView {
                 match event.keystroke.key.as_str() {
                     "up" => this.move_test_selection(-1, cx),
                     "down" => this.move_test_selection(1, cx),
+                    "left" | "right" => {
+                        let selected = this.tests.as_ref().and_then(|run| run.selected.clone());
+                        let closed = event.keystroke.key == "left";
+                        if let Some(path) = selected
+                            && let Some(run) = &mut this.tests
+                            && node_at(&run.tree.roots, &path).is_some_and(|node| node.is_suite)
+                            && run.collapsed.contains(&path) == !closed
+                        {
+                            this.toggle_suite(&path, cx);
+                        }
+                    }
                     "enter" => {
                         let selected = this.tests.as_ref().and_then(|run| run.selected.clone());
                         if let Some(path) = selected {
                             this.open_test(&path, cx);
                         }
                     }
-                    _ => return,
+                    key => {
+                        let text = event.keystroke.key_char.as_deref();
+                        if !this.search_key(key, text, cx) {
+                            return;
+                        }
+                    }
                 }
                 cx.stop_propagation();
             }))
@@ -850,7 +1157,7 @@ impl RunView {
     fn test_body(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let ui = self.theme.ui.clone();
         if let Some(run) = &mut self.tests {
-            run.rows = visible_nodes(&run.tree.roots, run.show_passed);
+            run.rows = run.visible();
         }
         let count = self.tests.as_ref().map_or(0, |run| run.rows.len());
         let detail: Vec<AnyElement> = self

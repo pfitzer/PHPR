@@ -1806,6 +1806,120 @@ fn the_edit_configurations_dialog_makes_a_phpunit_configuration(cx: &mut TestApp
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[gpui_kit::test]
+fn the_test_tree_hides_ignored_tests_searches_collapses_and_shows_the_difference(
+    cx: &mut TestAppContext,
+) {
+    let (settings, dir) = test_project("tests-tree-tools");
+    let mut ui = Ui::start(
+        cx,
+        "tests-tree-tools",
+        "<?php
+",
+        settings,
+        true,
+    );
+    std::fs::write(
+        dir.join("output.txt"),
+        "PHPUnit 10.5.2 by Sebastian Bergmann and contributors.
+##teamcity[testSuiteStarted name='CartTest' flowId='1']
+##teamcity[testStarted name='testAdds' flowId='1']
+##teamcity[testFinished name='testAdds' duration='4' flowId='1']
+##teamcity[testStarted name='testTotal' flowId='1']
+##teamcity[testFailed name='testTotal' message='Failed asserting that two strings are identical.' details=' x' type='comparisonFailure' actual='x|ny' expected='x|nz' duration='2' flowId='1']
+##teamcity[testFinished name='testTotal' duration='2' flowId='1']
+##teamcity[testStarted name='testLater' flowId='1']
+##teamcity[testIgnored name='testLater' message='later' duration='0' flowId='1']
+##teamcity[testFinished name='testLater' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='CartTest' flowId='1']
+##teamcity[testSuiteStarted name='OrderTest' flowId='1']
+##teamcity[testStarted name='testPlaces' flowId='1']
+##teamcity[testFinished name='testPlaces' duration='1' flowId='1']
+##teamcity[testSuiteFinished name='OrderTest' flowId='1']
+",
+    )
+    .unwrap();
+    open_cart_test(&mut ui, &dir);
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    let window = ui.window.clone();
+    let rows = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.run_view.read(cx).test_rows())
+    };
+    let view = |ui: &mut Ui,
+                change: &dyn Fn(
+        &mut crate::run_view::RunView,
+        &mut gpui::Context<crate::run_view::RunView>,
+    )| {
+        let run_view = window.read_with(&ui.cx, |w, _| w.run_view.clone());
+        ui.cx
+            .update(|_, cx| run_view.update(cx, |view, cx| change(view, cx)));
+    };
+    let all = [
+        "CartTest",
+        "  testAdds",
+        "  testTotal",
+        "  testLater",
+        "OrderTest",
+        "  testPlaces",
+    ];
+    assert_eq!(rows(&ui), all);
+    // `Show Ignored` off: the skipped test is gone.
+    view(&mut ui, &|v, cx| v.toggle_ignored_for_test(cx));
+    assert_eq!(
+        rows(&ui),
+        [
+            "CartTest",
+            "  testAdds",
+            "  testTotal",
+            "OrderTest",
+            "  testPlaces"
+        ]
+    );
+    view(&mut ui, &|v, cx| v.toggle_ignored_for_test(cx));
+    // The failed comparison shows what only the expected and what only the actual value has.
+    view(&mut ui, &|v, cx| v.choose_test("testTotal", cx));
+    let detail = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.run_view.read(cx).detail_texts());
+    assert!(
+        detail.contains(&"Expected (-) and actual (+):".to_owned()),
+        "{detail:?}"
+    );
+    assert!(detail.contains(&"- z".to_owned()), "{detail:?}");
+    assert!(detail.contains(&"+ y".to_owned()), "{detail:?}");
+    assert!(detail.contains(&"  x".to_owned()), "{detail:?}");
+    // The search keeps the tests with the name and their suites; `Escape` clears it.
+    view(&mut ui, &|v, cx| v.type_search("PLACES", cx));
+    assert_eq!(rows(&ui), ["OrderTest", "  testPlaces"]);
+    view(&mut ui, &|v, cx| v.type_search("x", cx));
+    assert!(rows(&ui).is_empty());
+    view(&mut ui, &|v, cx| v.press("backspace", cx));
+    assert_eq!(rows(&ui), ["OrderTest", "  testPlaces"]);
+    // A suite with the name shows all its tests.
+    view(&mut ui, &|v, cx| {
+        v.press("escape", cx);
+        v.type_search("carttest", cx);
+    });
+    assert_eq!(
+        rows(&ui),
+        ["CartTest", "  testAdds", "  testTotal", "  testLater"]
+    );
+    view(&mut ui, &|v, cx| v.press("escape", cx));
+    assert_eq!(rows(&ui), all);
+    // `Collapse All` closes the suites, `Expand All` opens them.
+    view(&mut ui, &|v, cx| v.collapse_all_for_test(cx));
+    assert_eq!(rows(&ui), ["CartTest", "OrderTest"]);
+    view(&mut ui, &|v, cx| v.expand_all_for_test(cx));
+    assert_eq!(rows(&ui), all);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn test_counts(ui: &Ui) -> Option<phpr_project::testing::Counts> {
     ui.window
         .read_with(&ui.cx, |w, cx| w.run_view.read(cx).test_counts())
