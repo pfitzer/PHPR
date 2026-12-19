@@ -211,6 +211,15 @@ impl PhpInterpreter {
         }
     }
 
+    /// `path` as the program sees it: the Linux path inside a WSL distribution or a container, else
+    /// the path as it is. Needed for an argument that holds a path in the middle (`--opt=/path`).
+    #[must_use]
+    pub fn remote_path(&self, path: &Path) -> String {
+        self.argument(path.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    }
+
     /// Whether the PHP runs in a container.
     pub(crate) fn is_docker(&self) -> bool {
         self.docker.is_some()
@@ -415,9 +424,38 @@ impl PhpInterpreter {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        self.run_with_input(args, None, limit)
+    }
+
+    /// Whether [`run_with_input`](Self::run_with_input) reaches the program: not through
+    /// `docker exec`, which does not forward standard input.
+    #[must_use]
+    pub fn forwards_input(&self) -> bool {
+        self.docker.is_none()
+    }
+
+    /// Like [`run_within`](Self::run_within), with `input` as the standard input of the program
+    /// (empty without it).
+    ///
+    /// # Errors
+    /// As [`run_within`](Self::run_within).
+    pub fn run_with_input<I, S>(
+        &self,
+        args: I,
+        input: Option<&[u8]>,
+        limit: Option<Duration>,
+    ) -> Result<PhpOutput, InterpreterError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
         let mut command = self.command(args);
         command
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let fail = |err: io::Error| {
@@ -437,6 +475,16 @@ impl PhpInterpreter {
             }
         };
         let mut child = command.spawn().map_err(fail)?;
+        // The input goes in from a thread of its own: a program that writes a lot before it reads
+        // would otherwise block both sides.
+        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+            let input = input.to_vec();
+            std::thread::spawn(move || {
+                use std::io::Write as _;
+                // The program may end before it has read everything.
+                let _ = stdin.write_all(&input);
+            });
+        }
         // Both streams are read at once, so that neither fills up and blocks the program.
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let output = std::thread::spawn(move || read_all(stdout));

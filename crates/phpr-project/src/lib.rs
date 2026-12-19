@@ -22,6 +22,7 @@ mod location;
 mod matcher;
 mod move_file;
 mod new_file;
+mod quality;
 mod run;
 mod search;
 pub mod testing;
@@ -58,6 +59,11 @@ pub use move_file::{
     MoveError, Transfer, check_name, free_name, move_into, moved_path, rename, transfer,
 };
 pub use new_file::{CreateError, Template, create, namespace_of};
+pub use quality::{
+    FileFindings, Finding, FindingSeverity, PhpCsOptions, PhpStanOptions, QualityError,
+    QualityTool, RUN_LIMIT, Target, ToolReport, find_program, parse_phpcs, parse_phpstan,
+    phpcs_arguments, phpstan_arguments, run_phpcs, run_phpstan,
+};
 pub use run::{OutputStream, RunEvent, RunningProcess, split_arguments, xdebug_options};
 pub use search::{
     CompiledQuery, FileMatches, LineMatch, MAX_MATCHES, SearchError, SearchEvent, SearchFile,

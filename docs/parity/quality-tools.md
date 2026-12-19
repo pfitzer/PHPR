@@ -2,7 +2,7 @@
 
 Reference: screenshots of `Settings | PHP | Quality Tools` of PhpStorm 2026.3 taken by the
 maintainer. Epic #355. The settings pages of PHPStan and PHP_CodeSniffer exist (#503); running the tools
-and their findings are #504, PHP CS Fixer is #505.
+and their findings are #504 (done), PHP CS Fixer is #505.
 
 Tree: `PHP | Quality Tools` with `PHP_CodeSniffer`, `PHP CS Fixer`, `Laravel Pint`, `PHPStan`,
 `Psalm`, `Mess Detector`.
@@ -46,3 +46,47 @@ Deviations (intentional for now):
 - `Coding standard` is a text field (PhpStorm lists the standards that `phpcs -i` reports) and the
   tree shows `Quality Tools` as a group of its own, not below `PHP`.
 - `Editor mode` and `Full project run` are stored and act in #504.
+
+## Running PHPStan and PHP_CodeSniffer (#504)
+
+`window/quality_tools.rs` (when), `phpr-project/src/quality.rs` (how). A tool runs for a file when
+its `inspection` is on, the project is trusted and the file fits (PHPStan: `.php`;
+PHP_CodeSniffer: its `extensions`).
+
+| Run mode | A run starts |
+|---|---|
+| `On the fly` | 300 ms after the last edit, and after open and save |
+| `On idle` | `Idle threshold (ms)` after the last edit, and after open and save |
+| `On save` | after open and save |
+
+Two runs of one tool never overlap: a file that wants a run meanwhile is checked afterwards (the
+newest one), and `Minimum interval (ms)` is kept between two starts. A result is dropped if the
+text of the editor changed since the run began; the edit has scheduled the next run.
+
+How they run: always `php <tool> ...` with the interpreter of the project (WSL, Nix, container), in
+the project folder, off the UI thread, 5 minutes at most. The tool is `Path to <tool> executable`
+or `vendor/bin/<tool>` (the vendor folder of `composer.json` counts).
+- PHPStan: `analyse --error-format=json --no-progress --no-interaction --memory-limit=...`, `--level`
+  unless the project has a configuration (a `Configuration file` or `phpstan.neon[.dist]`),
+  `--configuration`, `--autoload-file`. With `Editor mode` the text of the editor goes through a
+  temporary file (`--tmp-file`, `--instead-of`); only on this system. PHPStan gives lines only: the
+  whole line is marked.
+- PHP_CodeSniffer: `--report=json -q --standard=... --extensions=...`, `--runtime-set installed_paths`.
+  The text of the editor goes in on standard input (`--stdin-path`, `-`); not through `docker
+  exec`, which does not forward it (that file is checked as it is on disk). An empty `Coding
+  standard` leaves the choice to the `phpcs.xml` of the project. `Show warning as` maps warnings to
+  error, warning, weak warning or information; off hides them; `Show sniff name` adds the sniff.
+
+Findings are problems of their own source: underlines, stripe marks and hover text
+`PHPStan: message (identifier)`, the list `Current File`, and, for the whole project (tab `Project
+Errors`, each time it refreshes; the configuration of the tool or the folders `src`, `app`, `lib`),
+the list `Project Errors` together with the problems of the language server.
+
+Failures are said, not swallowed: no `vendor/bin/<tool>` (`PHPStan is not installed: ...
+(composer require --dev phpstan/phpstan)`), a project that is not trusted, PHP that cannot run,
+a bad configuration or standard (the first lines of what the tool printed). The status bar says it
+once per message; the log has it too.
+
+Deviations: PhpStorm's separate `Full project run (batch mode only)` is not used (the project run
+is the tab `Project Errors`); named configurations, `Show ignored files`, and quick fixes (ignore
+the error, `Fix` of PHP_CodeSniffer) are not there; PHP CS Fixer is #505.

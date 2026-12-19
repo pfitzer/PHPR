@@ -9,6 +9,9 @@ use phpr_lsp::{Diagnostic, Severity};
 
 use super::{EditorView, EditorViewEvent};
 
+/// The source of the problems of the language server.
+const SERVER: &str = "language server";
+
 /// How long the mouse rests on a problem before its message is shown.
 const REST: Duration = Duration::from_millis(350);
 
@@ -37,6 +40,17 @@ pub(super) struct ProblemHover {
 impl EditorView {
     /// Replaces the problems of the file with those of the server.
     pub(crate) fn set_problems(&mut self, items: &[Diagnostic], cx: &mut Context<Self>) {
+        self.set_problems_of(SERVER, items, cx);
+    }
+
+    /// Replaces the problems that `source` (a quality tool) found in the file; those of the server
+    /// and of the other tools stay.
+    pub(crate) fn set_problems_of(
+        &mut self,
+        source: &'static str,
+        items: &[Diagnostic],
+        cx: &mut Context<Self>,
+    ) {
         let buffer = self.document.buffer();
         let last_line = buffer.len_lines().saturating_sub(1);
         let offset = |line: u32, character: u32| {
@@ -49,7 +63,7 @@ impl EditorView {
             let start = buffer.line_start(line).unwrap_or(0);
             start + column.min(text.trim_end_matches(['\n', '\r']).chars().count())
         };
-        let mut problems: Vec<Problem> = items
+        let problems: Vec<Problem> = items
             .iter()
             .map(|item| {
                 let start = offset(item.line, item.character);
@@ -65,6 +79,12 @@ impl EditorView {
                 }
             })
             .collect();
+        if items.is_empty() {
+            self.problem_sources.remove(source);
+        } else {
+            self.problem_sources.insert(source, problems);
+        }
+        let mut problems: Vec<Problem> = self.problem_sources.values().flatten().cloned().collect();
         problems.sort_by_key(|problem| (problem.range.start, problem.severity));
         if problems != self.problems {
             self.problems = problems;
