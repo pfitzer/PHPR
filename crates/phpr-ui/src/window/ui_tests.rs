@@ -5975,6 +5975,57 @@ fn a_database_is_dumped_with_its_program_and_the_output_is_in_the_run_window(
 }
 
 #[gpui_kit::test]
+fn comparing_schemas_lists_the_choices_and_the_result(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "compare", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("compare.sqlite");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Compare");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    // SQLite has one schema: there is nothing to compare with, and the dialog does not open.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| this.open_compare_dialog(&id, "main", cx));
+    });
+    assert!(!ui.window.read_with(&ui.cx, |w, _| w.compare_dialog_open()));
+    // A server lists schemas; choosing one compares them (here: the same file twice).
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.compare_offer(&id, "main", &["main"], cx);
+        });
+    });
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.compare_choices()),
+        Some(vec!["main".to_owned()])
+    );
+    ui.keys("enter");
+    ui.wait("the comparison", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.compare_result().is_some())
+    });
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.compare_result()),
+        Some((Vec::new(), String::new()))
+    );
+    ui.keys("escape");
+    assert!(!ui.window.read_with(&ui.cx, |w, _| w.compare_dialog_open()));
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,

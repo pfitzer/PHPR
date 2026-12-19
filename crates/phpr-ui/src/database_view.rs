@@ -95,6 +95,13 @@ pub(crate) enum DatabaseEvent {
         /// Put it on the clipboard instead of showing it.
         copy: bool,
     },
+    /// Compare the structure of a schema with another one (`Ctrl+D`).
+    Compare {
+        /// The id of the data source.
+        source: String,
+        /// The schema.
+        schema: String,
+    },
     /// Create a table in a schema, or a column or an index of a table (`Alt+Insert`).
     New {
         /// The id of the data source.
@@ -1073,6 +1080,19 @@ impl DatabaseView {
                         table,
                         is_view,
                         copy: false,
+                    });
+                    true
+                }
+                "d" => {
+                    let Some(row) = self.selected_row() else {
+                        return false;
+                    };
+                    let Node::Schema(schema) = row.node else {
+                        return false;
+                    };
+                    cx.emit(DatabaseEvent::Compare {
+                        source: row.source,
+                        schema,
                     });
                     true
                 }

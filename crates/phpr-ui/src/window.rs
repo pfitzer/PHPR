@@ -31,6 +31,7 @@ const WATCH_LIMIT_MESSAGE: &str = "Not every folder can be watched for changes: 
 
 mod branch_menu;
 mod clone_dialog;
+mod compare_dialog;
 mod composer_bar;
 mod composer_dialog;
 mod context_menu;
@@ -282,6 +283,8 @@ pub struct MainWindow {
     import_dialog: Option<import_dialog::ImportDialog>,
     /// `Tools | Dump...` or `Restore...` of a data source.
     tool_dialog: Option<tool_dialog::ToolDialog>,
+    /// `Compare Schema Structure` of a schema.
+    compare_dialog: Option<compare_dialog::CompareDialog>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
@@ -590,6 +593,9 @@ impl MainWindow {
                 }
                 DatabaseEvent::Load(request) => this.load_schema(request.clone(), cx),
                 DatabaseEvent::OpenConsole(source) => this.open_console(source, window, cx),
+                DatabaseEvent::Compare { source, schema } => {
+                    this.open_compare_dialog(source, schema, cx);
+                }
                 DatabaseEvent::New {
                     source,
                     schema,
@@ -717,6 +723,7 @@ impl MainWindow {
             create_dialog: None,
             import_dialog: None,
             tool_dialog: None,
+            compare_dialog: None,
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -1695,6 +1702,7 @@ impl MainWindow {
             || self.create_dialog.is_some()
             || self.import_dialog.is_some()
             || self.tool_dialog.is_some()
+            || self.compare_dialog.is_some()
             || self.new_project_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
@@ -1983,6 +1991,7 @@ impl MainWindow {
                 || self.create_dialog.is_some()
                 || self.import_dialog.is_some()
                 || self.tool_dialog.is_some()
+                || self.compare_dialog.is_some()
                 || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
                 || self.file_op_dialog.is_some()
@@ -2892,6 +2901,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.compare_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.new_project_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -3115,6 +3128,7 @@ impl Render for MainWindow {
             || self.create_dialog.is_some()
             || self.import_dialog.is_some()
             || self.tool_dialog.is_some()
+            || self.compare_dialog.is_some()
         {
             root = root.key_context(DATA_SOURCE_CONTEXT);
         }
@@ -3143,6 +3157,7 @@ impl Render for MainWindow {
             .children(self.create_overlay(cx))
             .children(self.import_overlay(cx))
             .children(self.tool_overlay(cx))
+            .children(self.compare_overlay(cx))
             .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))
