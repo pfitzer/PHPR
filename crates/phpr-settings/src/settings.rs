@@ -413,6 +413,44 @@ pub struct PhpSettings {
     /// The same per project, by the key of the project (`phpr_project::project_key`); it comes
     /// before the other two.
     pub projects: BTreeMap<String, String>,
+    /// The named interpreters of `Settings | PHP | CLI Interpreter | ...` (#467).
+    pub interpreters: Vec<PhpInterpreterEntry>,
+    /// The interpreter a project chose, by the key of the project and the name of the interpreter.
+    /// A project without an entry uses the paths above (`Project Default`). Choosing writes the
+    /// container to `Settings::docker` or the path to `projects`, which is what Run, tests and
+    /// Debug read.
+    pub chosen: BTreeMap<String, String>,
+}
+
+/// A named PHP interpreter of the `CLI Interpreters` dialog (#467).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhpInterpreterEntry {
+    /// The name in the list; unique among the interpreters that one project can see.
+    pub name: String,
+    /// `Visible only for this project`: the key of that project; `None` for all projects.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Where PHP runs.
+    pub kind: PhpInterpreterKind,
+}
+
+/// Where the PHP of a [`PhpInterpreterEntry`] runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum PhpInterpreterKind {
+    /// A `php` on the system of the project; an empty path means `php` as it is found.
+    Local {
+        /// The executable.
+        #[serde(default)]
+        path: String,
+    },
+    /// A Compose service, a container or an image (PhpStorm's `Docker Compose` and `Docker`).
+    Docker {
+        /// What `name` is.
+        kind: DockerKind,
+        /// The service, container or image.
+        name: String,
+    },
 }
 
 /// Which kind of thing runs the tools of a Docker project (ADR 0010).
@@ -837,6 +875,38 @@ mod tests {
         // A file from before, without the entries, still reads.
         let old: Settings = serde_json::from_str(r#"{"php":{"path":"php8"}}"#).unwrap();
         assert!(old.php.projects.is_empty() && old.git.projects.is_empty());
+    }
+
+    #[test]
+    fn named_interpreters_and_the_choice_of_a_project_are_kept() {
+        let older: Settings = serde_json::from_str(r#"{"php":{"path":"php8"}}"#).unwrap();
+        assert!(older.php.interpreters.is_empty() && older.php.chosen.is_empty());
+        let mut settings = Settings::default();
+        settings.php.interpreters = vec![
+            PhpInterpreterEntry {
+                name: "Docker Compose: web".to_owned(),
+                project: Some("c:/work/shop".to_owned()),
+                kind: PhpInterpreterKind::Docker {
+                    kind: DockerKind::Service,
+                    name: "web".to_owned(),
+                },
+            },
+            PhpInterpreterEntry {
+                name: "PHP 8.4".to_owned(),
+                project: None,
+                kind: PhpInterpreterKind::Local {
+                    path: "/usr/bin/php8.4".to_owned(),
+                },
+            },
+        ];
+        settings
+            .php
+            .chosen
+            .insert("c:/work/shop".to_owned(), "Docker Compose: web".to_owned());
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(json.contains(r#""type":"docker""#), "{json}");
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.php, settings.php);
     }
 
     #[test]

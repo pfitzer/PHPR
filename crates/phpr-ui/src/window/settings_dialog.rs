@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 
 mod docker;
+mod interpreters;
+mod interpreters_ui;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
@@ -33,13 +35,11 @@ enum Page {
     Git,
     /// `PHP`.
     Php,
-    /// `Docker`: the container that runs the tools of the project.
-    Docker,
 }
 
 /// The pages in the order of the tree, with the group they stand under (none for a page at the
 /// top) and what else finds them.
-const PAGES: [(Page, Option<&str>, &str, &str); 4] = [
+const PAGES: [(Page, Option<&str>, &str, &str); 3] = [
     (
         Page::System,
         Some("Appearance & Behavior"),
@@ -56,13 +56,7 @@ const PAGES: [(Page, Option<&str>, &str, &str); 4] = [
         Page::Php,
         None,
         "PHP",
-        "cli interpreter php executable docker container compose service image",
-    ),
-    (
-        Page::Docker,
-        None,
-        "Docker",
-        "container compose service image interpreter remote",
+        "cli interpreter php executable docker compose container image service remote",
     ),
 ];
 
@@ -135,6 +129,7 @@ pub(super) struct SettingsDialog {
     git: Executable,
     php: Executable,
     docker: docker::DockerPage,
+    interp: interpreters::Interpreters,
     reopen: bool,
     /// The project the pages are about; `None` on the Welcome screen.
     project: Option<PathBuf>,
@@ -152,7 +147,7 @@ impl SettingsDialog {
         match self.page {
             Page::Git => Some(Tool::Git),
             Page::Php => Some(Tool::Php),
-            Page::System | Page::Docker => None,
+            Page::System => None,
         }
     }
 
@@ -354,32 +349,54 @@ impl MainWindow {
         let has_project = project.is_some();
         self.popup = None;
         self.find_dialog = None;
+        let key = project.as_deref().map(phpr_project::project_key);
+        let target = key
+            .as_deref()
+            .and_then(|key| self.session.docker_target(key));
+        let mut all = self.session.php_interpreters();
+        let mut chosen = key
+            .as_deref()
+            .and_then(|key| self.session.chosen_interpreter(key));
+        // A container that was saved before there were named interpreters becomes one that only
+        // this project sees (#467).
+        if chosen.is_none()
+            && let (Some(key), Some(target)) = (&key, &target)
+        {
+            let name = format!("{}: {}", interpreters::kind_title(target.kind), target.name);
+            if !all.iter().any(|entry| entry.name == name) {
+                all.push(phpr_settings::PhpInterpreterEntry {
+                    name: name.clone(),
+                    project: Some(key.clone()),
+                    kind: phpr_settings::PhpInterpreterKind::Docker {
+                        kind: interpreters::saved_kind(target.kind),
+                        name: target.name.clone(),
+                    },
+                });
+            }
+            chosen = Some(name);
+        }
+        let chosen_is_local = chosen.as_ref().is_some_and(|name| {
+            all.iter().any(|entry| {
+                &entry.name == name
+                    && matches!(entry.kind, phpr_settings::PhpInterpreterKind::Local { .. })
+            })
+        });
+        let default_path = if chosen_is_local {
+            String::new()
+        } else {
+            php.0.clone()
+        };
         self.settings_dialog = Some(SettingsDialog {
             page: Page::System,
             search: TextField::new(),
             focus: Focus::Page,
             git: Executable::new(&git.0, &git.1, has_project),
             php: Executable::new(&php.0, &php.1, has_project),
-            docker: docker::DockerPage::new(
-                project
-                    .as_deref()
-                    .and_then(|project| {
-                        self.session
-                            .docker_target(&phpr_project::project_key(project))
-                    })
-                    .as_ref(),
-            ),
+            docker: docker::DockerPage::new(target.as_ref()),
+            interp: interpreters::Interpreters::new(all, key, chosen, default_path),
             reopen: self.session.reopen_last_project(),
             project,
         });
-        // A saved container shows the names Docker lists for its kind right away.
-        if self
-            .settings_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.docker.has_container())
-        {
-            self.load_settings_docker_sources(cx);
-        }
         self.sync_focus(window, cx);
         cx.notify();
     }
@@ -401,12 +418,16 @@ impl MainWindow {
             (dialog.php.in_project.text(), dialog.php.everywhere.text()),
         );
         let reopen = dialog.reopen;
+        let interpreters = dialog.interp.all.clone();
+        let chosen = dialog.interp.chosen.clone();
         let docker = project
             .as_deref()
             .map(|project| (phpr_project::project_key(project), dialog.docker.target()));
         if let Some((key, target)) = docker {
+            self.session.set_chosen_interpreter(key.clone(), chosen);
             self.session.set_docker_target(key, target);
         }
+        self.session.set_php_interpreters(interpreters);
         self.session
             .set_executables(Tool::Git, project.as_deref(), &git.0, &git.1);
         self.session
@@ -528,6 +549,11 @@ impl MainWindow {
         let Some(dialog) = &mut self.settings_dialog else {
             return false;
         };
+        // `CLI Interpreters` takes the keys while it is open.
+        if dialog.interp.cli.is_some() {
+            self.cli_key_down(event, cx);
+            return true;
+        }
         let modifiers = event.keystroke.modifiers;
         let altgr = event
             .keystroke
@@ -553,21 +579,18 @@ impl MainWindow {
                     None => dialog.search.handle_key(event, cx) == FieldKey::Changed,
                 };
             }
-            // The PHP page edits the same container as the Docker page while one is chosen.
-            _ if dialog.page == Page::Docker
-                || (dialog.page == Page::Php
-                    && dialog.project.is_some()
-                    && dialog.docker.has_container()) =>
+            // The folder in the container of the interpreter that the PHP page shows.
+            _ if dialog.page == Page::Php
+                && dialog.project.is_some()
+                && dialog.docker.has_container() =>
             {
-                if dialog.docker.has_container() {
-                    let field = dialog.docker.active_field();
-                    let changed = match altgr {
-                        Some(text) => field.insert(text),
-                        None => field.handle_key(event, cx) == FieldKey::Changed,
-                    };
-                    if changed {
-                        dialog.docker.typed();
-                    }
+                let field = dialog.docker.workdir_field();
+                let changed = match altgr {
+                    Some(text) => field.insert(text),
+                    None => field.handle_key(event, cx) == FieldKey::Changed,
+                };
+                if changed {
+                    dialog.docker.typed();
                 }
             }
             _ => {
@@ -698,9 +721,10 @@ impl MainWindow {
             .flex_col()
             .gap(px(10.0))
             .child(div().text_size(px(15.0)).child(heading));
-        // The interpreter of a project can run in Docker: the same choice as on the Docker page.
+        // With a project the interpreter is chosen from the named ones (#467); one that runs in
+        // Docker has its folder in the container here, a local one its path in `CLI Interpreters`.
         if tool == Tool::Php && dialog.project.is_some() {
-            page = page.child(self.docker_choice(dialog, cx));
+            page = page.child(self.interpreter_selector(dialog, cx));
             if dialog.docker.has_container() {
                 return page
                     .child(self.docker_details(dialog, cx))
@@ -930,7 +954,6 @@ impl MainWindow {
             Page::System => self.system_page(dialog, cx),
             Page::Git => self.executable_page(Tool::Git, dialog, cx),
             Page::Php => self.executable_page(Tool::Php, dialog, cx),
-            Page::Docker => self.docker_page(dialog, cx),
         };
         let left = div()
             .flex()
@@ -1023,6 +1046,7 @@ impl MainWindow {
                 .items_start()
                 .pt(px(40.0))
                 .child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+                .children(self.cli_overlay(dialog, cx))
                 .into_any_element(),
         )
     }

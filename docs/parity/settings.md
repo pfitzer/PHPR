@@ -19,26 +19,34 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
 - `System Settings`: `Reopen projects on startup` (`reopen_last_project`); click or `Space`. Takes
   effect at the next start.
 - `Git`: `Path to Git executable:`, `...` and `Test`.
-- `PHP`: with a project open, first `Run PHP, Composer and tests in:` `This system`, `Compose
-  service`, `Container` or `Image` (#458). `This system` shows `CLI Interpreter:`, `...` and `Test`;
-  a container kind replaces them with the name, `Folder in the container:`, `Detect` and `Test` of
-  the `Docker` page below. A saved container is shown again when the dialog opens (the names of
-  its kind are asked at once). The interpreter runs scripts (`Run`,
-  `docs/parity/run.md`).
-- `Docker` (#391, ADR 0010): the container that runs the tools of the project.
-  PhpStorm lists Docker next to the other interpreters (`Settings | PHP | CLI Interpreter | ... |
-  From Docker, Vagrant, VM, WSL, Remote...`), so since #458 the `PHP` page asks the same question
-  first and shows the same controls below it; the `Docker` page at the top of the tree stays and
-  edits the same container (one state, saved once). With a project open it asks `Run PHP, Composer and tests in:` `This system`, `Compose
-  service`, `Container` or `Image`. For a container kind: the name (typed, or a click on one of the
-  names Docker lists for the project folder, the daemon or its images) and `Folder in the
-  container:`. `Detect` reads that folder from the bind mounts and warns when a volume covers a
-  folder inside it (`/app/vendor`); `Test` runs PHP there (`exec` in a running service or container,
-  `run --rm` otherwise; the project must be trusted) and shows `PHP 8.3.6 (/usr/local/bin/php) in
-  the compose service php`, or why not (Docker missing, daemon not running, no PHP in the
-  container). `OK`/`Apply` save the container per project (`docker.<key>`); `This system` or an
-  empty name removes it. Without a project the page says to open one. Run, tests, `Debug` (#393) and the
-  shell menu of the Terminal (#392) use it.
+- `PHP` (#467, ADR 0010): with a project open, `CLI Interpreter:` offers `Project Default` and the
+  named interpreters the project can see, and `...` opens `CLI Interpreters`. `Project Default` is
+  what the page was before: the path field, `For:` and `Test`. A local interpreter puts its path
+  into the path of the project (one place for both, so `Project Default` is empty again after a
+  `OK`). A Docker interpreter shows `Folder in the container:`, `Detect` and `Test`: `Detect`
+  reads that folder from the bind mounts and warns when a volume covers a folder inside it
+  (`/app/vendor`); `Test` runs PHP there (`exec` in a running service or container, `run --rm`
+  otherwise; the project must be trusted) and shows `PHP 8.3.6 (/usr/local/bin/php) in the compose
+  service php`, or why not (Docker missing, daemon not running, no PHP in the container).
+  `OK`/`Apply` save the interpreter list (`php.interpreters`), the choice (`php.chosen.<key>`) and,
+  for what Run, tests, `Debug` (#393) and the shell menu of the Terminal (#392) read, the
+  container per project (`docker.<key>`) or the path (`php.projects.<key>`). Without a project
+  the page is the path field as before.
+- `CLI Interpreters` (#467): a list of the named interpreters (`+ Local`, `+ Remote...`, `-`,
+  `Copy`; PhpStorm has one `+` with a menu) and, for the selected one, `Name:`, `Visible only for
+  this project` and `PHP executable:` (local) or what the container is (Docker). `OK` keeps the
+  list, `Cancel` or `Escape` restores it; `Enter` is `OK`, `Tab` switches between the fields.
+  Names are unique; renaming an interpreter that a project uses keeps the choice, removing it
+  makes the project use `Project Default` (its container stays in `docker.<key>` until the next
+  `OK`).
+- `Configure Remote PHP Interpreter` (#467): `Docker` (an image), `Docker Compose` (a service of
+  the Compose file of the project folder) and `Container` (a running container; PHPR only, PhpStorm
+  has none), the name typed or taken from the names Docker lists, `OK` adds the interpreter as
+  `Docker Compose: web` (for all projects, `Visible only for this project` is off as in PhpStorm).
+  `Configuration files`, `Environment variables` and `PHP interpreter path` are #478.
+- A container saved before the named interpreters (the `Docker` page of #391/#458, which is gone)
+  appears as an interpreter that only its project sees and is chosen, when the dialog opens; `OK`
+  writes it.
 - `...` (#372) opens the file chooser of the system (one file); the file goes into the field of the
   scope that is set, as if it were typed. For a project in a WSL distribution a file of that
   distribution becomes its Linux path (`\\wsl.localhost\Ubuntu\usr\bin\php` gives `/usr/bin/php`);
@@ -83,15 +91,14 @@ from a file of the project: a cloned repository must not choose a program PHPR s
   `Configuration files`, `Service`, `Environment variables` and `PHP interpreter path` (`php`).
 - `Open File or Project` has the tabs `Local`, `WSL` and `Docker`; the Docker tab lists the
   containers and uses paths like `\\docker.ij\<container id>@\`.
-- Deviation (intentional, for now): PHPR has one interpreter per project and chooses its place
-  (`This system`, `Compose service`, `Container`, `Image`) on the `PHP` page. The list of named
-  interpreters, the type dialog, `Configuration files`, `Environment variables` and the interpreter
-  path are follow-up work.
+- Deviations (intentional): `+ Local` and `+ Remote...` are two buttons; the interpreter of a
+  project is chosen with chips on the `PHP` page, not a drop-down; `Container` is an extra type;
+  `Configuration files`, `Environment variables` and the interpreter path are #478; `WSL` and
+  `SSH`, `Vagrant`, `DDEV` are not offered (WSL projects run in their distribution, ADR 0003).
 
 ## Not there yet
 
-- Other pages (editor, keymap, themes, plugins, `Languages & Frameworks`), a list of several PHP
-  interpreters with names (the `PHP` page offers one choice per project), and the check of `php.ini`, Composer and the language level.
+- Other pages (editor, keymap, themes, plugins, `Languages & Frameworks`), the `Debugger` and `Configuration file` fields of an interpreter, and the check of `php.ini`, Composer and the language level.
 - `Detect`. The chooser does not start in the folder of the path in the field (the platform
   interface has no starting folder).
 - Keyboard use of the scope buttons (a click chooses), a `Reset` and the hint `Not saved` while
