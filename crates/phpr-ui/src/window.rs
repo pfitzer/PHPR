@@ -34,6 +34,7 @@ mod clone_dialog;
 mod composer_bar;
 mod composer_dialog;
 mod context_menu;
+mod create_dialog;
 mod data_source_dialog;
 mod ddl_dialog;
 mod debugging;
@@ -118,6 +119,7 @@ use crate::table_view::TableView;
 use crate::tabs::CloseSet;
 use crate::theme::{Color, Theme, ThemeKind};
 use crate::tool_window::{self, Anchor, ToolWindowViews, ToolWindows};
+pub(crate) use create_dialog::NewTarget;
 
 /// A running drag of a tool window edge.
 struct ResizeDrag {
@@ -272,6 +274,8 @@ pub struct MainWindow {
     ddl_generation: u64,
     /// `Drop...`, `Truncate...` or `Rename...` of an object of the Database tool window.
     structure_dialog: Option<structure_dialog::StructureDialog>,
+    /// `New | Table...`, `Column...` or `Index...` of the Database tool window.
+    create_dialog: Option<create_dialog::CreateDialog>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
@@ -566,12 +570,25 @@ impl MainWindow {
                     id,
                     name,
                     object,
+                    schema,
                     position,
                 } => {
-                    this.open_data_source_row_menu(id, name.clone(), object.clone(), *position, cx);
+                    this.open_data_source_row_menu(
+                        id,
+                        name.clone(),
+                        object.clone(),
+                        schema.clone(),
+                        *position,
+                        cx,
+                    );
                 }
                 DatabaseEvent::Load(request) => this.load_schema(request.clone(), cx),
                 DatabaseEvent::OpenConsole(source) => this.open_console(source, window, cx),
+                DatabaseEvent::New {
+                    source,
+                    schema,
+                    target,
+                } => this.open_create_dialog(source, schema, target.clone(), cx),
                 DatabaseEvent::Structure {
                     source,
                     action,
@@ -691,6 +708,7 @@ impl MainWindow {
             ddl_dialog: None,
             ddl_generation: 0,
             structure_dialog: None,
+            create_dialog: None,
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -1666,6 +1684,7 @@ impl MainWindow {
             || self.data_source_dialog.is_some()
             || self.ddl_dialog.is_some()
             || self.structure_dialog.is_some()
+            || self.create_dialog.is_some()
             || self.new_project_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
@@ -1951,6 +1970,7 @@ impl MainWindow {
                 || self.data_source_dialog.is_some()
                 || self.ddl_dialog.is_some()
                 || self.structure_dialog.is_some()
+                || self.create_dialog.is_some()
                 || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
                 || self.file_op_dialog.is_some()
@@ -2848,6 +2868,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.create_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.new_project_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -3068,6 +3092,7 @@ impl Render for MainWindow {
         if self.data_source_dialog.is_some()
             || self.ddl_dialog.is_some()
             || self.structure_dialog.is_some()
+            || self.create_dialog.is_some()
         {
             root = root.key_context(DATA_SOURCE_CONTEXT);
         }
@@ -3093,6 +3118,7 @@ impl Render for MainWindow {
             .children(self.data_source_overlay(cx))
             .children(self.ddl_overlay(cx))
             .children(self.structure_overlay(cx))
+            .children(self.create_overlay(cx))
             .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))

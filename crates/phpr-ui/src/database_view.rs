@@ -16,7 +16,7 @@ use phpr_db::{Column, DataSource, Index, Key, KeyKind, Kind, TableDetails, Table
 use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
 use crate::theme::Theme;
-use crate::window::color;
+use crate::window::{NewTarget, color};
 
 /// What is done to an object of the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +72,8 @@ pub(crate) enum DatabaseEvent {
         name: Option<String>,
         /// The object the row is, if it is a table, a view, a column or an index.
         object: Option<phpr_db::Object>,
+        /// The schema, if the row is a schema or its `tables` folder.
+        schema: Option<String>,
         /// Where the menu opens.
         position: Point<Pixels>,
     },
@@ -89,6 +91,15 @@ pub(crate) enum DatabaseEvent {
         is_view: bool,
         /// Put it on the clipboard instead of showing it.
         copy: bool,
+    },
+    /// Create a table in a schema, or a column or an index of a table (`Alt+Insert`).
+    New {
+        /// The id of the data source.
+        source: String,
+        /// The schema.
+        schema: String,
+        /// What.
+        target: crate::window::NewTarget,
     },
     /// Change the structure of an object: `Delete` drops it, `Shift+F6` renames it.
     Structure {
@@ -876,6 +887,29 @@ impl DatabaseView {
         }
     }
 
+    /// `Alt+Insert`: a new table in the schema of the selected row, a new column of a selected
+    /// table.
+    fn new_in_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(row) = self.selected_row() else {
+            return false;
+        };
+        let (schema, target) = match &row.node {
+            Node::Schema(schema) | Node::Tables(schema) => (schema.clone(), NewTarget::Table),
+            Node::Table {
+                schema,
+                table,
+                is_view: false,
+            } => (schema.clone(), NewTarget::Column(table.clone())),
+            _ => return false,
+        };
+        cx.emit(DatabaseEvent::New {
+            source: row.source,
+            schema,
+            target,
+        });
+        true
+    }
+
     /// Opens the row in the table editor if it is a table or a view. Returns whether it was.
     fn open_table(&mut self, row: &Row, cx: &mut Context<Self>) -> bool {
         let Node::Table {
@@ -904,6 +938,9 @@ impl DatabaseView {
     /// `Ctrl+F5` reads again, `Ctrl+C` copies the name, the arrow keys move.
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let modifiers = event.keystroke.modifiers;
+        if modifiers.alt && !modifiers.control && event.keystroke.key == "insert" {
+            return self.new_in_selection(cx);
+        }
         if modifiers.alt || modifiers.platform {
             return false;
         }
@@ -1033,6 +1070,10 @@ impl DatabaseView {
         let name =
             (row.node != Node::Source && row.node != Node::Message).then(|| row.label.clone());
         let object = object_of(&row.node);
+        let schema = match &row.node {
+            Node::Schema(schema) | Node::Tables(schema) => Some(schema.clone()),
+            _ => None,
+        };
         let toggle_id = row.id.clone();
         let chevron: AnyElement = if row.expandable {
             div()
@@ -1102,6 +1143,7 @@ impl DatabaseView {
                         id: source.clone(),
                         name: name.clone(),
                         object: object.clone(),
+                        schema: schema.clone(),
                         position: event.position,
                     });
                 }),

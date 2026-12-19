@@ -206,3 +206,23 @@ has (they stay in the list so that they can be unchecked).
   what else is dropped (dependent objects), `Show SQL` as a separate button (the SQL is always
   shown), the other entries of `Object Actions`, keeping an open table editor or console in step
   with the change (reload it).
+
+## Creating tables, columns and indexes (#521)
+
+- `Alt+Insert` or `New` in the menu of a schema (or its `tables` folder) opens `New table in
+  <schema>`; on a table `New | Column...` and `New | Index...` open the dialogs for those.
+- The table dialog has the name and a grid of columns: `Name`, `Type` (as the database writes it:
+  `INT`, `VARCHAR(255)`), `Not null`, `Key` (primary key; several make a composite key), `Auto`
+  (counts up by itself) and `Default` (an SQL expression, typed as it is: `0`, `'new'`,
+  `CURRENT_TIMESTAMP`). A new table starts with the `id` key that counts up. `Add column` and
+  `Remove column` change the grid. `Tab`/`Shift+Tab` move through the cells, `Space` toggles a
+  check box, typing fills a text cell, `Enter` creates, `Escape` cancels.
+- The column dialog is one such row (`ALTER TABLE ... ADD COLUMN`); the index dialog has the name,
+  the columns separated by commas and `Unique`.
+- The SQL that will run is shown below the grid and follows the typing; if the definition is
+  not valid the reason is shown there instead (no name, no type, a column twice, a counting column
+  that is not the only key, SQLite's `AUTOINCREMENT` rules). A refusal of the database stays in the
+  dialog and creates nothing; SQLite runs it in a transaction; the tree is read again afterwards.
+- Not there yet: foreign keys, indexes and keys while creating a table (add the index afterwards),
+  column comments, charsets and collations, table options (engine), generated columns, a type
+  list/completion, `DDL` tab editing, `New | Schema`, `New | View`.

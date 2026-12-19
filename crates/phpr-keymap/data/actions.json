@@ -2893,6 +2893,24 @@
       "description": "Remove all rows of the selected table (PhpStorm: Object Actions | Truncate)"
     },
     {
+      "id": "PHPR.DataSource.NewTable",
+      "group": "Database",
+      "text": "Table...",
+      "description": "Create a table in the selected schema (PhpStorm: New | Table)"
+    },
+    {
+      "id": "PHPR.DataSource.NewColumn",
+      "group": "Database",
+      "text": "Column...",
+      "description": "Add a column to the selected table (PhpStorm: New | Column)"
+    },
+    {
+      "id": "PHPR.DataSource.NewIndex",
+      "group": "Database",
+      "text": "Index...",
+      "description": "Add an index to the selected table (PhpStorm: New | Index)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

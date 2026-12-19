@@ -5471,7 +5471,7 @@ fn objects_are_renamed_truncated_and_dropped_only_after_a_confirmation(cx: &mut 
     let tables = || -> Vec<String> {
         let connection = rusqlite::Connection::open(&file).unwrap();
         let mut statement = connection
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name")
             .unwrap();
         statement
             .query_map([], |row| row.get::<_, String>(0))
@@ -5562,6 +5562,136 @@ fn objects_are_renamed_truncated_and_dropped_only_after_a_confirmation(cx: &mut 
             view: "v".to_owned(),
         },
     );
+    assert!(!is_open(&ui));
+}
+
+#[gpui_kit::test]
+fn tables_columns_and_indexes_are_created_from_a_dialog_with_a_preview(cx: &mut TestAppContext) {
+    use crate::window::NewTarget;
+    let mut ui = Ui::start(cx, "create", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("create.sqlite");
+    rusqlite::Connection::open(&file).unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Create");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    let open = |ui: &mut Ui, target: NewTarget| {
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, cx| {
+                this.open_create_dialog(&id, "main", target, cx);
+            });
+        });
+    };
+    let act = |ui: &mut Ui, f: &dyn Fn(&mut MainWindow)| {
+        ui.cx.update(|_, cx| window.update(cx, |this, _| f(this)));
+    };
+    let is_open = |ui: &Ui| ui.window.read_with(&ui.cx, |w, _| w.create_dialog_open());
+    let preview = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.create_statements_text())
+    };
+    let confirm = |ui: &mut Ui| {
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| this.create_confirm(w, cx));
+        });
+    };
+    let schema = |sql: &str| -> Vec<String> {
+        let connection = rusqlite::Connection::open(&file).unwrap();
+        let mut statement = connection.prepare(sql).unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+
+    // A table without a name is not valid: the preview says so and `Enter` keeps the dialog.
+    open(&mut ui, NewTarget::Table);
+    assert!(matches!(preview(&ui), Some(Err(text)) if text.contains("no name")));
+    ui.keys("enter");
+    assert!(is_open(&ui));
+
+    // The table starts with an `id` key; a column and the name are typed.
+    act(&mut ui, &|w| {
+        w.create_type("pets");
+        w.create_add_column();
+        w.create_type("name");
+        w.create_go("1:Type");
+        w.create_type("TEXT");
+        w.create_go("1:Not null");
+        w.create_toggle();
+    });
+    let Some(Ok(statements)) = preview(&ui) else {
+        panic!("a valid definition");
+    };
+    assert_eq!(
+        statements[0],
+        "CREATE TABLE \"pets\" (\n  \"id\" INTEGER PRIMARY KEY AUTOINCREMENT,\n  \"name\" TEXT NOT NULL\n)"
+    );
+    confirm(&mut ui);
+    ui.wait("the table", |ui| !is_open(ui));
+    assert_eq!(
+        schema(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name"
+        ),
+        ["pets"]
+    );
+
+    // A column and an index of that table.
+    open(&mut ui, NewTarget::Column("pets".to_owned()));
+    act(&mut ui, &|w| {
+        w.create_type("age");
+        w.create_go("0:Type");
+        w.create_type("INT");
+    });
+    assert_eq!(
+        preview(&ui),
+        Some(Ok(vec![
+            "ALTER TABLE \"pets\" ADD COLUMN \"age\" INT".to_owned()
+        ]))
+    );
+    confirm(&mut ui);
+    ui.wait("the column", |ui| !is_open(ui));
+    assert_eq!(
+        schema("SELECT name FROM pragma_table_info('pets') ORDER BY cid"),
+        ["id", "name", "age"]
+    );
+    open(&mut ui, NewTarget::Index("pets".to_owned()));
+    act(&mut ui, &|w| {
+        w.create_type("by_name");
+        w.create_go("columns");
+        w.create_type("name, age");
+        w.create_go("unique");
+        w.create_toggle();
+    });
+    confirm(&mut ui);
+    ui.wait("the index", |ui| !is_open(ui));
+    assert_eq!(
+        schema("SELECT sql FROM sqlite_master WHERE name = 'by_name'"),
+        ["CREATE UNIQUE INDEX \"by_name\" ON \"pets\" (\"name\", \"age\")"]
+    );
+
+    // A refusal of the database stays in the dialog.
+    open(&mut ui, NewTarget::Table);
+    act(&mut ui, &|w| w.create_type("pets"));
+    confirm(&mut ui);
+    ui.wait("the refusal", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.create_dialog_open() && !w.create_running())
+    });
+    assert!(is_open(&ui));
+    ui.keys("escape");
     assert!(!is_open(&ui));
 }
 
