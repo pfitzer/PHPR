@@ -10,7 +10,7 @@
 
 PHPR is an open source re-implementation of the [PhpStorm](https://www.jetbrains.com/phpstorm/) IDE
 in Rust: the same look and feel, the same default keymap and the same features, on a native, fast
-code base.
+code base. The [website](https://pfitzer.github.io/PHPR/) shows the features with screenshots.
 
 > **Alpha, unsigned.** PHPR can browse, edit, run and debug PHP projects, but large parts of an IDE
 > are still missing (see [Not there yet](#not-there-yet)). Do not use it for work you cannot lose:
@@ -86,7 +86,7 @@ The road ahead, by the open tickets (the epics are
 | **Editor groups** | [Unsplit](https://github.com/pfitzer/PHPR/issues/325), resizing groups and dragging tabs between them ([#326](https://github.com/pfitzer/PHPR/issues/326)). |
 | **Release** | The Windows installer is not signed ([#266](https://github.com/pfitzer/PHPR/issues/266)); macOS is not supported. |
 
-The tool windows `Structure`, `Database` and `Notifications` are still empty.
+The tool windows `Structure` and `Notifications` are still empty.
 
 ## Build from source
 

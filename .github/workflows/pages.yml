@@ -1,0 +1,46 @@
+name: Website
+
+# Builds the website on pull requests that touch it and deploys it from `main` to GitHub Pages
+# (repository setting: Settings > Pages > Source: GitHub Actions).
+on:
+  push:
+    branches: [main]
+    paths: [site/**, scripts/build-site.py, .github/workflows/pages.yml]
+  pull_request:
+    paths: [site/**, scripts/build-site.py, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Fails on missing or unused pictures and on broken links between the pages.
+      - run: python3 scripts/build-site.py target/site
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: target/site
+
+  deploy:
+    name: Deploy
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
