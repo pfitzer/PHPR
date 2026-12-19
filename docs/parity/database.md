@@ -264,3 +264,23 @@ has (they stay in the list so that they can be unchecked).
 - Differences: PhpStorm sets the level per schema and also reads sequences, routines and
   triggers at higher levels; PHPR has one level for the data source. The statistics are in a
   message, not in a dialog, and cover the reads since PHPR started.
+
+## Dump and restore (#526)
+
+- `Tools | Dump with 'mysqldump'...` and `Restore with 'mysql'...` (`sqlite3` for SQLite) in the
+  menu of a data source, and of a schema (which then is the database). The dialog has the
+  **program** (empty: `mysqldump`, `mysql` or `sqlite3` from the `PATH`; `...` chooses a file), the
+  **database** (empty: all databases when dumping), the **file** (`...` asks where to save a dump or
+  which file to read) and more **options** (typed as for a shell, quotes group), and shows the
+  command line that will run.
+- MariaDB and MySQL: `--protocol=TCP --host --port --user`, your options, then `--result-file=` and
+  the database for a dump, or the database and `--execute=source <file>` for a restore. SQLite: the
+  options, the file of the data source and the dot commands `.output <file>` and `.dump`, or
+  `.read <file>`. Paths are written with `/`.
+- The program runs on **this system**; its output (and exit code) is in the Run window as
+  `dump <name>` or `restore <name>`. The password is handed over in `MYSQL_PWD` and never appears
+  in the command line, the dialog or the log. For a database in WSL or a container the program of
+  this system connects through the published port, like PHPR does.
+- Not there yet: running the tool in the WSL distribution or the container, a progress bar,
+  presets of options (`--single-transaction`, routines, triggers) as check boxes, choosing tables,
+  compressing the dump, other databases than MariaDB, MySQL and SQLite.

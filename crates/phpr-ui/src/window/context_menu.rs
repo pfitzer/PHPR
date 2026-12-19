@@ -65,7 +65,9 @@ const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
 pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 24] = [
+const DATABASE_ACTIONS: [&str; 26] = [
+    "PHPR.DataSource.Dump",
+    "PHPR.DataSource.Restore",
     "PHPR.DataSource.Level1",
     "PHPR.DataSource.Level2",
     "PHPR.DataSource.Level3",
@@ -530,6 +532,32 @@ fn data_source_new_menu(detected: usize) -> MainMenu {
     }
 }
 
+/// `Tools >`: dump and restore with the program of the database.
+fn tools_menu() -> MenuItem {
+    submenu(
+        "DataSourceTools",
+        "Tools",
+        'T',
+        vec![
+            action("PHPR.DataSource.Dump"),
+            action("PHPR.DataSource.Restore"),
+        ],
+    )
+}
+
+/// The entries of `Tools` worded after the program of the kind of database.
+fn tool_texts(kind: phpr_db::Kind) -> Vec<(ActionId, &'static str)> {
+    let (dump, restore) = if kind == phpr_db::Kind::Sqlite {
+        ("Dump with 'sqlite3'...", "Restore with 'sqlite3'...")
+    } else {
+        ("Dump with 'mysqldump'...", "Restore with 'mysql'...")
+    };
+    vec![
+        (ActionId::new("PHPR.DataSource.Dump"), dump),
+        (ActionId::new("PHPR.DataSource.Restore"), restore),
+    ]
+}
+
 /// `Introspection Level >`: how much of the schemas the tree reads.
 fn introspection_menu() -> MenuItem {
     submenu(
@@ -579,6 +607,7 @@ fn data_source_menu() -> MainMenu {
                 action("PHPR.DataSource.Refresh"),
                 action("PHPR.DataSource.Properties"),
                 introspection_menu(),
+                tools_menu(),
                 submenu(
                     "DataSourceDiagnostics",
                     "Diagnostics",
@@ -654,6 +683,7 @@ fn data_source_node_menu(
     items.push(action("PHPR.DataSource.Refresh"));
     if schema {
         items.push(introspection_menu());
+        items.push(tools_menu());
     }
     if object.is_some() && can_rename {
         items.push(action("RenameElement"));
@@ -1052,6 +1082,10 @@ impl MainWindow {
             .map(|source| source.introspection);
         if let (Some(menu), Some(level)) = (&mut self.context_menu, level) {
             menu.named = level_texts(level);
+        }
+        let kind = self.data_source_kind(id, cx);
+        if let (Some(menu), Some(kind)) = (&mut self.context_menu, kind) {
+            menu.texts.extend(tool_texts(kind));
         }
         cx.notify();
     }
@@ -1511,6 +1545,14 @@ impl MainWindow {
                         }
                         _ => {}
                     },
+                    "PHPR.DataSource.Dump" | "PHPR.DataSource.Restore" => {
+                        let mode = if action.as_str() == "PHPR.DataSource.Dump" {
+                            phpr_db::ToolMode::Dump
+                        } else {
+                            phpr_db::ToolMode::Restore
+                        };
+                        self.open_tool_dialog(&id, mode, schema, cx);
+                    }
                     "PHPR.DataSource.NewTable" => {
                         if let Some(schema) = schema {
                             self.open_create_dialog(&id, &schema, NewTarget::Table, cx);
@@ -1552,6 +1594,12 @@ impl MainWindow {
                 match action.as_str() {
                     "PHPR.DataSource.Properties" => self.edit_data_source(&id, window, cx),
                     "PHPR.DataSource.OpenConsole" => self.open_console(&id, window, cx),
+                    "PHPR.DataSource.Dump" => {
+                        self.open_tool_dialog(&id, phpr_db::ToolMode::Dump, None, cx);
+                    }
+                    "PHPR.DataSource.Restore" => {
+                        self.open_tool_dialog(&id, phpr_db::ToolMode::Restore, None, cx);
+                    }
                     "PHPR.DataSource.Refresh" => {
                         self.database.update(cx, |view, cx| view.refresh(&id, cx))
                     }

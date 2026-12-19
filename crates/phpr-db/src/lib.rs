@@ -10,6 +10,7 @@ mod error;
 mod schema;
 mod settings;
 mod structure;
+mod tools;
 mod transfer;
 
 pub use console::{
@@ -32,6 +33,7 @@ pub use structure::{
     Change as StructureChange, Object, apply as apply_structure, can_rename,
     statements as structure_statements,
 };
+pub use tools::{ToolCommand, ToolMode, ToolOptions, command as tool_command, default_program};
 pub use transfer::{Format, export, import_rows, map_columns, parse_csv};
 
 use std::net::{IpAddr, ToSocketAddrs as _};
