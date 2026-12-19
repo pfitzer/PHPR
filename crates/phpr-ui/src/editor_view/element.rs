@@ -4,9 +4,9 @@ use std::ops::Range;
 
 use gpui_kit::gpui::{
     App, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity, Font, FontFeatures,
-    FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels,
-    Point, ShapedLine, SharedString, Style, TextAlign, TextRun, Window, fill, point, px, relative,
-    rgba, size,
+    FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad,
+    PathBuilder, Pixels, Point, ShapedLine, SharedString, Style, TextAlign, TextRun, Window, fill,
+    point, px, relative, rgba, size,
 };
 use phpr_editor::{ChangeKind, LineSlice, Scroll, gutter_digits, slice_line, visual_column};
 use phpr_syntax::TextStyle;
@@ -36,6 +36,11 @@ pub(super) fn change_marker_zone(gutter_width: f32) -> std::ops::Range<f32> {
 pub(super) const BREAKPOINT_ZONE: f32 = 16.0;
 /// Diameter of the breakpoint mark.
 const BREAKPOINT_SIZE: f32 = 11.0;
+/// Height of the run icon of a test (the green triangle), and its width.
+const RUN_ICON_HEIGHT: f32 = 11.0;
+const RUN_ICON_WIDTH: f32 = 9.0;
+/// The green of the run icon, as in PhpStorm's gutter (`#62B543`).
+const RUN_ICON_COLOR: u32 = 0x62B5_43FF;
 
 /// Space between the line numbers and the gutter edges.
 const GUTTER_PADDING: f32 = 12.0;
@@ -71,6 +76,8 @@ pub(super) struct PrepaintState {
     stripe: Vec<PaintQuad>,
     /// Bookmark marks, painted on the gutter background.
     marks: Vec<PaintQuad>,
+    /// The run icons of tests: the corner of each triangle's box.
+    run_icons: Vec<Point<Pixels>>,
     scrollbar: Option<PaintQuad>,
     line_height: Pixels,
 }
@@ -299,6 +306,7 @@ impl Element for EditorElement {
         let mut lines = Vec::new();
         let mut gutter_lines = Vec::new();
         let mut under_gutter = Vec::new();
+        let mut run_icons = Vec::new();
         let margin = usize::from(appearance.right_margin);
         if margin > 0 {
             let x = text_origin_x + px(margin as f32 * char_width);
@@ -587,6 +595,13 @@ impl Element for EditorElement {
                 dot.corner_radii = px(BREAKPOINT_SIZE / 2.0).into();
                 under_gutter.push(dot);
             }
+            // The run icon of a test; a breakpoint on the line is drawn instead.
+            if first_row && view.test_mark_at(line).is_some() && !view.has_breakpoint(line) {
+                run_icons.push(point(
+                    bounds.left() + px(3.0),
+                    top + px((line_height - RUN_ICON_HEIGHT) / 2.0),
+                ));
+            }
             if first_row && view.is_bookmarked(line) {
                 under_gutter.push(fill(
                     Bounds::new(
@@ -740,6 +755,7 @@ impl Element for EditorElement {
             carets,
             gutter_lines,
             marks: under_gutter,
+            run_icons,
             stripe,
             scrollbar,
             line_height: px(line_height),
@@ -766,6 +782,19 @@ impl Element for EditorElement {
         window.paint_quad(prepaint.gutter_background.clone());
         for quad in prepaint.marks.drain(..) {
             window.paint_quad(quad);
+        }
+        for corner in prepaint.run_icons.drain(..) {
+            let mut triangle = PathBuilder::fill();
+            triangle.move_to(corner);
+            triangle.line_to(point(
+                corner.x + px(RUN_ICON_WIDTH),
+                corner.y + px(RUN_ICON_HEIGHT / 2.0),
+            ));
+            triangle.line_to(point(corner.x, corner.y + px(RUN_ICON_HEIGHT)));
+            triangle.close();
+            if let Ok(path) = triangle.build() {
+                window.paint_path(path, rgba(RUN_ICON_COLOR));
+            }
         }
         let line_height = prepaint.line_height;
         let text_mask = ContentMask {

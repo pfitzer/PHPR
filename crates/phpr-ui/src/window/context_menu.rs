@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Focusable as _, IntoElement,
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement,
     ParentElement, Pixels, Point, Styled, Window, anchored, deferred,
 };
 use phpr_keymap::{ActionId, MainMenu, Menu, MenuHost, MenuItem, MenuNavigator};
@@ -14,6 +14,7 @@ use phpr_settings::{ProjectSort, ProjectViewSettings};
 use super::new_element::TEMPLATE_ACTIONS;
 use super::{FileStatus, MainWindow};
 use crate::commit_view::Change;
+use crate::editor_view::EditorView;
 use crate::find_dialog::FindMode;
 use crate::tabs::CloseSet;
 
@@ -77,6 +78,9 @@ const TERMINAL_ACTIONS: [&str; 10] = [
     "Terminal.LineDown",
 ];
 
+/// The actions of the menu of the run icon of a test: `Run 'name'` and `Debug 'name'`.
+const TEST_ACTIONS: [&str; 2] = ["RunClass", "DebugClass"];
+
 /// The actions of the menu of an editor tab. Entries of PhpStorm's menu that PHPR cannot do yet are
 /// left out (see `docs/parity/editor-tabs.md`).
 const TAB_ACTIONS: [&str; 14] = [
@@ -121,6 +125,8 @@ enum ContextTarget {
     Terminal,
     /// The editor tab at this index.
     Tab(usize),
+    /// The run icon of a test: what `Run` and `Debug` start.
+    TestMark(phpr_project::testing::Selection),
     /// A recent project of the Welcome screen.
     RecentProject(String),
     /// A file of the Commit window's Changes tree.
@@ -142,6 +148,8 @@ pub(super) struct ContextMenu {
     pub(super) unavailable: Vec<ActionId>,
     /// Entries this menu words differently than the action's own text.
     texts: Vec<(ActionId, &'static str)>,
+    /// Entries worded with a name, such as `Run 'testAdd()'`.
+    named: Vec<(ActionId, String)>,
 }
 
 impl ContextMenu {
@@ -151,6 +159,12 @@ impl ContextMenu {
             .iter()
             .find(|(id, _)| id == action)
             .map(|(_, text)| (*text).to_owned())
+            .or_else(|| {
+                self.named
+                    .iter()
+                    .find(|(id, _)| id == action)
+                    .map(|(_, text)| text.clone())
+            })
     }
 }
 
@@ -163,6 +177,7 @@ impl MenuHost for ContextHost<'_> {
             || crate::shortcuts::WELCOME_ACTIONS.contains(&action.as_str())
             || TERMINAL_ACTIONS.contains(&action.as_str())
             || TAB_ACTIONS.contains(&action.as_str())
+            || TEST_ACTIONS.contains(&action.as_str())
             || CHANGES_ACTIONS.contains(&action.as_str())
             || DATABASE_ACTIONS.contains(&action.as_str())
             || OPTION_ACTIONS.contains(&action.as_str())
@@ -502,6 +517,18 @@ fn terminal_menu() -> MainMenu {
 }
 
 /// PhpStorm's menu of an editor tab, with the entries PHPR can perform, in its order.
+/// The menu of the run icon of a test.
+fn test_mark_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "RunContextGroup".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![action("RunClass"), action("DebugClass")],
+        }],
+    }
+}
+
 fn tab_menu() -> MainMenu {
     MainMenu {
         menus: vec![Menu {
@@ -630,6 +657,7 @@ impl MainWindow {
             navigator,
             position,
             target: ContextTarget::Path(path),
+            named: Vec::new(),
             unavailable,
             texts: Vec::new(),
         });
@@ -676,6 +704,7 @@ impl MainWindow {
             navigator,
             position,
             target: ContextTarget::Change(change),
+            named: Vec::new(),
             unavailable,
             texts: vec![
                 (ActionId::new("$Delete"), "Delete\u{2026}"),
@@ -746,6 +775,7 @@ impl MainWindow {
             navigator,
             position,
             target: ContextTarget::DataSourceNew,
+            named: Vec::new(),
             unavailable: Vec::new(),
             texts: Vec::new(),
         });
@@ -768,6 +798,7 @@ impl MainWindow {
             navigator,
             position,
             target: ContextTarget::DataSource(id.to_owned()),
+            named: Vec::new(),
             unavailable: Vec::new(),
             texts: vec![(ActionId::new("$Delete"), "Remove Data Source")],
         });
@@ -813,8 +844,60 @@ impl MainWindow {
             navigator,
             position,
             target: ContextTarget::RecentProject(path),
+            named: Vec::new(),
             unavailable,
             texts: vec![(ActionId::new("RevealIn"), file_manager_text())],
+        });
+        cx.notify();
+    }
+
+    /// Opens the menu of the run icon of a test on `line`: `Run` and `Debug` for that test.
+    pub(super) fn open_test_mark_menu(
+        &mut self,
+        editor: &Entity<EditorView>,
+        line: usize,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        use phpr_project::testing::{Selection, TestMarkKind};
+
+        let view = editor.read(cx);
+        let (Some(path), Some(mark)) = (view.path().map(Path::to_owned), view.test_mark_at(line))
+        else {
+            return;
+        };
+        let (name, selection) = match &mark.kind {
+            TestMarkKind::Class(name) => (name.clone(), Selection::Path(path)),
+            TestMarkKind::Method(name) => (
+                format!("{name}()"),
+                Selection::Method {
+                    file: path,
+                    name: name.clone(),
+                },
+            ),
+            TestMarkKind::Pest(description) => (
+                description.clone(),
+                Selection::Described {
+                    file: path,
+                    description: description.clone(),
+                },
+            ),
+        };
+        self.navigator.close_all();
+        let menu = test_mark_menu();
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            target: ContextTarget::TestMark(selection),
+            named: vec![
+                (ActionId::new("RunClass"), format!("Run '{name}'")),
+                (ActionId::new("DebugClass"), format!("Debug '{name}'")),
+            ],
+            unavailable: Vec::new(),
+            texts: Vec::new(),
         });
         cx.notify();
     }
@@ -878,6 +961,7 @@ impl MainWindow {
             navigator,
             position,
             target: ContextTarget::Tab(index),
+            named: Vec::new(),
             unavailable,
             texts: vec![
                 (ActionId::new("CloseContent"), "Close"),
@@ -981,6 +1065,7 @@ impl MainWindow {
             navigator,
             position,
             target: ContextTarget::ProjectOptions,
+            named: Vec::new(),
             unavailable: Vec::new(),
             texts: Vec::new(),
         });
@@ -1033,6 +1118,7 @@ impl MainWindow {
             navigator,
             position,
             target: ContextTarget::Terminal,
+            named: Vec::new(),
             unavailable,
             texts: Vec::new(),
         });
@@ -1064,6 +1150,18 @@ impl MainWindow {
             }
             ContextTarget::Tab(index) => {
                 self.perform_tab(index, action.as_str(), window, cx);
+                cx.notify();
+                return;
+            }
+            ContextTarget::TestMark(selection) => {
+                let mode = match action.as_str() {
+                    "RunClass" => Some(super::running::RunMode::Run),
+                    "DebugClass" => Some(super::running::RunMode::Debug),
+                    _ => None,
+                };
+                if let Some(mode) = mode {
+                    self.start_tests(selection, mode, window, cx);
+                }
                 cx.notify();
                 return;
             }

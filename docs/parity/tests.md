@@ -19,16 +19,34 @@ runner, the command line, the TeamCity messages and the tree), `crates/phpr-ui/s
 | `Ctrl+F5` | Rerun | The same tests again (also a method or the failed ones) |
 | Summary | `Tests passed: 3 of 4` | `1 passed, 1 failed, 1 skipped` in the toolbar, also while it runs |
 
+## Run icons in the gutter and `Debug` for tests (#379)
+
+- A test file (as above) shows a green triangle in the breakpoint area of the gutter next to
+  - a **test class** (`class Name`, not `abstract`, with at least one test method),
+  - each **test method** (`test...`, `@test` or `#[Test]`),
+  - each **Pest test** (`it('...')` is `it ...`, `test('...')` is the description alone).
+  The icons are found from the text and follow it while the file is edited.
+- A click on the icon opens a menu, as in PhpStorm, with `Run '<name>'` (`RunClass`) and `Debug
+  '<name>'` (`DebugClass`); the name is `CartTest`, `testAdd()` or the Pest description. `Run`
+  runs the class (the file), the method (`--filter`) or the Pest test (`--filter` on its
+  description). A breakpoint on the same line is drawn instead of the icon, and a click there
+  removes it (`Ctrl+F8` sets one on a line that has an icon; PhpStorm draws both).
+- `Debug` starts the runner with the Xdebug options in front (as `Shift+F9` does for a script):
+  the listener starts if needed, the connection of the test is accepted without a question and
+  stops at the breakpoints. In a container the checks of #459 apply (Xdebug installed, hint when
+  nothing connects). `Shift+F9` and `Ctrl+Shift+F9` on a test file now debug the tests, not the
+  file as a script, and `Rerun` (`Ctrl+F5`) repeats the run the way it was started.
+- Pest's `--filter` on a description was **not tried against a real Pest**; PHPUnit's was
+  (`--filter` for a method). Checked with a stand-in runner in the tests.
+
 ## Known deviations
 
-- No run icons in the gutter next to test classes and methods, no run configuration of the type
-  `PHPUnit` in `Edit Configurations` (a test run is not saved), no folders as a target from the
-  Project view.
+- No run configuration of the type `PHPUnit` in `Edit Configurations` (a test run is not saved)
+  and no folders as a target from the Project view (#483).
 - No diff of a failed `assertSame`/`assertEquals` (the message is shown as the runner words it,
   with expected and actual in it), no `Show Ignored` filter, no search in the tree, no
   collapsing of suites.
-- The debugger does not run tests (`Shift+F9` on a test file runs it as a script); coverage is not
-  there.
+- Coverage is not there. The icon has no `Run with Coverage` and no `Modify Run Configuration...`.
 - `--teamcity` has to be understood by the runner: PHPUnit 9 and later and Pest do. A test whose
   data set name has an odd character is rerun by its method.
 - Checked with PHPUnit 13.5.4 on PHP 8.5.13 (Windows): the tree, the data provider as a suite of

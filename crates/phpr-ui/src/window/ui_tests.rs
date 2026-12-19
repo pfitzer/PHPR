@@ -1401,6 +1401,196 @@ final class CartTest extends TestCase
     (settings, dir)
 }
 
+/// Opens `tests/CartTest.php` of a project made by `test_project` and waits for the editor.
+fn open_cart_test(ui: &mut Ui, dir: &std::path::Path) {
+    let file = dir.join("tests").join("CartTest.php");
+    let (window, opened) = (ui.window.clone(), file);
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&opened, w, cx));
+    });
+    ui.wait("the test file", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.active_editor()
+                .is_some_and(|e| e.read(cx).path() == Some(opened.as_path()))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn a_test_file_has_run_icons_for_its_class_and_its_methods(cx: &mut TestAppContext) {
+    use phpr_project::testing::TestMarkKind;
+
+    let (settings, dir) = test_project("tests-icons");
+    let mut ui = Ui::start(
+        cx,
+        "tests-icons",
+        "<?php
+",
+        settings,
+        true,
+    );
+    open_cart_test(&mut ui, &dir);
+    let marks = ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor()
+            .unwrap()
+            .read(cx)
+            .test_marks()
+            .iter()
+            .map(|mark| (mark.line, mark.kind.clone()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        marks,
+        [
+            (3, TestMarkKind::Class("CartTest".to_owned())),
+            (5, TestMarkKind::Method("testAdds".to_owned())),
+            (10, TestMarkKind::Method("testTotal".to_owned())),
+            (15, TestMarkKind::Method("testLater".to_owned())),
+        ]
+    );
+    // The icons follow the text: two lines more above moves them down by two.
+    ui.cx.update(|_, cx| {
+        ui.window.update(cx, |w, cx| {
+            let editor = w.active_editor().unwrap().clone();
+            editor.update(cx, |editor, cx| {
+                editor.replace_bytes(
+                    0..0,
+                    "<?php
+// edit
+",
+                    cx,
+                );
+            });
+        });
+    });
+    let lines = ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor()
+            .unwrap()
+            .read(cx)
+            .test_marks()
+            .iter()
+            .map(|mark| mark.line)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(lines, [5, 7, 12, 17], "the icons moved with the text");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn the_menu_of_a_run_icon_runs_and_debugs_that_test(cx: &mut TestAppContext) {
+    use phpr_keymap::ActionId;
+
+    let (settings, dir) = test_project("tests-icon-menu");
+    let mut ui = Ui::start(
+        cx,
+        "tests-icon-menu",
+        "<?php
+",
+        settings,
+        true,
+    );
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
+    open_cart_test(&mut ui, &dir);
+    let window = ui.window.clone();
+    // The icon of `testTotal` (line 10) offers `Run` and `Debug` for that method.
+    let open_menu = |ui: &mut Ui| {
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, cx| {
+                let editor = this.active_editor().unwrap().clone();
+                this.open_test_mark_menu(&editor, 10, Default::default(), cx);
+            });
+        });
+    };
+    open_menu(&mut ui);
+    let texts = ui.window.read_with(&ui.cx, |w, _| {
+        let menu = w.context_menu.as_ref().unwrap();
+        (
+            menu.text_of(&ActionId::new("RunClass")),
+            menu.text_of(&ActionId::new("DebugClass")),
+        )
+    });
+    assert_eq!(
+        texts,
+        (
+            Some("Run 'testTotal()'".to_owned()),
+            Some("Debug 'testTotal()'".to_owned())
+        )
+    );
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_context(&ActionId::new("RunClass"), w, cx);
+        });
+    });
+    wait_run(&mut ui, "the run", |_| runner_args_written(&dir));
+    let args = runner_args(&dir);
+    assert!(
+        args.contains("--filter") && args.contains("testTotal"),
+        "{args}"
+    );
+    assert!(
+        !args.contains("xdebug"),
+        "a plain run has no debugger: {args}"
+    );
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    // `Debug` starts the same test with the Xdebug options in front of the runner.
+    std::fs::remove_file(dir.join("args.txt")).unwrap();
+    open_menu(&mut ui);
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_context(&ActionId::new("DebugClass"), w, cx);
+        });
+    });
+    wait_run(&mut ui, "the debug run", |_| runner_args_written(&dir));
+    let args = runner_args(&dir);
+    assert!(args.contains("-dxdebug.mode=debug"), "{args}");
+    assert!(args.contains("-dxdebug.client_host=127.0.0.1"), "{args}");
+    assert!(args.contains("testTotal"), "{args}");
+    let options = args.find("-dxdebug.mode").unwrap();
+    assert!(
+        options < args.find("phpunit").unwrap(),
+        "options first: {args}"
+    );
+    // The debugger listens now.
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.is_listening()));
+    // `Rerun` does the same again, with the debugger.
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    std::fs::remove_file(dir.join("args.txt")).unwrap();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.rerun(w, cx)));
+    wait_run(&mut ui, "the rerun", |_| runner_args_written(&dir));
+    assert!(runner_args(&dir).contains("-dxdebug.mode=debug"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn debug_on_a_test_file_debugs_the_tests_not_the_script(cx: &mut TestAppContext) {
+    let (settings, dir) = test_project("tests-debug-key");
+    let mut ui = Ui::start(
+        cx,
+        "tests-debug-key",
+        "<?php
+",
+        settings,
+        true,
+    );
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
+    open_cart_test(&mut ui, &dir);
+    ui.keys("ctrl-shift-f9");
+    wait_run(&mut ui, "the debug run", |_| runner_args_written(&dir));
+    let args = runner_args(&dir);
+    assert!(args.contains("--teamcity"), "{args}");
+    assert!(args.contains("-dxdebug.mode=debug"), "{args}");
+    let is_test_run = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.run_view.read(cx).is_test_run());
+    assert!(is_test_run);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn test_counts(ui: &Ui) -> Option<phpr_project::testing::Counts> {
     ui.window
         .read_with(&ui.cx, |w, cx| w.run_view.read(cx).test_counts())
