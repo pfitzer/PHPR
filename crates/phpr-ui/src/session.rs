@@ -192,6 +192,36 @@ impl Session {
         }
     }
 
+    /// The named PHP interpreters of all projects (#467).
+    pub(crate) fn php_interpreters(&self) -> Vec<phpr_settings::PhpInterpreterEntry> {
+        self.settings.php.interpreters.clone()
+    }
+
+    /// Replaces the named PHP interpreters.
+    pub(crate) fn set_php_interpreters(
+        &mut self,
+        interpreters: Vec<phpr_settings::PhpInterpreterEntry>,
+    ) {
+        self.settings.php.interpreters = interpreters;
+    }
+
+    /// The name of the interpreter a project chose; `None` is `Project Default`.
+    pub(crate) fn chosen_interpreter(&self, project: &str) -> Option<String> {
+        self.settings.php.chosen.get(project).cloned()
+    }
+
+    /// Sets or clears the interpreter a project chose.
+    pub(crate) fn set_chosen_interpreter(&mut self, project: String, name: Option<String>) {
+        match name {
+            Some(name) => {
+                self.settings.php.chosen.insert(project, name);
+            }
+            None => {
+                self.settings.php.chosen.remove(&project);
+            }
+        }
+    }
+
     /// The watched expressions of a project.
     pub(crate) fn watches(&self, project: &str) -> Vec<String> {
         self.settings

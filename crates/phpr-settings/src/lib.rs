@@ -13,9 +13,9 @@ pub use settings::{
     Backend, Bookmark, Breakpoint, CURRENT_VERSION, CodeStyleSettings,
     DEFAULT_HIGHLIGHT_LIMIT_BYTES, DisplayRect, DockerKind, DockerTarget, EditorSettings,
     EnvironmentVariable, IntelligenceSettings, LayoutState, MAX_RECENT_PROJECTS, MIN_WINDOW_SIZE,
-    PathMapping, PhpSettings, ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration,
-    RunConfigurations, SavedDataSource, SavedEditors, SavedGroup, SavedLayout, SavedTab, Settings,
-    ToolWindowState, WindowState,
+    PathMapping, PhpInterpreterEntry, PhpInterpreterKind, PhpSettings, ProjectSort,
+    ProjectViewSettings, RecentProject, RunConfiguration, RunConfigurations, SavedDataSource,
+    SavedEditors, SavedGroup, SavedLayout, SavedTab, Settings, ToolWindowState, WindowState,
 };
 pub use store::{
     CONFIG_DIR_ENV, LoadNotice, LoadOutcome, MIGRATIONS, Migration, Os, SETTINGS_FILE,
