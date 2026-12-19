@@ -481,6 +481,7 @@ mod tests {
             kind,
             name: "php".to_owned(),
             workdir: "/app".to_owned(),
+            ..Default::default()
         }
     }
 

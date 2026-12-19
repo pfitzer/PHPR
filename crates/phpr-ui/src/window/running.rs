@@ -755,6 +755,7 @@ mod tests {
             kind: phpr_project::DockerKind::Service,
             name: "php".to_owned(),
             workdir: "/app/".to_owned(),
+            ..Default::default()
         };
         let maps = launch_mappings(project, Some(Path::new("/x/y/b.php")), Some(&target));
         assert_eq!(maps.len(), 1);

@@ -111,6 +111,36 @@ fn services_are_listed_in_the_project_folder() {
     assert!(services[0].contains("phpr-docker-"), "{services:?}");
 }
 
+#[cfg(windows)]
+const RECORD: &str = "@echo off
+echo %* > \"%~dp0args.txt\"
+echo web
+exit /b 0
+";
+
+#[cfg(not(windows))]
+const RECORD: &str = "#!/bin/sh
+echo \"$*\" > \"$(dirname \"$0\")/args.txt\"
+echo web
+";
+
+#[test]
+fn the_services_come_from_the_configuration_files_that_are_given() {
+    let fake = Fake::new(RECORD);
+    let files = ["docker-compose.yml".to_owned(), "dev.yml".to_owned()];
+    let services = retrying(|| fake.docker().services_in(&fake.directory, &files)).unwrap();
+    assert_eq!(services, ["web"]);
+    let args = std::fs::read_to_string(fake.directory.join("args.txt")).unwrap();
+    assert_eq!(
+        args.trim(),
+        "compose -f docker-compose.yml -f dev.yml config --services"
+    );
+    // Without files Compose finds its own.
+    retrying(|| fake.docker().services(&fake.directory)).unwrap();
+    let args = std::fs::read_to_string(fake.directory.join("args.txt")).unwrap();
+    assert_eq!(args.trim(), "compose config --services");
+}
+
 #[test]
 fn containers_and_images_are_listed() {
     let fake = Fake::new(FAKE);

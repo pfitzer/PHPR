@@ -26,6 +26,7 @@ fn an_image_gives_a_shell_in_the_workdir_with_the_project_mounted() {
         kind: DockerKind::Image,
         name: IMAGE.to_owned(),
         workdir: "/srv/app".to_owned(),
+        ..Default::default()
     };
     let shell = docker_shell(&docker, &target, &dir, true).unwrap();
     let session = Session::start(&shell, 200, 30).unwrap();

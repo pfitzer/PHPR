@@ -2213,6 +2213,7 @@ fn the_shell_menu_of_a_docker_project_offers_its_container(cx: &mut TestAppConte
         kind: phpr_project::DockerKind::Service,
         name: "php".to_owned(),
         workdir: "/app".to_owned(),
+        ..Default::default()
     };
     ui.window.update(&mut ui.cx, |w, _| {
         w.session.set_docker_target(key, Some(target.clone()));
@@ -2276,6 +2277,7 @@ fn make_docker_project(ui: &mut Ui, docker: &std::path::Path) {
                 kind: phpr_project::DockerKind::Service,
                 name: "php".to_owned(),
                 workdir: "/app".to_owned(),
+                ..Default::default()
             }),
         );
         w.docker_program = Some(program);
@@ -7452,6 +7454,7 @@ fn a_docker_project_is_saved_with_the_folder_the_container_sees(cx: &mut TestApp
             kind: phpr_project::DockerKind::Service,
             name: "php".to_owned(),
             workdir: "/app".to_owned(),
+            ..Default::default()
         })
     );
     let _ = std::fs::remove_dir_all(&base);
@@ -8602,6 +8605,7 @@ fn the_php_page_finds_the_folder_tests_php_and_saves_the_container(cx: &mut Test
                 PhpInterpreterKind::Docker {
                     kind: phpr_settings::DockerKind::Service,
                     name: "php".to_owned(),
+                    options: Default::default(),
                 },
             );
             dialog.choose_interpreter(Some("Docker Compose: php".to_owned()));
@@ -8652,6 +8656,7 @@ fn the_php_page_finds_the_folder_tests_php_and_saves_the_container(cx: &mut Test
             kind: DockerKind::Service,
             name: "php".to_owned(),
             workdir: "/app".to_owned(),
+            ..Default::default()
         })
     );
     assert_eq!(
@@ -8715,6 +8720,7 @@ fn a_container_saved_before_the_named_interpreters_becomes_one(cx: &mut TestAppC
         kind: DockerKind::Service,
         name: "web".to_owned(),
         workdir: "/app".to_owned(),
+        ..Default::default()
     };
     ui.window.update(&mut ui.cx, |w, _| {
         w.session
@@ -8820,6 +8826,116 @@ fn cli_interpreters_adds_a_remote_interpreter_and_cancel_undoes_it(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn the_options_of_a_docker_interpreter_are_saved_changed_and_used_to_run_php(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::start(
+        cx,
+        "settings docker options",
+        "<?php
+echo 1;
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let scratch = folder_of_test("settings-docker-options");
+    let docker = fake_docker_run(&scratch);
+    let project = ui.dir.clone();
+    let program = docker.to_string_lossy().into_owned();
+    ui.window.update(&mut ui.cx, |w, _| {
+        w.session.trust(&project);
+        w.docker_program = Some(program.clone());
+    });
+    open_settings(&mut ui);
+    // `+ Remote...` with the files, the variables and the path of PHP.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_cli_interpreters(cx);
+            this.open_remote_interpreter(cx);
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.type_remote("php", &program);
+            dialog.type_remote_options(
+                "docker-compose.yml;dev.yml",
+                "K=v",
+                "/usr/local/bin/php8.3",
+            );
+            this.confirm_remote_interpreter(cx);
+            this.confirm_cli_interpreters(cx);
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.choose_interpreter(Some("Docker Compose: php".to_owned()));
+            dialog.type_docker("/app", &program);
+        });
+    });
+    ui.keys("enter");
+    let key = phpr_project::project_key(&ui.dir);
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.docker_target(&key))
+        .unwrap();
+    assert_eq!(saved.config_files, ["docker-compose.yml", "dev.yml"]);
+    assert_eq!(saved.environment, [("K".to_owned(), "v".to_owned())]);
+    assert_eq!(saved.php_path, "/usr/local/bin/php8.3");
+    // Run starts PHP with them.
+    open_test_file(&mut ui);
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    let args = std::fs::read_to_string(scratch.join("args.txt")).unwrap_or_default();
+    assert!(
+        args.contains("compose -f docker-compose.yml -f dev.yml"),
+        "{args}"
+    );
+    // `cmd.exe` echoes the argument with quotes.
+    assert!(args.contains("-e") && args.contains("K=v"), "{args}");
+    assert!(
+        args.contains("/usr/local/bin/php8.3 /app/test.php"),
+        "{args}"
+    );
+    // `Configure...` changes the interpreter; the name and the choice stay.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_cli_interpreters(cx);
+            this.configure_interpreter(cx);
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.type_remote_options("", "A=1;B=2", "php");
+            this.confirm_remote_interpreter(cx);
+            this.confirm_cli_interpreters(cx);
+        });
+    });
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| (
+            w.settings_dialog.as_ref().unwrap().interpreter_names(),
+            w.settings_dialog.as_ref().unwrap().chosen_interpreter()
+        )),
+        (
+            vec!["Docker Compose: php".to_owned()],
+            Some("Docker Compose: php".to_owned())
+        )
+    );
+    ui.keys("enter");
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.docker_target(&key))
+        .unwrap();
+    assert!(saved.config_files.is_empty());
+    assert_eq!(
+        saved.environment,
+        [
+            ("A".to_owned(), "1".to_owned()),
+            ("B".to_owned(), "2".to_owned())
+        ]
+    );
+    assert_eq!(saved.php_path, "");
+    assert_eq!(saved.workdir, "/app");
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[gpui_kit::test]
 fn a_local_interpreter_sets_the_path_of_the_project_and_default_clears_it_again(
     cx: &mut TestAppContext,
 ) {
@@ -8902,6 +9018,7 @@ fn the_docker_test_names_a_docker_that_is_not_installed(cx: &mut TestAppContext)
                 PhpInterpreterKind::Docker {
                     kind: phpr_settings::DockerKind::Image,
                     name: "php:8.3-cli".to_owned(),
+                    options: Default::default(),
                 },
             );
             dialog.choose_interpreter(Some("Docker: php:8.3-cli".to_owned()));

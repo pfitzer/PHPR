@@ -450,7 +450,26 @@ pub enum PhpInterpreterKind {
         kind: DockerKind,
         /// The service, container or image.
         name: String,
+        /// Compose files, environment and the PHP in the container.
+        #[serde(flatten)]
+        options: DockerOptions,
     },
+}
+
+/// How PHP is started in a container besides which one: the fields of `Configure Remote PHP
+/// Interpreter` after the service, container or image (#478).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DockerOptions {
+    /// The Compose files of a service (`docker compose -f ...`), relative to the project folder
+    /// or absolute; none means the files Compose finds itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config_files: Vec<String>,
+    /// Variables that every command in the container gets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub environment: Vec<EnvironmentVariable>,
+    /// The PHP in the container; empty means `php`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub php_path: String,
 }
 
 /// Which kind of thing runs the tools of a Docker project (ADR 0010).
@@ -476,6 +495,9 @@ pub struct DockerTarget {
     /// The folder of the project inside the container; empty until the mount is known.
     #[serde(default)]
     pub workdir: String,
+    /// Compose files, environment and the PHP in the container (#478).
+    #[serde(flatten)]
+    pub options: DockerOptions,
 }
 
 /// The language server that provides PHP intelligence (ADR 0002).
@@ -889,6 +911,14 @@ mod tests {
                 kind: PhpInterpreterKind::Docker {
                     kind: DockerKind::Service,
                     name: "web".to_owned(),
+                    options: DockerOptions {
+                        config_files: vec!["docker-compose.yml".to_owned(), "dev.yml".to_owned()],
+                        environment: vec![EnvironmentVariable {
+                            name: "XDEBUG_MODE".to_owned(),
+                            value: "debug".to_owned(),
+                        }],
+                        php_path: "/usr/local/bin/php8.3".to_owned(),
+                    },
                 },
             },
             PhpInterpreterEntry {
@@ -920,6 +950,7 @@ mod tests {
                 kind: DockerKind::Service,
                 name: "php".to_owned(),
                 workdir: "/app".to_owned(),
+                options: DockerOptions::default(),
             },
         );
         let json = serde_json::to_string(&settings).unwrap();
@@ -930,6 +961,12 @@ mod tests {
             serde_json::from_str(r#"{"docker":{"/p":{"kind":"image","name":"php:8.3-cli"}}}"#)
                 .unwrap();
         assert_eq!(no_workdir.docker["/p"].workdir, "");
+        // The options are not written when there are none, and a file without them still reads.
+        assert!(
+            !json.contains("config_files") && !json.contains("php_path"),
+            "{json}"
+        );
+        assert_eq!(no_workdir.docker["/p"].options, DockerOptions::default());
     }
 
     #[test]

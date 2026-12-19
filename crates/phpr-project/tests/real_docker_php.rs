@@ -49,6 +49,7 @@ fn an_image_runs_a_script_of_the_project_and_the_paths_come_back() {
         kind: DockerKind::Image,
         name: IMAGE.to_owned(),
         workdir: "/app".to_owned(),
+        ..Default::default()
     };
     let interpreter = PhpInterpreter::for_docker(&project.0, &target, false, true).unwrap();
     let script = project.0.join("a.php");
@@ -86,6 +87,7 @@ fn a_running_container_is_found_mounted_and_used() {
         kind: DockerKind::Container,
         name,
         workdir: String::new(),
+        ..Default::default()
     };
     assert!(docker.is_running(&project.0, &target).unwrap());
     let workdir = docker.workdir_of(&project.0, &target).unwrap();

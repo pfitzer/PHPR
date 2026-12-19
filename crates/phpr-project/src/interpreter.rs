@@ -190,7 +190,7 @@ impl PhpInterpreter {
         }
         Ok(PhpInterpreter {
             location: Location::of(directory),
-            program: "php".to_owned(),
+            program: target.php().to_owned(),
             source: Source::Project,
             directory: directory.to_owned(),
             docker: Some(run),
@@ -660,7 +660,12 @@ mod tests {
             kind,
             name: name.to_owned(),
             workdir: "/app".to_owned(),
+            ..Default::default()
         }
+    }
+
+    fn target_of(kind: DockerKind) -> DockerTarget {
+        target(kind, "php")
     }
 
     fn docker(kind: DockerKind, running: bool) -> PhpInterpreter {
@@ -697,6 +702,65 @@ mod tests {
         assert_eq!(
             args_of(&container.command(["-v"])),
             ["exec", "-w", "/app", "php", "php", "-v"]
+        );
+    }
+
+    #[test]
+    fn the_options_of_the_interpreter_reach_the_command() {
+        let target = DockerTarget {
+            config_files: vec!["docker-compose.yml".to_owned(), "dev.yml".to_owned()],
+            environment: vec![("XDEBUG_MODE".to_owned(), "debug".to_owned())],
+            php_path: "/usr/local/bin/php8.3".to_owned(),
+            ..target(DockerKind::Service, "web")
+        };
+        let interpreter =
+            PhpInterpreter::for_docker(Path::new("/work/shop"), &target, true, true).unwrap();
+        assert_eq!(interpreter.program(), "/usr/local/bin/php8.3");
+        // The variables of the interpreter come first, those of the run after them.
+        let command = interpreter.command_with(["-v"], &[("A".to_owned(), "1".to_owned())]);
+        assert_eq!(
+            args_of(&command),
+            [
+                "compose",
+                "-f",
+                "docker-compose.yml",
+                "-f",
+                "dev.yml",
+                "exec",
+                "-T",
+                "-w",
+                "/app",
+                "-e",
+                "XDEBUG_MODE=debug",
+                "-e",
+                "A=1",
+                "web",
+                "/usr/local/bin/php8.3",
+                "-v"
+            ]
+        );
+        // A container and an image get the variables too, but no Compose files.
+        let image = DockerTarget {
+            environment: vec![("K".to_owned(), "v".to_owned())],
+            ..target_of(DockerKind::Image)
+        };
+        let interpreter =
+            PhpInterpreter::for_docker(Path::new("/work/shop"), &image, false, true).unwrap();
+        assert_eq!(
+            args_of(&interpreter.command(["-v"])),
+            [
+                "run",
+                "--rm",
+                "-v",
+                "/work/shop:/app",
+                "-w",
+                "/app",
+                "-e",
+                "K=v",
+                "php",
+                "php",
+                "-v"
+            ]
         );
     }
 

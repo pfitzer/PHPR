@@ -10,9 +10,10 @@ use crate::docker::Docker;
 use crate::location::WslPath;
 
 /// What runs the tools of a project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DockerKind {
     /// A service of the Compose file in the project folder.
+    #[default]
     Service,
     /// A container by name or id.
     Container,
@@ -21,7 +22,7 @@ pub enum DockerKind {
 }
 
 /// The container of a project.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DockerTarget {
     /// What `name` is.
     pub kind: DockerKind,
@@ -29,6 +30,13 @@ pub struct DockerTarget {
     pub name: String,
     /// The project folder inside the container.
     pub workdir: String,
+    /// The Compose files of a service (`docker compose -f ...`), relative to the project folder
+    /// or absolute; none means the files Compose finds itself.
+    pub config_files: Vec<String>,
+    /// Variables that every command in the container gets (`-e NAME=value`).
+    pub environment: Vec<(String, String)>,
+    /// The PHP in the container; empty means `php`.
+    pub php_path: String,
 }
 
 /// What a shell in a container runs: bash if the container has it, else `sh`.
@@ -36,6 +44,19 @@ const CONTAINER_SHELL: &str =
     "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
 
 impl DockerTarget {
+    /// The PHP to run in the container: the interpreter path, or `php`.
+    #[must_use]
+    pub fn php(&self) -> &str {
+        let path = self.php_path.trim();
+        if path.is_empty() { "php" } else { path }
+    }
+
+    /// `compose` with the `-f` of every configuration file: what a Compose command starts with.
+    #[must_use]
+    pub fn compose_words(&self) -> Vec<String> {
+        compose_words(&self.config_files)
+    }
+
     /// The words after `docker` that start an interactive shell in the container, in the project
     /// folder `directory` of this system: `exec` for a service or container that runs, `run --rm`
     /// for a stopped service or an image (PHPR starts no long-lived containers).
@@ -47,27 +68,48 @@ impl DockerTarget {
         if !self.workdir.starts_with('/') {
             return Err("the folder of the project in the container is not set".to_owned());
         }
-        let mut words: Vec<&str> = match (self.kind, running) {
-            (DockerKind::Service, true) => vec!["compose", "exec"],
-            (DockerKind::Service, false) => vec!["compose", "run", "--rm"],
-            (DockerKind::Container, true) => vec!["exec", "-it"],
+        let mut words: Vec<String> = match (self.kind, running) {
+            (DockerKind::Service, true) => {
+                let mut words = self.compose_words();
+                words.push("exec".to_owned());
+                words
+            }
+            (DockerKind::Service, false) => {
+                let mut words = self.compose_words();
+                words.extend(["run", "--rm"].map(str::to_owned));
+                words
+            }
+            (DockerKind::Container, true) => vec!["exec".to_owned(), "-it".to_owned()],
             (DockerKind::Container, false) => {
                 return Err("the container is not running: start it first".to_owned());
             }
-            (DockerKind::Image, _) => vec!["run", "--rm", "-it"],
+            (DockerKind::Image, _) => ["run", "--rm", "-it"].map(str::to_owned).to_vec(),
         };
-        let mount;
         if self.kind == DockerKind::Image {
             let source = WslPath::parse(directory).map_or_else(
                 || directory.to_string_lossy().into_owned(),
                 |wsl| wsl.linux_path().to_owned(),
             );
-            mount = format!("{source}:{}", self.workdir);
-            words.extend(["-v", &mount]);
+            words.extend(["-v".to_owned(), format!("{source}:{}", self.workdir)]);
         }
-        words.extend(["-w", &self.workdir, &self.name, "sh", "-c", CONTAINER_SHELL]);
-        Ok(words.into_iter().map(str::to_owned).collect())
+        for (name, value) in &self.environment {
+            words.extend(["-e".to_owned(), format!("{name}={value}")]);
+        }
+        words.extend(
+            ["-w", &self.workdir, &self.name, "sh", "-c", CONTAINER_SHELL].map(str::to_owned),
+        );
+        Ok(words)
     }
+}
+
+/// `compose` followed by `-f file` for each of the configuration files.
+#[must_use]
+pub(crate) fn compose_words(config_files: &[String]) -> Vec<String> {
+    let mut words = vec!["compose".to_owned()];
+    for file in config_files {
+        words.extend(["-f".to_owned(), file.clone()]);
+    }
+    words
 }
 
 /// A path with `/` only, without a trailing `/`.
@@ -208,11 +250,26 @@ impl DockerRun {
         let cwd = self.cwd.as_str();
         let mut words: Vec<OsString> = Vec::new();
         let mut push = |word: &str| words.push(OsString::from(word));
-        let (verb, name): (&[&str], &str) = match (self.target.kind, self.running) {
-            (DockerKind::Service, true) => (&["compose", "exec", "-T"], &self.target.name),
-            (DockerKind::Service, false) => (&["compose", "run", "--rm", "-T"], &self.target.name),
-            (DockerKind::Container, _) => (&["exec"], &self.target.name),
-            (DockerKind::Image, _) => (&["run", "--rm"], &self.target.name),
+        let compose = self.target.compose_words();
+        let (verb, name): (Vec<&str>, &str) = match (self.target.kind, self.running) {
+            (DockerKind::Service, true) => (
+                compose
+                    .iter()
+                    .map(String::as_str)
+                    .chain(["exec", "-T"])
+                    .collect(),
+                &self.target.name,
+            ),
+            (DockerKind::Service, false) => (
+                compose
+                    .iter()
+                    .map(String::as_str)
+                    .chain(["run", "--rm", "-T"])
+                    .collect(),
+                &self.target.name,
+            ),
+            (DockerKind::Container, _) => (vec!["exec"], &self.target.name),
+            (DockerKind::Image, _) => (vec!["run", "--rm"], &self.target.name),
         };
         for word in verb {
             push(word);
@@ -227,7 +284,7 @@ impl DockerRun {
         }
         push("-w");
         push(cwd);
-        for (key, value) in variables {
+        for (key, value) in self.target.environment.iter().chain(variables) {
             push("-e");
             push(&format!("{key}={value}"));
         }
@@ -263,6 +320,44 @@ mod tests {
         );
         assert_eq!(map.to_local("/application/a.php"), None);
         assert_eq!(map.to_local("/usr/share/php/x.php"), None);
+    }
+
+    #[test]
+    fn compose_words_name_every_file() {
+        assert_eq!(compose_words(&[]), ["compose"]);
+        assert_eq!(
+            compose_words(&["a.yml".to_owned(), "b.yml".to_owned()]),
+            ["compose", "-f", "a.yml", "-f", "b.yml"]
+        );
+        let target = DockerTarget::default();
+        assert_eq!(target.php(), "php");
+        let target = DockerTarget {
+            php_path: " /opt/php ".to_owned(),
+            ..DockerTarget::default()
+        };
+        assert_eq!(target.php(), "/opt/php");
+    }
+
+    #[test]
+    fn a_shell_in_the_container_gets_the_files_and_the_variables() {
+        let target = DockerTarget {
+            kind: DockerKind::Service,
+            name: "web".to_owned(),
+            workdir: "/app".to_owned(),
+            config_files: vec!["dev.yml".to_owned()],
+            environment: vec![("K".to_owned(), "v".to_owned())],
+            php_path: String::new(),
+        };
+        let words = target.shell_words(true, Path::new("/work/shop")).unwrap();
+        assert_eq!(
+            &words[..7],
+            ["compose", "-f", "dev.yml", "exec", "-e", "K=v", "-w"]
+        );
+        let words = target.shell_words(false, Path::new("/work/shop")).unwrap();
+        assert_eq!(
+            &words[..6],
+            ["compose", "-f", "dev.yml", "run", "--rm", "-e"]
+        );
     }
 
     #[test]

@@ -1112,6 +1112,7 @@ mod tests {
             kind: DockerKind::Service,
             name: "web".to_owned(),
             workdir: "/app".to_owned(),
+            ..Default::default()
         };
         let message = missing_xdebug_message(&target);
         assert!(

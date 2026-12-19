@@ -43,7 +43,14 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
   the Compose file of the project folder) and `Container` (a running container; PHPR only, PhpStorm
   has none), the name typed or taken from the names Docker lists, `OK` adds the interpreter as
   `Docker Compose: web` (for all projects, `Visible only for this project` is off as in PhpStorm).
-  `Configuration files`, `Environment variables` and `PHP interpreter path` are #478.
+  Below the name (#478): `Configuration files` (Docker Compose only, above the service as in
+  PhpStorm; the files separated by `;`, relative to the project folder or absolute; the services
+  are listed from them, asked again when `Tab` leaves the field), `Environment variables`
+  (`NAME=value;NAME2=value2`, given to every command in the container with `-e`; PhpStorm opens
+  an editor dialog for them) and `PHP interpreter path` (`php`; used for Run, tests, `Test` and
+  Debug). `Tab` goes through the fields, a click chooses one. The detail pane of a Docker
+  interpreter in `CLI Interpreters` lists them and has `Configure...`, which opens the dialog
+  again for that interpreter (`OK` changes it, its name stays).
 - A container saved before the named interpreters (the `Docker` page of #391/#458, which is gone)
   appears as an interpreter that only its project sees and is chosen, when the dialog opens; `OK`
   writes it.
@@ -93,7 +100,7 @@ from a file of the project: a cloned repository must not choose a program PHPR s
   containers and uses paths like `\\docker.ij\<container id>@\`.
 - Deviations (intentional): `+ Local` and `+ Remote...` are two buttons; the interpreter of a
   project is chosen with chips on the `PHP` page, not a drop-down; `Container` is an extra type;
-  `Configuration files`, `Environment variables` and the interpreter path are #478; `WSL` and
+  the environment is one field with `;`, not an editor dialog; `WSL` and
   `SSH`, `Vagrant`, `DDEV` are not offered (WSL projects run in their distribution, ADR 0003).
 
 ## Not there yet

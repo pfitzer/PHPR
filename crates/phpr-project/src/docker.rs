@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::docker_run::{DockerKind, DockerTarget, host_path};
+use crate::docker_run::{DockerKind, DockerTarget, compose_words, host_path};
 use crate::location::{Location, WslPath};
 use crate::wsl_shell::{self, NOT_FOUND, is_shell_noise};
 
@@ -162,6 +162,12 @@ impl Docker {
 
     /// Runs `docker args` (in `directory`) and returns its standard output.
     fn ask(&self, directory: Option<&Path>, args: &[&str]) -> Result<String, DockerError> {
+        let words: Vec<String> = args.iter().map(|&word| word.to_owned()).collect();
+        self.ask_words(directory, &words)
+    }
+
+    /// Like `ask` for words that are not all known at compile time.
+    fn ask_words(&self, directory: Option<&Path>, args: &[String]) -> Result<String, DockerError> {
         let mut command = self.command(directory, args.iter());
         command
             .stdin(Stdio::null())
@@ -215,7 +221,10 @@ impl Docker {
             .filter(|line| !is_shell_noise(line) && !line.starts_with(wsl_shell::PROGRAM_MARK))
             .collect::<Vec<_>>()
             .join("\n");
-        Err(classify(&stderr, args.first() == Some(&"compose")))
+        Err(classify(
+            &stderr,
+            args.first().map(String::as_str) == Some("compose"),
+        ))
     }
 
     /// The services of the Compose file in `directory`.
@@ -223,7 +232,22 @@ impl Docker {
     /// # Errors
     /// [`DockerError::NoCompose`] without a Compose file, and the errors of every question.
     pub fn services(&self, directory: &Path) -> Result<Vec<String>, DockerError> {
-        self.ask(Some(directory), &["compose", "config", "--services"])
+        self.services_in(directory, &[])
+    }
+
+    /// The services of the Compose files `config_files` (`-f`), or of the files Compose finds in
+    /// `directory` if there are none.
+    ///
+    /// # Errors
+    /// As [`services`](Self::services).
+    pub fn services_in(
+        &self,
+        directory: &Path,
+        config_files: &[String],
+    ) -> Result<Vec<String>, DockerError> {
+        let mut words = compose_words(config_files);
+        words.extend(["config", "--services"].map(str::to_owned));
+        self.ask_words(Some(directory), &words)
             .map(|output| parse_services(&output))
     }
 
@@ -250,12 +274,12 @@ impl Docker {
     /// The errors of every question.
     pub fn is_running(&self, directory: &Path, target: &DockerTarget) -> Result<bool, DockerError> {
         match target.kind {
-            DockerKind::Service => self
-                .ask(
-                    Some(directory),
-                    &["compose", "ps", "--status", "running", "--services"],
-                )
-                .map(|output| parse_services(&output).contains(&target.name)),
+            DockerKind::Service => {
+                let mut words = target.compose_words();
+                words.extend(["ps", "--status", "running", "--services"].map(str::to_owned));
+                self.ask_words(Some(directory), &words)
+                    .map(|output| parse_services(&output).contains(&target.name))
+            }
             DockerKind::Container => {
                 match self.ask(
                     None,
@@ -298,7 +322,9 @@ impl Docker {
     ) -> Result<MountCheck, DockerError> {
         let mounts = match target.kind {
             DockerKind::Service => {
-                let json = self.ask(Some(directory), &["compose", "config", "--format", "json"])?;
+                let mut words = target.compose_words();
+                words.extend(["config", "--format", "json"].map(str::to_owned));
+                let json = self.ask_words(Some(directory), &words)?;
                 parse_compose_mounts(&json, &target.name)
             }
             DockerKind::Container => {
