@@ -2929,6 +2929,36 @@
       "description": "Copy the selected table with its rows under another name (PhpStorm: Copy/Paste)"
     },
     {
+      "id": "PHPR.DataSource.Level1",
+      "group": "Database",
+      "text": "Level 1",
+      "description": "How much of the schemas the tree reads (PhpStorm: Introspection Level)"
+    },
+    {
+      "id": "PHPR.DataSource.Level2",
+      "group": "Database",
+      "text": "Level 2",
+      "description": "How much of the schemas the tree reads (PhpStorm: Introspection Level)"
+    },
+    {
+      "id": "PHPR.DataSource.Level3",
+      "group": "Database",
+      "text": "Level 3",
+      "description": "How much of the schemas the tree reads (PhpStorm: Introspection Level)"
+    },
+    {
+      "id": "PHPR.DataSource.Statistics",
+      "group": "Database",
+      "text": "Introspection Statistics",
+      "description": "How long the reads of the selected data source took (PhpStorm: Diagnostics)"
+    },
+    {
+      "id": "PHPR.DataSource.Errors",
+      "group": "Database",
+      "text": "Show Introspection Errors",
+      "description": "The reads of the selected data source that failed (PhpStorm: Diagnostics)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

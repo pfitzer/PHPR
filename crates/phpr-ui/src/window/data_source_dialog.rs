@@ -100,6 +100,8 @@ pub(super) struct DataSourceDialog {
     tab: DialogTab,
     /// The schemas to show (the `Schemas` tab).
     selection: SchemaSelection,
+    /// How much of them is read (set from the menu of the tree, kept here).
+    introspection: phpr_db::IntrospectionLevel,
     /// The schemas of the server, once they were read (or why not).
     listed: Option<Result<Vec<String>, String>>,
     listing: bool,
@@ -165,6 +167,7 @@ impl DataSourceDialog {
                 .clone()
                 .filter(|_| self.kind.is_server()),
             schemas: self.selection.clone(),
+            introspection: self.introspection,
         };
         source.validate()?;
         Ok(source)
@@ -392,6 +395,7 @@ impl MainWindow {
             focused: Field::Name,
             tab: DialogTab::General,
             selection: source.schemas.clone(),
+            introspection: source.introspection,
             listed: None,
             listing: false,
             schema_filter: TextField::new(),
@@ -444,9 +448,13 @@ impl MainWindow {
                         SchemaRequest::Tables { schema, .. } => {
                             Loaded::Tables(phpr_db::tables(&source, password, &schema)?)
                         }
-                        SchemaRequest::Details { schema, table, .. } => Loaded::Details(
-                            phpr_db::table_details(&source, password, &schema, &table)?,
-                        ),
+                        SchemaRequest::Details { schema, table, .. } => {
+                            Loaded::Details(if source.introspection.number() >= 3 {
+                                phpr_db::table_details(&source, password, &schema, &table)?
+                            } else {
+                                phpr_db::table_columns(&source, password, &schema, &table)?
+                            })
+                        }
                     })
                 })
                 .await;

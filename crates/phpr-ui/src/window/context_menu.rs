@@ -65,7 +65,12 @@ const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
 pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 19] = [
+const DATABASE_ACTIONS: [&str; 24] = [
+    "PHPR.DataSource.Level1",
+    "PHPR.DataSource.Level2",
+    "PHPR.DataSource.Level3",
+    "PHPR.DataSource.Statistics",
+    "PHPR.DataSource.Errors",
     "PHPR.DataSource.Export",
     "PHPR.DataSource.Import",
     "PHPR.DataSource.CopyTable",
@@ -525,6 +530,42 @@ fn data_source_new_menu(detected: usize) -> MainMenu {
     }
 }
 
+/// `Introspection Level >`: how much of the schemas the tree reads.
+fn introspection_menu() -> MenuItem {
+    submenu(
+        "DataSourceIntrospection",
+        "Introspection Level",
+        'I',
+        vec![
+            action("PHPR.DataSource.Level1"),
+            action("PHPR.DataSource.Level2"),
+            action("PHPR.DataSource.Level3"),
+        ],
+    )
+}
+
+/// The entries of `Introspection Level` worded after the levels, the current one marked.
+fn level_texts(current: phpr_db::IntrospectionLevel) -> Vec<(ActionId, String)> {
+    [
+        (1, "Level 1: names"),
+        (2, "Level 2: columns"),
+        (3, "Level 3: everything"),
+    ]
+    .into_iter()
+    .map(|(number, text)| {
+        let mark = if current.number() == number {
+            "\u{2713} "
+        } else {
+            "   "
+        };
+        (
+            ActionId::new(&format!("PHPR.DataSource.Level{number}")),
+            format!("{mark}{text}"),
+        )
+    })
+    .collect()
+}
+
 /// The menu of a data source.
 fn data_source_menu() -> MainMenu {
     MainMenu {
@@ -537,6 +578,16 @@ fn data_source_menu() -> MainMenu {
                 MenuItem::Separator,
                 action("PHPR.DataSource.Refresh"),
                 action("PHPR.DataSource.Properties"),
+                introspection_menu(),
+                submenu(
+                    "DataSourceDiagnostics",
+                    "Diagnostics",
+                    'D',
+                    vec![
+                        action("PHPR.DataSource.Statistics"),
+                        action("PHPR.DataSource.Errors"),
+                    ],
+                ),
                 MenuItem::Separator,
                 action("$Delete"),
             ],
@@ -601,6 +652,9 @@ fn data_source_node_menu(
         ));
     }
     items.push(action("PHPR.DataSource.Refresh"));
+    if schema {
+        items.push(introspection_menu());
+    }
     if object.is_some() && can_rename {
         items.push(action("RenameElement"));
     }
@@ -991,6 +1045,14 @@ impl MainWindow {
                 (ActionId::new("RenameElement"), "Rename..."),
             ],
         });
+        let level = self
+            .data_source_key(cx)
+            .map(|key| self.session.data_sources(&key))
+            .and_then(|sources| sources.into_iter().find(|known| known.id == id))
+            .map(|source| source.introspection);
+        if let (Some(menu), Some(level)) = (&mut self.context_menu, level) {
+            menu.named = level_texts(level);
+        }
         cx.notify();
     }
 
@@ -1478,6 +1540,7 @@ impl MainWindow {
                         self.database.update(cx, |view, cx| view.refresh(&id, cx))
                     }
                     "$Copy" => cx.write_to_clipboard(ClipboardItem::new_string(name)),
+                    other if self.perform_database_setting(&id, other, cx) => {}
                     other => {
                         tracing::debug!(action = other, "data source menu entry without behavior");
                     }
@@ -1493,6 +1556,7 @@ impl MainWindow {
                         self.database.update(cx, |view, cx| view.refresh(&id, cx))
                     }
                     "$Delete" => self.remove_data_source(&id, cx),
+                    other if self.perform_database_setting(&id, other, cx) => {}
                     other => {
                         tracing::debug!(action = other, "data source menu entry without behavior");
                     }

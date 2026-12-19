@@ -5821,6 +5821,99 @@ fn tables_are_imported_and_copied(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_introspection_level_limits_what_the_tree_reads_and_diagnostics_tell_how_it_went(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::start(cx, "levels", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("levels.sqlite");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE customer (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+             CREATE INDEX customer_email ON customer (email);",
+        )
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Levels");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    let visible = |ui: &Ui| database.read_with(&ui.cx, |v, _| v.visible());
+    let open = |ui: &mut Ui, label: &str| {
+        let label = label.to_owned();
+        ui.cx.update(|_, cx| {
+            database.update(cx, |v, cx| {
+                v.select_label(&label, cx);
+                v.toggle_selected(cx);
+            });
+        });
+    };
+    open(&mut ui, "Levels");
+    ui.wait("the schemas", |ui| {
+        visible(ui).contains(&"  main".to_owned())
+    });
+    open(&mut ui, "main");
+    open(&mut ui, "tables");
+    ui.wait("the tables", |ui| {
+        visible(ui).contains(&"      customer".to_owned())
+    });
+    open(&mut ui, "customer");
+    ui.wait("everything", |ui| {
+        visible(ui).contains(&"        indexes".to_owned())
+    });
+    let all = visible(&ui);
+    assert!(
+        all.contains(&"        columns".to_owned()) && all.contains(&"        keys".to_owned())
+    );
+    // How the reads went.
+    let statistics = database.read_with(&ui.cx, |v, _| v.statistics(&id));
+    assert!(statistics.contains("reads in"), "{statistics}");
+    assert!(database.read_with(&ui.cx, |v, _| v.errors(&id)).is_empty());
+
+    // Level 2: the columns, no keys and indexes.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_database_setting(&id, "PHPR.DataSource.Level2", cx);
+        });
+    });
+    ui.wait("the columns", |ui| {
+        let rows = visible(ui);
+        rows.contains(&"        columns".to_owned())
+            && !rows.contains(&"        keys".to_owned())
+            && !rows.contains(&"        indexes".to_owned())
+    });
+    // Level 1: a table has nothing below it.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_database_setting(&id, "PHPR.DataSource.Level1", cx);
+        });
+    });
+    ui.wait("the names", |ui| {
+        let rows = visible(ui);
+        rows.contains(&"      customer".to_owned()) && !rows.contains(&"        columns".to_owned())
+    });
+    // The level is kept with the data source.
+    let key = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.data_source_key(cx))
+        .unwrap();
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.data_sources(&key));
+    assert_eq!(saved[0].introspection, phpr_db::IntrospectionLevel::Names);
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,

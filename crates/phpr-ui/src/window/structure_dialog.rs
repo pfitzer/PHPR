@@ -116,6 +116,67 @@ impl MainWindow {
             .map(|known| known.kind)
     }
 
+    /// `Introspection Level` and `Diagnostics` of a data source. Returns whether `action` is one.
+    pub(super) fn perform_database_setting(
+        &mut self,
+        id: &str,
+        action: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let level = match action {
+            "PHPR.DataSource.Level1" => Some(1),
+            "PHPR.DataSource.Level2" => Some(2),
+            "PHPR.DataSource.Level3" => Some(3),
+            _ => None,
+        };
+        if let Some(number) = level {
+            self.set_introspection_level(id, phpr_db::IntrospectionLevel::from_number(number), cx);
+            return true;
+        }
+        match action {
+            "PHPR.DataSource.Statistics" => {
+                let text = self.database.read(cx).statistics(id);
+                self.show_message(text, cx);
+                true
+            }
+            "PHPR.DataSource.Errors" => {
+                let errors = self.database.read(cx).errors(id);
+                let text = if errors.is_empty() {
+                    "No read failed".to_owned()
+                } else {
+                    errors.join("; ")
+                };
+                self.show_message(text, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Chooses how much of a data source the tree reads, and reads it again.
+    fn set_introspection_level(
+        &mut self,
+        id: &str,
+        level: phpr_db::IntrospectionLevel,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.data_source_key(cx) else {
+            return;
+        };
+        let mut sources = self.session.data_sources(&key);
+        let Some(source) = sources.iter_mut().find(|known| known.id == id) else {
+            return;
+        };
+        if source.introspection == level {
+            return;
+        }
+        source.introspection = level;
+        self.session.set_data_sources(key, &sources);
+        self.session.save();
+        self.refresh_data_sources(cx);
+        self.database.update(cx, |view, cx| view.refresh(id, cx));
+    }
+
     /// Opens the dialog for `action` on `object` of a data source.
     pub(super) fn open_structure_dialog(
         &mut self,
