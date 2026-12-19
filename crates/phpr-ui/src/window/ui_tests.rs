@@ -8671,6 +8671,83 @@ fn the_docker_page_finds_the_folder_tests_php_and_saves_the_container(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn the_php_page_offers_docker_and_shares_the_container_with_the_docker_page(
+    cx: &mut TestAppContext,
+) {
+    use phpr_project::{DockerKind, DockerTarget};
+
+    use crate::session::Tool;
+
+    let mut ui = Ui::start(
+        cx,
+        "settings php docker",
+        "one
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    open_settings(&mut ui);
+    // On the PHP page a container is chosen without visiting the Docker page.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.type_docker(None, "", "", "phpr-no-such-docker");
+            dialog.type_path(Tool::Php, true, "");
+            this.choose_settings_docker_kind(Some(DockerKind::Service), cx);
+        });
+    });
+    ui.cx
+        .simulate_resize(size(px(1000.0), px(crate::metrics::WINDOW_MIN_SIZE.1)));
+    ui.cx.run_until_parked();
+    assert!(
+        ui.cx.debug_bounds("settings-field-name").is_some(),
+        "the PHP page shows the name of the service"
+    );
+    // The keyboard types into the name there, and `OK` saves it with the project.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, _| {
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.type_path(Tool::Php, true, "");
+            dialog.type_docker_name("web");
+        });
+    });
+    ui.keys("enter");
+    let key = phpr_project::project_key(&ui.dir);
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.docker_target(&key));
+    assert_eq!(
+        saved,
+        Some(DockerTarget {
+            kind: DockerKind::Service,
+            name: "web".to_owned(),
+            workdir: String::new(),
+        })
+    );
+    // After a restart the PHP page shows the saved container again.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, _| {
+            this.settings_dialog
+                .as_mut()
+                .unwrap()
+                .type_path(Tool::Php, true, "");
+        });
+    });
+    ui.cx
+        .simulate_resize(size(px(1001.0), px(crate::metrics::WINDOW_MIN_SIZE.1)));
+    ui.cx.run_until_parked();
+    assert!(ui.cx.debug_bounds("settings-field-name").is_some());
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.settings_dialog.as_ref().unwrap().docker_name()
+        }),
+        "web"
+    );
+}
+
+#[gpui_kit::test]
 fn the_docker_test_names_a_docker_that_is_not_installed(cx: &mut TestAppContext) {
     use phpr_project::DockerKind;
 
