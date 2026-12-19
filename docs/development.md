@@ -108,6 +108,23 @@ macOS is not part of the CI matrix for now: the hosted macOS runners queued for 
 `macos-latest` matrix to the `clippy` and `test` jobs once macOS support becomes a goal.
 
 
+## Website
+
+The website (GitHub Pages) is built by `scripts/build-site.py`, which holds the text; the style and
+the screenshots are in `site/`. `.github/workflows/pages.yml` deploys it from `main`.
+
+```
+python3 scripts/site-screenshots.py          # needs Docker, target/debug/phpr and phpantom_lsp
+python3 scripts/site-screenshots.py rename   # single pictures
+python3 scripts/build-site.py                # into target/site
+```
+
+The pictures are taken in a container with a virtual X server, so they are the same on every
+machine and contain only the sample project. Retake them after visible changes of the UI and look
+at them: a step that no longer works still gives a picture. A new feature gets a picture in
+`site-screenshots.py` and an entry in `build-site.py`; the build fails if one of them is missing.
+The image of the container needs a glibc that is at least as new as the one `phpr` was built with.
+
 ## Third-party notices
 
 `THIRD_PARTY_NOTICES.md` is generated. CI verifies that generation succeeds, i.e. that every dependency
