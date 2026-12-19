@@ -91,6 +91,7 @@ impl DockerPick {
             kind: self.kind,
             name: source.name.clone(),
             workdir: workdir.to_owned(),
+            ..Default::default()
         })
     }
 }

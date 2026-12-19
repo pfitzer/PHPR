@@ -9,7 +9,10 @@ use gpui_kit::gpui::{
 use phpr_project::{Docker, DockerKind};
 use phpr_settings::{PhpInterpreterEntry, PhpInterpreterKind};
 
-use super::interpreters::{Cli, CliField, Remote, kind_noun, kind_title, project_kind};
+use super::interpreters::{
+    Cli, CliField, Remote, RemoteField, join_environment, join_files, kind_noun, kind_title,
+    project_kind,
+};
 use super::{Focus, MainWindow, Scope, SettingsDialog, color};
 use crate::text_field::{FieldKey, TextField};
 
@@ -26,8 +29,13 @@ impl SettingsDialog {
             .map(|index| self.interp.all[index].clone());
         self.interp.chosen = entry.as_ref().map(|entry| entry.name.clone());
         match entry.map(|entry| entry.kind) {
-            Some(PhpInterpreterKind::Docker { kind, name }) => {
-                self.docker.use_container(Some((project_kind(kind), name)));
+            Some(PhpInterpreterKind::Docker {
+                kind,
+                name,
+                options,
+            }) => {
+                self.docker
+                    .use_container(Some((project_kind(kind), name, options)));
             }
             Some(PhpInterpreterKind::Local { path }) => {
                 self.docker.use_container(None);
@@ -92,6 +100,16 @@ impl SettingsDialog {
         if let Some(remote) = self.interp.cli.as_mut().and_then(|cli| cli.remote.as_mut()) {
             remote.name = TextField::with_text(name);
             remote.program = Some(program.to_owned());
+        }
+    }
+
+    /// Types the options in `Configure Remote PHP Interpreter`, for tests.
+    #[cfg(test)]
+    pub(in crate::window) fn type_remote_options(&mut self, files: &str, env: &str, php: &str) {
+        if let Some(remote) = self.interp.cli.as_mut().and_then(|cli| cli.remote.as_mut()) {
+            remote.config_files = TextField::with_text(files);
+            remote.environment = TextField::with_text(env);
+            remote.php_path = TextField::with_text(php);
         }
     }
 
@@ -287,6 +305,36 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// `Configure...`: opens `Configure Remote PHP Interpreter` for the selected Docker
+    /// interpreter, to change its container and how PHP is started in it.
+    pub(in crate::window) fn configure_interpreter(&mut self, cx: &mut Context<Self>) {
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.commit_cli();
+            let selected = dialog.interp.cli.as_ref().and_then(|cli| cli.selected);
+            let entry = selected.and_then(|index| Some((index, dialog.interp.all.get(index)?)));
+            if let Some((
+                index,
+                PhpInterpreterEntry {
+                    kind:
+                        PhpInterpreterKind::Docker {
+                            kind,
+                            name,
+                            options,
+                        },
+                    ..
+                },
+            )) = entry
+            {
+                let remote = Remote::editing(index, project_kind(*kind), name, options);
+                if let Some(cli) = &mut dialog.interp.cli {
+                    cli.remote = Some(remote);
+                }
+            }
+        }
+        self.load_remote_sources(cx);
+        cx.notify();
+    }
+
     /// A type of `Configure Remote PHP Interpreter`.
     pub(in crate::window) fn choose_remote_kind(
         &mut self,
@@ -315,10 +363,19 @@ impl MainWindow {
     pub(in crate::window) fn confirm_remote_interpreter(&mut self, cx: &mut Context<Self>) {
         if let Some(dialog) = &mut self.settings_dialog
             && let Some(cli) = &mut dialog.interp.cli
-            && let Some((name, kind)) = cli.remote.as_ref().and_then(Remote::result)
+            && let Some(remote) = &cli.remote
+            && let Some((name, kind)) = remote.result()
         {
+            let editing = remote.editing;
             cli.remote = None;
-            let index = dialog.interp.add(&name, kind);
+            let index = match editing {
+                // The name of an interpreter that is changed stays, as a project may use it.
+                Some(index) if index < dialog.interp.all.len() => {
+                    dialog.interp.all[index].kind = kind;
+                    index
+                }
+                _ => dialog.interp.add(&name, kind),
+            };
             dialog.select_in_cli(Some(index));
         }
         cx.notify();
@@ -352,7 +409,7 @@ impl MainWindow {
             return;
         };
         remote.generation += 1;
-        let (generation, kind) = (remote.generation, remote.kind);
+        let (generation, kind, files) = (remote.generation, remote.kind, remote.files());
         let docker = Docker::for_directory(&project);
         let docker = match &remote.program {
             Some(program) => docker.with_program(program),
@@ -362,7 +419,7 @@ impl MainWindow {
             let answer = cx
                 .background_spawn(async move {
                     match kind {
-                        DockerKind::Service => docker.services(&project),
+                        DockerKind::Service => docker.services_in(&project, &files),
                         DockerKind::Container => docker.containers().map(|containers| {
                             containers
                                 .into_iter()
@@ -411,7 +468,18 @@ impl MainWindow {
             "escape" => self.cancel_cli_interpreters(cx),
             "enter" if !event.is_held && remote_open => self.confirm_remote_interpreter(cx),
             "enter" if !event.is_held => self.confirm_cli_interpreters(cx),
-            "tab" if !remote_open => {
+            "tab" if remote_open => {
+                let mut reload = false;
+                if let Some(remote) = self.remote_mut() {
+                    // The services depend on the files: ask again when they were typed.
+                    reload = remote.field == RemoteField::ConfigFiles;
+                    remote.next_field();
+                }
+                if reload {
+                    self.load_remote_sources(cx);
+                }
+            }
+            "tab" => {
                 if let Some(dialog) = &mut self.settings_dialog
                     && let Some(cli) = &mut dialog.interp.cli
                 {
@@ -429,7 +497,7 @@ impl MainWindow {
                     return;
                 };
                 let field = match cli.remote.as_mut() {
-                    Some(remote) => Some(&mut remote.name),
+                    Some(remote) => Some(remote.active_field()),
                     None => cli.active_field(&dialog.interp),
                 };
                 if let Some(field) = field {
@@ -579,16 +647,53 @@ impl MainWindow {
                                 "empty: php as it is found",
                             )));
                     }
-                    PhpInterpreterKind::Docker { kind, name } => {
+                    PhpInterpreterKind::Docker {
+                        kind,
+                        name,
+                        options,
+                    } => {
                         let kind = project_kind(*kind);
-                        detail = detail.child(div().text_color(muted).child(SharedString::from(
-                            format!(
-                                "{} {}: {name}. The folder in the container is set on the PHP \
-                                 page, per project.",
-                                kind_title(kind),
-                                kind_noun(kind).to_lowercase()
+                        let mut lines = vec![format!(
+                            "{} {}: {name}.",
+                            kind_title(kind),
+                            kind_noun(kind).to_lowercase()
+                        )];
+                        if !options.config_files.is_empty() {
+                            lines.push(format!(
+                                "Configuration files: {}",
+                                join_files(&options.config_files)
+                            ));
+                        }
+                        if !options.environment.is_empty() {
+                            lines.push(format!(
+                                "Environment variables: {}",
+                                join_environment(&options.environment)
+                            ));
+                        }
+                        lines.push(format!(
+                            "PHP interpreter path: {}",
+                            if options.php_path.is_empty() {
+                                "php"
+                            } else {
+                                &options.php_path
+                            }
+                        ));
+                        lines.push(
+                            "The folder in the container is set on the PHP page, per project."
+                                .to_owned(),
+                        );
+                        detail =
+                            detail.children(lines.into_iter().map(|line| {
+                                div().text_color(muted).child(SharedString::from(line))
+                            }));
+                        detail = detail.child(
+                            div().flex().flex_row().child(
+                                self.settings_button("cli-configure", "Configure...", false, true)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.configure_interpreter(cx);
+                                    })),
                             ),
-                        )));
+                        );
                     }
                 }
             }
@@ -754,23 +859,69 @@ impl MainWindow {
                     .child(kind_title(kind)),
             );
         }
+        // A field with its label; a click gives it the keyboard.
+        let field = |id: &'static str,
+                     label: String,
+                     text: &TextField,
+                     which: RemoteField,
+                     placeholder: &str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(div().text_color(muted).child(SharedString::from(label)))
+                .child(
+                    div()
+                        .id(id)
+                        .flex()
+                        .flex_row()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if let Some(remote) = this.remote_mut() {
+                                remote.field = which;
+                                cx.notify();
+                            }
+                        }))
+                        .child(self.settings_field(text, remote.field == which, placeholder)),
+                )
+        };
         let mut body = div()
             .flex()
             .flex_col()
             .gap(px(10.0))
             .p(px(14.0))
-            .child(kinds)
-            .child(
-                div()
-                    .text_color(muted)
-                    .child(SharedString::from(format!("{}:", kind_noun(remote.kind)))),
-            )
-            .child(div().flex().flex_row().child(self.settings_field(
+            .child(kinds);
+        if remote.kind == DockerKind::Service {
+            body = body.child(field(
+                "remote-files",
+                "Configuration files (separated by ;):".to_owned(),
+                &remote.config_files,
+                RemoteField::ConfigFiles,
+                "Configuration files",
+            ));
+        }
+        body = body
+            .child(field(
+                "remote-name",
+                format!("{}:", kind_noun(remote.kind)),
                 &remote.name,
-                true,
+                RemoteField::Name,
                 "Docker name",
-            )))
-            .child(chips);
+            ))
+            .child(chips)
+            .child(field(
+                "remote-env",
+                "Environment variables (NAME=value, separated by ;):".to_owned(),
+                &remote.environment,
+                RemoteField::Environment,
+                "Environment variables",
+            ))
+            .child(field(
+                "remote-php",
+                "PHP interpreter path:".to_owned(),
+                &remote.php_path,
+                RemoteField::PhpPath,
+                "PHP interpreter path",
+            ));
         if dialog.project.is_none() {
             body = body.child(
                 div()

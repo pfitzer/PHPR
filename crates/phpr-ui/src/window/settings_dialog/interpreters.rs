@@ -5,7 +5,7 @@
 //! tests and Debug read what they read before.
 
 use phpr_project::DockerKind;
-use phpr_settings::{PhpInterpreterEntry, PhpInterpreterKind};
+use phpr_settings::{DockerOptions, EnvironmentVariable, PhpInterpreterEntry, PhpInterpreterKind};
 
 use crate::text_field::TextField;
 
@@ -244,12 +244,35 @@ impl Cli {
     }
 }
 
-/// The dialog `Configure Remote PHP Interpreter`: the type and the name of the container.
+/// Which text field of `Configure Remote PHP Interpreter` has the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RemoteField {
+    /// The service, image or container.
+    Name,
+    /// `Configuration files:` (Docker Compose only).
+    ConfigFiles,
+    /// `Environment variables:`.
+    Environment,
+    /// `PHP interpreter path:`.
+    PhpPath,
+}
+
+/// The dialog `Configure Remote PHP Interpreter`: the type, the name of the container and how PHP
+/// is started in it.
 pub(super) struct Remote {
     /// `Docker Compose`, `Docker` or `Container`.
     pub(super) kind: DockerKind,
     /// The service, image or container.
     pub(super) name: TextField,
+    /// `Configuration files:`, separated by `;`.
+    pub(super) config_files: TextField,
+    /// `Environment variables:` as `NAME=value;NAME2=value2`.
+    pub(super) environment: TextField,
+    /// `PHP interpreter path:`.
+    pub(super) php_path: TextField,
+    pub(super) field: RemoteField,
+    /// The position of the interpreter that `OK` changes; `None` adds a new one.
+    pub(super) editing: Option<usize>,
     /// The names Docker lists for `kind`; `None` until it answered.
     pub(super) sources: Option<Vec<String>>,
     /// What went wrong when asking Docker.
@@ -265,6 +288,11 @@ impl Remote {
         Remote {
             kind: DockerKind::Service,
             name: TextField::new(),
+            config_files: TextField::new(),
+            environment: TextField::new(),
+            php_path: TextField::with_text("php"),
+            field: RemoteField::Name,
+            editing: None,
             sources: None,
             problem: None,
             generation: 0,
@@ -272,7 +300,75 @@ impl Remote {
         }
     }
 
-    /// The interpreter that `OK` adds, with its default name (`Docker Compose: web`); none while
+    /// The dialog for an interpreter that exists (`Configure...`).
+    pub(super) fn editing(
+        index: usize,
+        kind: DockerKind,
+        name: &str,
+        options: &DockerOptions,
+    ) -> Remote {
+        let mut remote = Remote::new();
+        remote.kind = kind;
+        remote.name = TextField::with_text(name);
+        remote.config_files = TextField::with_text(&join_files(&options.config_files));
+        remote.environment = TextField::with_text(&join_environment(&options.environment));
+        remote.php_path = TextField::with_text(if options.php_path.is_empty() {
+            "php"
+        } else {
+            &options.php_path
+        });
+        remote.editing = Some(index);
+        remote
+    }
+
+    /// The field that has the keyboard; `Configuration files:` only exists for Docker Compose.
+    pub(super) fn active_field(&mut self) -> &mut TextField {
+        match self.field {
+            RemoteField::ConfigFiles if self.kind == DockerKind::Service => &mut self.config_files,
+            RemoteField::Environment => &mut self.environment,
+            RemoteField::PhpPath => &mut self.php_path,
+            _ => &mut self.name,
+        }
+    }
+
+    /// The next field with `Tab`.
+    pub(super) fn next_field(&mut self) {
+        // The order of the dialog: the files come before the service they list.
+        let compose = self.kind == DockerKind::Service;
+        self.field = match (self.field, compose) {
+            (RemoteField::ConfigFiles, _) => RemoteField::Name,
+            (RemoteField::Name, _) => RemoteField::Environment,
+            (RemoteField::Environment, _) => RemoteField::PhpPath,
+            (RemoteField::PhpPath, true) => RemoteField::ConfigFiles,
+            (RemoteField::PhpPath, false) => RemoteField::Name,
+        };
+    }
+
+    /// The Compose files as typed, for the question to Docker.
+    pub(super) fn files(&self) -> Vec<String> {
+        if self.kind == DockerKind::Service {
+            split_files(&self.config_files.text())
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The options as typed.
+    pub(super) fn options(&self) -> DockerOptions {
+        let php_path = self.php_path.text().trim().to_owned();
+        DockerOptions {
+            config_files: self.files(),
+            environment: split_environment(&self.environment.text()),
+            // `php` is what an empty path means: it is not stored.
+            php_path: if php_path == "php" {
+                String::new()
+            } else {
+                php_path
+            },
+        }
+    }
+
+    /// The interpreter that `OK` makes, with its default name (`Docker Compose: web`); none while
     /// no name is typed.
     pub(super) fn result(&self) -> Option<(String, PhpInterpreterKind)> {
         let name = self.name.text().trim().to_owned();
@@ -282,10 +378,48 @@ impl Remote {
                 PhpInterpreterKind::Docker {
                     kind: saved_kind(self.kind),
                     name,
+                    options: self.options(),
                 },
             )
         })
     }
+}
+
+/// The files as typed: separated by `;`, without empty ones.
+pub(super) fn split_files(text: &str) -> Vec<String> {
+    text.split(';')
+        .map(str::trim)
+        .filter(|file| !file.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The files as they are shown.
+pub(super) fn join_files(files: &[String]) -> String {
+    files.join(";")
+}
+
+/// `NAME=value;NAME2=value2` as variables; a part without a name is left out.
+pub(super) fn split_environment(text: &str) -> Vec<EnvironmentVariable> {
+    text.split(';')
+        .filter_map(|part| {
+            let (name, value) = part.split_once('=')?;
+            let name = name.trim();
+            (!name.is_empty()).then(|| EnvironmentVariable {
+                name: name.to_owned(),
+                value: value.trim().to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The variables as they are shown.
+pub(super) fn join_environment(variables: &[EnvironmentVariable]) -> String {
+    variables
+        .iter()
+        .map(|variable| format!("{}={}", variable.name, variable.value))
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 #[cfg(test)]
@@ -383,10 +517,78 @@ mod tests {
             kind,
             PhpInterpreterKind::Docker {
                 kind: phpr_settings::DockerKind::Service,
-                name: "web".to_owned()
+                name: "web".to_owned(),
+                options: DockerOptions::default(),
             }
         );
         remote.kind = DockerKind::Image;
         assert_eq!(remote.result().unwrap().0, "Docker: web");
+    }
+
+    #[test]
+    fn the_options_are_typed_with_semicolons() {
+        let mut remote = Remote::new();
+        remote.name = TextField::with_text("web");
+        remote.config_files = TextField::with_text(" docker-compose.yml ; ;dev.yml");
+        remote.environment = TextField::with_text("XDEBUG_MODE=debug; BAD ;A=b=c;=x");
+        remote.php_path = TextField::with_text("/usr/local/bin/php8.3");
+        let options = remote.options();
+        assert_eq!(options.config_files, ["docker-compose.yml", "dev.yml"]);
+        assert_eq!(
+            options.environment,
+            [
+                EnvironmentVariable {
+                    name: "XDEBUG_MODE".to_owned(),
+                    value: "debug".to_owned()
+                },
+                EnvironmentVariable {
+                    name: "A".to_owned(),
+                    value: "b=c".to_owned()
+                },
+            ]
+        );
+        assert_eq!(options.php_path, "/usr/local/bin/php8.3");
+        // Only Docker Compose has files; `php` is the default and not stored.
+        remote.kind = DockerKind::Image;
+        remote.php_path = TextField::with_text("php");
+        let options = remote.options();
+        assert!(options.config_files.is_empty());
+        assert_eq!(options.php_path, "");
+    }
+
+    #[test]
+    fn an_interpreter_that_is_edited_shows_its_options_and_tab_skips_the_files_without_compose() {
+        let options = DockerOptions {
+            config_files: vec!["a.yml".to_owned(), "b.yml".to_owned()],
+            environment: split_environment("K=v"),
+            php_path: String::new(),
+        };
+        let mut remote = Remote::editing(3, DockerKind::Service, "web", &options);
+        assert_eq!(remote.editing, Some(3));
+        assert_eq!(remote.config_files.text(), "a.yml;b.yml");
+        assert_eq!(remote.environment.text(), "K=v");
+        assert_eq!(remote.php_path.text(), "php");
+        assert_eq!(remote.options(), options);
+        remote.field = RemoteField::ConfigFiles;
+        let mut order = vec![remote.field];
+        for _ in 0..4 {
+            remote.next_field();
+            order.push(remote.field);
+        }
+        assert_eq!(
+            order,
+            [
+                RemoteField::ConfigFiles,
+                RemoteField::Name,
+                RemoteField::Environment,
+                RemoteField::PhpPath,
+                RemoteField::ConfigFiles
+            ]
+        );
+        // Without Compose there are no files to skip over.
+        remote.kind = DockerKind::Image;
+        remote.field = RemoteField::PhpPath;
+        remote.next_field();
+        assert_eq!(remote.field, RemoteField::Name);
     }
 }

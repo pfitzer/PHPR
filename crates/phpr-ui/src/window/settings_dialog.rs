@@ -370,6 +370,7 @@ impl MainWindow {
                     kind: phpr_settings::PhpInterpreterKind::Docker {
                         kind: interpreters::saved_kind(target.kind),
                         name: target.name.clone(),
+                        options: docker::options_of(target),
                     },
                 });
             }

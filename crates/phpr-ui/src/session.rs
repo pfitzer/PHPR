@@ -161,6 +161,14 @@ impl Session {
             },
             name: saved.name.clone(),
             workdir: saved.workdir.clone(),
+            config_files: saved.options.config_files.clone(),
+            environment: saved
+                .options
+                .environment
+                .iter()
+                .map(|variable| (variable.name.clone(), variable.value.clone()))
+                .collect(),
+            php_path: saved.options.php_path.clone(),
         })
     }
 
@@ -183,6 +191,18 @@ impl Session {
                         kind,
                         name: target.name,
                         workdir: target.workdir,
+                        options: phpr_settings::DockerOptions {
+                            config_files: target.config_files,
+                            environment: target
+                                .environment
+                                .into_iter()
+                                .map(|(name, value)| phpr_settings::EnvironmentVariable {
+                                    name,
+                                    value,
+                                })
+                                .collect(),
+                            php_path: target.php_path,
+                        },
                     },
                 );
             }

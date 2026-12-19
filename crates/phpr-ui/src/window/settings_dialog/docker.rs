@@ -9,6 +9,7 @@ use gpui_kit::gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_project::{Docker, DockerKind, DockerTarget, PhpInterpreter};
+use phpr_settings::DockerOptions;
 
 use super::{MainWindow, SettingsDialog, color};
 use crate::text_field::TextField;
@@ -18,6 +19,8 @@ pub(super) struct DockerPage {
     /// `None`: the tools run on this system.
     kind: Option<DockerKind>,
     name: String,
+    /// Compose files, environment and the PHP in the container, from the interpreter.
+    options: DockerOptions,
     workdir: TextField,
     /// The answer of `Detect` or `Test`; `true` marks a failure.
     note: Option<(String, bool)>,
@@ -33,6 +36,7 @@ impl DockerPage {
         DockerPage {
             kind: target.map(|target| target.kind),
             name: target.map_or_else(String::new, |target| target.name.clone()),
+            options: target.map(options_of).unwrap_or_default(),
             workdir: TextField::with_text(target.map_or("", |target| target.workdir.as_str())),
             note: None,
             busy: false,
@@ -42,17 +46,20 @@ impl DockerPage {
     }
 
     /// Uses the container `kind` and `name` (an interpreter was chosen), or this system.
-    pub(super) fn use_container(&mut self, container: Option<(DockerKind, String)>) {
-        let changed = self.kind != container.as_ref().map(|(kind, _)| *kind)
-            || Some(&self.name) != container.as_ref().map(|(_, name)| name);
+    pub(super) fn use_container(&mut self, container: Option<(DockerKind, String, DockerOptions)>) {
+        let changed = self.kind != container.as_ref().map(|(kind, ..)| *kind)
+            || Some(&self.name) != container.as_ref().map(|(_, name, _)| name)
+            || Some(&self.options) != container.as_ref().map(|(.., options)| options);
         match container {
-            Some((kind, name)) => {
+            Some((kind, name, options)) => {
                 self.kind = Some(kind);
                 self.name = name;
+                self.options = options;
             }
             None => {
                 self.kind = None;
                 self.name.clear();
+                self.options = DockerOptions::default();
             }
         }
         if changed {
@@ -69,6 +76,14 @@ impl DockerPage {
             kind,
             name: self.name.clone(),
             workdir: self.workdir.text().trim().to_owned(),
+            config_files: self.options.config_files.clone(),
+            environment: self
+                .options
+                .environment
+                .iter()
+                .map(|variable| (variable.name.clone(), variable.value.clone()))
+                .collect(),
+            php_path: self.options.php_path.clone(),
         })
     }
 
@@ -98,6 +113,22 @@ impl DockerPage {
     #[cfg(test)]
     pub(super) fn use_program(&mut self, program: &str) {
         self.program = Some(program.to_owned());
+    }
+}
+
+/// The options of a container as the settings write them.
+pub(super) fn options_of(target: &DockerTarget) -> DockerOptions {
+    DockerOptions {
+        config_files: target.config_files.clone(),
+        environment: target
+            .environment
+            .iter()
+            .map(|(name, value)| phpr_settings::EnvironmentVariable {
+                name: name.clone(),
+                value: value.clone(),
+            })
+            .collect(),
+        php_path: target.php_path.clone(),
     }
 }
 
