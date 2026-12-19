@@ -11380,6 +11380,61 @@ fn the_composer_page_keeps_its_settings_per_project_and_they_change_what_runs(
 }
 
 #[gpui_kit::test]
+fn the_browse_buttons_of_the_composer_settings_fill_their_fields(cx: &mut TestAppContext) {
+    use super::settings_dialog::ComposerControl;
+
+    let (settings, _) = run_stand_in("composer-browse", false);
+    let mut ui = Ui::start(
+        cx,
+        "composer-browse",
+        "<?php
+",
+        settings,
+        true,
+    );
+    let window = ui.window.clone();
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            w.settings_dialog.as_mut().unwrap().show_composer_page();
+        });
+    });
+    // The file the chooser returned goes into the field of that path.
+    let chosen = ui.dir.join("tools").join("composer.phar");
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.set_composer_path(ComposerControl::Phar, &chosen, cx);
+            this.set_composer_path(
+                ComposerControl::ComposerJson,
+                &ui_dir_join(&chosen, "composer.json"),
+                cx,
+            );
+        });
+    });
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let form = w.settings_dialog.as_mut().unwrap().composer_form().unwrap();
+            assert_eq!(
+                form.text_of(ComposerControl::Phar),
+                chosen.to_string_lossy()
+            );
+            assert!(
+                form.text_of(ComposerControl::ComposerJson)
+                    .ends_with("composer.json")
+            );
+            // Only the path that is used by `Execution` can be browsed.
+            assert!(form.browse_enabled(ComposerControl::Executable));
+            assert!(!form.browse_enabled(ComposerControl::Phar));
+            assert!(form.browse_enabled(ComposerControl::ComposerJson));
+        });
+    });
+}
+
+fn ui_dir_join(file: &std::path::Path, name: &str) -> PathBuf {
+    file.with_file_name(name)
+}
+
+#[gpui_kit::test]
 fn the_composer_settings_turn_the_bar_down(cx: &mut TestAppContext) {
     let (settings, _) = run_stand_in("composer-bar-settings", false);
     let mut ui = Ui::start(cx, "composer-bar-settings", "<?php\n", settings, true);

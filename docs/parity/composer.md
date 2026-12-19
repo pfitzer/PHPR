@@ -93,3 +93,13 @@ has one level of groups).
 ## Namespaces
 
 `New | PHP Class` takes the namespace from the PSR-4 mapping (`namespace_of`, `new_file.rs`).
+
+### Browse buttons (#517)
+
+`Path to composer.json`, `'composer' executable` and `composer.phar` each have a `...` button
+that opens the file chooser of the system and puts the file into the field. The `composer.json`
+stays a path of this system (PHPR reads it); the executable and the phar are paths where Composer
+runs: for a project in WSL the Linux path in the distribution (a file outside it is refused with
+the reason). The button of the path that `Execution` does not use is disabled. For a project that
+runs Composer in a container the buttons are disabled and a note says to type the path inside the
+container: a chooser for the container's files is #530. Where the chooser starts is #497.
