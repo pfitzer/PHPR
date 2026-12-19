@@ -48,6 +48,18 @@ impl Runner {
             .find(|runner| runner.script.is_file())
     }
 
+    /// The runner of a kind in `vendor/bin` of the project, if it is there (a run configuration
+    /// of the type `PHPUnit` or `Pest` asks for its own).
+    #[must_use]
+    pub fn of(project: &Path, kind: RunnerKind) -> Option<Runner> {
+        let name = match kind {
+            RunnerKind::Pest => "pest",
+            RunnerKind::PhpUnit => "phpunit",
+        };
+        let script = project.join("vendor").join("bin").join(name);
+        script.is_file().then_some(Runner { kind, script })
+    }
+
     /// The arguments for `php`: the runner with the TeamCity output, then what to run.
     #[must_use]
     pub fn arguments(&self, what: &Selection) -> Vec<String> {
@@ -62,6 +74,20 @@ impl Runner {
                 arguments.push("--filter".to_owned());
                 arguments.push(method_filter(&[name.as_str()]));
                 arguments.push(file.to_string_lossy().into_owned());
+            }
+            Selection::Configured(run) => {
+                if !run.config_file.is_empty() {
+                    arguments.push("--configuration".to_owned());
+                    arguments.push(run.config_file.clone());
+                }
+                arguments.extend(run.options.iter().cloned());
+                if !run.filter.is_empty() {
+                    arguments.push("--filter".to_owned());
+                    arguments.push(run.filter.clone());
+                }
+                if let Some(path) = &run.path {
+                    arguments.push(path.to_string_lossy().into_owned());
+                }
             }
             Selection::Described { file, description } => {
                 arguments.push("--filter".to_owned());
@@ -92,6 +118,8 @@ pub enum Selection {
         /// The name of the method.
         name: String,
     },
+    /// A saved run configuration of the type `PHPUnit` or `Pest`.
+    Configured(Box<Configured>),
     /// One test of a Pest file, by its description (`it does x`, or `does x` for `test()`).
     Described {
         /// The test file.
@@ -104,6 +132,19 @@ pub enum Selection {
         /// The names.
         tests: Vec<String>,
     },
+}
+
+/// What a run configuration of the test types runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Configured {
+    /// The folder or file of the tests; none runs everything the configuration file names.
+    pub path: Option<PathBuf>,
+    /// The `--filter`; empty for none.
+    pub filter: String,
+    /// The `--configuration` file; empty lets the runner find `phpunit.xml`.
+    pub config_file: String,
+    /// More options of the runner, already split into arguments.
+    pub options: Vec<String>,
 }
 
 /// A `--filter` regular expression for methods: `/::(testA|testB)( with data set .*)?$/`. The
@@ -757,6 +798,55 @@ it(foo());
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_configuration_makes_the_command_line_of_its_fields() {
+        let runner = Runner {
+            kind: RunnerKind::PhpUnit,
+            script: PathBuf::from("vendor/bin/phpunit"),
+        };
+        let configured = |path: Option<&str>, filter: &str, config_file: &str, options: &[&str]| {
+            runner.arguments(&Selection::Configured(Box::new(Configured {
+                path: path.map(PathBuf::from),
+                filter: filter.to_owned(),
+                config_file: config_file.to_owned(),
+                options: options.iter().map(|option| (*option).to_owned()).collect(),
+            })))
+        };
+        assert_eq!(
+            configured(None, "", "", &[]),
+            ["vendor/bin/phpunit", "--teamcity"]
+        );
+        assert_eq!(
+            configured(
+                Some("tests/Unit"),
+                "/testAdd/",
+                "phpunit.ci.xml",
+                &["--stop-on-failure"]
+            ),
+            [
+                "vendor/bin/phpunit",
+                "--teamcity",
+                "--configuration",
+                "phpunit.ci.xml",
+                "--stop-on-failure",
+                "--filter",
+                "/testAdd/",
+                "tests/Unit"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_runner_of_a_kind_is_that_one_or_none() {
+        let dir = std::env::temp_dir().join(format!("phpr-runner-of-{}", std::process::id()));
+        let bin = dir.join("vendor").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("phpunit"), "<?php").unwrap();
+        assert!(Runner::of(&dir, RunnerKind::PhpUnit).is_some());
+        assert_eq!(Runner::of(&dir, RunnerKind::Pest), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

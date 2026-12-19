@@ -251,9 +251,7 @@ pub struct MainWindow {
     /// The problems of the language server.
     problems_view: Entity<ProblemsView>,
     /// What the last test run covered, for `Rerun`.
-    last_tests: Option<phpr_project::testing::Selection>,
-    /// The last test run was started with the debugger (`Rerun` does the same again).
-    last_tests_debug: bool,
+    last_test_run: Option<running::TestRun>,
     /// The output of the script that runs or ran last.
     run_view: Entity<RunView>,
     /// The message of the problem under the mouse.
@@ -612,8 +610,7 @@ impl MainWindow {
             find_view,
             problems_view,
             run_view,
-            last_tests: None,
-            last_tests_debug: false,
+            last_test_run: None,
             problem_tooltip: None,
             quick_doc: None,
             param_hint: None,

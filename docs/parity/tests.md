@@ -39,10 +39,32 @@ runner, the command line, the TeamCity messages and the tree), `crates/phpr-ui/s
 - Pest's `--filter` on a description was **not tried against a real Pest**; PHPUnit's was
   (`--filter` for a method). Checked with a stand-in runner in the tests.
 
+## Run configurations of the types `PHPUnit` and `Pest` (#483)
+
+- `Run | Edit Configurations...` has the types `PHP Script`, `PHPUnit` and `Pest`: `Type:` at the
+  top of the form changes the type of the configuration that is shown (PhpStorm chooses it from
+  the `+` menu and has the templates side by side). The fields of a test type:
+  - `Directory or file:` (the tests; empty runs all of them), with `...`,
+  - `Filter (--filter):` (a name or `/regular expression/`),
+  - `Configuration file:` (`--configuration`; empty lets the runner find `phpunit.xml`), with `...`,
+  - `Test runner options:` (separated by spaces, quotes keep spaces together),
+  - `Working directory:` and `Environment variables:` as for a script.
+  `PHPUnit` runs `vendor/bin/phpunit` and `Pest` runs `vendor/bin/pest`; one that the project does
+  not have is named in the status bar. The test types are saved like the scripts (`run_configurations`
+  in the settings file; one from before has no type and is a script). `OK` refuses a folder or file
+  that is not there and a configuration file that is not there.
+- `Shift+F10` / `Ctrl+F5` run the chosen configuration, `Shift+F9` debugs it; the Run window shows
+  the tree. `Rerun` starts the same configuration again (its fields, runner and environment).
+- The Project view menu of a folder or of a test file has `Run '<name>'` and `Debug '<name>'`
+  (`RunClass` / `DebugClass`, after `Bookmarks`) for the tests in it; a file that is not a test
+  and a selection of several items have them greyed out. PhpStorm names them after the folder and
+  also offers `Run with Coverage` and `Modify Run Configuration...`, which PHPR does not.
+- A run from the gutter icon or the Project view menu is not saved as a configuration (PhpStorm
+  makes a temporary one that can be saved).
+
 ## Known deviations
 
-- No run configuration of the type `PHPUnit` in `Edit Configurations` (a test run is not saved)
-  and no folders as a target from the Project view (#483).
+- A run from the gutter icon or the Project view is not kept as a configuration (above).
 - No diff of a failed `assertSame`/`assertEquals` (the message is shown as the runner words it,
   with expected and actual in it), no `Show Ignored` filter, no search in the tree, no
   collapsing of suites.

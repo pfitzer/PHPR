@@ -1591,6 +1591,221 @@ fn debug_on_a_test_file_debugs_the_tests_not_the_script(cx: &mut TestAppContext)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[gpui_kit::test]
+fn a_phpunit_configuration_runs_with_its_fields_and_rerun_does_the_same(cx: &mut TestAppContext) {
+    use phpr_settings::{EnvironmentVariable, RunConfiguration, RunKind};
+
+    use super::running::RunMode;
+
+    let (settings, dir) = test_project("tests-config");
+    let mut ui = Ui::start(cx, "tests-config", "<?php\n", settings, true);
+    std::fs::write(dir.join("phpunit.ci.xml"), "<phpunit/>").unwrap();
+    let window = ui.window.clone();
+    let configuration = RunConfiguration {
+        name: "Cart unit".to_owned(),
+        kind: RunKind::PhpUnit,
+        script: "tests/CartTest.php".to_owned(),
+        filter: "testTotal".to_owned(),
+        config_file: "phpunit.ci.xml".to_owned(),
+        arguments: "--stop-on-failure".to_owned(),
+        environment: vec![EnvironmentVariable {
+            name: "APP_ENV".to_owned(),
+            value: "testing".to_owned(),
+        }],
+        ..RunConfiguration::default()
+    };
+    let start = |ui: &mut Ui, mode: RunMode| {
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| this.start_run(&configuration, mode, w, cx));
+        });
+    };
+    start(&mut ui, RunMode::Run);
+    wait_run(&mut ui, "the run", |_| runner_args_written(&dir));
+    let args = runner_args(&dir);
+    assert!(args.contains("--teamcity"), "{args}");
+    assert!(args.contains("--configuration phpunit.ci.xml"), "{args}");
+    assert!(args.contains("--stop-on-failure"), "{args}");
+    assert!(args.contains("--filter testTotal"), "{args}");
+    assert!(args.contains("CartTest.php"), "{args}");
+    let is_tests = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, cx| w.run_view.read(cx).is_test_run())
+    };
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    assert!(is_tests(&ui), "the tree of the tests");
+    assert!(!args.contains("xdebug"), "{args}");
+    // `Rerun` starts the same configuration again.
+    std::fs::remove_file(dir.join("args.txt")).unwrap();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.rerun(w, cx)));
+    wait_run(&mut ui, "the rerun", |_| runner_args_written(&dir));
+    assert_eq!(runner_args(&dir), args);
+    // `Debug` of the configuration puts the Xdebug options in front.
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
+    std::fs::remove_file(dir.join("args.txt")).unwrap();
+    start(&mut ui, RunMode::Debug);
+    wait_run(&mut ui, "the debug run", |_| runner_args_written(&dir));
+    let debug = runner_args(&dir);
+    assert!(debug.contains("-dxdebug.mode=debug"), "{debug}");
+    assert!(debug.contains("--configuration phpunit.ci.xml"), "{debug}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn a_pest_configuration_without_pest_says_so(cx: &mut TestAppContext) {
+    use phpr_settings::{RunConfiguration, RunKind};
+
+    use super::running::RunMode;
+
+    // The project has PHPUnit only.
+    let (settings, dir) = test_project("tests-config-pest");
+    let mut ui = Ui::start(cx, "tests-config-pest", "<?php\n", settings, true);
+    let window = ui.window.clone();
+    let configuration = RunConfiguration {
+        name: "Feature".to_owned(),
+        kind: RunKind::Pest,
+        ..RunConfiguration::default()
+    };
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.start_run(&configuration, RunMode::Run, w, cx);
+        });
+    });
+    let message = ui.window.read_with(&ui.cx, |w, _| {
+        w.message.as_ref().map(|(_, text)| text.clone())
+    });
+    assert!(
+        message.unwrap_or_default().starts_with("No Pest"),
+        "the status bar says that Pest is missing"
+    );
+    assert!(!runner_args_written(&dir), "nothing was started");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn the_project_view_menu_of_a_folder_runs_and_debugs_its_tests(cx: &mut TestAppContext) {
+    use phpr_keymap::ActionId;
+
+    let (settings, dir) = test_project("tests-folder-menu");
+    let mut ui = Ui::start(cx, "tests-folder-menu", "<?php\n", settings, true);
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
+    let window = ui.window.clone();
+    let folder = dir.join("tests");
+    let open = |ui: &mut Ui, path: std::path::PathBuf| {
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, cx| {
+                this.open_project_menu(path, Default::default(), cx);
+            });
+        });
+    };
+    open(&mut ui, folder.clone());
+    let (run, debug) = ui.window.read_with(&ui.cx, |w, _| {
+        let menu = w.context_menu.as_ref().unwrap();
+        (
+            menu.text_of(&ActionId::new("RunClass")),
+            menu.text_of(&ActionId::new("DebugClass")),
+        )
+    });
+    assert_eq!(run.as_deref(), Some("Run 'tests'"));
+    assert_eq!(debug.as_deref(), Some("Debug 'tests'"));
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_context(&ActionId::new("RunClass"), w, cx);
+        });
+    });
+    wait_run(&mut ui, "the run", |_| runner_args_written(&dir));
+    let args = runner_args(&dir);
+    assert!(
+        args.contains("--teamcity") && args.contains("tests"),
+        "{args}"
+    );
+    assert!(!args.contains("--filter"), "the whole folder: {args}");
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    std::fs::remove_file(dir.join("args.txt")).unwrap();
+    open(&mut ui, folder);
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.perform_context(&ActionId::new("DebugClass"), w, cx);
+        });
+    });
+    wait_run(&mut ui, "the debug run", |_| runner_args_written(&dir));
+    assert!(runner_args(&dir).contains("-dxdebug.mode=debug"));
+    // A file that is not a test has no `Run` entry.
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    std::fs::write(dir.join("helper.php"), "<?php").unwrap();
+    open(&mut ui, dir.join("helper.php"));
+    let unavailable = ui.window.read_with(&ui.cx, |w, _| {
+        w.context_menu
+            .as_ref()
+            .unwrap()
+            .unavailable
+            .contains(&ActionId::new("RunClass"))
+    });
+    assert!(unavailable);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn the_edit_configurations_dialog_makes_a_phpunit_configuration(cx: &mut TestAppContext) {
+    use phpr_settings::RunKind;
+
+    use super::run_config_dialog::{CONFIG, FILTER};
+
+    let (settings, dir) = test_project("tests-config-dialog");
+    let mut ui = Ui::start(cx, "tests-config-dialog", "<?php\n", settings, true);
+    std::fs::write(dir.join("phpunit.ci.xml"), "<phpunit/>").unwrap();
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_run_config_dialog(w, cx)));
+    let key = dir.to_string_lossy().into_owned();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.run_dialog.as_mut().unwrap();
+            dialog.add(false);
+            dialog.set_kind(RunKind::PhpUnit);
+            dialog.type_into(0, "Unit");
+            dialog.type_into(1, "tests");
+            dialog.type_into(FILTER, "testAdds");
+            dialog.type_into(CONFIG, "phpunit.ci.xml");
+        });
+    });
+    ui.keys("enter");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.run_dialog.is_none()));
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.run_configurations(&key));
+    let config = &saved.configurations[0];
+    assert_eq!(
+        (config.kind, config.script.as_str(), config.filter.as_str()),
+        (RunKind::PhpUnit, "tests", "testAdds")
+    );
+    assert_eq!(config.config_file, "phpunit.ci.xml");
+    // A configuration file that is not there is refused.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_run_config_dialog(w, cx)));
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            w.run_dialog
+                .as_mut()
+                .unwrap()
+                .type_into(CONFIG, "missing.xml");
+        });
+    });
+    ui.keys("enter");
+    let problem = ui.window.read_with(&ui.cx, |w, _| {
+        w.run_dialog
+            .as_ref()
+            .and_then(|d| d.problem().map(str::to_owned))
+    });
+    assert!(problem.unwrap_or_default().contains("configuration file"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn test_counts(ui: &Ui) -> Option<phpr_project::testing::Counts> {
     ui.window
         .read_with(&ui.cx, |w, cx| w.run_view.read(cx).test_counts())
@@ -2304,8 +2519,8 @@ fn open_in_terminal_starts_a_tab_in_that_folder(cx: &mut TestAppContext) {
         });
     });
     // `Open In | Terminal` by keyboard: New, Cut, Copy, Copy Path/Reference, (Paste is greyed out),
-    // Find, Replace, Git, Rename, Delete, Bookmarks, Open In.
-    ui.keys("down down down down down down down down down down down right down enter");
+    // Find, Replace, Git, Rename, Delete, Bookmarks, Run, Debug, Open In.
+    ui.keys("down down down down down down down down down down down down down right down enter");
     wait_for_shell(&mut ui);
     assert_eq!(terminal_directory(&ui), Some(folder));
     assert_eq!(terminal_tabs(&ui).0.len(), 1);
