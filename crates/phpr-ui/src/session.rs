@@ -169,6 +169,11 @@ impl Session {
                 .map(|variable| (variable.name.clone(), variable.value.clone()))
                 .collect(),
             php_path: saved.options.php_path.clone(),
+            lifecycle: match saved.options.lifecycle {
+                phpr_settings::Lifecycle::Automatic => phpr_project::Lifecycle::Automatic,
+                phpr_settings::Lifecycle::Run => phpr_project::Lifecycle::Run,
+                phpr_settings::Lifecycle::Exec => phpr_project::Lifecycle::Exec,
+            },
         })
     }
 
@@ -202,6 +207,13 @@ impl Session {
                                 })
                                 .collect(),
                             php_path: target.php_path,
+                            lifecycle: match target.lifecycle {
+                                phpr_project::Lifecycle::Automatic => {
+                                    phpr_settings::Lifecycle::Automatic
+                                }
+                                phpr_project::Lifecycle::Run => phpr_settings::Lifecycle::Run,
+                                phpr_project::Lifecycle::Exec => phpr_settings::Lifecycle::Exec,
+                            },
                         },
                     },
                 );

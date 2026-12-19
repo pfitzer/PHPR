@@ -9549,6 +9549,89 @@ echo 1;
 }
 
 #[gpui_kit::test]
+fn the_lifecycle_of_a_compose_interpreter_decides_between_run_and_exec(cx: &mut TestAppContext) {
+    use phpr_settings::Lifecycle;
+
+    let mut ui = Ui::start(
+        cx,
+        "settings docker lifecycle",
+        "<?php
+echo 1;
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let scratch = folder_of_test("settings-docker-lifecycle");
+    // The stand-in says that the service `php` runs.
+    let docker = fake_docker_run(&scratch);
+    let project = ui.dir.clone();
+    let program = docker.to_string_lossy().into_owned();
+    ui.window.update(&mut ui.cx, |w, _| {
+        w.session.trust(&project);
+        w.docker_program = Some(program.clone());
+    });
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_cli_interpreters(cx);
+            this.open_remote_interpreter(cx);
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.type_remote("php", &program);
+            dialog.type_remote_lifecycle(Lifecycle::Run);
+            this.confirm_remote_interpreter(cx);
+            this.confirm_cli_interpreters(cx);
+            let dialog = this.settings_dialog.as_mut().unwrap();
+            dialog.choose_interpreter(Some("Docker Compose: php".to_owned()));
+            dialog.type_docker("/app", &program);
+        });
+    });
+    ui.keys("enter");
+    let key = phpr_project::project_key(&ui.dir);
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.docker_target(&key))
+        .unwrap();
+    assert_eq!(saved.lifecycle, phpr_project::Lifecycle::Run);
+    // The service runs, and the script still goes into a new container.
+    open_test_file(&mut ui);
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    let args = std::fs::read_to_string(scratch.join("args.txt")).unwrap_or_default();
+    assert!(args.contains("run --rm"), "{args}");
+    assert!(!args.contains("exec"), "{args}");
+    // `Configure...` changes it to `exec`.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_cli_interpreters(cx);
+            this.configure_interpreter(cx);
+            this.settings_dialog
+                .as_mut()
+                .unwrap()
+                .type_remote_lifecycle(Lifecycle::Exec);
+            this.confirm_remote_interpreter(cx);
+            this.confirm_cli_interpreters(cx);
+        });
+    });
+    ui.keys("enter");
+    wait_run(&mut ui, "its end", |ui| !run_running(ui));
+    std::fs::remove_file(scratch.join("args.txt")).unwrap();
+    ui.keys("ctrl-shift-f10");
+    wait_run(&mut ui, "the second run", |_| {
+        std::fs::read_to_string(scratch.join("args.txt")).is_ok_and(|text| text.ends_with('\n'))
+    });
+    let args = std::fs::read_to_string(scratch.join("args.txt")).unwrap_or_default();
+    assert!(args.contains("exec"), "{args}");
+    assert!(!args.contains("run --rm"), "{args}");
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[gpui_kit::test]
 fn a_local_interpreter_sets_the_path_of_the_project_and_default_clears_it_again(
     cx: &mut TestAppContext,
 ) {

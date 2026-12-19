@@ -12,11 +12,11 @@ pub use error::SettingsError;
 pub use settings::{
     Backend, Bookmark, Breakpoint, CURRENT_VERSION, CodeStyleSettings,
     DEFAULT_HIGHLIGHT_LIMIT_BYTES, DisplayRect, DockerKind, DockerOptions, DockerTarget,
-    EditorSettings, EnvironmentVariable, IntelligenceSettings, LayoutState, MAX_RECENT_PROJECTS,
-    MIN_WINDOW_SIZE, PathMapping, PhpInterpreterEntry, PhpInterpreterKind, PhpSettings,
-    ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration, RunConfigurations, RunKind,
-    SavedDataSource, SavedEditors, SavedGroup, SavedLayout, SavedTab, Settings, ToolWindowState,
-    WindowState,
+    EditorSettings, EnvironmentVariable, IntelligenceSettings, LayoutState, Lifecycle,
+    MAX_RECENT_PROJECTS, MIN_WINDOW_SIZE, PathMapping, PhpInterpreterEntry, PhpInterpreterKind,
+    PhpSettings, ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration,
+    RunConfigurations, RunKind, SavedDataSource, SavedEditors, SavedGroup, SavedLayout, SavedTab,
+    Settings, ToolWindowState, WindowState,
 };
 pub use store::{
     CONFIG_DIR_ENV, LoadNotice, LoadOutcome, MIGRATIONS, Migration, Os, SETTINGS_FILE,
