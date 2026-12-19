@@ -207,6 +207,18 @@ pub enum ComposerCommand {
         /// Add to `require-dev`.
         dev: bool,
     },
+    /// `composer remove` (or `--dev`) with the packages.
+    Remove {
+        /// `vendor/package`.
+        packages: Vec<String>,
+        /// Remove from `require-dev`.
+        dev: bool,
+    },
+    /// `composer init --name=<name>`: `Init Composer...` creates a `composer.json`.
+    Init {
+        /// `vendor/package`.
+        name: String,
+    },
     /// `composer validate`.
     Validate,
     /// `composer dump-autoload`.
@@ -230,6 +242,21 @@ impl ComposerCommand {
     /// output has no color codes (`--no-ansi`): the Run window shows them as text.
     #[must_use]
     pub fn arguments(&self) -> Vec<String> {
+        self.arguments_with(false)
+    }
+
+    /// The arguments; with `ignore_platform_reqs` the commands that resolve packages (`install`,
+    /// `update`, `require`) get `--ignore-platform-reqs`
+    /// (`Run install/update with --ignore-platform-reqs`).
+    #[must_use]
+    pub fn arguments_with(&self, ignore_platform_reqs: bool) -> Vec<String> {
+        let resolves = matches!(
+            self,
+            ComposerCommand::Install
+                | ComposerCommand::Update
+                | ComposerCommand::SimulateUpdate
+                | ComposerCommand::Require { .. }
+        );
         let mut args: Vec<String> = match self {
             ComposerCommand::Install => vec!["install".to_owned()],
             ComposerCommand::Update => vec!["update".to_owned()],
@@ -242,6 +269,15 @@ impl ComposerCommand {
                 args.extend(packages.iter().cloned());
                 args
             }
+            ComposerCommand::Remove { packages, dev } => {
+                let mut args = vec!["remove".to_owned()];
+                if *dev {
+                    args.push("--dev".to_owned());
+                }
+                args.extend(packages.iter().cloned());
+                args
+            }
+            ComposerCommand::Init { name } => vec!["init".to_owned(), format!("--name={name}")],
             ComposerCommand::Validate => vec!["validate".to_owned()],
             ComposerCommand::DumpAutoload => vec!["dump-autoload".to_owned()],
             ComposerCommand::Status => vec!["status".to_owned()],
@@ -251,6 +287,9 @@ impl ComposerCommand {
             ComposerCommand::ClearCache => vec!["clear-cache".to_owned()],
             ComposerCommand::RunScript(name) => vec!["run-script".to_owned(), name.clone()],
         };
+        if ignore_platform_reqs && resolves {
+            args.push("--ignore-platform-reqs".to_owned());
+        }
         args.push("--no-interaction".to_owned());
         args.push("--no-ansi".to_owned());
         args
@@ -276,10 +315,64 @@ pub struct ComposerLaunch {
     pub prefix: Vec<String>,
 }
 
+/// What starts Composer (`Settings | PHP | Composer | Execution`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ComposerProgram {
+    /// Not set up: a `composer.phar` of the project, else `composer` as the terminal finds it.
+    #[default]
+    Auto,
+    /// `'composer' executable`: this program.
+    Executable(String),
+    /// `composer.phar`: this file, run with the PHP of the project.
+    Phar(String),
+}
+
 /// Finds Composer for the project `root`: its own `composer.phar` run with the PHP of the
 /// project, else `composer` as the terminal of that place finds it.
 #[must_use]
 pub fn launch(interpreter: &PhpInterpreter, root: &Path) -> ComposerLaunch {
+    launch_with(interpreter, root, &ComposerProgram::Auto)
+}
+
+/// The folder Composer runs in: the folder of the `composer.json` that the settings name (a path
+/// relative to the project, or absolute), the project itself if none is named.
+#[must_use]
+pub fn composer_root(project: &Path, configured: &str) -> PathBuf {
+    let configured = configured.trim();
+    if configured.is_empty() {
+        return project.to_owned();
+    }
+    let path = project.join(configured);
+    let folder = if path.is_dir() {
+        Some(path.as_path())
+    } else {
+        path.parent()
+    };
+    folder.map_or_else(|| project.to_owned(), Path::to_owned)
+}
+
+/// Finds Composer as `program` says; [`ComposerProgram::Auto`] looks as [`launch`] does.
+#[must_use]
+pub fn launch_with(
+    interpreter: &PhpInterpreter,
+    root: &Path,
+    program: &ComposerProgram,
+) -> ComposerLaunch {
+    match program {
+        ComposerProgram::Executable(path) if !path.trim().is_empty() => {
+            return ComposerLaunch {
+                interpreter: interpreter.with_program(path.trim()),
+                prefix: Vec::new(),
+            };
+        }
+        ComposerProgram::Phar(path) if !path.trim().is_empty() => {
+            return ComposerLaunch {
+                interpreter: interpreter.clone(),
+                prefix: vec![path.trim().to_owned()],
+            };
+        }
+        _ => {}
+    }
     if root.join("composer.phar").is_file() {
         return ComposerLaunch {
             interpreter: interpreter.clone(),
@@ -405,6 +498,77 @@ mod tests {
         fs::write(dir.join(MANIFEST), "{}").unwrap_or_default();
         let manifest = ComposerManifest::parse("{}").unwrap_or_default();
         assert_eq!(package_state(&dir, &manifest), Some(PackageState::UpToDate));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn platform_requirements_are_ignored_on_request() {
+        assert_eq!(
+            ComposerCommand::Install.arguments_with(true),
+            [
+                "install",
+                "--ignore-platform-reqs",
+                "--no-interaction",
+                "--no-ansi"
+            ]
+        );
+        // Commands that resolve nothing do not take the flag.
+        assert_eq!(
+            ComposerCommand::Validate.arguments_with(true),
+            ComposerCommand::Validate.arguments()
+        );
+        assert_eq!(
+            ComposerCommand::Install.arguments_with(false),
+            ComposerCommand::Install.arguments()
+        );
+    }
+
+    #[test]
+    fn init_and_remove_have_their_arguments() {
+        let init = ComposerCommand::Init {
+            name: "acme/app".to_owned(),
+        };
+        assert_eq!(init.arguments()[..2], ["init", "--name=acme/app"]);
+        assert_eq!(init.title(), "composer init");
+        let remove = ComposerCommand::Remove {
+            packages: vec!["a/b".to_owned()],
+            dev: true,
+        };
+        assert_eq!(remove.arguments()[..3], ["remove", "--dev", "a/b"]);
+    }
+
+    #[test]
+    fn the_program_of_the_settings_wins() {
+        let dir = temp("program");
+        fs::write(dir.join("composer.phar"), "").unwrap_or_default();
+        let php = PhpInterpreter::for_directory(&dir, &crate::PhpPaths::default());
+        let auto = launch_with(&php, &dir, &ComposerProgram::Auto);
+        assert_eq!(auto.prefix, ["composer.phar"]);
+        let phar = launch_with(
+            &php,
+            &dir,
+            &ComposerProgram::Phar("tools/c.phar".to_owned()),
+        );
+        assert_eq!(phar.prefix, ["tools/c.phar"]);
+        let exe = launch_with(
+            &php,
+            &dir,
+            &ComposerProgram::Executable("/x/composer".to_owned()),
+        );
+        assert!(exe.prefix.is_empty());
+        // An empty path is not set up.
+        let empty = launch_with(&php, &dir, &ComposerProgram::Executable(" ".to_owned()));
+        assert_eq!(empty.prefix, ["composer.phar"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn composer_runs_in_the_folder_of_the_named_file() {
+        let dir = temp("root");
+        fs::create_dir_all(dir.join("app")).unwrap_or_default();
+        assert_eq!(composer_root(&dir, ""), dir);
+        assert_eq!(composer_root(&dir, "app/composer.json"), dir.join("app"));
+        assert_eq!(composer_root(&dir, "app"), dir.join("app"));
         let _ = fs::remove_dir_all(&dir);
     }
 

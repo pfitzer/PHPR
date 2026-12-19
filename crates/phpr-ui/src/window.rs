@@ -32,6 +32,7 @@ const WATCH_LIMIT_MESSAGE: &str = "Not every folder can be watched for changes: 
 mod branch_menu;
 mod clone_dialog;
 mod composer_bar;
+mod composer_dialog;
 mod context_menu;
 mod data_source_dialog;
 mod debugging;
@@ -72,6 +73,7 @@ mod welcome;
 mod worktree_dialog;
 
 pub(crate) use clone_dialog::KEY_CONTEXT as CLONE_CONTEXT;
+pub(crate) use composer_dialog::KEY_CONTEXT as COMPOSER_CONTEXT;
 pub(crate) use data_source_dialog::KEY_CONTEXT as DATA_SOURCE_CONTEXT;
 pub(crate) use git_status::{FileStatus, FileStatuses};
 pub(crate) use new_project_dialog::KEY_CONTEXT as NEW_PROJECT_CONTEXT;
@@ -194,6 +196,8 @@ pub struct MainWindow {
     partial_commits: HashMap<String, (Vec<bool>, String)>,
     /// `Stash Changes...`.
     stash_dialog: Option<stash_dialog::StashDialog>,
+    /// `Init Composer...` or `Manage Dependencies...`.
+    composer_dialog: Option<composer_dialog::ComposerDialog>,
     /// `Settings`.
     settings_dialog: Option<settings_dialog::SettingsDialog>,
     /// Another program in place of `docker`; tests use a stand-in.
@@ -585,6 +589,7 @@ impl MainWindow {
             clone_dialog: None,
             partial_commits: HashMap::new(),
             stash_dialog: None,
+            composer_dialog: None,
             settings_dialog: None,
             #[cfg(test)]
             docker_program: None,
@@ -1583,6 +1588,7 @@ impl MainWindow {
             || self.push_dialog.is_some()
             || self.clone_dialog.is_some()
             || self.stash_dialog.is_some()
+            || self.composer_dialog.is_some()
             || self.settings_dialog.is_some()
             || self.run_dialog.is_some()
             || self.worktree_dialog.is_some()
@@ -1841,6 +1847,7 @@ impl MainWindow {
                 || self.push_dialog.is_some()
                 || self.clone_dialog.is_some()
                 || self.stash_dialog.is_some()
+                || self.composer_dialog.is_some()
                 || self.settings_dialog.is_some()
                 || self.run_dialog.is_some()
                 || self.worktree_dialog.is_some()
@@ -1904,6 +1911,11 @@ impl MainWindow {
                 "ChangeSplitOrientation" => self.change_split_orientation(cx),
                 "PrevSplitter" => self.step_group(false, window, cx),
                 "Git.Stash" => self.open_stash_dialog(window, cx),
+                "com.jetbrains.php.composer.ComposerInitSupportAction" => {
+                    self.open_composer_init(window, cx);
+                }
+                "ComposerAddDependencyAction" => self.open_composer_dependencies(window, cx),
+                "ComposerShowLogAction" => self.show_composer_log(window, cx),
                 "Git.Show.Stash" => self.show_stash(window, cx),
                 "Git.Show.WorkingTrees" => self.show_worktrees(window, cx),
                 "Git.CreateNewWorkingTree" => self.open_new_worktree(window, cx),
@@ -2687,6 +2699,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.composer_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.stash_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -2908,6 +2924,9 @@ impl Render for MainWindow {
         if self.clone_dialog.is_some() {
             root = root.key_context(CLONE_CONTEXT);
         }
+        if self.composer_dialog.is_some() {
+            root = root.key_context(COMPOSER_CONTEXT);
+        }
         if self.stash_dialog.is_some() {
             root = root.key_context(STASH_CONTEXT);
         }
@@ -2935,6 +2954,7 @@ impl Render for MainWindow {
             .children(self.file_op_overlay(cx))
             .children(self.clone_overlay(cx))
             .children(self.stash_overlay(cx))
+            .children(self.composer_overlay(cx))
             .children(self.settings_overlay(cx))
             .children(self.run_dialog_overlay(cx))
             .children(self.worktree_overlay(cx))

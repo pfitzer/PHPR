@@ -39,8 +39,9 @@ mod wsl_watch;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use composer::{
-    ComposerCommand, ComposerError, ComposerLaunch, ComposerManifest, PackageState,
-    launch as composer_launch, package_state,
+    ComposerCommand, ComposerError, ComposerLaunch, ComposerManifest, ComposerProgram,
+    PackageState, composer_root, launch as composer_launch, launch_with as composer_launch_with,
+    package_state,
 };
 pub use delete::{DeleteError, Disposal, delete};
 pub use docker::{ASK_LIMIT, Container, Docker, DockerError, MountCheck};

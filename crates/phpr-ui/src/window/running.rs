@@ -12,10 +12,10 @@ use phpr_project::testing::{
 };
 use phpr_project::wsl_shell::windows_host;
 use phpr_project::{
-    ComposerCommand, Docker, DockerTarget, PhpInterpreter, WslPath, composer_launch, project_key,
-    split_arguments, xdebug_options,
+    ComposerCommand, ComposerProgram, Docker, DockerTarget, PhpInterpreter, WslPath,
+    composer_launch_with, composer_root, project_key, split_arguments, xdebug_options,
 };
-use phpr_settings::{RunConfiguration, RunConfigurations, RunKind};
+use phpr_settings::{ComposerExecution, RunConfiguration, RunConfigurations, RunKind};
 
 use super::MainWindow;
 use super::debugging::{
@@ -29,12 +29,12 @@ use super::symbol_rename::display_name;
 pub(super) const DOCKER_HOST: &str = "host.docker.internal";
 
 /// The program a run starts: `php`, or Composer of the project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Tool {
     /// `php` (or the runner of the tests) with the arguments.
     Php,
-    /// `composer` with the arguments, as the terminal of the project finds it.
-    Composer,
+    /// Composer with the arguments, started as the settings of the project say.
+    Composer(ComposerProgram),
 }
 
 impl Tool {
@@ -47,8 +47,8 @@ impl Tool {
     ) -> (PhpInterpreter, Vec<OsString>) {
         match self {
             Tool::Php => (interpreter, arguments),
-            Tool::Composer => {
-                let launch = composer_launch(&interpreter, working);
+            Tool::Composer(program) => {
+                let launch = composer_launch_with(&interpreter, working, &program);
                 let mut all: Vec<OsString> =
                     launch.prefix.into_iter().map(OsString::from).collect();
                 all.extend(arguments);
@@ -584,18 +584,25 @@ impl MainWindow {
             );
             return;
         }
+        let settings = self.session.composer_settings(&project_key(&project));
+        // `composer init` makes the file the settings name, so it runs where that file belongs.
+        let working = composer_root(&project, &settings.composer_json);
+        let program = match settings.execution {
+            ComposerExecution::Executable => ComposerProgram::Executable(settings.executable),
+            ComposerExecution::Phar => ComposerProgram::Phar(settings.phar),
+        };
         let arguments = command
-            .arguments()
+            .arguments_with(settings.ignore_platform_reqs)
             .into_iter()
             .map(OsString::from)
             .collect();
         self.spawn(
             command.title(),
-            &project,
+            &working,
             arguments,
             &[],
             false,
-            Tool::Composer,
+            Tool::Composer(program),
             window,
             cx,
         );

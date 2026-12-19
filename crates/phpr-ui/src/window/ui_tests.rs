@@ -10633,3 +10633,289 @@ fn the_php_cs_fixer_page_keeps_its_ruleset_and_risky_rules(cx: &mut TestAppConte
     assert_eq!(tools.php_cs_fixer.ruleset, "@Symfony");
     assert!(tools.php_cs_fixer.allow_risky && tools.php_cs_fixer.inspection);
 }
+
+/// What a Composer run printed: the `args:` line of the stand-in `php`.
+fn composer_args(ui: &Ui) -> Option<String> {
+    run_texts(ui)
+        .into_iter()
+        .find_map(|line| line.strip_prefix("args:").map(|args| args.replace('"', "")))
+}
+
+#[gpui_kit::test]
+fn the_composer_page_keeps_its_settings_per_project_and_they_change_what_runs(
+    cx: &mut TestAppContext,
+) {
+    use super::settings_dialog::{ComposerControl, ComposerForm};
+
+    let (settings, _) = run_stand_in("composer-settings", false);
+    let mut ui = Ui::start(cx, "composer-settings", "<?php\n", settings, true);
+    let window = ui.window.clone();
+    let key = phpr_project::project_key(&ui.dir);
+    let stored = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.composer_settings(&key))
+    };
+    // Nothing changed: nothing is stored.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            w.settings_dialog.as_mut().unwrap().show_composer_page();
+        });
+    });
+    ui.keys("enter");
+    assert_eq!(stored(&ui), phpr_settings::ComposerSettings::default());
+
+    // The options and the phar are saved with `OK`; the keyboard moves with `Tab` and `Space`.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            dialog.show_composer_page();
+            let form: &mut ComposerForm = dialog.composer_form().unwrap();
+            form.toggle_for_test(ComposerControl::IgnorePlatformReqs);
+            form.toggle_for_test(ComposerControl::NotifyVendor);
+            form.step_for_test();
+            form.type_into(ComposerControl::Phar, "tools/c.phar");
+            form.type_into(ComposerControl::Executable, "  my-composer ");
+            // Back at the first control, so that `Tab` and `Space` work from there.
+            form.type_into(ComposerControl::ComposerJson, "");
+        });
+    });
+    ui.keys("enter");
+    let saved = stored(&ui);
+    assert!(saved.ignore_platform_reqs && !saved.notify_vendor);
+    assert_eq!(saved.execution, phpr_settings::ComposerExecution::Phar);
+    assert_eq!(saved.phar, "tools/c.phar");
+    assert_eq!(saved.executable, "my-composer");
+
+    // The phar of the settings runs with the PHP of the project, with the flag.
+    perform(&mut ui, "ComposerInstallAction");
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished with exit code 2"))
+    });
+    assert_eq!(
+        composer_args(&ui).as_deref(),
+        Some("tools/c.phar install --ignore-platform-reqs --no-interaction --no-ansi")
+    );
+}
+
+#[gpui_kit::test]
+fn the_composer_settings_turn_the_bar_down(cx: &mut TestAppContext) {
+    let (settings, _) = run_stand_in("composer-bar-settings", false);
+    let mut ui = Ui::start(cx, "composer-bar-settings", "<?php\n", settings, true);
+    let json = ui.dir.join("composer.json");
+    std::fs::write(&json, r#"{"require":{"a/b":"^1"}}"#).unwrap();
+    let key = phpr_project::project_key(&ui.dir);
+    // Without a vendor folder the bar is there; `Notify about missing 'vendor' directory` off
+    // takes it away, and so does `Show composer.json top panel`.
+    let composer = phpr_settings::ComposerSettings {
+        notify_vendor: false,
+        ..phpr_settings::ComposerSettings::default()
+    };
+    let (window, file) = (ui.window.clone(), json.clone());
+    let project_key = key.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.session
+                .set_composer_settings(project_key, composer.clone());
+            this.open_file(&file, w, cx);
+        });
+    });
+    // Three polls: the bar would be shown by now.
+    for _ in 0..3 {
+        ui.cx.executor().advance_clock(Duration::from_secs(3));
+        ui.cx.run_until_parked();
+    }
+    assert!(
+        !ui.window
+            .read_with(&ui.cx, |w, _| w.composer_bar_is_shown_for(&json)),
+        "no bar without the notification"
+    );
+    let set = |ui: &mut Ui, composer: phpr_settings::ComposerSettings| {
+        let (window, key) = (ui.window.clone(), key.clone());
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, _| {
+                this.session.set_composer_settings(key, composer)
+            });
+        });
+    };
+    // The top panel off: no bar, whatever the packages are.
+    set(
+        &mut ui,
+        phpr_settings::ComposerSettings {
+            top_panel: false,
+            ..phpr_settings::ComposerSettings::default()
+        },
+    );
+    for _ in 0..3 {
+        ui.cx.executor().advance_clock(Duration::from_secs(3));
+        ui.cx.run_until_parked();
+    }
+    assert!(
+        !ui.window
+            .read_with(&ui.cx, |w, _| w.composer_bar_is_shown_for(&json)),
+        "no bar without the top panel"
+    );
+    // The defaults bring it back.
+    set(&mut ui, phpr_settings::ComposerSettings::default());
+    wait_run(&mut ui, "the bar", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.composer_bar_is_shown_for(&json))
+    });
+}
+
+#[gpui_kit::test]
+fn init_composer_asks_for_the_name_and_runs_composer_init(cx: &mut TestAppContext) {
+    let (settings, _) = run_stand_in("composer-init", false);
+    let mut ui = Ui::start(cx, "composer-init", "<?php\n", settings, true);
+    std::fs::write(ui.dir.join("composer.phar"), "").unwrap();
+    perform(
+        &mut ui,
+        "com.jetbrains.php.composer.ComposerInitSupportAction",
+    );
+    let window = ui.window.clone();
+    // The name starts as `vendor/<folder>`; a wrong one stays in the dialog.
+    let suggested = ui.window.read_with(&ui.cx, |w, _| {
+        w.composer_dialog.as_ref().map(|dialog| dialog.text())
+    });
+    assert!(suggested.is_some_and(|text| text.starts_with("vendor/")));
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            w.composer_dialog.as_mut().unwrap().type_text("Not A Name");
+        });
+    });
+    ui.keys("enter");
+    ui.window.read_with(&ui.cx, |w, _| {
+        let dialog = w.composer_dialog.as_ref().unwrap();
+        assert!(
+            dialog
+                .problem()
+                .is_some_and(|text| text.contains("vendor/package"))
+        );
+    });
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            w.composer_dialog.as_mut().unwrap().type_text("acme/shop");
+        });
+    });
+    ui.keys("enter");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.composer_dialog.is_none())
+    );
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    assert_eq!(
+        composer_args(&ui).as_deref(),
+        Some("composer.phar init --name=acme/shop --no-interaction --no-ansi")
+    );
+
+    // A project that has a composer.json has nothing to init.
+    std::fs::write(ui.dir.join("composer.json"), r#"{"require":{"a/b":"^1"}}"#).unwrap();
+    perform(
+        &mut ui,
+        "com.jetbrains.php.composer.ComposerInitSupportAction",
+    );
+    ui.window.read_with(&ui.cx, |w, _| {
+        let dialog = w.composer_dialog.as_ref().unwrap();
+        assert!(
+            dialog
+                .problem()
+                .is_some_and(|text| text.contains("already"))
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn manage_dependencies_requires_and_removes_packages(cx: &mut TestAppContext) {
+    let (settings, _) = run_stand_in("composer-manage", false);
+    let mut ui = Ui::start(cx, "composer-manage", "<?php\n", settings, true);
+    std::fs::write(ui.dir.join("composer.phar"), "").unwrap();
+    // Without a composer.json the dialog says what to do.
+    perform(&mut ui, "ComposerAddDependencyAction");
+    ui.window.read_with(&ui.cx, |w, _| {
+        let dialog = w.composer_dialog.as_ref().unwrap();
+        assert!(
+            dialog
+                .problem()
+                .is_some_and(|text| text.contains("Init Composer"))
+        );
+    });
+    ui.keys("escape");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.composer_dialog.is_none())
+    );
+
+    std::fs::write(
+        ui.dir.join("composer.json"),
+        r#"{"require":{"a/b":"^1"},"require-dev":{"c/d":"^2"}}"#,
+    )
+    .unwrap();
+    perform(&mut ui, "ComposerAddDependencyAction");
+    let window = ui.window.clone();
+    ui.window.read_with(&ui.cx, |w, _| {
+        let dialog = w.composer_dialog.as_ref().unwrap();
+        let shown = dialog.requirements().join("|");
+        assert!(shown.contains("a/b") && shown.contains("c/d"), "{shown}");
+    });
+    // An empty answer stays; packages with a constraint and `Dev dependency` are required.
+    ui.keys("enter");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.composer_dialog.is_some())
+    );
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.composer_dialog.as_mut().unwrap();
+            dialog.type_text("e/f:^3 g/h");
+            dialog.set_options(true, false);
+        });
+    });
+    ui.keys("enter");
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    assert_eq!(
+        composer_args(&ui).as_deref(),
+        Some("composer.phar require --dev e/f:^3 g/h --no-interaction --no-ansi")
+    );
+
+    perform(&mut ui, "ComposerAddDependencyAction");
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.composer_dialog.as_mut().unwrap();
+            dialog.type_text("a/b");
+            dialog.set_options(false, true);
+        });
+    });
+    ui.keys("enter");
+    wait_run(&mut ui, "the second run", |ui| {
+        composer_args(ui).is_some_and(|args| args.contains("remove"))
+    });
+    assert_eq!(
+        composer_args(&ui).as_deref(),
+        Some("composer.phar remove a/b --no-interaction --no-ansi")
+    );
+}
+
+#[gpui_kit::test]
+fn show_log_shows_the_run_window(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "composer-log", "<?php\n", Settings::default(), true);
+    assert!(
+        !ui.window
+            .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Run"))
+    );
+    perform(&mut ui, "ComposerShowLogAction");
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Run"))
+    );
+}
