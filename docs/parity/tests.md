@@ -62,12 +62,27 @@ runner, the command line, the TeamCity messages and the tree), `crates/phpr-ui/s
 - A run from the gutter icon or the Project view menu is not saved as a configuration (PhpStorm
   makes a temporary one that can be saved).
 
+## The tools of the tree (#484)
+
+- **Show Ignored** (toolbar, on by default as in PhpStorm) shows the skipped and incomplete
+  tests; off, only the passed ones (`Show Passed`) and the failed ones are left, with their suites.
+- **Search**: typing in the tree (with the keyboard in the Run window) shows the tests whose name
+  has the text, without regard to case, with the suites around them; a suite whose name has it
+  shows everything below it. The toolbar says `Search: <text>`; `Backspace` edits it and `Escape`
+  clears it. The closed suites are open while a search is on.
+- **Collapse and expand**: an arrow in front of a suite closes and opens it, `Left` and `Right`
+  do the same for the chosen suite, the toolbar has `Collapse All` and `Expand All`. A chosen test
+  below a suite that `Collapse All` closes is replaced by that suite.
+- **The difference of a failed comparison**: the runner's `comparisonFailure` message carries the
+  expected and the actual value; the pane at the right lists the lines of both under `Expected (-)
+  and actual (+):`, with what only the expected value has as `- ` in red, what only the actual one
+  has as `+ ` in green and the common lines in between. PhpStorm links `Click to see difference`
+  and opens a diff window; PHPR shows the difference inline (the diff window of PHPR belongs to
+  Git).
+
 ## Known deviations
 
 - A run from the gutter icon or the Project view is not kept as a configuration (above).
-- No diff of a failed `assertSame`/`assertEquals` (the message is shown as the runner words it,
-  with expected and actual in it), no `Show Ignored` filter, no search in the tree, no
-  collapsing of suites.
 - Coverage is not there. The icon has no `Run with Coverage` and no `Modify Run Configuration...`.
 - `--teamcity` has to be understood by the runner: PHPUnit 9 and later and Pest do. A test whose
   data set name has an odd character is rerun by its method.
