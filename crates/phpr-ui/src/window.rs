@@ -35,6 +35,7 @@ mod composer_bar;
 mod composer_dialog;
 mod context_menu;
 mod data_source_dialog;
+mod ddl_dialog;
 mod debugging;
 mod delete_dialog;
 mod detected_databases;
@@ -265,6 +266,9 @@ pub struct MainWindow {
     /// Databases found in the project files and in Docker, offered by the `+` of the Database
     /// tool window.
     detected_databases: Vec<phpr_project::DatabaseCandidate>,
+    /// The DDL of a table or view.
+    ddl_dialog: Option<ddl_dialog::DdlDialog>,
+    ddl_generation: u64,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
@@ -565,6 +569,13 @@ impl MainWindow {
                 }
                 DatabaseEvent::Load(request) => this.load_schema(request.clone(), cx),
                 DatabaseEvent::OpenConsole(source) => this.open_console(source, window, cx),
+                DatabaseEvent::Ddl {
+                    source,
+                    schema,
+                    table,
+                    is_view,
+                    copy,
+                } => this.show_ddl(source, schema, table, *is_view, *copy, cx),
                 DatabaseEvent::OpenTable {
                     source,
                     schema,
@@ -669,6 +680,8 @@ impl MainWindow {
             table: None,
             sql_console: None,
             detected_databases: Vec::new(),
+            ddl_dialog: None,
+            ddl_generation: 0,
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -1642,6 +1655,7 @@ impl MainWindow {
             || self.run_dialog.is_some()
             || self.worktree_dialog.is_some()
             || self.data_source_dialog.is_some()
+            || self.ddl_dialog.is_some()
             || self.new_project_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
@@ -1925,6 +1939,7 @@ impl MainWindow {
                 || self.run_dialog.is_some()
                 || self.worktree_dialog.is_some()
                 || self.data_source_dialog.is_some()
+                || self.ddl_dialog.is_some()
                 || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
                 || self.file_op_dialog.is_some()
@@ -2814,6 +2829,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.ddl_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.new_project_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -3031,7 +3050,7 @@ impl Render for MainWindow {
         if self.worktree_dialog.is_some() {
             root = root.key_context(WORKTREE_CONTEXT);
         }
-        if self.data_source_dialog.is_some() {
+        if self.data_source_dialog.is_some() || self.ddl_dialog.is_some() {
             root = root.key_context(DATA_SOURCE_CONTEXT);
         }
         if self.new_project_dialog.is_some() {
@@ -3054,6 +3073,7 @@ impl Render for MainWindow {
             .children(self.run_dialog_overlay(cx))
             .children(self.worktree_overlay(cx))
             .children(self.data_source_overlay(cx))
+            .children(self.ddl_overlay(cx))
             .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))

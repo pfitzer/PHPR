@@ -173,3 +173,16 @@ Not there yet: `add pattern`, `Schema pattern` and `Object filter` (patterns), t
 marker of schemas that are not introspected by default (#525), `Server Objects` and `virtual
 views` in the tree, expanding and collapsing the list, removing schemas that the server no longer
 has (they stay in the list so that they can be unchecked).
+
+## DDL (#519)
+
+- `Ctrl+Q` on a table or view in the tree, or `SQL Scripts | Show DDL` in its menu, shows the
+  `CREATE` statement in a dialog (`Copy`, `Close`; `Escape`/`Enter` close, `Ctrl+C` copies).
+  `SQL Scripts | Copy DDL to Clipboard` copies it without the dialog.
+- MariaDB and MySQL: `SHOW CREATE TABLE` / `SHOW CREATE VIEW`. SQLite: the statement from
+  `sqlite_master`, followed by those of the table's indexes. Read off the UI thread; a missing object
+  or a server error is shown in the dialog.
+- Differences: PhpStorm shows the DDL in its documentation popup next to the node and highlights
+  it; PHPR shows plain monospaced text in a dialog. No `SQL Generator...` (a dialog to pick objects
+  and options), no DDL of a whole schema or of columns and indexes alone, no DDL for other
+  databases than MariaDB, MySQL and SQLite.

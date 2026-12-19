@@ -2875,6 +2875,18 @@
       "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
     },
     {
+      "id": "PHPR.DataSource.ShowDdl",
+      "group": "Database",
+      "text": "Show DDL",
+      "description": "Show the CREATE statement of the selected table or view (PhpStorm: Quick Documentation)"
+    },
+    {
+      "id": "PHPR.DataSource.CopyDdl",
+      "group": "Database",
+      "text": "Copy DDL to Clipboard",
+      "description": "Copy the CREATE statement of the selected table or view (PhpStorm: SQL Scripts)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

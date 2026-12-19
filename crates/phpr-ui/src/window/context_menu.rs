@@ -65,7 +65,9 @@ const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
 pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 9] = [
+const DATABASE_ACTIONS: [&str; 11] = [
+    "PHPR.DataSource.ShowDdl",
+    "PHPR.DataSource.CopyDdl",
     "PHPR.DataSource.OpenConsole",
     "PHPR.DataSource.OpenTable",
     "PHPR.DataSource.Refresh",
@@ -537,6 +539,16 @@ fn data_source_node_menu(table: bool) -> MainMenu {
     let mut items = Vec::new();
     if table {
         items.push(action("PHPR.DataSource.OpenTable"));
+        items.push(MenuItem::Separator);
+        items.push(submenu(
+            "DataSourceSqlScripts",
+            "SQL Scripts",
+            'S',
+            vec![
+                action("PHPR.DataSource.ShowDdl"),
+                action("PHPR.DataSource.CopyDdl"),
+            ],
+        ));
         items.push(MenuItem::Separator);
     }
     items.push(action("PHPR.DataSource.Refresh"));
@@ -1305,6 +1317,12 @@ impl MainWindow {
                     "PHPR.DataSource.OpenTable" => {
                         if let Some((schema, table, is_view)) = table {
                             self.open_table(&id, &schema, &table, is_view, window, cx);
+                        }
+                    }
+                    "PHPR.DataSource.ShowDdl" | "PHPR.DataSource.CopyDdl" => {
+                        if let Some((schema, table, is_view)) = table {
+                            let copy = action.as_str() == "PHPR.DataSource.CopyDdl";
+                            self.show_ddl(&id, &schema, &table, is_view, copy, cx);
                         }
                     }
                     "PHPR.DataSource.Refresh" => {

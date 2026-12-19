@@ -261,6 +261,75 @@ fn table_kind(kind: &str) -> TableKind {
     }
 }
 
+/// The `CREATE` statement of a table or view; for SQLite also the statements of its indexes. Ends
+/// with `;`.
+///
+/// # Errors
+/// If the settings are incomplete, the server cannot be asked or there is no such object.
+pub fn ddl(
+    source: &DataSource,
+    password: Option<&Password>,
+    schema: &str,
+    table: &str,
+    kind: TableKind,
+) -> Result<String, DbError> {
+    source.validate()?;
+    let mut text = match source.kind {
+        Kind::Sqlite => {
+            let connection = open_sqlite(source)?;
+            let mut statement = connection
+                .prepare(
+                    "SELECT sql FROM sqlite_master WHERE tbl_name = ?1 AND sql IS NOT NULL                      ORDER BY CASE WHEN name = ?1 THEN 0 ELSE 1 END, type, name",
+                )
+                .map_err(query_error)?;
+            let found = statement
+                .query_map([table], |row| row.get::<_, String>(0))
+                .map_err(query_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(query_error)?;
+            if found.is_empty() {
+                return Err(DbError::Query {
+                    message: format!("There is no table or view {table}"),
+                });
+            }
+            found
+                .into_iter()
+                .map(|sql| format!("{};", sql.trim().trim_end_matches(';')))
+                .collect::<Vec<_>>()
+                .join(
+                    "
+
+",
+                )
+        }
+        Kind::MariaDb | Kind::MySql => {
+            let mut connection = connect_mysql(source, password)?;
+            let word = match kind {
+                TableKind::Table => "TABLE",
+                TableKind::View => "VIEW",
+            };
+            let quoted = |name: &str| format!("`{}`", name.replace('`', "``"));
+            let row: Option<mysql::Row> = connection
+                .query_first(format!(
+                    "SHOW CREATE {word} {}.{}",
+                    quoted(schema),
+                    quoted(table)
+                ))
+                .map_err(query_error)?;
+            // The second column is the statement for tables and views alike.
+            let sql: Option<String> = row.and_then(|row| row.get(1));
+            let sql = sql.ok_or_else(|| DbError::Query {
+                message: format!("There is no {} {schema}.{table}", word.to_lowercase()),
+            })?;
+            format!("{};", sql.trim().trim_end_matches(';'))
+        }
+    };
+    if !text.ends_with(';') {
+        text.push(';');
+    }
+    Ok(text)
+}
+
 /// The columns, keys and indexes of a table.
 ///
 /// # Errors
@@ -760,6 +829,26 @@ mod tests {
             schemas(&source, None),
             Err(DbError::Connect { .. })
         ));
+    }
+
+    #[test]
+    fn the_ddl_of_a_sqlite_table_includes_its_indexes_and_a_view_is_found_too() {
+        let (path, source) = database("ddl", SHOP);
+        let table = ddl(&source, None, "main", "customer", TableKind::Table).unwrap();
+        assert!(table.starts_with("CREATE TABLE customer"), "{table}");
+        assert!(
+            table.contains("CREATE UNIQUE INDEX customer_email"),
+            "{table}"
+        );
+        assert!(table.ends_with(';'));
+        assert_eq!(table.matches(";;").count(), 0);
+        let view = ddl(&source, None, "main", "customer_mail", TableKind::View).unwrap();
+        assert!(view.starts_with("CREATE VIEW customer_mail"), "{view}");
+        assert!(matches!(
+            ddl(&source, None, "main", "missing", TableKind::Table),
+            Err(DbError::Query { .. })
+        ));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

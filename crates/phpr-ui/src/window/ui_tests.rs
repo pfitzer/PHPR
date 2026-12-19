@@ -5371,6 +5371,69 @@ fn the_schemas_tab_chooses_what_the_tree_shows_and_the_choice_is_kept(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn the_ddl_of_a_table_is_shown_in_a_dialog_and_can_be_copied(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "ddl",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("ddl.sqlite");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE customer (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+             CREATE UNIQUE INDEX customer_email ON customer (email);",
+        )
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Ddl");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.show_ddl(&id, "main", "customer", false, false, cx);
+        });
+    });
+    ui.wait("the DDL", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| w.ddl_text().is_some())
+    });
+    let text = ui.window.read_with(&ui.cx, |w, _| w.ddl_text()).unwrap();
+    assert!(text.starts_with("CREATE TABLE customer"), "{text}");
+    assert!(
+        text.contains("CREATE UNIQUE INDEX customer_email"),
+        "{text}"
+    );
+    // The dialog is modal: `Escape` closes it.
+    ui.keys("escape");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.ddl_text().is_none()));
+    // `Copy DDL to Clipboard` puts the same text on the clipboard.
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.show_ddl(&id, "main", "customer", false, true, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    let copied = ui
+        .cx
+        .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(text.as_str()));
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,
