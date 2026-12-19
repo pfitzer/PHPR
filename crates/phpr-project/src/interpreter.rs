@@ -474,7 +474,7 @@ impl PhpInterpreter {
                 }
             }
         };
-        let mut child = command.spawn().map_err(fail)?;
+        let mut child = spawn_retrying(&mut command).map_err(fail)?;
         // The input goes in from a thread of its own: a program that writes a lot before it reads
         // would otherwise block both sides.
         if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
@@ -659,6 +659,60 @@ pub(crate) fn paths_in(text: &str, convert: impl Fn(&str) -> Option<String>) -> 
         index += 1;
     }
     result
+}
+
+/// How often a program that is busy is tried again, and how long to wait before the next try.
+const BUSY_TRIES: u32 = 5;
+const BUSY_WAIT: Duration = Duration::from_millis(25);
+
+/// Starts the command. A program that was written a moment ago can still be open for writing in a
+/// child that another thread forked at the same time; Linux then refuses to run it
+/// (`ETXTBSY`, `Text file busy`). That passes within a few milliseconds, so it is tried again.
+fn spawn_retrying(command: &mut Command) -> io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match command.spawn() {
+            Err(err) if err.kind() == io::ErrorKind::ExecutableFileBusy && tries < BUSY_TRIES => {
+                tries += 1;
+                std::thread::sleep(BUSY_WAIT * tries);
+            }
+            other => return other,
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod busy_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    /// A script that is held open for writing is busy: starting it works once it is closed.
+    #[test]
+    fn a_program_that_is_busy_is_started_after_a_retry() {
+        let dir = std::env::temp_dir().join(format!("phpr busy {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tool.sh");
+        let mut file = std::fs::File::create(&script).unwrap();
+        io::Write::write_all(
+            &mut file,
+            b"#!/bin/sh
+echo started
+",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            drop(file);
+        });
+        let mut command = Command::new(&script);
+        command.stdout(std::process::Stdio::piped());
+        let child = spawn_retrying(&mut command).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
+        closer.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[cfg(test)]
