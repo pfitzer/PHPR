@@ -12,8 +12,16 @@ use gpui_kit::gpui::{
 use phpr_db::{DataSource, DbError, Kind, Password};
 
 use super::{MainWindow, color};
+use crate::database_view::SchemaRequest;
 use crate::metrics;
 use crate::text_field::{FieldKey, TextField};
+
+/// What a background read of the database found.
+enum Loaded {
+    Schemas(Vec<String>),
+    Tables(Vec<phpr_db::TableEntry>),
+    Details(phpr_db::TableDetails),
+}
 
 /// The key context of the window while the dialog is open.
 pub(crate) const KEY_CONTEXT: &str = "DataSourceDialog";
@@ -252,6 +260,90 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Reads schemas, tables or the details of a table off the UI thread and hands the result to
+    /// the Database view, which drops it if nobody waits for it any more.
+    pub(super) fn load_schema(&mut self, request: SchemaRequest, cx: &mut Context<Self>) {
+        let source_id = match &request {
+            SchemaRequest::Schemas { source }
+            | SchemaRequest::Tables { source, .. }
+            | SchemaRequest::Details { source, .. } => source.clone(),
+        };
+        let source = self.data_source_key(cx).and_then(|key| {
+            self.session
+                .data_sources(&key)
+                .into_iter()
+                .find(|source| source.id == source_id)
+        });
+        let Some(source) = source else {
+            return;
+        };
+        let store = Arc::clone(&self.passwords);
+        cx.spawn(async move |this, cx| {
+            let wanted = request.clone();
+            let outcome = cx
+                .background_spawn(async move {
+                    let password = if source.kind.is_server() {
+                        store.load(&source.id)?
+                    } else {
+                        None
+                    };
+                    let password = password.as_ref();
+                    Ok::<_, phpr_db::DbError>(match wanted {
+                        SchemaRequest::Schemas { .. } => {
+                            Loaded::Schemas(phpr_db::schemas(&source, password)?)
+                        }
+                        SchemaRequest::Tables { schema, .. } => {
+                            Loaded::Tables(phpr_db::tables(&source, password, &schema)?)
+                        }
+                        SchemaRequest::Details { schema, table, .. } => Loaded::Details(
+                            phpr_db::table_details(&source, password, &schema, &table)?,
+                        ),
+                    })
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let database = this.database.clone();
+                database.update(cx, |view, cx| match (request, outcome) {
+                    (SchemaRequest::Schemas { source }, Ok(Loaded::Schemas(found))) => {
+                        view.schemas_loaded(&source, Ok(found), cx);
+                    }
+                    (SchemaRequest::Tables { source, schema }, Ok(Loaded::Tables(found))) => {
+                        view.tables_loaded(&source, &schema, Ok(found), cx);
+                    }
+                    (
+                        SchemaRequest::Details {
+                            source,
+                            schema,
+                            table,
+                        },
+                        Ok(Loaded::Details(found)),
+                    ) => view.details_loaded(&source, &schema, &table, Ok(found), cx),
+                    (request, Err(err)) => {
+                        let text = err.to_string();
+                        match request {
+                            SchemaRequest::Schemas { source } => {
+                                view.schemas_loaded(&source, Err(text), cx);
+                            }
+                            SchemaRequest::Tables { source, schema } => {
+                                view.tables_loaded(&source, &schema, Err(text), cx);
+                            }
+                            SchemaRequest::Details {
+                                source,
+                                schema,
+                                table,
+                            } => view.details_loaded(&source, &schema, &table, Err(text), cx),
+                        }
+                    }
+                    (request, Ok(_)) => {
+                        tracing::warn!(?request, "the answer does not match the request");
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Fills the password field from the keychain, unless the user has typed one meanwhile.
     fn load_saved_password(&mut self, id: String, cx: &mut Context<Self>) {
         let store = Arc::clone(&self.passwords);
@@ -426,8 +518,11 @@ impl MainWindow {
         self.session.set_data_sources(key, &sources);
         self.session.save();
         self.refresh_data_sources(cx);
-        self.database
-            .update(cx, |view, cx| view.select(&source.id, cx));
+        self.database.update(cx, |view, cx| {
+            // The settings may point somewhere else now.
+            view.refresh(&source.id, cx);
+            view.select(&source.id, cx);
+        });
         self.close_data_source_dialog(window, cx);
         if !change_password {
             return;

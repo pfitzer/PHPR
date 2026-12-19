@@ -536,9 +536,10 @@ impl MainWindow {
                 DatabaseEvent::Add(position) => this.open_data_source_menu(*position, cx),
                 DatabaseEvent::Edit(id) => this.edit_data_source(id, window, cx),
                 DatabaseEvent::Remove(id) => this.remove_data_source(id, cx),
-                DatabaseEvent::Menu { id, position } => {
-                    this.open_data_source_row_menu(id, *position, cx);
+                DatabaseEvent::Menu { id, name, position } => {
+                    this.open_data_source_row_menu(id, name.clone(), *position, cx);
                 }
+                DatabaseEvent::Load(request) => this.load_schema(request.clone(), cx),
             },
         )
         .detach();

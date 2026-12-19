@@ -1,41 +1,161 @@
-//! The content of the Database tool window: the data sources of the project with a `+` to add one
-//! (`docs/parity/database.md`).
+//! The content of the Database tool window: the data sources of the project as a tree down to the
+//! columns, keys and indexes of a table, loaded lazily (`docs/parity/database.md`). The view holds
+//! what was loaded; the window reads the database off the UI thread and hands the result back.
 
+use std::collections::{HashMap, HashSet};
+
+use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
-use phpr_db::{DataSource, Kind};
+use phpr_db::{Column, DataSource, Index, Key, KeyKind, Kind, TableDetails, TableEntry, TableKind};
 
+use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
 use crate::theme::Theme;
 use crate::window::color;
+
+/// What the window is asked to read from a database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SchemaRequest {
+    /// The schemas of a data source.
+    Schemas {
+        /// The id of the data source.
+        source: String,
+    },
+    /// The tables and views of a schema.
+    Tables {
+        /// The id of the data source.
+        source: String,
+        /// The schema.
+        schema: String,
+    },
+    /// The columns, keys and indexes of a table.
+    Details {
+        /// The id of the data source.
+        source: String,
+        /// The schema.
+        schema: String,
+        /// The table.
+        table: String,
+    },
+}
 
 /// What the view asks the window to do.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DatabaseEvent {
     /// The `+` was pressed: the menu to add a data source is wanted at this position.
     Add(Point<Pixels>),
-    /// Edit the data source with this id (double click, `F4`, `Enter`).
+    /// Edit the data source with this id (`F4`).
     Edit(String),
     /// Remove the data source with this id (`Delete`).
     Remove(String),
-    /// A right click on a data source (already selected).
+    /// A right click on a row (already selected).
     Menu {
-        /// The id of the data source.
+        /// The id of the data source the row belongs to.
         id: String,
+        /// The name of the row if it is not the data source itself.
+        name: Option<String>,
         /// Where the menu opens.
         position: Point<Pixels>,
     },
+    /// Something has to be read from the database.
+    Load(SchemaRequest),
+}
+
+/// The state of something that is read in the background.
+#[derive(Debug, Clone)]
+enum Load<T> {
+    Loading,
+    Ready(T),
+    Failed(String),
+}
+
+/// What was read of one data source.
+#[derive(Default)]
+struct SourceTree {
+    schemas: Option<Load<Vec<String>>>,
+    tables: HashMap<String, Load<Vec<TableEntry>>>,
+    details: HashMap<(String, String), Load<TableDetails>>,
+}
+
+/// What a row stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Node {
+    Source,
+    Schema(String),
+    Tables(String),
+    Table { schema: String, table: String },
+    Group,
+    Leaf,
+    Message,
+}
+
+/// How a row is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Glyph {
+    Source,
+    Folder,
+    Table,
+    View,
+    Column,
+    Key,
+    Index,
+    None,
+}
+
+impl Glyph {
+    fn icon(self) -> Option<IconName> {
+        Some(match self {
+            Glyph::Source => IconName::Database,
+            Glyph::Folder => IconName::Folder,
+            Glyph::Table => IconName::Grid2x2,
+            Glyph::View => IconName::Scan,
+            Glyph::Column => IconName::Minus,
+            Glyph::Key => IconName::Tag,
+            Glyph::Index => IconName::Hash,
+            Glyph::None => return None,
+        })
+    }
+}
+
+/// One visible line of the tree.
+#[derive(Debug, Clone)]
+struct Row {
+    /// Unique in the tree.
+    id: String,
+    /// The id of the data source it belongs to.
+    source: String,
+    node: Node,
+    depth: usize,
+    label: String,
+    detail: String,
+    glyph: Glyph,
+    expandable: bool,
+    expanded: bool,
+    /// A message row that reports a failure.
+    error: bool,
+}
+
+/// The ids of rows are paths: the parts are joined by this character, which no name contains.
+const SEPARATOR: char = '\u{1f}';
+
+fn child_id(parent: &str, part: &str) -> String {
+    format!("{parent}{SEPARATOR}{part}")
 }
 
 /// The Database view.
 pub(crate) struct DatabaseView {
     theme: Theme,
     focus: FocusHandle,
+    scroll: ScrollHandle,
     sources: Vec<DataSource>,
     selected: Option<String>,
+    expanded: HashSet<String>,
+    trees: HashMap<String, SourceTree>,
 }
 
 impl EventEmitter<DatabaseEvent> for DatabaseView {}
@@ -60,36 +180,104 @@ fn detail(source: &DataSource) -> String {
     }
 }
 
+fn column_detail(column: &Column) -> String {
+    let mut text = column.data_type.clone();
+    if column.primary_key {
+        text.push_str("  PK");
+    }
+    if column.foreign_key {
+        text.push_str("  FK");
+    }
+    if !column.nullable {
+        text.push_str("  NOT NULL");
+    }
+    text
+}
+
+fn key_detail(key: &Key) -> String {
+    let columns = key.columns.join(", ");
+    match &key.kind {
+        KeyKind::Primary => format!("({columns})"),
+        KeyKind::Foreign { table, columns: to } => {
+            format!("({columns}) \u{2192} {table} ({})", to.join(", "))
+        }
+    }
+}
+
+fn index_detail(index: &Index) -> String {
+    let columns = index.columns.join(", ");
+    if index.unique {
+        format!("({columns})  UNIQUE")
+    } else {
+        format!("({columns})")
+    }
+}
+
 impl DatabaseView {
     pub(crate) fn new(theme: Theme, cx: &mut Context<Self>) -> DatabaseView {
         DatabaseView {
             theme,
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             sources: Vec::new(),
             selected: None,
+            expanded: HashSet::new(),
+            trees: HashMap::new(),
         }
     }
 
     /// Takes the data sources of the project; the selection stays if its data source does.
     pub(crate) fn set_sources(&mut self, sources: Vec<DataSource>, cx: &mut Context<Self>) {
-        if self
-            .selected
-            .as_ref()
-            .is_none_or(|id| !sources.iter().any(|source| &source.id == id))
-        {
-            self.selected = sources.first().map(|source| source.id.clone());
-        }
+        self.trees
+            .retain(|id, _| sources.iter().any(|source| &source.id == id));
+        self.expanded.retain(|id| {
+            let root = id.split(SEPARATOR).next().unwrap_or_default();
+            sources.iter().any(|source| source.id == root)
+        });
         self.sources = sources;
+        self.keep_selection();
         cx.notify();
+    }
+
+    /// Keeps the selection on a row that is there, else on its data source, else on the first.
+    fn keep_selection(&mut self) {
+        let rows = self.rows();
+        if let Some(selected) = &self.selected {
+            if rows.iter().any(|row| &row.id == selected) {
+                return;
+            }
+            let root = selected.split(SEPARATOR).next().unwrap_or_default();
+            if rows.iter().any(|row| row.id == root) {
+                self.selected = Some(root.to_owned());
+                return;
+            }
+        }
+        self.selected = self.sources.first().map(|source| source.id.clone());
     }
 
     /// Selects a data source.
     pub(crate) fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.select_row(id, cx);
+    }
+
+    fn select_row(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
+        if let Some(at) = self.rows().iter().position(|row| row.id == id) {
+            self.scroll.scroll_to_item(at);
+        }
         cx.notify();
     }
 
-    /// The names shown, for the tests.
+    /// Reads a data source again: what was loaded is dropped and what is open is loaded anew.
+    pub(crate) fn refresh(&mut self, source: &str, cx: &mut Context<Self>) {
+        if self.trees.remove(source).is_some() {
+            self.fill(source, cx);
+        }
+        self.keep_selection();
+        cx.notify();
+    }
+
+    /// The names shown for the data sources, for the tests.
     #[cfg(test)]
     pub(crate) fn names(&self) -> Vec<String> {
         self.sources.iter().map(|s| s.name.clone()).collect()
@@ -98,63 +286,584 @@ impl DatabaseView {
     /// The id of the selected data source, for the tests.
     #[cfg(test)]
     pub(crate) fn selected(&self) -> Option<&str> {
-        self.selected.as_deref()
+        self.selected
+            .as_deref()
+            .map(|id| id.split(SEPARATOR).next().unwrap_or_default())
     }
 
-    fn step(&mut self, down: bool, cx: &mut Context<Self>) {
-        let position = self
-            .selected
-            .as_ref()
-            .and_then(|id| self.sources.iter().position(|source| &source.id == id));
-        let next = match (position, down) {
-            (None, _) => 0,
-            (Some(at), true) => (at + 1).min(self.sources.len().saturating_sub(1)),
-            (Some(at), false) => at.saturating_sub(1),
-        };
-        if let Some(source) = self.sources.get(next) {
-            self.select(&source.id.clone(), cx);
+    /// The visible rows as indented labels, for the tests.
+    #[cfg(test)]
+    pub(crate) fn visible(&self) -> Vec<String> {
+        self.rows()
+            .iter()
+            .map(|row| format!("{}{}", "  ".repeat(row.depth), row.label))
+            .collect()
+    }
+
+    /// Selects the row with this label, for the tests.
+    #[cfg(test)]
+    pub(crate) fn select_label(&mut self, label: &str, cx: &mut Context<Self>) {
+        if let Some(row) = self.rows().into_iter().find(|row| row.label == label) {
+            self.select_row(&row.id, cx);
         }
     }
 
-    /// `F4` and `Enter` edit, `Delete` removes, the arrow keys move.
+    /// The label of the selected row, for the tests.
+    #[cfg(test)]
+    pub(crate) fn selected_label(&self) -> Option<String> {
+        self.rows()
+            .into_iter()
+            .find(|row| Some(&row.id) == self.selected.as_ref())
+            .map(|row| row.label)
+    }
+
+    /// The detail text of the row with this label, for the tests.
+    #[cfg(test)]
+    pub(crate) fn detail_of(&self, label: &str) -> Option<String> {
+        self.rows()
+            .into_iter()
+            .find(|row| row.label == label)
+            .map(|row| row.detail)
+    }
+
+    /// `Right`, `Enter` or a double click on the selected row, for the tests.
+    #[cfg(test)]
+    pub(crate) fn toggle_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected.clone() {
+            self.toggle(&id, cx);
+        }
+    }
+
+    // ----- the tree -------------------------------------------------------------------------
+
+    /// All visible rows, top to bottom.
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for source in &self.sources {
+            self.source_rows(source, &mut rows);
+        }
+        rows
+    }
+
+    fn source_rows(&self, source: &DataSource, rows: &mut Vec<Row>) {
+        let expanded = self.expanded.contains(&source.id);
+        rows.push(Row {
+            id: source.id.clone(),
+            source: source.id.clone(),
+            node: Node::Source,
+            depth: 0,
+            label: source.name.clone(),
+            detail: format!("{}  {}", source.kind.label(), detail(source)),
+            glyph: Glyph::Source,
+            expandable: true,
+            expanded,
+            error: false,
+        });
+        if !expanded {
+            return;
+        }
+        let tree = self.trees.get(&source.id);
+        match tree.and_then(|tree| tree.schemas.as_ref()) {
+            None | Some(Load::Loading) => rows.push(message(&source.id, 1, "Loading\u{2026}")),
+            Some(Load::Failed(text)) => rows.push(failure(&source.id, 1, text)),
+            Some(Load::Ready(schemas)) if schemas.is_empty() => {
+                rows.push(message(&source.id, 1, "No schemas"));
+            }
+            Some(Load::Ready(schemas)) => {
+                for schema in schemas {
+                    self.schema_rows(source, schema, tree, rows);
+                }
+            }
+        }
+    }
+
+    fn schema_rows(
+        &self,
+        source: &DataSource,
+        schema: &str,
+        tree: Option<&SourceTree>,
+        rows: &mut Vec<Row>,
+    ) {
+        let id = child_id(&source.id, &format!("s:{schema}"));
+        let expanded = self.expanded.contains(&id);
+        rows.push(Row {
+            id: id.clone(),
+            source: source.id.clone(),
+            node: Node::Schema(schema.to_owned()),
+            depth: 1,
+            label: schema.to_owned(),
+            detail: String::new(),
+            glyph: Glyph::Folder,
+            expandable: true,
+            expanded,
+            error: false,
+        });
+        if !expanded {
+            return;
+        }
+        let folder = child_id(&id, "tables");
+        let loaded = tree.and_then(|tree| tree.tables.get(schema));
+        let folder_expanded = self.expanded.contains(&folder);
+        rows.push(Row {
+            id: folder.clone(),
+            source: source.id.clone(),
+            node: Node::Tables(schema.to_owned()),
+            depth: 2,
+            label: "tables".to_owned(),
+            detail: match loaded {
+                Some(Load::Ready(tables)) => tables.len().to_string(),
+                _ => String::new(),
+            },
+            glyph: Glyph::Folder,
+            expandable: true,
+            expanded: folder_expanded,
+            error: false,
+        });
+        if !folder_expanded {
+            return;
+        }
+        match loaded {
+            None | Some(Load::Loading) => rows.push(message(&folder, 3, "Loading\u{2026}")),
+            Some(Load::Failed(text)) => rows.push(failure(&folder, 3, text)),
+            Some(Load::Ready(tables)) => {
+                for table in tables {
+                    self.table_rows(source, schema, table, &folder, tree, rows);
+                }
+            }
+        }
+    }
+
+    fn table_rows(
+        &self,
+        source: &DataSource,
+        schema: &str,
+        table: &TableEntry,
+        folder: &str,
+        tree: Option<&SourceTree>,
+        rows: &mut Vec<Row>,
+    ) {
+        let id = child_id(folder, &format!("t:{}", table.name));
+        let expanded = self.expanded.contains(&id);
+        rows.push(Row {
+            id: id.clone(),
+            source: source.id.clone(),
+            node: Node::Table {
+                schema: schema.to_owned(),
+                table: table.name.clone(),
+            },
+            depth: 3,
+            label: table.name.clone(),
+            detail: String::new(),
+            glyph: match table.kind {
+                TableKind::Table => Glyph::Table,
+                TableKind::View => Glyph::View,
+            },
+            expandable: true,
+            expanded,
+            error: false,
+        });
+        if !expanded {
+            return;
+        }
+        let loaded =
+            tree.and_then(|tree| tree.details.get(&(schema.to_owned(), table.name.clone())));
+        match loaded {
+            None | Some(Load::Loading) => rows.push(message(&id, 4, "Loading\u{2026}")),
+            Some(Load::Failed(text)) => rows.push(failure(&id, 4, text)),
+            Some(Load::Ready(details)) => self.detail_rows(source, &id, details, rows),
+        }
+    }
+
+    fn detail_rows(
+        &self,
+        source: &DataSource,
+        table: &str,
+        details: &TableDetails,
+        rows: &mut Vec<Row>,
+    ) {
+        let mut group = |name: &str, glyph: Glyph, leaves: Vec<(String, String)>| {
+            if leaves.is_empty() {
+                return;
+            }
+            let id = child_id(table, name);
+            let expanded = self.expanded.contains(&id);
+            rows.push(Row {
+                id: id.clone(),
+                source: source.id.clone(),
+                node: Node::Group,
+                depth: 4,
+                label: name.to_owned(),
+                detail: leaves.len().to_string(),
+                glyph: Glyph::Folder,
+                expandable: true,
+                expanded,
+                error: false,
+            });
+            if expanded {
+                for (label, detail) in leaves {
+                    rows.push(Row {
+                        id: child_id(&id, &label),
+                        source: source.id.clone(),
+                        node: Node::Leaf,
+                        depth: 5,
+                        label,
+                        detail,
+                        glyph,
+                        expandable: false,
+                        expanded: false,
+                        error: false,
+                    });
+                }
+            }
+        };
+        group(
+            "columns",
+            Glyph::Column,
+            details
+                .columns
+                .iter()
+                .map(|column| (column.name.clone(), column_detail(column)))
+                .collect(),
+        );
+        group(
+            "keys",
+            Glyph::Key,
+            details
+                .keys
+                .iter()
+                .map(|key| (key.name.clone(), key_detail(key)))
+                .collect(),
+        );
+        group(
+            "indexes",
+            Glyph::Index,
+            details
+                .indexes
+                .iter()
+                .map(|index| (index.name.clone(), index_detail(index)))
+                .collect(),
+        );
+    }
+
+    /// What has to be read before this row can show its children, if it is not there yet.
+    fn request_of(&self, row: &Row) -> Option<SchemaRequest> {
+        let tree = self.trees.get(&row.source);
+        let source = row.source.clone();
+        match &row.node {
+            Node::Source => tree
+                .is_none_or(|tree| tree.schemas.is_none())
+                .then_some(SchemaRequest::Schemas { source }),
+            Node::Tables(schema) => tree
+                .is_none_or(|tree| !tree.tables.contains_key(schema))
+                .then(|| SchemaRequest::Tables {
+                    source,
+                    schema: schema.clone(),
+                }),
+            Node::Table { schema, table } => tree
+                .is_none_or(|tree| !tree.details.contains_key(&(schema.clone(), table.clone())))
+                .then(|| SchemaRequest::Details {
+                    source,
+                    schema: schema.clone(),
+                    table: table.clone(),
+                }),
+            Node::Schema(_) | Node::Group | Node::Leaf | Node::Message => None,
+        }
+    }
+
+    /// Asks for everything that is open but not read yet, below one data source.
+    fn fill(&mut self, source: &str, cx: &mut Context<Self>) {
+        // A request makes the next rows visible, which may need more: go on until none is left.
+        loop {
+            let wanted = self
+                .rows()
+                .iter()
+                .filter(|row| row.source == source && row.expanded)
+                .find_map(|row| self.request_of(row));
+            let Some(request) = wanted else {
+                return;
+            };
+            let tree = self.trees.entry(source.to_owned()).or_default();
+            match &request {
+                SchemaRequest::Schemas { .. } => tree.schemas = Some(Load::Loading),
+                SchemaRequest::Tables { schema, .. } => {
+                    tree.tables.insert(schema.clone(), Load::Loading);
+                }
+                SchemaRequest::Details { schema, table, .. } => {
+                    tree.details
+                        .insert((schema.clone(), table.clone()), Load::Loading);
+                }
+            }
+            cx.emit(DatabaseEvent::Load(request));
+        }
+    }
+
+    /// Opens or closes a row that has children. A failed read is tried again.
+    fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(row) = self.rows().into_iter().find(|row| row.id == id) else {
+            return;
+        };
+        if !row.expandable {
+            return;
+        }
+        if row.expanded {
+            self.expanded.remove(id);
+            self.keep_selection_on(id);
+        } else {
+            self.expanded.insert(id.to_owned());
+            self.forget_failure(&row);
+            self.fill(&row.source, cx);
+        }
+        cx.notify();
+    }
+
+    /// After a row closed, a selection below it moves to the row.
+    fn keep_selection_on(&mut self, closed: &str) {
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|selected| selected.starts_with(&format!("{closed}{SEPARATOR}")))
+        {
+            self.selected = Some(closed.to_owned());
+        }
+    }
+
+    fn forget_failure(&mut self, row: &Row) {
+        let Some(tree) = self.trees.get_mut(&row.source) else {
+            return;
+        };
+        match &row.node {
+            Node::Source if matches!(tree.schemas, Some(Load::Failed(_))) => tree.schemas = None,
+            Node::Tables(schema) if matches!(tree.tables.get(schema), Some(Load::Failed(_))) => {
+                tree.tables.remove(schema);
+            }
+            Node::Table { schema, table } => {
+                let key = (schema.clone(), table.clone());
+                if matches!(tree.details.get(&key), Some(Load::Failed(_))) {
+                    tree.details.remove(&key);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ----- results --------------------------------------------------------------------------
+
+    /// The schemas of a data source were read. Results nobody waits for any more are dropped.
+    pub(crate) fn schemas_loaded(
+        &mut self,
+        source: &str,
+        result: Result<Vec<String>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tree) = self.trees.get_mut(source)
+            && matches!(tree.schemas, Some(Load::Loading))
+        {
+            tree.schemas = Some(finish(result));
+            self.fill(source, cx);
+            self.keep_selection();
+            cx.notify();
+        }
+    }
+
+    /// The tables of a schema were read.
+    pub(crate) fn tables_loaded(
+        &mut self,
+        source: &str,
+        schema: &str,
+        result: Result<Vec<TableEntry>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tree) = self.trees.get_mut(source)
+            && matches!(tree.tables.get(schema), Some(Load::Loading))
+        {
+            tree.tables.insert(schema.to_owned(), finish(result));
+            self.fill(source, cx);
+            self.keep_selection();
+            cx.notify();
+        }
+    }
+
+    /// The columns, keys and indexes of a table were read.
+    pub(crate) fn details_loaded(
+        &mut self,
+        source: &str,
+        schema: &str,
+        table: &str,
+        result: Result<TableDetails, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (schema.to_owned(), table.to_owned());
+        if let Some(tree) = self.trees.get_mut(source)
+            && matches!(tree.details.get(&key), Some(Load::Loading))
+        {
+            tree.details.insert(key, finish(result));
+            cx.notify();
+        }
+    }
+
+    // ----- input ----------------------------------------------------------------------------
+
+    fn step(&mut self, down: bool, cx: &mut Context<Self>) {
+        let rows = self.rows();
+        let at = self
+            .selected
+            .as_ref()
+            .and_then(|id| rows.iter().position(|row| &row.id == id));
+        let next = match (at, down) {
+            (None, _) => 0,
+            (Some(at), true) => (at + 1).min(rows.len().saturating_sub(1)),
+            (Some(at), false) => at.saturating_sub(1),
+        };
+        if let Some(row) = rows.get(next) {
+            self.select_row(&row.id, cx);
+        }
+    }
+
+    /// `Right` opens a closed row, else goes to its first child.
+    fn right(&mut self, cx: &mut Context<Self>) {
+        let rows = self.rows();
+        let Some(at) = self
+            .selected
+            .as_ref()
+            .and_then(|id| rows.iter().position(|row| &row.id == id))
+        else {
+            return;
+        };
+        let row = &rows[at];
+        if row.expandable && !row.expanded {
+            self.toggle(&row.id.clone(), cx);
+        } else if row.expanded
+            && let Some(child) = rows.get(at + 1).filter(|next| next.depth > row.depth)
+        {
+            self.select_row(&child.id.clone(), cx);
+        }
+    }
+
+    /// `Left` closes an open row, else goes to its parent.
+    fn left(&mut self, cx: &mut Context<Self>) {
+        let rows = self.rows();
+        let Some(at) = self
+            .selected
+            .as_ref()
+            .and_then(|id| rows.iter().position(|row| &row.id == id))
+        else {
+            return;
+        };
+        let row = &rows[at];
+        if row.expanded {
+            self.toggle(&row.id.clone(), cx);
+        } else if let Some(parent) = rows[..at].iter().rev().find(|up| up.depth < row.depth) {
+            self.select_row(&parent.id.clone(), cx);
+        }
+    }
+
+    fn selected_row(&self) -> Option<Row> {
+        let selected = self.selected.as_ref()?;
+        self.rows().into_iter().find(|row| &row.id == selected)
+    }
+
+    /// `F4` edits a data source, `Enter` opens or closes, `Delete` removes a data source,
+    /// `Ctrl+F5` reads again, `Ctrl+C` copies the name, the arrow keys move.
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let modifiers = event.keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        if modifiers.alt || modifiers.platform {
             return false;
+        }
+        if modifiers.control {
+            return match event.keystroke.key.as_str() {
+                "f5" => {
+                    let Some(row) = self.selected_row() else {
+                        return false;
+                    };
+                    self.refresh(&row.source, cx);
+                    true
+                }
+                "c" => {
+                    let Some(row) = self.selected_row() else {
+                        return false;
+                    };
+                    cx.write_to_clipboard(ClipboardItem::new_string(row.label));
+                    true
+                }
+                _ => false,
+            };
         }
         match event.keystroke.key.as_str() {
             "up" => self.step(false, cx),
             "down" => self.step(true, cx),
-            "f4" | "enter" => {
-                let Some(id) = self.selected.clone() else {
+            "right" => self.right(cx),
+            "left" => self.left(cx),
+            "enter" => {
+                let Some(row) = self.selected_row() else {
                     return false;
                 };
-                cx.emit(DatabaseEvent::Edit(id));
+                self.toggle(&row.id, cx);
+            }
+            "f4" => {
+                let Some(row) = self.selected_row().filter(|row| row.node == Node::Source) else {
+                    return false;
+                };
+                cx.emit(DatabaseEvent::Edit(row.source));
             }
             "delete" => {
-                let Some(id) = self.selected.clone() else {
+                let Some(row) = self.selected_row().filter(|row| row.node == Node::Source) else {
                     return false;
                 };
-                cx.emit(DatabaseEvent::Remove(id));
+                cx.emit(DatabaseEvent::Remove(row.source));
             }
             _ => return false,
         }
         true
     }
 
-    fn row(&self, source: &DataSource, focused: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, row: &Row, focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let ui = &self.theme.ui;
-        let selected = self.selected.as_deref() == Some(source.id.as_str());
-        let id = source.id.clone();
-        let mut row = div()
-            .id(SharedString::from(format!("data-source-{}", source.id)))
+        let dark = self.theme.dark;
+        let selected = self.selected.as_deref() == Some(row.id.as_str());
+        let on_selection = selected && focused;
+        let muted = color(if on_selection {
+            ui.selection_foreground
+        } else {
+            ui.menu_disabled_foreground
+        });
+        let tint = if on_selection {
+            color(ui.selection_foreground)
+        } else if row.error {
+            color(ui.menu_disabled_foreground)
+        } else {
+            color(ui.tree_foreground)
+        };
+        let id = row.id.clone();
+        let source = row.source.clone();
+        let name =
+            (row.node != Node::Source && row.node != Node::Message).then(|| row.label.clone());
+        let chevron: AnyElement = if row.expandable {
+            icon(
+                if row.expanded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                },
+                SMALL_ICON_SIZE,
+                muted,
+            )
+            .into_any_element()
+        } else {
+            div()
+                .size(px(SMALL_ICON_SIZE))
+                .flex_none()
+                .into_any_element()
+        };
+        let mut line = div()
+            .id(SharedString::from(format!("database-row-{}", row.id)))
             .flex()
             .flex_row()
             .flex_none()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(4.0))
             .h(px(metrics::TREE_ROW_HEIGHT))
-            .px(px(8.0))
+            .pl(px(4.0 + 16.0 * row.depth as f32))
+            .pr(px(8.0))
             .whitespace_nowrap()
             .on_mouse_down(
                 MouseButton::Left,
@@ -162,9 +871,9 @@ impl DatabaseView {
                     let id = id.clone();
                     move |this, event: &MouseDownEvent, window, cx| {
                         window.focus(&this.focus, cx);
-                        this.select(&id, cx);
+                        this.select_row(&id, cx);
                         if event.click_count >= 2 {
-                            cx.emit(DatabaseEvent::Edit(id.clone()));
+                            this.toggle(&id, cx);
                         }
                     }
                 }),
@@ -173,36 +882,74 @@ impl DatabaseView {
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
-                    this.select(&id, cx);
+                    this.select_row(&id, cx);
                     cx.emit(DatabaseEvent::Menu {
-                        id: id.clone(),
+                        id: source.clone(),
+                        name: name.clone(),
                         position: event.position,
                     });
                 }),
             )
-            .child(SharedString::from(source.name.clone()))
-            .child(
-                div()
-                    .text_color(color(if selected && focused {
-                        ui.selection_foreground
-                    } else {
-                        ui.menu_disabled_foreground
-                    }))
-                    .child(SharedString::from(format!(
-                        "{}  {}",
-                        source.kind.label(),
-                        detail(source)
-                    ))),
-            );
-        if selected {
-            row = if focused {
-                row.bg(color(ui.selection_background))
-                    .text_color(color(ui.selection_foreground))
+            .child(chevron);
+        if let Some(glyph) = row.glyph.icon() {
+            let glyph_color = if on_selection {
+                color(ui.selection_foreground)
             } else {
-                row.bg(color(ui.hover_background))
+                FileKind::Folder.color(dark)
+            };
+            line = line.child(icon(glyph, SMALL_ICON_SIZE, glyph_color));
+        }
+        line = line
+            .text_color(tint)
+            .child(SharedString::from(row.label.clone()));
+        if !row.detail.is_empty() {
+            line = line.child(
+                div()
+                    .text_color(muted)
+                    .child(SharedString::from(row.detail.clone())),
+            );
+        }
+        if selected {
+            line = if focused {
+                line.bg(color(ui.selection_background))
+            } else {
+                line.bg(color(ui.hover_background))
             };
         }
-        row.into_any_element()
+        line.into_any_element()
+    }
+}
+
+fn message(parent: &str, depth: usize, text: &str) -> Row {
+    Row {
+        id: child_id(parent, "message"),
+        source: parent
+            .split(SEPARATOR)
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        node: Node::Message,
+        depth,
+        label: text.to_owned(),
+        detail: String::new(),
+        glyph: Glyph::None,
+        expandable: false,
+        expanded: false,
+        error: false,
+    }
+}
+
+fn failure(parent: &str, depth: usize, text: &str) -> Row {
+    Row {
+        error: true,
+        ..message(parent, depth, text)
+    }
+}
+
+fn finish<T>(result: Result<T, String>) -> Load<T> {
+    match result {
+        Ok(value) => Load::Ready(value),
+        Err(text) => Load::Failed(text),
     }
 }
 
@@ -226,16 +973,17 @@ impl Render for DatabaseView {
                 }),
             )
             .child("+");
-        let sources = self.sources.clone();
-        let rows: Vec<AnyElement> = sources
+        let rows: Vec<AnyElement> = self
+            .rows()
             .iter()
-            .map(|source| self.row(source, focused, cx))
+            .map(|row| self.render_row(row, focused, cx))
             .collect();
         let mut list = div()
             .id("database-rows")
             .flex_1()
             .min_h(px(0.0))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col();
         if rows.is_empty() {

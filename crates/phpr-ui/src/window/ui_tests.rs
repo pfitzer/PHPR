@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use gpui_kit::gpui::Context as ViewContext;
 use gpui_kit::gpui::{
     AppContext as _, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels,
     Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size,
@@ -4690,6 +4691,137 @@ fn data_sources_are_added_tested_edited_and_removed_and_the_password_goes_to_the
     ui.cx.run_until_parked();
     assert_eq!(database.read_with(&ui.cx, |v, _| v.names()), ["App"]);
     assert!(passwords.load(&id).unwrap().is_none());
+}
+
+#[gpui_kit::test]
+fn the_database_tree_loads_lazily_down_to_columns_keys_and_indexes(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "schema tree", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("shop.sqlite");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE customer (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+             CREATE UNIQUE INDEX customer_email ON customer (email);
+             CREATE TABLE orders (id INTEGER PRIMARY KEY,
+                 customer_id INTEGER REFERENCES customer (id));
+             CREATE VIEW mails AS SELECT email FROM customer;",
+        )
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Shop");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let visible = |ui: &Ui| database.read_with(&ui.cx, |v, _| v.visible());
+    let act = |ui: &mut Ui,
+               f: &dyn Fn(
+        &mut crate::database_view::DatabaseView,
+        &mut ViewContext<crate::database_view::DatabaseView>,
+    )| {
+        ui.cx.update(|_, cx| database.update(cx, f));
+    };
+    // Nothing is read before a row is opened.
+    assert_eq!(visible(&ui), ["Shop"]);
+
+    act(&mut ui, &|v, cx| v.toggle_selected(cx));
+    ui.wait("the schemas", |ui| {
+        visible(ui).contains(&"  main".to_owned())
+    });
+    act(&mut ui, &|v, cx| {
+        v.select_label("main", cx);
+        v.toggle_selected(cx);
+    });
+    assert_eq!(visible(&ui), ["Shop", "  main", "    tables"]);
+    act(&mut ui, &|v, cx| {
+        v.select_label("tables", cx);
+        v.toggle_selected(cx);
+    });
+    ui.wait("the tables", |ui| visible(ui).len() == 6);
+    assert_eq!(
+        visible(&ui),
+        [
+            "Shop",
+            "  main",
+            "    tables",
+            "      customer",
+            "      mails",
+            "      orders"
+        ]
+    );
+    assert_eq!(
+        database.read_with(&ui.cx, |v, _| v.detail_of("tables")),
+        Some("3".to_owned())
+    );
+
+    act(&mut ui, &|v, cx| {
+        v.select_label("orders", cx);
+        v.toggle_selected(cx);
+    });
+    ui.wait("the columns", |ui| {
+        visible(ui).contains(&"        columns".to_owned())
+    });
+    assert_eq!(
+        visible(&ui)[6..],
+        ["        columns", "        keys"],
+        "no indexes: the group is left out"
+    );
+    act(&mut ui, &|v, cx| {
+        v.select_label("columns", cx);
+        v.toggle_selected(cx);
+        v.select_label("keys", cx);
+        v.toggle_selected(cx);
+    });
+    assert_eq!(
+        database.read_with(&ui.cx, |v, _| v.detail_of("customer_id")),
+        Some("INTEGER  FK".to_owned())
+    );
+    assert_eq!(
+        database.read_with(&ui.cx, |v, _| v.detail_of("id")),
+        Some("INTEGER  PK  NOT NULL".to_owned())
+    );
+    assert_eq!(
+        database.read_with(&ui.cx, |v, _| v.detail_of("orders_customer_id_fk")),
+        Some("(customer_id) \u{2192} customer (id)".to_owned())
+    );
+
+    // Closing a row keeps the selection on it; what was read stays.
+    act(&mut ui, &|v, cx| {
+        v.select_label("orders", cx);
+        v.toggle_selected(cx);
+    });
+    assert_eq!(visible(&ui).len(), 6);
+    assert_eq!(
+        database.read_with(&ui.cx, |v, _| v.selected_label()),
+        Some("orders".to_owned())
+    );
+
+    // A refresh reads everything that is open again and shows a table that is new.
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch("CREATE TABLE zebra (id INTEGER)")
+        .unwrap();
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    act(&mut ui, &|v, cx| v.refresh(&id, cx));
+    ui.wait("the refreshed tables", |ui| visible(ui).len() == 7);
+    assert!(visible(&ui).contains(&"      zebra".to_owned()));
+
+    // A database that cannot be read shows the reason in the tree, in place of the schemas.
+    std::fs::remove_file(&file).unwrap();
+    act(&mut ui, &|v, cx| v.refresh(&id, cx));
+    ui.wait("the failure", |ui| {
+        let rows = visible(ui);
+        rows.len() == 2 && rows[1].trim() != "Loading\u{2026}"
+    });
+    assert!(!visible(&ui)[1].contains("main"));
 }
 
 #[gpui_kit::test]
