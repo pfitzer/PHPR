@@ -5249,6 +5249,128 @@ fn found_databases_are_offered_and_fill_the_data_source_dialog_without_connectin
 }
 
 #[gpui_kit::test]
+fn the_schemas_tab_chooses_what_the_tree_shows_and_the_choice_is_kept(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(
+        cx,
+        "schemas",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let state = |ui: &Ui| -> Vec<(String, bool)> {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.data_source_dialog
+                .as_ref()
+                .map(|d| d.schema_state())
+                .unwrap_or_default()
+        })
+    };
+    let toggle = |ui: &mut Ui, label: &str| {
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, _| {
+                if let Some(dialog) = &mut this.data_source_dialog {
+                    dialog.toggle_schema_labelled(label);
+                }
+            });
+        });
+    };
+    // A server with a database: by default only that database is chosen.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::MariaDb, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Srv");
+                dialog.set("user", "root");
+                dialog.set("database", "shop");
+                dialog.use_schema_list(&["information_schema", "shop", "zeta"]);
+            }
+        });
+    });
+    let checked = |ui: &Ui| -> Vec<String> {
+        state(ui)
+            .into_iter()
+            .filter(|(_, on)| *on)
+            .map(|(label, _)| label)
+            .collect()
+    };
+    assert_eq!(checked(&ui), ["Default schema"]);
+    toggle(&mut ui, "zeta");
+    toggle(&mut ui, "information_schema");
+    assert_eq!(
+        checked(&ui),
+        ["Default schema", "information_schema", "zeta"]
+    );
+    // `All schemas` checks everything; unchecking one schema keeps the others.
+    toggle(&mut ui, "All schemas");
+    assert_eq!(checked(&ui).len(), 5);
+    toggle(&mut ui, "shop");
+    assert_eq!(
+        checked(&ui),
+        ["Default schema", "information_schema", "zeta"],
+        "`shop` is the default schema, it stays chosen through it"
+    );
+    toggle(&mut ui, "Default schema");
+    assert_eq!(checked(&ui), ["information_schema", "zeta"]);
+    toggle(&mut ui, "Default schema");
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.save_data_source(w, cx)));
+    ui.cx.run_until_parked();
+    let key = ui
+        .window
+        .read_with(&ui.cx, |w, cx| w.data_source_key(cx))
+        .unwrap();
+    let saved = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.session.data_sources(&key));
+    assert_eq!(
+        saved[0].schemas,
+        phpr_db::SchemaSelection {
+            all: false,
+            default: true,
+            names: vec!["information_schema".to_owned(), "zeta".to_owned()],
+        }
+    );
+    // Editing shows the choice again, also for schemas the server has not listed (yet).
+    let id = saved[0].id.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.edit_data_source(&id, w, cx)));
+    assert_eq!(
+        checked(&ui),
+        ["Default schema", "information_schema", "zeta"]
+    );
+    ui.keys("escape");
+
+    // A data source with only its database shows that schema and the number of schemas: no
+    // server has to be asked.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::MariaDb, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Plain");
+                dialog.set("user", "root");
+                dialog.set("database", "shop");
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    database.update(&mut ui.cx, |v, cx| {
+        v.select_label("Plain", cx);
+        v.toggle_selected(cx);
+    });
+    ui.wait("the schemas", |ui| {
+        database.read_with(&ui.cx, |v, _| v.visible().contains(&"  shop".to_owned()))
+    });
+    assert_eq!(
+        database.read_with(&ui.cx, |v, _| v.badge_of("Plain")),
+        Some("1".to_owned())
+    );
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,

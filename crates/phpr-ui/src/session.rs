@@ -759,6 +759,11 @@ fn data_source_of(saved: &phpr_settings::SavedDataSource) -> Option<phpr_db::Dat
         user: saved.user.clone(),
         database: saved.database.clone(),
         wsl_distribution: saved.wsl_distribution.clone(),
+        schemas: phpr_db::SchemaSelection {
+            all: saved.schemas_all,
+            default: saved.schemas_default,
+            names: saved.schemas.clone(),
+        },
     })
 }
 
@@ -772,6 +777,9 @@ fn saved_data_source(source: &phpr_db::DataSource) -> phpr_settings::SavedDataSo
         user: source.user.clone(),
         database: source.database.clone(),
         wsl_distribution: source.wsl_distribution.clone(),
+        schemas_all: source.schemas.all,
+        schemas_default: source.schemas.default,
+        schemas: source.schemas.names.clone(),
     }
 }
 
@@ -784,6 +792,11 @@ mod data_source_tests {
         let mut session = Session::new(Settings::default(), None);
         let mut source = phpr_db::DataSource::server(phpr_db::Kind::MySql, "Local");
         source.wsl_distribution = Some("Ubuntu".to_owned());
+        source.schemas = phpr_db::SchemaSelection {
+            all: false,
+            default: false,
+            names: vec!["app_db".to_owned()],
+        };
         session.set_data_sources("p".to_owned(), std::slice::from_ref(&source));
         assert_eq!(session.data_sources("p"), vec![source]);
         assert!(session.data_sources("other").is_empty());

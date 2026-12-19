@@ -19,9 +19,9 @@ pub use data::{
 pub use error::DbError;
 pub use schema::{
     Column, Index, Key, KeyKind, SQLITE_SCHEMA, TableDetails, TableEntry, TableKind, schemas,
-    table_details, tables,
+    server_schemas, table_details, tables,
 };
-pub use settings::{DataSource, Kind, Password};
+pub use settings::{DataSource, Kind, Password, SchemaSelection};
 
 use std::net::{IpAddr, ToSocketAddrs as _};
 use std::time::Duration;
