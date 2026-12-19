@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    ParentElement, PathPromptOptions, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
 use phpr_settings::{EnvironmentVariable, RunConfiguration, RunConfigurations, RunKind};
 
@@ -25,6 +25,9 @@ pub(super) const FILTER: usize = 5;
 /// The configuration file of a test configuration.
 pub(super) const CONFIG: usize = 6;
 const FIELDS: usize = 7;
+
+/// The children of the form before its first field: the heading and the row of the types.
+const FIELDS_AFTER_HEADER: usize = 2;
 
 /// The fields a configuration of this type shows, in the order of `Tab`.
 fn visible_fields(kind: RunKind) -> &'static [usize] {
@@ -55,6 +58,8 @@ pub(super) struct RunConfigDialog {
     chosen: Option<usize>,
     fields: [TextField; FIELDS],
     focus: usize,
+    /// The scroll position of the form: a field that `Tab` reaches is brought into view.
+    scroll: ScrollHandle,
     problem: Option<String>,
     project: PathBuf,
     key: String,
@@ -171,6 +176,7 @@ impl RunConfigDialog {
             chosen,
             fields: std::array::from_fn(|_| TextField::new()),
             focus: NAME,
+            scroll: ScrollHandle::new(),
             problem: None,
             project,
             key,
@@ -306,6 +312,12 @@ impl RunConfigDialog {
     pub(super) fn type_into(&mut self, field: usize, text: &str) {
         self.fields[field] = TextField::with_text(text);
         self.focus = field;
+    }
+
+    /// Whether the form is scrolled down from its top, for tests.
+    #[cfg(test)]
+    pub(super) fn is_scrolled(&self) -> bool {
+        self.scroll.offset().y < px(0.0)
     }
 
     #[cfg(test)]
@@ -455,11 +467,14 @@ impl MainWindow {
             "tab" => {
                 let order = visible_fields(dialog.kind());
                 let at = order.iter().position(|&f| f == dialog.focus).unwrap_or(0);
-                dialog.focus = if modifiers.shift {
-                    order[(at + order.len() - 1) % order.len()]
+                let next = if modifiers.shift {
+                    (at + order.len() - 1) % order.len()
                 } else {
-                    order[(at + 1) % order.len()]
+                    (at + 1) % order.len()
                 };
+                dialog.focus = order[next];
+                // The heading, the types and the name come first in the form.
+                dialog.scroll.scroll_to_item(next + FIELDS_AFTER_HEADER);
             }
             _ if dialog.selected.is_some() => {
                 let field = &mut dialog.fields[dialog.focus];
@@ -758,9 +773,17 @@ impl MainWindow {
                             .gap(px(10.0))
                             .flex_1()
                             .min_w(px(0.0))
+                            .min_h(px(0.0))
                             .p(px(16.0))
-                            .overflow_hidden()
-                            .child(form)
+                            // The form scrolls when it is higher than the dialog (a test
+                            // configuration has seven fields); a problem stays in sight below it.
+                            .child(
+                                form.id("run-config-form")
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&dialog.scroll),
+                            )
                             .children(problem),
                     ),
             )

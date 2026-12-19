@@ -1025,10 +1025,13 @@ impl MainWindow {
                     .child(left)
                     .child(
                         div()
+                            .id("settings-page")
                             .flex_1()
                             .min_w(px(0.0))
+                            .min_h(px(0.0))
                             .p(px(16.0))
-                            .overflow_hidden()
+                            // A page that is higher than the dialog scrolls.
+                            .overflow_y_scroll()
                             .child(page),
                     ),
             )

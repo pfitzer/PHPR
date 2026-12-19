@@ -589,7 +589,15 @@ impl MainWindow {
             .child(toolbar)
             .child(list);
         // The interpreter at the right.
-        let mut detail = div().flex().flex_col().gap(px(10.0)).p(px(14.0)).flex_1();
+        let mut detail = div()
+            .id("cli-detail")
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .p(px(14.0))
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll();
         match cli.selected.and_then(|index| dialog.interp.all.get(index)) {
             None => {
                 detail = detail.child(

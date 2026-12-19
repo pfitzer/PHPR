@@ -1751,6 +1751,47 @@ fn the_project_view_menu_of_a_folder_runs_and_debugs_its_tests(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn the_form_of_a_test_configuration_scrolls_to_the_field_that_tab_reaches(cx: &mut TestAppContext) {
+    use phpr_settings::RunKind;
+
+    let (settings, dir) = test_project("tests-config-scroll");
+    let mut ui = Ui::start(
+        cx,
+        "tests-config-scroll",
+        "<?php
+",
+        settings,
+        true,
+    );
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_run_config_dialog(w, cx)));
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.run_dialog.as_mut().unwrap();
+            dialog.add(false);
+            dialog.set_kind(RunKind::PhpUnit);
+        });
+    });
+    // A frame is drawn on a resize.
+    ui.cx
+        .simulate_resize(size(px(1000.0), px(crate::metrics::WINDOW_MIN_SIZE.1)));
+    ui.cx.run_until_parked();
+    let scrolled = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.run_dialog.as_ref().unwrap().is_scrolled())
+    };
+    assert!(!scrolled(&ui), "the top of the form is shown first");
+    // `Tab` to the last field (`Environment variables`) brings it into view.
+    ui.keys("tab tab tab tab tab tab");
+    ui.cx
+        .simulate_resize(size(px(1001.0), px(crate::metrics::WINDOW_MIN_SIZE.1)));
+    ui.cx.run_until_parked();
+    assert!(scrolled(&ui), "the form scrolled to the last field");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
 fn the_edit_configurations_dialog_makes_a_phpunit_configuration(cx: &mut TestAppContext) {
     use phpr_settings::RunKind;
 
