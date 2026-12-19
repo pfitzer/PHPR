@@ -7,12 +7,14 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{AppContext as _, Context, Window};
 use phpr_debug::Mapping;
-use phpr_project::testing::{Runner, Selection, is_test_file, test_method_at};
+use phpr_project::testing::{
+    Configured, Runner, RunnerKind, Selection, is_test_file, test_method_at,
+};
 use phpr_project::wsl_shell::windows_host;
 use phpr_project::{
     Docker, DockerTarget, PhpInterpreter, WslPath, project_key, split_arguments, xdebug_options,
 };
-use phpr_settings::{RunConfiguration, RunConfigurations};
+use phpr_settings::{RunConfiguration, RunConfigurations, RunKind};
 
 use super::MainWindow;
 use super::debugging::{
@@ -24,6 +26,34 @@ use super::symbol_rename::display_name;
 /// on Linux the container needs `host.docker.internal:host-gateway`, which PHPR does not write
 /// into the user's Compose file).
 pub(super) const DOCKER_HOST: &str = "host.docker.internal";
+
+/// A test run: what it covers, how it was started and with which runner, so that `Rerun` does it
+/// again.
+#[derive(Debug, Clone)]
+pub(super) struct TestRun {
+    pub(super) selection: Selection,
+    pub(super) mode: RunMode,
+    /// The runner of a run configuration; none uses the one the project has.
+    runner: Option<RunnerKind>,
+    environment: Vec<(String, String)>,
+    /// The folder the runner runs in; none is the project folder.
+    working: Option<PathBuf>,
+    /// The name of the run configuration, shown in the Run window.
+    name: Option<String>,
+}
+
+impl TestRun {
+    fn new(selection: Selection, mode: RunMode) -> TestRun {
+        TestRun {
+            selection,
+            mode,
+            runner: None,
+            environment: Vec::new(),
+            working: None,
+            name: None,
+        }
+    }
+}
 
 /// How a configuration is started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -199,6 +229,10 @@ impl MainWindow {
             );
             return;
         }
+        if configuration.kind != RunKind::Script {
+            self.start_test_configuration(configuration, mode, &project, window, cx);
+            return;
+        }
         self.debugging.debug_run = mode == RunMode::Debug;
         match mode {
             RunMode::Run => {
@@ -207,6 +241,47 @@ impl MainWindow {
             }
             RunMode::Debug => self.start_debug(configuration, &project, window, cx),
         }
+    }
+
+    /// A configuration of the type `PHPUnit` or `Pest`: its runner with its folder or file, filter,
+    /// configuration file, options and environment, in its working folder.
+    fn start_test_configuration(
+        &mut self,
+        configuration: &RunConfiguration,
+        mode: RunMode,
+        project: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let runner = match configuration.kind {
+            RunKind::Pest => RunnerKind::Pest,
+            RunKind::PhpUnit | RunKind::Script => RunnerKind::PhpUnit,
+        };
+        let working = working_folder(configuration, project);
+        let selection = Selection::Configured(Box::new(Configured {
+            path: script_path(configuration, &working),
+            filter: configuration.filter.trim().to_owned(),
+            config_file: configuration.config_file.trim().to_owned(),
+            options: split_arguments(&configuration.arguments),
+        }));
+        let environment = configuration
+            .environment
+            .iter()
+            .filter(|variable| !variable.name.trim().is_empty())
+            .map(|variable| (variable.name.trim().to_owned(), variable.value.clone()))
+            .collect();
+        self.run_tests(
+            TestRun {
+                selection,
+                mode,
+                runner: Some(runner),
+                environment,
+                working: Some(working),
+                name: Some(configuration.name.clone()),
+            },
+            window,
+            cx,
+        );
     }
 
     /// `Debug`: listens for Xdebug if PHPR does not yet and starts the script so that it connects.
@@ -559,6 +634,11 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.run_tests(TestRun::new(selection, mode), window, cx);
+    }
+
+    /// Starts a test run: what to run, how, and with which runner. `Rerun` does it again.
+    fn run_tests(&mut self, run: TestRun, window: &mut Window, cx: &mut Context<Self>) {
         let Some((project, _)) = self.run_key(cx) else {
             self.show_message("Open a project to run its tests".to_owned(), cx);
             return;
@@ -570,15 +650,26 @@ impl MainWindow {
             );
             return;
         }
-        let Some(runner) = Runner::detect(&project) else {
-            self.show_message(
-                "No PHPUnit or Pest: vendor/bin/phpunit and vendor/bin/pest are missing (composer install)"
-                    .to_owned(),
-                cx,
-            );
+        let runner = match run.runner {
+            Some(kind) => Runner::of(&project, kind),
+            None => Runner::detect(&project),
+        };
+        let Some(runner) = runner else {
+            let message = match run.runner {
+                Some(RunnerKind::Pest) => {
+                    "No Pest: vendor/bin/pest is missing (composer require --dev pestphp/pest)"
+                }
+                Some(RunnerKind::PhpUnit) => {
+                    "No PHPUnit: vendor/bin/phpunit is missing (composer require --dev phpunit/phpunit)"
+                }
+                None => {
+                    "No PHPUnit or Pest: vendor/bin/phpunit and vendor/bin/pest are missing (composer install)"
+                }
+            };
+            self.show_message(message.to_owned(), cx);
             return;
         };
-        let what = match &selection {
+        let what = run.name.clone().unwrap_or_else(|| match &run.selection {
             Selection::All => "all tests".to_owned(),
             Selection::Failed { .. } => "failed tests".to_owned(),
             Selection::Path(path) => display_name(path),
@@ -586,27 +677,29 @@ impl MainWindow {
             Selection::Described { file, description } => {
                 format!("{}: {description}", display_name(file))
             }
-        };
+            Selection::Configured(_) => "tests".to_owned(),
+        });
         let arguments: Vec<OsString> = runner
-            .arguments(&selection)
+            .arguments(&run.selection)
             .into_iter()
             .map(OsString::from)
             .collect();
+        let mode = run.mode;
         self.debugging.debug_run = mode == RunMode::Debug;
         self.debugging.launch.clear();
-        self.last_tests = Some(selection);
-        self.last_tests_debug = mode == RunMode::Debug;
+        let working = run.working.clone().unwrap_or_else(|| project.clone());
+        let variables = run.environment.clone();
+        self.last_test_run = Some(run);
         let title = format!("{}: {what}", runner.kind.name());
         if mode == RunMode::Run {
-            self.spawn(title, &project, arguments, &[], true, window, cx);
+            self.spawn(title, &working, arguments, &variables, true, window, cx);
             return;
         }
         // Debugging: the runner is started with the Xdebug options, as a script is.
         let script = runner.script.clone();
-        let working = project.clone();
         self.with_debug_host(
-            &working,
-            &working,
+            &project.clone(),
+            &working.clone(),
             window,
             cx,
             move |this, host, port, window, cx| {
@@ -614,7 +707,7 @@ impl MainWindow {
                 this.debugging.launch = launch_mappings(&project, Some(&script), docker.as_ref());
                 let mut options = xdebug_options(host, port);
                 options.extend(arguments);
-                this.spawn(title, &project, options, &[], true, window, cx);
+                this.spawn(title, &working, options, &variables, true, window, cx);
                 if docker.is_some() {
                     this.expect_connection_from_container(window, cx);
                 }
@@ -671,13 +764,8 @@ impl MainWindow {
             self.stop_run(cx);
         }
         // The same tests again.
-        if tests && let Some(selection) = self.last_tests.clone() {
-            let mode = if self.last_tests_debug {
-                RunMode::Debug
-            } else {
-                RunMode::Run
-            };
-            self.start_tests(selection, mode, window, cx);
+        if tests && let Some(run) = self.last_test_run.clone() {
+            self.run_tests(run, window, cx);
             return;
         }
         let mode = if self.debugging.debug_run {

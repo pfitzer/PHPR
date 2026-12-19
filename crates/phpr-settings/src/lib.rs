@@ -14,7 +14,7 @@ pub use settings::{
     DEFAULT_HIGHLIGHT_LIMIT_BYTES, DisplayRect, DockerKind, DockerOptions, DockerTarget,
     EditorSettings, EnvironmentVariable, IntelligenceSettings, LayoutState, MAX_RECENT_PROJECTS,
     MIN_WINDOW_SIZE, PathMapping, PhpInterpreterEntry, PhpInterpreterKind, PhpSettings,
-    ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration, RunConfigurations,
+    ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration, RunConfigurations, RunKind,
     SavedDataSource, SavedEditors, SavedGroup, SavedLayout, SavedTab, Settings, ToolWindowState,
     WindowState,
 };

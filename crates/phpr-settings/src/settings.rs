@@ -214,21 +214,51 @@ pub struct EnvironmentVariable {
     pub value: String,
 }
 
-/// A way to run a PHP script (`Run | Edit Configurations...`, type `PHP Script`).
+/// The type of a run configuration (`Run | Edit Configurations...`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunKind {
+    /// `PHP Script`.
+    #[default]
+    Script,
+    /// `PHPUnit`: tests run by `vendor/bin/phpunit`.
+    PhpUnit,
+    /// `Pest`: tests run by `vendor/bin/pest`.
+    Pest,
+}
+
+/// A way to run a PHP script or tests (`Run | Edit Configurations...`, types `PHP Script`,
+/// `PHPUnit` and `Pest`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RunConfiguration {
     /// The name shown in the Run window and in the list of configurations.
     pub name: String,
+    /// What kind of configuration it is; one from before the types is a `PHP Script`.
+    #[serde(skip_serializing_if = "is_script")]
+    pub kind: RunKind,
     /// The script, absolute or relative to the working folder; empty to run the arguments alone
-    /// (`-r 'echo 1;'`).
+    /// (`-r 'echo 1;'`). For the test types the folder or file of the tests; empty runs all of
+    /// them.
     pub script: String,
-    /// The arguments for the script, separated by spaces (quotes keep spaces together).
+    /// The arguments for the script, separated by spaces (quotes keep spaces together). For the
+    /// test types the options of the runner.
     pub arguments: String,
     /// The folder the script runs in; empty for the project folder.
     pub working_directory: String,
     /// Variables added to the environment of the script.
     pub environment: Vec<EnvironmentVariable>,
+    /// The test types: a `--filter` for the tests to run.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub filter: String,
+    /// The test types: the configuration file of the runner (`--configuration`); empty lets the
+    /// runner find `phpunit.xml`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub config_file: String,
+}
+
+fn is_script(kind: &RunKind) -> bool {
+    *kind == RunKind::Script
 }
 
 /// The run configurations of one project and the one that `Run` starts.
@@ -704,6 +734,7 @@ mod tests {
                         name: "APP_ENV".to_owned(),
                         value: "dev".to_owned(),
                     }],
+                    ..Default::default()
                 }],
                 selected: Some("a.php".to_owned()),
             },
@@ -937,6 +968,35 @@ mod tests {
         assert!(json.contains(r#""type":"docker""#), "{json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.php, settings.php);
+    }
+
+    #[test]
+    fn run_configurations_of_the_test_types_are_kept_and_old_ones_are_scripts() {
+        let old: Settings = serde_json::from_str(
+            r#"{"run_configurations":{"/p":{"configurations":[{"name":"a","script":"a.php"}]}}}"#,
+        )
+        .unwrap();
+        let old = &old.run_configurations["/p"].configurations[0];
+        assert_eq!(old.kind, RunKind::Script);
+        assert!(old.filter.is_empty() && old.config_file.is_empty());
+        let config = RunConfiguration {
+            name: "Cart".to_owned(),
+            kind: RunKind::Pest,
+            script: "tests/Feature".to_owned(),
+            filter: "it adds".to_owned(),
+            config_file: "phpunit.ci.xml".to_owned(),
+            ..RunConfiguration::default()
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains(r#""kind":"pest""#), "{json}");
+        let back: RunConfiguration = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, config);
+        // A script writes none of the new fields.
+        let script = serde_json::to_string(&RunConfiguration::default()).unwrap();
+        assert!(
+            !script.contains("kind") && !script.contains("filter"),
+            "{script}"
+        );
     }
 
     #[test]

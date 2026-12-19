@@ -3,12 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
+use super::running::RunMode;
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement,
     ParentElement, Pixels, Point, Styled, Window, anchored, deferred,
 };
 use phpr_keymap::{ActionId, MainMenu, Menu, MenuHost, MenuItem, MenuNavigator};
 use phpr_project::WslPath;
+use phpr_project::testing::Selection;
 use phpr_settings::{ProjectSort, ProjectViewSettings};
 
 use super::new_element::TEMPLATE_ACTIONS;
@@ -387,6 +389,9 @@ fn project_menu() -> MainMenu {
                 MenuItem::Separator,
                 submenu("Bookmarks", "Bookmarks", 'B', vec![action("ShowBookmarks")]),
                 MenuItem::Separator,
+                action("RunClass"),
+                action("DebugClass"),
+                MenuItem::Separator,
                 submenu(
                     "RevealGroup",
                     "Open In",
@@ -652,12 +657,23 @@ impl MainWindow {
             unavailable.extend(SINGLE_ITEM_ACTIONS.iter().map(|id| ActionId::new(id)));
             unavailable.extend(TEMPLATE_ACTIONS.iter().map(|(id, _)| ActionId::new(id)));
         }
+        // `Run 'tests'` and `Debug 'tests'` run the tests of a folder or a test file.
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let testable = path.is_dir() || phpr_project::testing::is_test_file(&path);
+        if !testable || self.project_selection(&path, cx).len() > 1 {
+            unavailable.extend(TEST_ACTIONS.iter().map(|id| ActionId::new(id)));
+        }
         self.context_menu = Some(ContextMenu {
             menu,
             navigator,
             position,
             target: ContextTarget::Path(path),
-            named: Vec::new(),
+            named: vec![
+                (ActionId::new("RunClass"), format!("Run '{name}'")),
+                (ActionId::new("DebugClass"), format!("Debug '{name}'")),
+            ],
             unavailable,
             texts: Vec::new(),
         });
@@ -1255,6 +1271,12 @@ impl MainWindow {
             "SynchronizeCurrentFile" => self
                 .project_view
                 .update(cx, |view, cx| view.reload(&path, cx)),
+            "RunClass" => {
+                self.start_tests(Selection::Path(path), RunMode::Run, window, cx);
+            }
+            "DebugClass" => {
+                self.start_tests(Selection::Path(path), RunMode::Debug, window, cx);
+            }
             other => match TEMPLATE_ACTIONS.iter().find(|(id, _)| *id == other) {
                 Some(&(_, template)) => {
                     let folder = if directory {

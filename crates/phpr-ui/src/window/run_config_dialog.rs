@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
     ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window,
     div, px,
 };
-use phpr_settings::{EnvironmentVariable, RunConfiguration, RunConfigurations};
+use phpr_settings::{EnvironmentVariable, RunConfiguration, RunConfigurations, RunKind};
 
 use super::MainWindow;
 use super::running::{script_path, working_folder};
@@ -20,7 +20,30 @@ const SCRIPT: usize = 1;
 const ARGUMENTS: usize = 2;
 const FOLDER: usize = 3;
 const ENVIRONMENT: usize = 4;
-const FIELDS: usize = 5;
+/// `--filter` of a test configuration.
+pub(super) const FILTER: usize = 5;
+/// The configuration file of a test configuration.
+pub(super) const CONFIG: usize = 6;
+const FIELDS: usize = 7;
+
+/// The fields a configuration of this type shows, in the order of `Tab`.
+fn visible_fields(kind: RunKind) -> &'static [usize] {
+    match kind {
+        RunKind::Script => &[NAME, SCRIPT, ARGUMENTS, FOLDER, ENVIRONMENT],
+        RunKind::PhpUnit | RunKind::Pest => {
+            &[NAME, SCRIPT, FILTER, CONFIG, ARGUMENTS, FOLDER, ENVIRONMENT]
+        }
+    }
+}
+
+/// What the type is called in the dialog.
+fn kind_title(kind: RunKind) -> &'static str {
+    match kind {
+        RunKind::Script => "PHP Script",
+        RunKind::PhpUnit => "PHPUnit",
+        RunKind::Pest => "Pest",
+    }
+}
 
 /// The open dialog.
 pub(super) struct RunConfigDialog {
@@ -101,13 +124,30 @@ pub(super) fn validate(items: &[RunConfiguration], project: &Path) -> Result<(),
                 working.display()
             ));
         }
-        if let Some(script) = script_path(item, &working)
-            && !script.is_file()
-        {
-            return Err(format!(
-                "`{name}`: the file {} does not exist",
-                script.display()
-            ));
+        if let Some(script) = script_path(item, &working) {
+            let tests = item.kind != RunKind::Script;
+            // A script is a file; the tests of a configuration may be a folder as well.
+            if !(script.is_file() || tests && script.is_dir()) {
+                return Err(format!(
+                    "`{name}`: the {} {} does not exist",
+                    if tests { "folder or file" } else { "file" },
+                    script.display()
+                ));
+            }
+        }
+        let config = item.config_file.trim();
+        if item.kind != RunKind::Script && !config.is_empty() {
+            let file = if Path::new(config).is_absolute() {
+                PathBuf::from(config)
+            } else {
+                working.join(config)
+            };
+            if !file.is_file() {
+                return Err(format!(
+                    "`{name}`: the configuration file {} does not exist",
+                    file.display()
+                ));
+            }
         }
     }
     Ok(())
@@ -159,6 +199,8 @@ impl RunConfigDialog {
                 item.arguments.clone(),
                 item.working_directory.clone(),
                 environment_text(&item.environment),
+                item.filter.clone(),
+                item.config_file.clone(),
             ],
             None => Default::default(),
         };
@@ -179,6 +221,8 @@ impl RunConfigDialog {
         item.arguments = self.fields[ARGUMENTS].text().trim().to_owned();
         item.working_directory = self.fields[FOLDER].text().trim().to_owned();
         item.environment = environment;
+        item.filter = self.fields[FILTER].text().trim().to_owned();
+        item.config_file = self.fields[CONFIG].text().trim().to_owned();
         Ok(())
     }
 
@@ -191,6 +235,28 @@ impl RunConfigDialog {
                 self.load();
             }
             Err(problem) => self.problem = Some(problem),
+        }
+    }
+
+    /// The type of the configuration that is shown.
+    fn kind(&self) -> RunKind {
+        self.selected
+            .and_then(|index| self.items.get(index))
+            .map_or(RunKind::Script, |item| item.kind)
+    }
+
+    /// Changes the type of the configuration that is shown; what was typed stays.
+    pub(super) fn set_kind(&mut self, kind: RunKind) {
+        if let Err(problem) = self.store() {
+            self.problem = Some(problem);
+            return;
+        }
+        self.problem = None;
+        if let Some(item) = self.selected.and_then(|index| self.items.get_mut(index)) {
+            item.kind = kind;
+        }
+        if !visible_fields(kind).contains(&self.focus) {
+            self.focus = NAME;
         }
     }
 
@@ -315,7 +381,12 @@ impl MainWindow {
     /// The `...` of a field: the file chooser of the system for the script, the folder chooser for
     /// the working directory.
     fn browse_run_field(&mut self, field: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let folders = field == FOLDER;
+        let tests = self
+            .run_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.kind() != RunKind::Script);
+        // The working directory and the folder of the tests are folders; the rest are files.
+        let folders = field == FOLDER || (tests && field == SCRIPT);
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: !folders,
             directories: folders,
@@ -382,10 +453,12 @@ impl MainWindow {
             "escape" => self.close_run_config_dialog(window, cx),
             "enter" if !event.is_held => self.confirm_run_configurations(window, cx),
             "tab" => {
+                let order = visible_fields(dialog.kind());
+                let at = order.iter().position(|&f| f == dialog.focus).unwrap_or(0);
                 dialog.focus = if modifiers.shift {
-                    (dialog.focus + FIELDS - 1) % FIELDS
+                    order[(at + order.len() - 1) % order.len()]
                 } else {
-                    (dialog.focus + 1) % FIELDS
+                    order[(at + 1) % order.len()]
                 };
             }
             _ if dialog.selected.is_some() => {
@@ -520,14 +593,79 @@ impl MainWindow {
                 .child(div().text_color(muted).child(label))
                 .child(row)
         };
+        let kind = dialog.kind();
+        let tests = kind != RunKind::Script;
+        let types = {
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().text_color(muted).child("Type:"));
+            for choice in [RunKind::Script, RunKind::PhpUnit, RunKind::Pest] {
+                let mut chip = div()
+                    .id(SharedString::from(format!(
+                        "run-kind-{}",
+                        kind_title(choice)
+                    )))
+                    .px(px(10.0))
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(crate::window::color(ui.popup_border))
+                    .child(kind_title(choice));
+                chip = if kind == choice {
+                    chip.bg(crate::window::color(ui.selection_background))
+                        .text_color(crate::window::color(ui.selection_foreground))
+                } else {
+                    chip.hover(move |style| style.bg(hover))
+                };
+                row = row.child(
+                    chip.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Some(dialog) = &mut this.run_dialog {
+                            dialog.set_kind(choice);
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
+            row
+        };
         let form = if dialog.selected.is_some() {
-            div()
+            let mut form = div()
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(div().text_size(px(15.0)).child("PHP Script"))
-                .child(labelled(NAME, "Name:", "name of the configuration", false))
+                .child(div().text_size(px(15.0)).child(kind_title(kind)))
+                .child(types)
+                .child(labelled(NAME, "Name:", "name of the configuration", false));
+            form = if tests {
+                form.child(labelled(
+                    SCRIPT,
+                    "Directory or file:",
+                    "empty: all tests",
+                    true,
+                ))
                 .child(labelled(
+                    FILTER,
+                    "Filter (--filter):",
+                    "a name or /regular expression/",
+                    false,
+                ))
+                .child(labelled(
+                    CONFIG,
+                    "Configuration file:",
+                    "empty: phpunit.xml as the runner finds it",
+                    true,
+                ))
+                .child(labelled(
+                    ARGUMENTS,
+                    "Test runner options:",
+                    "separated by spaces",
+                    false,
+                ))
+            } else {
+                form.child(labelled(
                     SCRIPT,
                     "File:",
                     "the script, empty for the arguments alone",
@@ -539,18 +677,19 @@ impl MainWindow {
                     "separated by spaces",
                     false,
                 ))
-                .child(labelled(
-                    FOLDER,
-                    "Working directory:",
-                    "empty: the project folder",
-                    true,
-                ))
-                .child(labelled(
-                    ENVIRONMENT,
-                    "Environment variables:",
-                    "NAME=value;OTHER=value",
-                    false,
-                ))
+            };
+            form.child(labelled(
+                FOLDER,
+                "Working directory:",
+                "empty: the project folder",
+                true,
+            ))
+            .child(labelled(
+                ENVIRONMENT,
+                "Environment variables:",
+                "NAME=value;OTHER=value",
+                false,
+            ))
         } else {
             div()
                 .text_color(muted)
@@ -593,7 +732,7 @@ impl MainWindow {
             .flex()
             .flex_col()
             .w(px(800.0))
-            .h(px(440.0))
+            .h(px(520.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(crate::window::color(ui.popup_border))
