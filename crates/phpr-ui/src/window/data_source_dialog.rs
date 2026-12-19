@@ -9,7 +9,7 @@ use gpui_kit::gpui::{
     KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
     Window, div, px,
 };
-use phpr_db::{DataSource, DbError, Kind, Password};
+use phpr_db::{DataSource, DbError, Kind, Password, SchemaSelection};
 
 use super::{MainWindow, color};
 use crate::database_view::SchemaRequest;
@@ -52,6 +52,21 @@ impl Field {
     }
 }
 
+/// The tabs of the dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialogTab {
+    General,
+    Schemas,
+}
+
+/// A line of the list on the `Schemas` tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SchemaRow {
+    All,
+    Default,
+    Name(String),
+}
+
 /// The fields a kind of data source has, in the order Tab goes through them.
 fn fields_of(kind: Kind) -> &'static [Field] {
     if kind.is_server() {
@@ -82,6 +97,15 @@ pub(super) struct DataSourceDialog {
     password: TextField,
     database: TextField,
     focused: Field,
+    tab: DialogTab,
+    /// The schemas to show (the `Schemas` tab).
+    selection: SchemaSelection,
+    /// The schemas of the server, once they were read (or why not).
+    listed: Option<Result<Vec<String>, String>>,
+    listing: bool,
+    schema_filter: TextField,
+    /// The line of the list the keyboard is on.
+    schema_cursor: usize,
     /// The WSL distribution of the project: the data source is one in it.
     wsl_distribution: Option<String>,
     /// The password was typed; else the keychain's is kept.
@@ -140,9 +164,104 @@ impl DataSourceDialog {
                 .wsl_distribution
                 .clone()
                 .filter(|_| self.kind.is_server()),
+            schemas: self.selection.clone(),
         };
         source.validate()?;
         Ok(source)
+    }
+
+    /// The lines of the list on the `Schemas` tab: `All schemas`, `Default schema`, then the schemas
+    /// of the server that match the search (and the chosen ones the server did not list).
+    fn schema_rows(&self) -> Vec<SchemaRow> {
+        let filter = self.schema_filter.text().to_lowercase();
+        let matches = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
+        let mut rows = vec![SchemaRow::All, SchemaRow::Default];
+        let listed: &[String] = match &self.listed {
+            Some(Ok(names)) => names,
+            _ => &[],
+        };
+        rows.extend(
+            listed
+                .iter()
+                .filter(|name| matches(name))
+                .cloned()
+                .map(SchemaRow::Name),
+        );
+        rows.extend(
+            self.selection
+                .names
+                .iter()
+                .filter(|name| !listed.contains(name) && matches(name))
+                .cloned()
+                .map(SchemaRow::Name),
+        );
+        rows
+    }
+
+    fn schema_checked(&self, row: &SchemaRow) -> bool {
+        match row {
+            SchemaRow::All => self.selection.all,
+            SchemaRow::Default => self.selection.default,
+            SchemaRow::Name(name) => self.selection.all || self.selection.names.contains(name),
+        }
+    }
+
+    /// Checks or unchecks a line. Unchecking one schema while `All schemas` is on turns `All
+    /// schemas` off and keeps the others.
+    fn toggle_schema(&mut self, row: &SchemaRow) {
+        match row {
+            SchemaRow::All => self.selection.all = !self.selection.all,
+            SchemaRow::Default => self.selection.default = !self.selection.default,
+            SchemaRow::Name(name) => {
+                if self.selection.all {
+                    self.selection.all = false;
+                    self.selection.names = match &self.listed {
+                        Some(Ok(all)) => {
+                            all.iter().filter(|other| *other != name).cloned().collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                } else if let Some(at) = self.selection.names.iter().position(|n| n == name) {
+                    self.selection.names.remove(at);
+                } else {
+                    self.selection.names.push(name.clone());
+                }
+            }
+        }
+        self.problem = None;
+    }
+
+    /// Pretends the server listed these schemas, for the tests.
+    #[cfg(test)]
+    pub(super) fn use_schema_list(&mut self, names: &[&str]) {
+        self.listed = Some(Ok(names.iter().map(|name| (*name).to_owned()).collect()));
+    }
+
+    /// The lines of the `Schemas` tab with their check boxes, for the tests.
+    #[cfg(test)]
+    pub(super) fn schema_state(&self) -> Vec<(String, bool)> {
+        self.schema_rows()
+            .iter()
+            .map(|row| {
+                let label = match row {
+                    SchemaRow::All => "All schemas".to_owned(),
+                    SchemaRow::Default => "Default schema".to_owned(),
+                    SchemaRow::Name(name) => name.clone(),
+                };
+                (label, self.schema_checked(row))
+            })
+            .collect()
+    }
+
+    /// Clicks the line with this label, for the tests.
+    #[cfg(test)]
+    pub(super) fn toggle_schema_labelled(&mut self, label: &str) {
+        let row = match label {
+            "All schemas" => SchemaRow::All,
+            "Default schema" => SchemaRow::Default,
+            name => SchemaRow::Name(name.to_owned()),
+        };
+        self.toggle_schema(&row);
     }
 
     #[cfg(test)]
@@ -271,6 +390,12 @@ impl MainWindow {
             password: TextField::new(),
             database: TextField::with_text(&source.database),
             focused: Field::Name,
+            tab: DialogTab::General,
+            selection: source.schemas.clone(),
+            listed: None,
+            listing: false,
+            schema_filter: TextField::new(),
+            schema_cursor: 0,
             wsl_distribution: self.project_wsl_distribution(cx),
             password_touched: false,
             testing: false,
@@ -514,6 +639,67 @@ impl MainWindow {
         .detach();
     }
 
+    /// Switches the tab; the `Schemas` tab reads the schemas of the server the first time.
+    fn select_dialog_tab(&mut self, tab: DialogTab, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.data_source_dialog else {
+            return;
+        };
+        if tab == DialogTab::Schemas && !dialog.kind.is_server() {
+            return;
+        }
+        dialog.tab = tab;
+        let wanted = tab == DialogTab::Schemas && dialog.listed.is_none() && !dialog.listing;
+        cx.notify();
+        if wanted {
+            self.list_server_schemas(cx);
+        }
+    }
+
+    /// Reads the schemas of the server with the settings in the dialog, off the UI thread.
+    fn list_server_schemas(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.data_source_dialog else {
+            return;
+        };
+        if dialog.listing {
+            return;
+        }
+        let source = match dialog.source() {
+            Ok(source) => source,
+            Err(err) => {
+                dialog.listed = Some(Err(err.to_string()));
+                cx.notify();
+                return;
+            }
+        };
+        let typed = dialog.password.text();
+        dialog.listing = true;
+        dialog.listed = None;
+        let id = dialog.id.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move {
+                    phpr_db::server_schemas(
+                        &source,
+                        (!typed.is_empty()).then(|| Password::new(typed)).as_ref(),
+                    )
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(dialog) = &mut this.data_source_dialog
+                    && dialog.id == id
+                {
+                    dialog.listing = false;
+                    dialog.listed = Some(outcome.map_err(|err| err.to_string()));
+                    dialog.schema_cursor = 0;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// `OK`: keeps the data source in the settings and its password in the keychain.
     pub(super) fn save_data_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(key), Some(dialog)) = (self.data_source_key(cx), &mut self.data_source_dialog)
@@ -587,6 +773,26 @@ impl MainWindow {
         match event.keystroke.key.as_str() {
             "escape" => self.close_data_source_dialog(window, cx),
             "enter" if !event.is_held => self.save_data_source(window, cx),
+            "up" | "down" if dialog.tab == DialogTab::Schemas => {
+                let last = dialog.schema_rows().len().saturating_sub(1);
+                dialog.schema_cursor = if event.keystroke.key == "up" {
+                    dialog.schema_cursor.saturating_sub(1)
+                } else {
+                    (dialog.schema_cursor + 1).min(last)
+                };
+            }
+            "space" if dialog.tab == DialogTab::Schemas => {
+                if let Some(row) = dialog.schema_rows().get(dialog.schema_cursor).cloned() {
+                    dialog.toggle_schema(&row);
+                }
+            }
+            "tab" if dialog.tab == DialogTab::Schemas => {}
+            _ if dialog.tab == DialogTab::Schemas => {
+                // Typing searches the list.
+                if dialog.schema_filter.handle_key(event, cx) == FieldKey::Changed {
+                    dialog.schema_cursor = 0;
+                }
+            }
             "tab" => {
                 let order = fields_of(dialog.kind);
                 let at = order.iter().position(|f| *f == dialog.focused).unwrap_or(0);
@@ -695,6 +901,168 @@ impl MainWindow {
             .into_any_element()
     }
 
+    /// `General` and `Schemas`.
+    fn data_source_tabs(&self, dialog: &DataSourceDialog, cx: &mut Context<Self>) -> AnyElement {
+        let ui = &self.theme.ui;
+        let mut strip = div()
+            .flex()
+            .flex_row()
+            .gap(px(14.0))
+            .border_b_1()
+            .border_color(color(ui.popup_border));
+        for (tab, title) in [
+            (DialogTab::General, "General"),
+            (DialogTab::Schemas, "Schemas"),
+        ] {
+            let active = dialog.tab == tab;
+            let mut label = div()
+                .id(SharedString::from(format!("data-source-tab-{title}")))
+                .px(px(4.0))
+                .pb(px(4.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _window, cx| {
+                        this.select_dialog_tab(tab, cx);
+                    }),
+                )
+                .child(title);
+            label = if active {
+                label
+                    .border_b_2()
+                    .border_color(color(ui.tab_selected_underline))
+            } else {
+                label.text_color(color(ui.menu_disabled_foreground))
+            };
+            strip = strip.child(label);
+        }
+        strip.into_any_element()
+    }
+
+    /// The `Schemas` tab: which schemas of the server the tree shows.
+    fn data_source_schemas(&self, dialog: &DataSourceDialog, cx: &mut Context<Self>) -> AnyElement {
+        let ui = &self.theme.ui;
+        let hover = color(ui.hover_background);
+        let (before, after) = dialog.schema_filter.split();
+        let search = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_1()
+            .px(px(8.0))
+            .py(px(3.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(color(ui.tab_selected_underline))
+            .child(SharedString::from(before))
+            .child(div().w(px(1.0)).h(px(15.0)).bg(color(ui.foreground)))
+            .child(SharedString::from(after));
+        let toolbar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .id("data-source-schemas-refresh")
+                    .px(px(10.0))
+                    .py(px(3.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(color(ui.popup_border))
+                    .hover(move |style| style.bg(hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.list_server_schemas(cx);
+                    }))
+                    .child("Refresh"),
+            )
+            .child(search);
+        let mut list = div()
+            .id("data-source-schemas")
+            .flex()
+            .flex_col()
+            .h(px(220.0))
+            .overflow_y_scroll()
+            .border_1()
+            .border_color(color(ui.popup_border))
+            .rounded(px(4.0));
+        for (index, row) in dialog.schema_rows().into_iter().enumerate() {
+            let checked = dialog.schema_checked(&row);
+            let label = match &row {
+                SchemaRow::All => "All schemas".to_owned(),
+                SchemaRow::Default => "Default schema".to_owned(),
+                SchemaRow::Name(name) => name.clone(),
+            };
+            let mut mark = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(14.0))
+                .rounded(px(2.0))
+                .border_1()
+                .border_color(color(ui.popup_border));
+            if checked {
+                mark = mark
+                    .bg(color(ui.selection_background))
+                    .text_color(color(ui.selection_foreground))
+                    .child("\u{2713}");
+            }
+            let mut line = div()
+                .id(SharedString::from(format!("data-source-schema-{index}")))
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(metrics::TREE_ROW_HEIGHT))
+                .px(px(8.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _window, cx| {
+                        if let Some(dialog) = &mut this.data_source_dialog {
+                            dialog.schema_cursor = index;
+                            if let Some(row) = dialog.schema_rows().get(index).cloned() {
+                                dialog.toggle_schema(&row);
+                            }
+                            cx.notify();
+                        }
+                    }),
+                )
+                .child(mark)
+                .child(SharedString::from(label));
+            if index == dialog.schema_cursor {
+                line = line.bg(color(ui.hover_background));
+            }
+            list = list.child(line);
+        }
+        match &dialog.listed {
+            _ if dialog.listing => {
+                list = list.child(
+                    div()
+                        .px(px(8.0))
+                        .text_color(color(ui.menu_disabled_foreground))
+                        .child("Connecting\u{2026}"),
+                );
+            }
+            Some(Err(text)) => {
+                list = list.child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .text_color(color(self.theme.editor.error))
+                        .child(SharedString::from(text.clone())),
+                );
+            }
+            _ => {}
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(toolbar)
+            .child(list)
+            .into_any_element()
+    }
+
     pub(super) fn data_source_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.data_source_dialog.as_ref()?;
         let ui = &self.theme.ui;
@@ -717,8 +1085,15 @@ impl MainWindow {
             .bg(color(ui.popup_background))
             .text_color(color(ui.foreground))
             .child(div().text_size(px(15.0)).child(SharedString::from(title)));
-        for field in fields_of(dialog.kind) {
-            panel = panel.child(self.data_source_field(dialog, *field, cx));
+        if dialog.kind.is_server() {
+            panel = panel.child(self.data_source_tabs(dialog, cx));
+        }
+        if dialog.tab == DialogTab::Schemas {
+            panel = panel.child(self.data_source_schemas(dialog, cx));
+        } else {
+            for field in fields_of(dialog.kind) {
+                panel = panel.child(self.data_source_field(dialog, *field, cx));
+            }
         }
         if dialog.testing {
             panel = panel.child(

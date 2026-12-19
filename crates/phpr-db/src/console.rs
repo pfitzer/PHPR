@@ -180,7 +180,7 @@ struct Inner {
 /// How to stop a running statement from another thread.
 enum Cancel {
     Mysql {
-        source: DataSource,
+        source: Box<DataSource>,
         password: Option<Password>,
         thread: u32,
     },
@@ -254,7 +254,7 @@ impl Console {
             Kind::MariaDb | Kind::MySql => {
                 let connection = connect_mysql(source, password)?;
                 let cancel = Cancel::Mysql {
-                    source: source.clone(),
+                    source: Box::new(source.clone()),
                     password: password.cloned(),
                     thread: connection.connection_id(),
                 };

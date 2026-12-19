@@ -50,7 +50,7 @@ Deviations: PHPR's entries are named `PHPR.DataSource.*` (PhpStorm has other act
   connection's timeouts).
 
 Differences from PhpStorm: the icons are placeholders from the Lucide set (a node's kind is not
-colored; #26), no `1 of N` schema filter, no per-schema `Refresh` of just one node, no sequences,
+colored; #26), no per-schema `Refresh` of just one node, no sequences,
 routines, triggers, or check constraints, a double click on a table opens it, on other nodes it toggles, and `Refresh` is `PHPR.DataSource.Refresh` (PhpStorm's
 is `Synchronize`, whose shortcut `Ctrl+F5` it keeps).
 
@@ -152,3 +152,24 @@ not published (their address in the Docker network), several `.env` files (`.env
 files with profiles that are not started, a button in the dialog to search again, and detecting
 `DB_HOST` values in `docker-compose` override files of another folder. PhpStorm has none of this
 detection for data sources (it only lists the containers of the Docker plugin).
+
+## Choosing schemas (#518)
+
+- The Data Source dialog of a server has the tabs `General` and `Schemas` (SQLite has one schema,
+  `main`, and no tab). `Schemas` reads the schemas of the server with the settings of the
+  `General` tab (and the typed password) the first time it is shown; `Refresh` reads them again,
+  a failure is shown in the list. Typing searches the list.
+- The list: `All schemas` (also the system schemas), `Default schema` (on by default: the
+  `Database` of the data source, or all but `information_schema`, `mysql`, `performance_schema`
+  and `sys` if it names none) and one line per schema of the server. A click or `Space` checks,
+  `Up`/`Down` move. Unchecking one schema while `All schemas` is on turns `All schemas` off and keeps
+  the others checked.
+- The choice is kept with the data source in the settings. The tree shows exactly the chosen
+  schemas, in the server's order, and the data source shows their number after its name
+  (`@localhost 2`). Without a choice beyond the default schema and with a `Database` set, the server
+  is not asked (as before). Data sources from before this tab show their default schema.
+
+Not there yet: `add pattern`, `Schema pattern` and `Object filter` (patterns), the lightning
+marker of schemas that are not introspected by default (#525), `Server Objects` and `virtual
+views` in the tree, expanding and collapsing the list, removing schemas that the server no longer
+has (they stay in the list so that they can be unchecked).

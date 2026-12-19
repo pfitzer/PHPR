@@ -209,6 +209,19 @@ pub struct SavedDataSource {
     /// The WSL distribution the server runs in (a data source of a project in WSL).
     #[serde(default)]
     pub wsl_distribution: Option<String>,
+    /// `All schemas` of the `Schemas` tab.
+    #[serde(default)]
+    pub schemas_all: bool,
+    /// `Default schema` of the `Schemas` tab (on unless saved otherwise).
+    #[serde(default = "schemas_default_on")]
+    pub schemas_default: bool,
+    /// The schemas chosen by name.
+    #[serde(default)]
+    pub schemas: Vec<String>,
+}
+
+fn schemas_default_on() -> bool {
+    true
 }
 
 /// An environment variable of a run configuration.
@@ -1120,6 +1133,9 @@ mod tests {
                 user: "root".to_owned(),
                 database: String::new(),
                 wsl_distribution: None,
+                schemas_all: false,
+                schemas_default: false,
+                schemas: vec!["app_db".to_owned()],
             }],
         );
         let json = serde_json::to_string(&settings).expect("serialize");
@@ -1128,6 +1144,12 @@ mod tests {
         assert_eq!(back.data_sources, settings.data_sources);
         let old: Settings = serde_json::from_str(r#"{"theme":"light"}"#).expect("parse");
         assert!(old.data_sources.is_empty());
+        // A data source from before the `Schemas` tab shows its default schema.
+        let saved: SavedDataSource = serde_json::from_str(
+            r#"{"id":"a","name":"n","kind":"mysql","host":"h","port":1,"user":"u","database":"d"}"#,
+        )
+        .expect("parse");
+        assert!(saved.schemas_default && !saved.schemas_all && saved.schemas.is_empty());
         assert!(old.query_history.is_empty());
     }
 

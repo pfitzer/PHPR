@@ -4,7 +4,7 @@
 
 use mysql::prelude::Queryable as _;
 
-use crate::{DataSource, DbError, Kind, Password, connect_mysql};
+use crate::{DataSource, DbError, Kind, Password, SchemaSelection, connect_mysql};
 
 /// Schemas MariaDB and MySQL keep for themselves; they are not listed unless the data source
 /// names one of them.
@@ -116,12 +116,50 @@ fn sqlite_identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// The schemas to show: the one the data source names, else all but the system schemas. SQLite
-/// has `main` only.
+fn is_system_schema(name: &str) -> bool {
+    SYSTEM_SCHEMAS
+        .iter()
+        .any(|system| system.eq_ignore_ascii_case(name))
+}
+
+/// Which of the schemas of the server the selection shows, in the server's order. `database` is
+/// the database of the data source (the default schema).
+#[must_use]
+pub(crate) fn choose_schemas(
+    selection: &SchemaSelection,
+    database: &str,
+    all: &[String],
+) -> Vec<String> {
+    let mut chosen: Vec<String> = all
+        .iter()
+        .filter(|name| {
+            selection.all
+                || selection.names.contains(name)
+                || (selection.default
+                    && if database.is_empty() {
+                        !is_system_schema(name)
+                    } else {
+                        name.as_str() == database
+                    })
+        })
+        .cloned()
+        .collect();
+    // The database of the data source is shown even if the server does not list it.
+    if selection.default && !database.is_empty() && !chosen.iter().any(|name| name == database) {
+        chosen.insert(0, database.to_owned());
+    }
+    chosen
+}
+
+/// All schemas of the server, system schemas included (the list of the `Schemas` tab). SQLite has
+/// `main` only.
 ///
 /// # Errors
 /// If the settings are incomplete or the server cannot be asked.
-pub fn schemas(source: &DataSource, password: Option<&Password>) -> Result<Vec<String>, DbError> {
+pub fn server_schemas(
+    source: &DataSource,
+    password: Option<&Password>,
+) -> Result<Vec<String>, DbError> {
     source.validate()?;
     match source.kind {
         Kind::Sqlite => {
@@ -129,23 +167,36 @@ pub fn schemas(source: &DataSource, password: Option<&Password>) -> Result<Vec<S
             Ok(vec![SQLITE_SCHEMA.to_owned()])
         }
         Kind::MariaDb | Kind::MySql => {
-            if !source.database.is_empty() {
-                return Ok(vec![source.database.clone()]);
-            }
             let mut connection = connect_mysql(source, password)?;
-            let names: Vec<String> = connection
+            connection
                 .query("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME")
-                .map_err(query_error)?;
-            Ok(names
-                .into_iter()
-                .filter(|name| {
-                    !SYSTEM_SCHEMAS
-                        .iter()
-                        .any(|system| system.eq_ignore_ascii_case(name))
-                })
-                .collect())
+                .map_err(query_error)
         }
     }
+}
+
+/// The schemas to show: what the data source's selection says. Without a choice beyond the
+/// default schema and a database named in the data source that is that database, and the server is
+/// not asked. SQLite has `main` only.
+///
+/// # Errors
+/// If the settings are incomplete or the server cannot be asked.
+pub fn schemas(source: &DataSource, password: Option<&Password>) -> Result<Vec<String>, DbError> {
+    let selection = &source.schemas;
+    if source.kind.is_server()
+        && selection.default
+        && !selection.all
+        && selection.names.is_empty()
+        && !source.database.is_empty()
+    {
+        source.validate()?;
+        return Ok(vec![source.database.clone()]);
+    }
+    let all = server_schemas(source, password)?;
+    if source.kind == Kind::Sqlite {
+        return Ok(all);
+    }
+    Ok(choose_schemas(selection, &source.database, &all))
 }
 
 /// The tables and views of a schema, by name.
@@ -641,6 +692,74 @@ mod tests {
         assert_eq!(indexes.len(), 1);
         assert_eq!(indexes[0].columns, ["last", "first"]);
         assert!(!indexes[0].unique);
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_selection_picks_schemas_in_the_servers_order() {
+        let all = names(&["app_db", "information_schema", "mysql", "other", "shop"]);
+        // The default: the database of the data source, or all but the system schemas.
+        let default = SchemaSelection::default();
+        assert_eq!(choose_schemas(&default, "shop", &all), ["shop"]);
+        assert_eq!(
+            choose_schemas(&default, "", &all),
+            ["app_db", "other", "shop"]
+        );
+        // More by name, also a system schema.
+        let more = SchemaSelection {
+            names: names(&["information_schema", "app_db"]),
+            ..SchemaSelection::default()
+        };
+        assert_eq!(
+            choose_schemas(&more, "shop", &all),
+            ["app_db", "information_schema", "shop"]
+        );
+        // Without the default schema.
+        let only = SchemaSelection {
+            default: false,
+            names: names(&["other"]),
+            all: false,
+        };
+        assert_eq!(choose_schemas(&only, "shop", &all), ["other"]);
+        // All schemas, the system ones too; nothing selected shows nothing.
+        let everything = SchemaSelection {
+            all: true,
+            ..SchemaSelection::default()
+        };
+        assert_eq!(choose_schemas(&everything, "shop", &all), all);
+        let nothing = SchemaSelection {
+            default: false,
+            ..SchemaSelection::default()
+        };
+        assert!(choose_schemas(&nothing, "shop", &all).is_empty());
+    }
+
+    #[test]
+    fn the_database_of_the_data_source_is_shown_even_if_the_server_does_not_list_it() {
+        let selection = SchemaSelection::default();
+        assert_eq!(
+            choose_schemas(&selection, "hidden", &names(&["a", "b"])),
+            ["hidden"]
+        );
+    }
+
+    #[test]
+    fn a_data_source_with_a_database_and_the_default_does_not_ask_the_server() {
+        // Nothing listens on port 1: the answer must come without a connection.
+        let mut source = DataSource::server(Kind::MariaDb, "Offline");
+        source.port = 1;
+        source.user = "root".to_owned();
+        source.database = "shop".to_owned();
+        assert_eq!(schemas(&source, None).unwrap(), ["shop"]);
+        // With another schema chosen the server has to be asked.
+        source.schemas.names = names(&["other"]);
+        assert!(matches!(
+            schemas(&source, None),
+            Err(DbError::Connect { .. })
+        ));
     }
 
     #[test]

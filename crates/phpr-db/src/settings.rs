@@ -100,6 +100,28 @@ fn new_id() -> String {
     )
 }
 
+/// Which schemas of a server a data source shows (the `Schemas` tab).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaSelection {
+    /// `All schemas`, the system schemas included.
+    pub all: bool,
+    /// `Default schema`: the database of the data source, or all but the system schemas if it
+    /// names none.
+    pub default: bool,
+    /// Schemas chosen by name, in addition.
+    pub names: Vec<String>,
+}
+
+impl Default for SchemaSelection {
+    fn default() -> SchemaSelection {
+        SchemaSelection {
+            all: false,
+            default: true,
+            names: Vec::new(),
+        }
+    }
+}
+
 /// The settings of one data source, without the password.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataSource {
@@ -120,6 +142,8 @@ pub struct DataSource {
     /// The WSL distribution the server runs in, for a data source of a project there: if
     /// `localhost` does not reach the server, the address of the distribution is tried.
     pub wsl_distribution: Option<String>,
+    /// The schemas the tree shows.
+    pub schemas: SchemaSelection,
 }
 
 impl DataSource {
@@ -135,6 +159,7 @@ impl DataSource {
             user: String::new(),
             database: String::new(),
             wsl_distribution: None,
+            schemas: SchemaSelection::default(),
         }
     }
 
@@ -150,6 +175,7 @@ impl DataSource {
             user: String::new(),
             database: path.to_owned(),
             wsl_distribution: None,
+            schemas: SchemaSelection::default(),
         }
     }
 

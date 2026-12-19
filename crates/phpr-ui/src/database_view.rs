@@ -155,6 +155,8 @@ struct Row {
     glyph: Glyph,
     expandable: bool,
     expanded: bool,
+    /// A number after the name: how many schemas a data source shows.
+    badge: String,
     /// A message row that reports a failure.
     error: bool,
 }
@@ -336,6 +338,15 @@ impl DatabaseView {
             .map(|row| row.label)
     }
 
+    /// The badge of the row with this label, for the tests.
+    #[cfg(test)]
+    pub(crate) fn badge_of(&self, label: &str) -> Option<String> {
+        self.rows()
+            .into_iter()
+            .find(|row| row.label == label)
+            .map(|row| row.badge)
+    }
+
     /// The detail text of the row with this label, for the tests.
     #[cfg(test)]
     pub(crate) fn detail_of(&self, label: &str) -> Option<String> {
@@ -386,6 +397,14 @@ impl DatabaseView {
             glyph: Glyph::Source,
             expandable: true,
             expanded,
+            badge: match self
+                .trees
+                .get(&source.id)
+                .and_then(|tree| tree.schemas.as_ref())
+            {
+                Some(Load::Ready(schemas)) => schemas.len().to_string(),
+                _ => String::new(),
+            },
             error: false,
         });
         if !expanded {
@@ -425,6 +444,7 @@ impl DatabaseView {
             glyph: Glyph::Folder,
             expandable: true,
             expanded,
+            badge: String::new(),
             error: false,
         });
         if !expanded {
@@ -446,6 +466,7 @@ impl DatabaseView {
             glyph: Glyph::Folder,
             expandable: true,
             expanded: folder_expanded,
+            badge: String::new(),
             error: false,
         });
         if !folder_expanded {
@@ -490,6 +511,7 @@ impl DatabaseView {
             },
             expandable: true,
             expanded,
+            badge: String::new(),
             error: false,
         });
         if !expanded {
@@ -527,6 +549,7 @@ impl DatabaseView {
                 glyph: Glyph::Folder,
                 expandable: true,
                 expanded,
+                badge: String::new(),
                 error: false,
             });
             if expanded {
@@ -541,6 +564,7 @@ impl DatabaseView {
                         glyph,
                         expandable: false,
                         expanded: false,
+                        badge: String::new(),
                         error: false,
                     });
                 }
@@ -992,6 +1016,15 @@ impl DatabaseView {
         line = line
             .text_color(tint)
             .child(SharedString::from(row.label.clone()));
+        if !row.badge.is_empty() {
+            line = line.child(
+                div()
+                    .px(px(4.0))
+                    .rounded(px(3.0))
+                    .text_color(muted)
+                    .child(SharedString::from(row.badge.clone())),
+            );
+        }
         if !row.detail.is_empty() {
             line = line.child(
                 div()
@@ -1025,6 +1058,7 @@ fn message(parent: &str, depth: usize, text: &str) -> Row {
         glyph: Glyph::None,
         expandable: false,
         expanded: false,
+        badge: String::new(),
         error: false,
     }
 }
