@@ -435,6 +435,23 @@
       "id": "ToolsMenu",
       "text": "_Tools",
       "items": [
+        {
+          "id": "ComposerToolsGroup",
+          "text": "Composer",
+          "items": [
+            "ComposerSelfUpdateAction",
+            "ComposerClearCacheAction",
+            "-",
+            "ComposerInstallAction",
+            "ComposerUpdateAction",
+            "ComposerValidateAction",
+            "ComposerDumpAutoloadAction",
+            "ComposerDryRunUpdate",
+            "ComposerStatusAction",
+            "ComposerLicensesAction",
+            "ComposerDiagnoseAction"
+          ]
+        },
         "CreateDesktopEntry"
       ]
     },

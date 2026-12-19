@@ -31,6 +31,7 @@ const WATCH_LIMIT_MESSAGE: &str = "Not every folder can be watched for changes: 
 
 mod branch_menu;
 mod clone_dialog;
+mod composer_bar;
 mod context_menu;
 mod data_source_dialog;
 mod debugging;
@@ -56,6 +57,7 @@ mod rollback_dialog;
 mod run_config_dialog;
 mod run_widget;
 mod running;
+use running::composer_command;
 mod search;
 mod search_everywhere;
 mod settings_dialog;
@@ -252,6 +254,8 @@ pub struct MainWindow {
     problems_view: Entity<ProblemsView>,
     /// What the last test run covered, for `Rerun`.
     last_test_run: Option<running::TestRun>,
+    /// The bar above `composer.json`.
+    composer_bar: composer_bar::ComposerBar,
     /// The output of the script that runs or ran last.
     run_view: Entity<RunView>,
     /// The message of the problem under the mouse.
@@ -611,6 +615,7 @@ impl MainWindow {
             problems_view,
             run_view,
             last_test_run: None,
+            composer_bar: composer_bar::ComposerBar::default(),
             problem_tooltip: None,
             quick_doc: None,
             param_hint: None,
@@ -661,6 +666,7 @@ impl MainWindow {
         .detach();
         this.refresh_recent_menu();
         this.check_recent_projects(cx);
+        this.watch_composer(cx);
         match start {
             StartTarget::Empty => {}
             StartTarget::Project(path) => this.open_project(&path, window, cx),
@@ -1960,6 +1966,11 @@ impl MainWindow {
                 "RunClass" => self.run_current_file(running::RunMode::Run, window, cx),
                 "DebugClass" => self.run_current_file(running::RunMode::Debug, window, cx),
                 "Rerun" => self.rerun(window, cx),
+                id if composer_command(id).is_some() => {
+                    if let Some(command) = composer_command(id) {
+                        self.run_composer(&command, window, cx);
+                    }
+                }
                 "PhprDebugPathMappings" => self.open_mappings_dialog(window, cx),
                 "EvaluateExpression" => self.open_evaluate_dialog(
                     crate::evaluate_dialog::EvaluateMode::Evaluate,
@@ -2431,6 +2442,9 @@ impl MainWindow {
                 .text_color(color(ui.menu_disabled_foreground))
                 .child("Open a file from the Project tool window"),
         };
+        let composer_bar = active
+            .and_then(|editor| editor.read(cx).path().map(Path::to_owned))
+            .and_then(|path| self.composer_bar_view(Some(&path), cx));
         // The search bar belongs to the group that has the focus.
         let search = (self.tabs.active_id() == id)
             .then(|| self.active_search_bar(cx).cloned())
@@ -2447,6 +2461,7 @@ impl MainWindow {
                 this.focus_group(id, window, cx);
             }))
             .child(self.tab_bar(id, cx))
+            .children(composer_bar)
             .children(search)
             .child(body)
             .into_any_element()

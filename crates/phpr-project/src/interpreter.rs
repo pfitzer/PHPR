@@ -202,6 +202,15 @@ impl PhpInterpreter {
         })
     }
 
+    /// The same place and environment running another program: `composer` instead of `php`.
+    #[must_use]
+    pub fn with_program(&self, program: &str) -> PhpInterpreter {
+        PhpInterpreter {
+            program: program.to_owned(),
+            ..self.clone()
+        }
+    }
+
     /// Whether the PHP runs in a container.
     pub(crate) fn is_docker(&self) -> bool {
         self.docker.is_some()

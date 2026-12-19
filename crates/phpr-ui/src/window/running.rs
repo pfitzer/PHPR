@@ -12,7 +12,8 @@ use phpr_project::testing::{
 };
 use phpr_project::wsl_shell::windows_host;
 use phpr_project::{
-    Docker, DockerTarget, PhpInterpreter, WslPath, project_key, split_arguments, xdebug_options,
+    ComposerCommand, Docker, DockerTarget, PhpInterpreter, WslPath, composer_launch, project_key,
+    split_arguments, xdebug_options,
 };
 use phpr_settings::{RunConfiguration, RunConfigurations, RunKind};
 
@@ -26,6 +27,53 @@ use super::symbol_rename::display_name;
 /// on Linux the container needs `host.docker.internal:host-gateway`, which PHPR does not write
 /// into the user's Compose file).
 pub(super) const DOCKER_HOST: &str = "host.docker.internal";
+
+/// The program a run starts: `php`, or Composer of the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tool {
+    /// `php` (or the runner of the tests) with the arguments.
+    Php,
+    /// `composer` with the arguments, as the terminal of the project finds it.
+    Composer,
+}
+
+impl Tool {
+    /// The interpreter and the arguments that start this tool in the project folder `working`.
+    fn prepare(
+        self,
+        interpreter: PhpInterpreter,
+        working: &Path,
+        arguments: Vec<OsString>,
+    ) -> (PhpInterpreter, Vec<OsString>) {
+        match self {
+            Tool::Php => (interpreter, arguments),
+            Tool::Composer => {
+                let launch = composer_launch(&interpreter, working);
+                let mut all: Vec<OsString> =
+                    launch.prefix.into_iter().map(OsString::from).collect();
+                all.extend(arguments);
+                (launch.interpreter, all)
+            }
+        }
+    }
+}
+
+/// The Composer command of an action of `Tools | Composer`.
+pub(super) fn composer_command(action: &str) -> Option<ComposerCommand> {
+    Some(match action {
+        "ComposerInstallAction" => ComposerCommand::Install,
+        "ComposerUpdateAction" => ComposerCommand::Update,
+        "ComposerValidateAction" => ComposerCommand::Validate,
+        "ComposerDumpAutoloadAction" => ComposerCommand::DumpAutoload,
+        "ComposerDryRunUpdate" => ComposerCommand::SimulateUpdate,
+        "ComposerStatusAction" => ComposerCommand::Status,
+        "ComposerLicensesAction" => ComposerCommand::Licenses,
+        "ComposerDiagnoseAction" => ComposerCommand::Diagnose,
+        "ComposerSelfUpdateAction" => ComposerCommand::SelfUpdate,
+        "ComposerClearCacheAction" => ComposerCommand::ClearCache,
+        _ => return None,
+    })
+}
 
 /// A test run: what it covers, how it was started and with which runner, so that `Rerun` does it
 /// again.
@@ -438,6 +486,7 @@ impl MainWindow {
             arguments,
             &variables,
             false,
+            Tool::Php,
             window,
             cx,
         );
@@ -453,6 +502,7 @@ impl MainWindow {
         arguments: Vec<OsString>,
         variables: &[(String, String)],
         tests: bool,
+        tool: Tool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -464,6 +514,7 @@ impl MainWindow {
         });
         let Some((project, target)) = docker else {
             let interpreter = PhpInterpreter::for_directory(working, &self.session.php_paths());
+            let (interpreter, arguments) = tool.prepare(interpreter, working, arguments);
             self.begin_run(title, interpreter, arguments, variables, tests, window, cx);
             return;
         };
@@ -471,6 +522,7 @@ impl MainWindow {
         let trusted = self.session.is_trusted(&project);
         let docker = self.docker_for(&project);
         let (working, variables) = (working.to_owned(), variables.to_vec());
+        let folder = working.clone();
         // A debug run needs Xdebug in the container: without it nothing would connect.
         let needs_xdebug = self.debugging.debug_run;
         cx.spawn_in(window, async move |this, cx| {
@@ -495,6 +547,7 @@ impl MainWindow {
                 .await;
             this.update_in(cx, |this, window, cx| match interpreter {
                 Ok(interpreter) => {
+                    let (interpreter, arguments) = tool.prepare(interpreter, &folder, arguments);
                     this.begin_run(title, interpreter, arguments, &variables, tests, window, cx);
                 }
                 Err(message) => {
@@ -509,6 +562,43 @@ impl MainWindow {
             .ok();
         })
         .detach();
+    }
+
+    /// `Tools | Composer`: runs a Composer command in the project folder and shows its output in
+    /// the Run window.
+    pub(super) fn run_composer(
+        &mut self,
+        command: &ComposerCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((project, _)) = self.run_key(cx) else {
+            self.show_message("Open a project to run Composer".to_owned(), cx);
+            return;
+        };
+        if !self.session.is_trusted(&project) {
+            self.show_message(
+                "Trust the project to run Composer (its scripts can do anything you can)"
+                    .to_owned(),
+                cx,
+            );
+            return;
+        }
+        let arguments = command
+            .arguments()
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        self.spawn(
+            command.title(),
+            &project,
+            arguments,
+            &[],
+            false,
+            Tool::Composer,
+            window,
+            cx,
+        );
     }
 
     /// The Docker CLI that serves a project.
@@ -692,7 +782,16 @@ impl MainWindow {
         self.last_test_run = Some(run);
         let title = format!("{}: {what}", runner.kind.name());
         if mode == RunMode::Run {
-            self.spawn(title, &working, arguments, &variables, true, window, cx);
+            self.spawn(
+                title,
+                &working,
+                arguments,
+                &variables,
+                true,
+                Tool::Php,
+                window,
+                cx,
+            );
             return;
         }
         // Debugging: the runner is started with the Xdebug options, as a script is.
@@ -707,7 +806,16 @@ impl MainWindow {
                 this.debugging.launch = launch_mappings(&project, Some(&script), docker.as_ref());
                 let mut options = xdebug_options(host, port);
                 options.extend(arguments);
-                this.spawn(title, &working, options, &variables, true, window, cx);
+                this.spawn(
+                    title,
+                    &working,
+                    options,
+                    &variables,
+                    true,
+                    Tool::Php,
+                    window,
+                    cx,
+                );
                 if docker.is_some() {
                     this.expect_connection_from_container(window, cx);
                 }

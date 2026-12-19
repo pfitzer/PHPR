@@ -7,6 +7,7 @@
 //! expanded for the first time. `.gitignore` rules mark entries as ignored (the view dims them),
 //! and a [`ProjectWatcher`] reports changes of the directories the tree shows.
 
+mod composer;
 mod delete;
 mod docker;
 mod docker_run;
@@ -36,6 +37,10 @@ mod wsl_watch;
 /// Name of this crate, used in diagnostics and log targets.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
+pub use composer::{
+    ComposerCommand, ComposerError, ComposerLaunch, ComposerManifest, PackageState,
+    launch as composer_launch, package_state,
+};
 pub use delete::{DeleteError, Disposal, delete};
 pub use docker::{ASK_LIMIT, Container, Docker, DockerError, MountCheck};
 pub use docker_run::{DockerKind, DockerTarget, Lifecycle, PathMap, host_path};
