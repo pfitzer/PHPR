@@ -2083,9 +2083,11 @@ impl MainWindow {
                 .gap(px(2.0))
                 .children(ids.iter().map(|id| self.stripe_button(id, cx)))
         };
+        // The left stripe has the buttons of the left windows on top; the right one has none there.
+        let is_left = top.is_some();
         let top = group(top);
         let bottom = group(bottom);
-        div()
+        let stripe = div()
             .flex()
             .flex_col()
             .flex_none()
@@ -2095,8 +2097,16 @@ impl MainWindow {
             .py(px(4.0))
             .gap(px(2.0))
             .bg(color(ui.stripe_background))
+            .border_color(color(ui.border))
             .child(top)
-            .child(bottom)
+            .child(bottom);
+        // A line at the inner edge shows where the stripe ends and a tool window begins: the stripe
+        // and the body of a window have the same color, so the narrower header looked cut off.
+        if is_left {
+            stripe.border_r_1()
+        } else {
+            stripe.border_l_1()
+        }
     }
 
     /// The panel of the visible tool window at `anchor` with its header and resize handle.
