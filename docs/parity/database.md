@@ -302,3 +302,22 @@ has (they stay in the list so that they can be unchecked).
 - Not there yet: comparing across data sources and servers, comparing single tables, ignoring
   differences (charsets, comments), views' definitions, triggers and routines, and running the
   migration from the dialog.
+
+## Diagrams (#523)
+
+- `Diagrams | Show Diagram` in the menu of a schema shows all its tables and views as boxes (the
+  name in a header, the columns below with their type and `PK`/`FK`, primary key columns in bold,
+  at most 14 columns and `... n more`), and every foreign key as a line with an arrow head at the
+  table it points to; in the menu of a table it shows that table and the tables it is linked with
+  in either direction. The structure is read off the UI thread. The diagram takes the place of the
+  editor area; `Escape` or `x` closes it.
+- Layout: automatic. Tables that are linked are placed next to each other (the most linked first),
+  in a grid; lines leave the key's column on the side that faces the other table and go through
+  right angles; a table in the same column as the other, or pointing at itself, loops out on its
+  right side. Scrolling moves, `+`, `-` and the buttons zoom (40% to 200%), `0` and `100%` reset.
+- `Export SVG` writes the diagram as an SVG image with the boxes, the lines (with the columns as a
+  tooltip) and arrow heads, to a file of your choice.
+- Not there yet: moving boxes by dragging, saving the layout, PNG export, a diagram of selected
+  tables (`Show Visualization` of PhpStorm with its popup variant, `Ctrl+Alt+Shift+U`), the
+  `Ctrl+Alt+U` popup, hiding columns, edge routing around boxes, view dependencies, and diagram
+  settings.

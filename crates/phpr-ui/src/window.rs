@@ -41,6 +41,7 @@ mod ddl_dialog;
 mod debugging;
 mod delete_dialog;
 mod detected_databases;
+mod diagram;
 mod file_paste;
 mod git_status;
 mod git_tabs;
@@ -100,6 +101,7 @@ use crate::commit_view::{CommitView, CommitViewEvent};
 use crate::console_view::ConsoleView;
 use crate::database_view::{DatabaseEvent, DatabaseView};
 use crate::debug_view::DebugView;
+use crate::diagram_view::DiagramView;
 use crate::diff_view::{DiffView, DiffViewEvent};
 use crate::editor_groups::{EditorGroups, GroupId, Layout};
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
@@ -269,6 +271,8 @@ pub struct MainWindow {
     table: Option<Entity<TableView>>,
     /// The SQL console of the Database tool window; it stands in for the editor area.
     sql_console: Option<Entity<QueryConsole>>,
+    /// The diagram of a schema; it stands in for the editor area.
+    diagram: Option<Entity<DiagramView>>,
     /// Databases found in the project files and in Docker, offered by the `+` of the Database
     /// tool window.
     detected_databases: Vec<phpr_project::DatabaseCandidate>,
@@ -716,6 +720,7 @@ impl MainWindow {
             diff: None,
             table: None,
             sql_console: None,
+            diagram: None,
             detected_databases: Vec::new(),
             ddl_dialog: None,
             ddl_generation: 0,
@@ -1299,6 +1304,7 @@ impl MainWindow {
         self.diff = None;
         self.table = None;
         self.sql_console = None;
+        self.diagram = None;
         self.close_all_terminals(cx);
         self.sync_terminal(window, cx);
         self.session.add_recent_project(&root);
@@ -1755,7 +1761,15 @@ impl MainWindow {
             window.defer(cx, move |window, cx| window.focus(&target, cx));
             return;
         }
-        // The console, the table editor and the diff stand in for the editor.
+        // The diagram, the console, the table editor and the diff stand in for the editor.
+        if self.tool_windows.active().is_none()
+            && let Some(diagram) = &self.diagram
+        {
+            self.shortcuts.set_focus(Focus::ToolWindow);
+            let target = diagram.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+            return;
+        }
         if self.tool_windows.active().is_none()
             && let Some(console) = self.console_editor(cx)
         {
@@ -2542,6 +2556,7 @@ impl MainWindow {
         self.diff = Some(diff);
         self.table = None;
         self.sql_console = None;
+        self.diagram = None;
         self.change_tool_windows(window, cx, ToolWindows::deactivate);
     }
 
@@ -2771,6 +2786,11 @@ impl Render for MainWindow {
                 }),
             )
             .child(match (&self.sql_console, &self.table, &self.diff) {
+                _ if self.diagram.is_some() => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .children(self.diagram.clone())
+                    .into_any_element(),
                 (Some(console), _, _) => div()
                     .flex_1()
                     .min_h(px(0.0))

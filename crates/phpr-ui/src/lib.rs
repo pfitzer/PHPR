@@ -12,6 +12,7 @@ mod console_view;
 mod database_view;
 mod debug_view;
 mod desktop_entry;
+mod diagram_view;
 mod diff_view;
 mod editor_groups;
 mod editor_view;

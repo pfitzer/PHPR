@@ -2977,6 +2977,12 @@
       "description": "Compare the structure of the selected schema with another schema (PhpStorm: Compare Schema Structure)"
     },
     {
+      "id": "PHPR.DataSource.Diagram",
+      "group": "Database",
+      "text": "Show Diagram",
+      "description": "Show the selected schema or table as an entity relationship diagram (PhpStorm: Diagrams)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

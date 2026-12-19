@@ -73,6 +73,7 @@ impl MainWindow {
         view.update(cx, |view, cx| view.start(cx));
         self.diff = None;
         self.sql_console = None;
+        self.diagram = None;
         self.table = Some(view);
         self.change_tool_windows(window, cx, ToolWindows::deactivate);
     }

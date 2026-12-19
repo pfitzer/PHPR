@@ -6026,6 +6026,77 @@ fn comparing_schemas_lists_the_choices_and_the_result(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_schema_is_shown_as_a_diagram_with_its_foreign_keys(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "diagram", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("diagram.sqlite");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE customer (id INTEGER PRIMARY KEY, email TEXT);
+             CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customer (id));
+             CREATE TABLE unrelated (id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Diagram");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    let view = |ui: &Ui| ui.window.read_with(&ui.cx, |w, _| w.diagram_view());
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.show_diagram(&id, "main", None, w, cx));
+    });
+    ui.wait("the diagram", |ui| view(ui).is_some());
+    let shown = view(&ui).unwrap();
+    assert_eq!(
+        shown.read_with(&ui.cx, |v, _| v.box_names()),
+        ["customer", "orders", "unrelated"]
+    );
+    assert_eq!(shown.read_with(&ui.cx, |v, _| v.link_count()), 1);
+    // Zooming stays within limits.
+    ui.cx.update(|_, cx| {
+        shown.update(cx, |v, cx| {
+            v.zoom_by(true, cx);
+            v.zoom_by(true, cx);
+        });
+    });
+    assert!(shown.read_with(&ui.cx, |v, _| v.zoom()) > 1.5);
+    ui.cx.update(|_, cx| {
+        shown.update(cx, |v, cx| {
+            for _ in 0..20 {
+                v.zoom_by(false, cx);
+            }
+        });
+    });
+    assert!(shown.read_with(&ui.cx, |v, _| v.zoom()) >= 0.4);
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.close_diagram(w, cx)));
+    assert!(view(&ui).is_none());
+
+    // One table and the tables it is linked with.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.show_diagram(&id, "main", Some("orders".to_owned()), w, cx);
+        });
+    });
+    ui.wait("the focused diagram", |ui| view(ui).is_some());
+    assert_eq!(
+        view(&ui).unwrap().read_with(&ui.cx, |v, _| v.box_names()),
+        ["customer", "orders"]
+    );
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,
