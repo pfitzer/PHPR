@@ -3,6 +3,7 @@
 //! ADR 0011).
 
 mod console;
+mod create;
 mod credentials;
 mod data;
 mod error;
@@ -12,6 +13,9 @@ mod structure;
 
 pub use console::{
     Console, Outcome, RESULT_ROW_LIMIT, RunReport, StatementResult, statement_at, statement_ranges,
+};
+pub use create::{
+    ColumnDef, Creation, IndexDef, create as apply_creation, statements as creation_statements,
 };
 pub use credentials::{Keychain, MemoryStore, PasswordStore};
 pub use data::{

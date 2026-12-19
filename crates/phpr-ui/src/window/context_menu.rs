@@ -65,7 +65,10 @@ const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
 pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 13] = [
+const DATABASE_ACTIONS: [&str; 16] = [
+    "PHPR.DataSource.NewTable",
+    "PHPR.DataSource.NewColumn",
+    "PHPR.DataSource.NewIndex",
     "PHPR.DataSource.Truncate",
     "RenameElement",
     "PHPR.DataSource.ShowDdl",
@@ -161,6 +164,8 @@ enum ContextTarget {
         name: String,
         /// The object the row is, if it is a table, a view, a column or an index.
         object: Option<phpr_db::Object>,
+        /// The schema, for a schema or its `tables` folder.
+        schema: Option<String>,
     },
 }
 
@@ -537,10 +542,27 @@ fn data_source_menu() -> MainMenu {
 }
 
 /// The menu of a schema, table, column, key or index.
-fn data_source_node_menu(object: Option<&phpr_db::Object>, can_rename: bool) -> MainMenu {
+fn data_source_node_menu(
+    object: Option<&phpr_db::Object>,
+    schema: bool,
+    can_rename: bool,
+) -> MainMenu {
     use phpr_db::Object;
     let table = matches!(object, Some(Object::Table { .. } | Object::View { .. }));
     let mut items = Vec::new();
+    // `New`: a table in a schema, a column or an index of a table.
+    let mut new = Vec::new();
+    if schema {
+        new.push(action("PHPR.DataSource.NewTable"));
+    }
+    if matches!(object, Some(Object::Table { .. })) {
+        new.push(action("PHPR.DataSource.NewColumn"));
+        new.push(action("PHPR.DataSource.NewIndex"));
+    }
+    if !new.is_empty() {
+        items.push(submenu("DataSourceNew", "New", 'N', new));
+        items.push(MenuItem::Separator);
+    }
     if table {
         items.push(action("PHPR.DataSource.OpenTable"));
         items.push(MenuItem::Separator);
@@ -904,6 +926,7 @@ impl MainWindow {
         id: &str,
         name: Option<String>,
         object: Option<phpr_db::Object>,
+        schema: Option<String>,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
@@ -920,11 +943,12 @@ impl MainWindow {
                     _ => false,
                 };
                 (
-                    data_source_node_menu(object.as_ref(), can_rename),
+                    data_source_node_menu(object.as_ref(), schema.is_some(), can_rename),
                     ContextTarget::DataSourceNode {
                         id: id.to_owned(),
                         name,
                         object,
+                        schema,
                     },
                 )
             }
@@ -1346,8 +1370,14 @@ impl MainWindow {
                 cx.notify();
                 return;
             }
-            ContextTarget::DataSourceNode { id, name, object } => {
+            ContextTarget::DataSourceNode {
+                id,
+                name,
+                object,
+                schema,
+            } => {
                 use crate::database_view::StructureAction;
+                use crate::window::NewTarget;
                 let table = match &object {
                     Some(phpr_db::Object::Table { schema, table }) => {
                         Some((schema.clone(), table.clone(), false))
@@ -1367,6 +1397,21 @@ impl MainWindow {
                         if let Some((schema, table, is_view)) = table {
                             let copy = action.as_str() == "PHPR.DataSource.CopyDdl";
                             self.show_ddl(&id, &schema, &table, is_view, copy, cx);
+                        }
+                    }
+                    "PHPR.DataSource.NewTable" => {
+                        if let Some(schema) = schema {
+                            self.open_create_dialog(&id, &schema, NewTarget::Table, cx);
+                        }
+                    }
+                    "PHPR.DataSource.NewColumn" | "PHPR.DataSource.NewIndex" => {
+                        if let Some(phpr_db::Object::Table { schema, table }) = &object {
+                            let target = if action.as_str() == "PHPR.DataSource.NewColumn" {
+                                NewTarget::Column(table.clone())
+                            } else {
+                                NewTarget::Index(table.clone())
+                            };
+                            self.open_create_dialog(&id, schema, target, cx);
                         }
                     }
                     "RenameElement" | "PHPR.DataSource.Truncate" | "$Delete" => {
