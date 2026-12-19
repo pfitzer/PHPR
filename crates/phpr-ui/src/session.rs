@@ -758,6 +758,7 @@ fn data_source_of(saved: &phpr_settings::SavedDataSource) -> Option<phpr_db::Dat
         port: saved.port,
         user: saved.user.clone(),
         database: saved.database.clone(),
+        wsl_distribution: saved.wsl_distribution.clone(),
     })
 }
 
@@ -770,6 +771,7 @@ fn saved_data_source(source: &phpr_db::DataSource) -> phpr_settings::SavedDataSo
         port: source.port,
         user: source.user.clone(),
         database: source.database.clone(),
+        wsl_distribution: source.wsl_distribution.clone(),
     }
 }
 
@@ -780,7 +782,8 @@ mod data_source_tests {
     #[test]
     fn data_sources_are_kept_per_project_and_unknown_kinds_are_skipped() {
         let mut session = Session::new(Settings::default(), None);
-        let source = phpr_db::DataSource::server(phpr_db::Kind::MySql, "Local");
+        let mut source = phpr_db::DataSource::server(phpr_db::Kind::MySql, "Local");
+        source.wsl_distribution = Some("Ubuntu".to_owned());
         session.set_data_sources("p".to_owned(), std::slice::from_ref(&source));
         assert_eq!(session.data_sources("p"), vec![source]);
         assert!(session.data_sources("other").is_empty());

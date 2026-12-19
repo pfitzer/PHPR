@@ -206,6 +206,9 @@ pub struct SavedDataSource {
     pub user: String,
     /// The database of a server, or the path of an SQLite file.
     pub database: String,
+    /// The WSL distribution the server runs in (a data source of a project in WSL).
+    #[serde(default)]
+    pub wsl_distribution: Option<String>,
 }
 
 /// An environment variable of a run configuration.
@@ -1116,6 +1119,7 @@ mod tests {
                 port: 3306,
                 user: "root".to_owned(),
                 database: String::new(),
+                wsl_distribution: None,
             }],
         );
         let json = serde_json::to_string(&settings).expect("serialize");

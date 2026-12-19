@@ -13,6 +13,7 @@ use phpr_project::WslPath;
 use phpr_project::testing::Selection;
 use phpr_settings::{ProjectSort, ProjectViewSettings};
 
+use super::detected_databases::detected_label;
 use super::new_element::TEMPLATE_ACTIONS;
 use super::{FileStatus, MainWindow};
 use crate::commit_view::Change;
@@ -55,6 +56,13 @@ const CHANGES_ACTIONS: [&str; 10] = [
     "ChangesView.AddUnversioned",
     "Vcs.ShowTabbedFileHistory",
 ];
+
+/// The ids of the entries for databases that were found: this and a number (at most
+/// [`DETECTED_ENTRIES`]).
+const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
+
+/// How many found databases the `+` menu lists.
+pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
 const DATABASE_ACTIONS: [&str; 9] = [
@@ -137,8 +145,8 @@ enum ContextTarget {
     RecentProject(String),
     /// A file of the Commit window's Changes tree.
     Change(Change),
-    /// The `+` of the Database tool window.
-    DataSourceNew,
+    /// The `+` of the Database tool window, with the databases found in the project.
+    DataSourceNew(Vec<phpr_project::DatabaseCandidate>),
     /// The data source with this id.
     DataSource(String),
     /// A row below the data source with this id: its name is what `Copy` takes.
@@ -195,6 +203,7 @@ impl MenuHost for ContextHost<'_> {
             || TEST_ACTIONS.contains(&action.as_str())
             || CHANGES_ACTIONS.contains(&action.as_str())
             || DATABASE_ACTIONS.contains(&action.as_str())
+            || action.as_str().starts_with(DETECTED_PREFIX)
             || OPTION_ACTIONS.contains(&action.as_str())
             || TEMPLATE_ACTIONS
                 .iter()
@@ -472,22 +481,34 @@ fn changes_unavailable(status: FileStatus, in_project: bool, in_wsl: bool) -> Ve
 }
 
 /// The `+` menu of the Database tool window: `Data Source` with the kinds PHPR can connect to.
-fn data_source_new_menu() -> MainMenu {
+fn data_source_new_menu(detected: usize) -> MainMenu {
+    let mut items = vec![submenu(
+        "DataSourceGroup",
+        "Data Source",
+        'D',
+        vec![
+            action("PHPR.DataSource.MariaDb"),
+            action("PHPR.DataSource.MySql"),
+            action("PHPR.DataSource.Sqlite"),
+        ],
+    )];
+    // The databases of the project: its `.env`, its Compose file and the running containers.
+    if detected > 0 {
+        items.push(submenu(
+            "DataSourceDetectedGroup",
+            "From Project and Docker",
+            'P',
+            (0..detected.min(DETECTED_ENTRIES))
+                .map(|index| action(&format!("{DETECTED_PREFIX}{index}")))
+                .collect(),
+        ));
+    }
     MainMenu {
         menus: vec![Menu {
             id: "DatabaseView.NewActions".to_owned(),
             text: String::new(),
             mnemonic: None,
-            items: vec![submenu(
-                "DataSourceGroup",
-                "Data Source",
-                'D',
-                vec![
-                    action("PHPR.DataSource.MariaDb"),
-                    action("PHPR.DataSource.MySql"),
-                    action("PHPR.DataSource.Sqlite"),
-                ],
-            )],
+            items,
         }],
     }
 }
@@ -819,15 +840,26 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.navigator.close_all();
-        let menu = data_source_new_menu();
+        let detected = self.detected_entries(cx);
+        let named = detected
+            .iter()
+            .enumerate()
+            .map(|(index, candidate)| {
+                (
+                    ActionId::new(&format!("{DETECTED_PREFIX}{index}")),
+                    detected_label(candidate),
+                )
+            })
+            .collect();
+        let menu = data_source_new_menu(detected.len());
         let mut navigator = MenuNavigator::new();
         navigator.click_menu(0, &menu);
         self.context_menu = Some(ContextMenu {
             menu,
             navigator,
             position,
-            target: ContextTarget::DataSourceNew,
-            named: Vec::new(),
+            target: ContextTarget::DataSourceNew(detected),
+            named,
             unavailable: Vec::new(),
             texts: Vec::new(),
         });
@@ -1244,7 +1276,18 @@ impl MainWindow {
                 cx.notify();
                 return;
             }
-            ContextTarget::DataSourceNew => {
+            ContextTarget::DataSourceNew(detected) => {
+                if let Some(index) = action
+                    .as_str()
+                    .strip_prefix(DETECTED_PREFIX)
+                    .and_then(|number| number.parse::<usize>().ok())
+                {
+                    if let Some(candidate) = detected.get(index) {
+                        self.new_data_source_from(candidate, window, cx);
+                    }
+                    cx.notify();
+                    return;
+                }
                 let kind = match action.as_str() {
                     "PHPR.DataSource.MariaDb" => Some(phpr_db::Kind::MariaDb),
                     "PHPR.DataSource.MySql" => Some(phpr_db::Kind::MySql),

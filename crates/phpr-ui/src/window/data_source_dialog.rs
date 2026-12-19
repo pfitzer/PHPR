@@ -82,6 +82,8 @@ pub(super) struct DataSourceDialog {
     password: TextField,
     database: TextField,
     focused: Field,
+    /// The WSL distribution of the project: the data source is one in it.
+    wsl_distribution: Option<String>,
     /// The password was typed; else the keychain's is kept.
     password_touched: bool,
     testing: bool,
@@ -134,6 +136,10 @@ impl DataSourceDialog {
             port,
             user: self.user.text().trim().to_owned(),
             database: self.database.text().trim().to_owned(),
+            wsl_distribution: self
+                .wsl_distribution
+                .clone()
+                .filter(|_| self.kind.is_server()),
         };
         source.validate()?;
         Ok(source)
@@ -220,6 +226,23 @@ impl MainWindow {
             .update(cx, |view, cx| view.set_sources(sources, cx));
     }
 
+    /// Opens the dialog for a data source that was found, with its password in the field.
+    pub(super) fn open_data_source_dialog_with(
+        &mut self,
+        source: &DataSource,
+        password: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_data_source_dialog(source, false, window, cx);
+        if let Some(dialog) = &mut self.data_source_dialog
+            && !password.is_empty()
+        {
+            dialog.password = TextField::with_text(password);
+            dialog.password_touched = true;
+        }
+    }
+
     fn open_data_source_dialog(
         &mut self,
         source: &DataSource,
@@ -248,6 +271,7 @@ impl MainWindow {
             password: TextField::new(),
             database: TextField::with_text(&source.database),
             focused: Field::Name,
+            wsl_distribution: self.project_wsl_distribution(cx),
             password_touched: false,
             testing: false,
             result: None,
