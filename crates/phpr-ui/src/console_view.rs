@@ -136,7 +136,7 @@ impl Render for ConsoleView {
         let ui = &self.theme.ui;
         let editor = &self.theme.editor;
         let selected = color(editor.selection_background);
-        let (normal, failed) = (color(editor.foreground), color(editor.error));
+        let (normal, failed) = (color(editor.foreground), color(editor.console_error));
         let toolbar = div()
             .flex()
             .flex_col()

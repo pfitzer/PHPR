@@ -651,7 +651,7 @@ impl RunView {
         let ui = &self.theme.ui;
         let tint = match line.kind {
             Kind::Stdout => editor.foreground,
-            Kind::Stderr | Kind::Removed => editor.error,
+            Kind::Stderr | Kind::Removed => editor.console_error,
             Kind::Added => Color::rgb(0x0062_B543),
             Kind::Info => ui.menu_disabled_foreground,
         };

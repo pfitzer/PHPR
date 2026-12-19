@@ -59,6 +59,7 @@
     "execution_text": "#A9B7C6",
     "execution_line": "#2D6099",
     "error": "#BC3F3C",
+    "console_error": "#FF6B68",
     "usage_highlight": "#344134",
     "warning": "#BE9117",
     "weak_warning": "#6F737A",

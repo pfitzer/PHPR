@@ -104,6 +104,11 @@ not in the project (see above).
   in the Run window.
 - No run widget in the header, no `PHP Built-in Web Server` configuration, no console input (the
   script gets an empty standard input), no colors from ANSI escapes, no search in the output.
+- Output on standard error is painted in the console's `Error output` color (Darcula `#FF6B68`,
+  IntelliJ Light `#7F0000`, from PhpStorm's `Console | Error output`), not the editor's error color,
+  and so is the Git console's failed commands. PhpStorm paints the console on the editor background
+  (`#2B2B2B` in Darcula); PHPR keeps the tool window background (`#3C3F41`), which is why the color
+  is checked for contrast there.
 - Stop ends the process; for a project in WSL it ends `wsl.exe`, which ends the process of the
   distribution as long as it has not detached itself.
 - A configuration that is running is ended by a new run, without asking.
