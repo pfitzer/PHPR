@@ -7,6 +7,7 @@ mod console;
 mod create;
 mod credentials;
 mod data;
+mod diagram;
 mod error;
 mod schema;
 mod settings;
@@ -27,6 +28,10 @@ pub use create::{
 pub use credentials::{Keychain, MemoryStore, PasswordStore};
 pub use data::{
     Cell, Change, Order, Page, TableQuery, apply_changes, count_rows, export_csv, read_page,
+};
+pub use diagram::{
+    BoxRow, Diagram, HEADER_HEIGHT, Link, MAX_ROWS, ROW_HEIGHT, TableBox, layout as diagram_layout,
+    svg as diagram_svg,
 };
 pub use error::DbError;
 pub use schema::{

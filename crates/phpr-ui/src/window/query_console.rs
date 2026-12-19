@@ -92,6 +92,7 @@ impl MainWindow {
         })
         .detach();
         self.diff = None;
+        self.diagram = None;
         self.sql_console = Some(view);
         self.change_tool_windows(window, cx, ToolWindows::deactivate);
     }

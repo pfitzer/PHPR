@@ -65,7 +65,8 @@ const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
 pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 27] = [
+const DATABASE_ACTIONS: [&str; 28] = [
+    "PHPR.DataSource.Diagram",
     "PHPR.DataSource.Compare",
     "PHPR.DataSource.Dump",
     "PHPR.DataSource.Restore",
@@ -533,6 +534,16 @@ fn data_source_new_menu(detected: usize) -> MainMenu {
     }
 }
 
+/// `Diagrams >`: the structure as boxes and lines.
+fn diagrams_menu() -> MenuItem {
+    submenu(
+        "DataSourceDiagrams",
+        "Diagrams",
+        'D',
+        vec![action("PHPR.DataSource.Diagram")],
+    )
+}
+
 /// `Tools >`: dump and restore with the program of the database.
 fn tools_menu() -> MenuItem {
     submenu(
@@ -682,6 +693,9 @@ fn data_source_node_menu(
         ));
     }
     items.push(action("PHPR.DataSource.Refresh"));
+    if schema || matches!(object, Some(Object::Table { .. } | Object::View { .. })) {
+        items.push(diagrams_menu());
+    }
     if schema {
         items.push(action("PHPR.DataSource.Compare"));
         items.push(introspection_menu());
@@ -1555,6 +1569,20 @@ impl MainWindow {
                         };
                         self.open_tool_dialog(&id, mode, schema, cx);
                     }
+                    "PHPR.DataSource.Diagram" => match (&object, &schema) {
+                        (
+                            Some(
+                                phpr_db::Object::Table { schema, table }
+                                | phpr_db::Object::View {
+                                    schema,
+                                    view: table,
+                                },
+                            ),
+                            _,
+                        ) => self.show_diagram(&id, schema, Some(table.clone()), window, cx),
+                        (None, Some(schema)) => self.show_diagram(&id, schema, None, window, cx),
+                        _ => {}
+                    },
                     "PHPR.DataSource.Compare" => {
                         if let Some(schema) = schema {
                             self.open_compare_dialog(&id, &schema, cx);
