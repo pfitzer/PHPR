@@ -1,0 +1,64 @@
+# Composer
+
+Reference: PhpStorm 2026.3 (`plugins/php-impl`: `plugin.xml`, `PhpBundle.properties`) and
+screenshots of `Settings | PHP | Composer` taken by the maintainer. Ticket #354. Implementation:
+`crates/phpr-project/src/composer.rs` (manifest, package state, commands, launch),
+`crates/phpr-ui/src/window/composer_bar.rs` (the bar), `window/running.rs` (`run_composer`).
+
+## Tools | Composer (`ComposerToolsGroup`)
+
+| Action id | Text | PHPR |
+|---|---|---|
+| `com.jetbrains.php.composer.ComposerInitSupportAction` | Init Composer... | not yet |
+| `ComposerSelfUpdateAction` | Self-Update | `composer self-update` |
+| `ComposerClearCacheAction` | Clear Cache | `composer clear-cache` |
+| `ComposerShowLogAction` | Show Log | not yet |
+| `ComposerInstallAction` | Install | `composer install` |
+| `ComposerUpdateAction` | Update | `composer update` |
+| `ComposerAddDependencyAction` | Manage Dependencies... | not yet |
+| `ComposerValidateAction` | Validate... | `composer validate` |
+| `ComposerDumpAutoloadAction` | Dump Autoloader... | `composer dump-autoload` |
+| `ComposerDryRunUpdate` | Simulate Update | `composer update --dry-run` |
+| `ComposerStatusAction` | Check for Changes in Dependencies | `composer status` |
+| `ComposerLicensesAction` | List Licenses | `composer licenses` |
+| `ComposerDiagnoseAction` | Diagnose | `composer diagnose` |
+
+Every command runs with `--no-interaction --no-ansi` in the project folder, with the output in the
+Run window (title `composer <command>`). Only a trusted project runs Composer. PHPR uses the
+interpreter of the project, so a project in WSL or a container uses the Composer of that place.
+
+## Starting Composer
+
+PhpStorm (`Settings | PHP | Composer | Execution`): `'composer' executable` (with a path field),
+`composer.phar`, or `Remote Interpreter`; without a path the page warns `Execution not set up.
+Empty path to composer executable`.
+
+PHPR (without that page, see below): a `composer.phar` in the project folder runs with the `php` of
+the project; otherwise `composer` is found as the terminal of the place finds it (`composer.bat` on
+Windows).
+
+## The bar above composer.json
+
+PhpStorm shows a top panel with quick actions (setting `Show composer.json top panel with quick
+actions`) and notifies about a missing `vendor` directory (`Notify about missing 'vendor'
+directory`). PHPR shows a bar with `Install`, `Update` and `Dismiss` while a `composer.json` is the
+file in the editor and
+
+- `vendor/composer/installed.json` is missing (`Composer dependencies are not installed`), or
+- `composer.lock` is newer than it, or
+- `composer.json` is newer than `composer.lock`.
+
+`Dismiss` hides the bar until the state changes. The files are looked at every two seconds off the
+UI thread. The texts of the bar were **not compared side by side**.
+
+## Settings | PHP | Composer (screenshot, not yet in PHPR)
+
+`Path to composer.json` (with `Open In Editor`); checkboxes `Add packages as libraries`,
+`Synchronize IDE Settings with composer.json` (PSR-0/PSR-4 roots and PHP language level, on),
+`Check for available package updates`, `Show composer.json top panel with quick actions`, `Notify
+about missing 'vendor' directory` (all on), `Run install/update with --ignore-platform-reqs` (off);
+`Execution` as above.
+
+## Namespaces
+
+`New | PHP Class` takes the namespace from the PSR-4 mapping (`namespace_of`, `new_file.rs`).

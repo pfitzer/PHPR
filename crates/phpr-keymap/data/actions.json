@@ -3076,6 +3076,66 @@
       "description": ""
     },
     {
+      "id": "ComposerInstallAction",
+      "group": "Tools",
+      "text": "Install",
+      "description": "Installs packages from composer.json, taking account of composer.lock"
+    },
+    {
+      "id": "ComposerUpdateAction",
+      "group": "Tools",
+      "text": "Update",
+      "description": "Installs latest appropriate versions of packages from composer.json"
+    },
+    {
+      "id": "ComposerValidateAction",
+      "group": "Tools",
+      "text": "Validate",
+      "description": "Check if composer.json is valid"
+    },
+    {
+      "id": "ComposerDumpAutoloadAction",
+      "group": "Tools",
+      "text": "Dump Autoloader",
+      "description": "Regenerate the list of autoloaded classes"
+    },
+    {
+      "id": "ComposerDryRunUpdate",
+      "group": "Tools",
+      "text": "Simulate Update",
+      "description": "Simulates an update without actually doing it"
+    },
+    {
+      "id": "ComposerStatusAction",
+      "group": "Tools",
+      "text": "Check for Changes in Dependencies",
+      "description": "Check if there are local changes in any of dependencies"
+    },
+    {
+      "id": "ComposerLicensesAction",
+      "group": "Tools",
+      "text": "List Licenses",
+      "description": "Lists the name, version and license of every package installed"
+    },
+    {
+      "id": "ComposerDiagnoseAction",
+      "group": "Tools",
+      "text": "Diagnose",
+      "description": "Check for common Composer problems"
+    },
+    {
+      "id": "ComposerSelfUpdateAction",
+      "group": "Tools",
+      "text": "Self-Update",
+      "description": "Updates Composer itself to the latest version"
+    },
+    {
+      "id": "ComposerClearCacheAction",
+      "group": "Tools",
+      "text": "Clear Cache",
+      "description": "Delete all content from Composer's cache directories"
+    },
+    {
       "id": "CreateDesktopEntry",
       "group": "Tools",
       "text": "Create Desktop Entry…",

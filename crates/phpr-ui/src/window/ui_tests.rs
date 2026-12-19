@@ -10258,3 +10258,65 @@ fn the_parameter_hint_shows_the_signature_and_closes_with_escape(cx: &mut TestAp
     ui.keys("escape");
     assert_eq!(doc_popups(&ui), (false, false));
 }
+
+#[gpui_kit::test]
+fn tools_composer_runs_the_phar_of_the_project_with_its_php_and_shows_the_output(
+    cx: &mut TestAppContext,
+) {
+    let (settings, _) = run_stand_in("composer-run", false);
+    let mut ui = Ui::start(
+        cx,
+        "composer-run",
+        "<?php
+",
+        settings,
+        true,
+    );
+    std::fs::write(ui.dir.join("composer.phar"), "").unwrap();
+    perform(&mut ui, "ComposerInstallAction");
+    wait_run(&mut ui, "the end of the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished with exit code 2"))
+    });
+    let texts = run_texts(&ui);
+    assert!(
+        texts
+            .iter()
+            .any(|line| line.starts_with("args:composer.phar install --no-interaction --no-ansi")),
+        "{texts:?}"
+    );
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Run"))
+    );
+}
+
+#[gpui_kit::test]
+fn the_bar_above_composer_json_offers_install_and_update_until_dismissed(cx: &mut TestAppContext) {
+    let (settings, _) = run_stand_in("composer-bar", false);
+    let mut ui = Ui::start(
+        cx,
+        "composer-bar",
+        "<?php
+",
+        settings,
+        true,
+    );
+    let json = ui.dir.join("composer.json");
+    std::fs::write(&json, r#"{"require":{"a/b":"^1"}}"#).unwrap();
+    let (window, file) = (ui.window.clone(), json.clone());
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.open_file(&file, w, cx));
+    });
+    let shown = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.composer_bar_is_shown_for(&json))
+    };
+    wait_run(&mut ui, "the bar", |ui| shown(ui));
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| w.dismiss_composer_bar(cx));
+    });
+    assert!(!shown(&ui));
+}
