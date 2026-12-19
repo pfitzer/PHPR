@@ -10919,3 +10919,148 @@ fn show_log_shows_the_run_window(cx: &mut TestAppContext) {
             .read_with(&ui.cx, |w, _| w.tool_windows.is_visible("Run"))
     );
 }
+
+fn action_with_edit(
+    title: &str,
+    kind: &str,
+    preferred: bool,
+    edit: Option<phpr_lsp::WorkspaceEdit>,
+) -> phpr_lsp::Intention {
+    phpr_lsp::Intention {
+        title: title.to_owned(),
+        kind: Some(kind.to_owned()),
+        preferred,
+        edit,
+        unresolved: None,
+    }
+}
+
+fn found_intentions(
+    ui: &mut Ui,
+    purpose: super::intentions::Purpose,
+    actions: Vec<phpr_lsp::Intention>,
+) {
+    let (window, path) = (ui.window.clone(), ui.dir.join("test.php"));
+    ui.cx.update(|handle, cx| {
+        window.update(cx, |w, cx| {
+            w.intentions_found(purpose, path, actions, handle, cx)
+        });
+    });
+    ui.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn alt_enter_lists_the_actions_and_a_chosen_one_is_applied_in_one_undo_step(
+    cx: &mut TestAppContext,
+) {
+    use super::intentions::Purpose;
+
+    let mut ui = Ui::open(cx, "intentions", "<?php\nclass Foo {}\nnew Foo();\n");
+    let path = ui.dir.join("test.php");
+    let fix = phpr_lsp::WorkspaceEdit {
+        files: vec![phpr_lsp::FileEdits {
+            path: path.clone(),
+            edits: [(1, 6, 9), (2, 4, 7)]
+                .into_iter()
+                .flat_map(|(line, from, to)| rename_edit(&path, line, from, to, "Bar").edits)
+                .collect(),
+        }],
+        unsupported: false,
+    };
+    found_intentions(
+        &mut ui,
+        Purpose::List,
+        vec![
+            action_with_edit("Inline variable", "refactor.inline", false, None),
+            action_with_edit("Rename to Bar", "quickfix", true, Some(fix)),
+        ],
+    );
+    // The quick fix comes before the refactoring.
+    assert_eq!(
+        popup_titles(&ui),
+        Some(vec![
+            "Rename to Bar".to_owned(),
+            "Inline variable".to_owned()
+        ])
+    );
+    // Typing narrows the list.
+    ui.type_text("inl");
+    assert_eq!(popup_titles(&ui), Some(vec!["Inline variable".to_owned()]));
+    ui.keys("backspace backspace backspace");
+    assert_eq!(popup_titles(&ui).map(|titles| titles.len()), Some(2));
+    ui.keys("enter");
+    ui.cx.run_until_parked();
+    assert!(popup_titles(&ui).is_none());
+    assert_eq!(ui.text(), "<?php\nclass Bar {}\nnew Bar();\n");
+    let message = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone()));
+    assert_eq!(message.as_deref(), Some("Rename to Bar: changed test.php"));
+    // One undo step.
+    ui.keys("ctrl-z");
+    assert_eq!(ui.text(), "<?php\nclass Foo {}\nnew Foo();\n");
+}
+
+#[gpui_kit::test]
+fn the_extract_shortcuts_apply_the_matching_action_or_say_there_is_none(cx: &mut TestAppContext) {
+    use super::intentions::Purpose;
+
+    let mut ui = Ui::open(cx, "intentions-extract", "<?php\n$a = 1 + 2;\n");
+    let path = ui.dir.join("test.php");
+    let extract = phpr_lsp::WorkspaceEdit {
+        files: vec![rename_edit(&path, 1, 5, 10, "f()")],
+        unsupported: false,
+    };
+    let actions = vec![
+        action_with_edit(
+            "Convert $a to instance variable",
+            "refactor.extract",
+            false,
+            None,
+        ),
+        action_with_edit("Extract function", "refactor.extract", false, Some(extract)),
+    ];
+    // The extract of a variable is not offered: a message, and nothing changes.
+    found_intentions(&mut ui, Purpose::ExtractVariable, actions.clone());
+    let message = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone()));
+    assert_eq!(
+        message.as_deref(),
+        Some("Cannot introduce a variable for this selection")
+    );
+    assert_eq!(ui.text(), "<?php\n$a = 1 + 2;\n");
+    assert!(popup_titles(&ui).is_none());
+    // The extract of a method applies at once, without a list.
+    found_intentions(&mut ui, Purpose::ExtractMethod, actions);
+    assert_eq!(ui.text(), "<?php\n$a = f();\n");
+    assert!(popup_titles(&ui).is_none());
+    ui.keys("ctrl-z");
+    assert_eq!(ui.text(), "<?php\n$a = 1 + 2;\n");
+}
+
+#[gpui_kit::test]
+fn alt_enter_without_a_server_and_without_actions_says_so(cx: &mut TestAppContext) {
+    use super::intentions::Purpose;
+
+    let mut ui = Ui::open(cx, "intentions-none", "<?php\n");
+    found_intentions(&mut ui, Purpose::List, Vec::new());
+    let message = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone()));
+    assert_eq!(
+        message.as_deref(),
+        Some("No context actions available at this location")
+    );
+    assert!(popup_titles(&ui).is_none());
+    // The shortcut is bound and reaches the window: no server in the test, so it says that.
+    ui.keys("alt-enter");
+    ui.cx.run_until_parked();
+    let message = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone()));
+    assert!(
+        message.is_some_and(|text| text.contains("not available") || text.contains("No actions")),
+        "the shortcut did nothing"
+    );
+}

@@ -8,12 +8,14 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use phpr_editor::TextChange;
+use serde_json::Value;
 
 use crate::completion::CompletionList;
 use crate::diagnostics::{Diagnostic, FileDiagnostics};
 use crate::error::LspError;
 use crate::format::{CodeAction, FormatOptions};
 use crate::hover::{Hover, SignatureHelp};
+use crate::intentions::Intention;
 use crate::navigation::{Highlight, Location};
 use crate::rename::{PrepareRename, TextEdit, TextRange, WorkspaceEdit};
 use crate::server::LanguageServer;
@@ -52,6 +54,12 @@ pub type FormatReply = Receiver<Result<Vec<TextEdit>, LspError>>;
 
 /// The answer to a request for code actions.
 pub type CodeActionReply = Receiver<Result<Vec<CodeAction>, LspError>>;
+
+/// The answer to a request for the context actions at a caret or selection.
+pub type IntentionReply = Receiver<Result<Vec<Intention>, LspError>>;
+
+/// The answer to `codeAction/resolve`: the changes of the action, if the server has any.
+pub type ResolveReply = Receiver<Result<Option<WorkspaceEdit>, LspError>>;
 
 /// The answer to a request for the documentation of a symbol.
 pub type HoverReply = Receiver<Result<Option<Hover>, LspError>>;
@@ -141,6 +149,15 @@ enum Command {
         range: Option<TextRange>,
         options: FormatOptions,
         reply: Sender<Result<Vec<TextEdit>, LspError>>,
+    },
+    Intentions {
+        path: PathBuf,
+        range: TextRange,
+        reply: Sender<Result<Vec<Intention>, LspError>>,
+    },
+    ResolveIntention {
+        action: Value,
+        reply: Sender<Result<Option<WorkspaceEdit>, LspError>>,
     },
     CodeActions {
         path: PathBuf,
@@ -373,6 +390,22 @@ impl ServerHandle {
         answer
     }
 
+    /// Asks for every context action on `range` (a caret is an empty range).
+    #[must_use]
+    pub fn intentions(&self, path: PathBuf, range: TextRange) -> IntentionReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::Intentions { path, range, reply });
+        answer
+    }
+
+    /// Asks for the changes of an action that came without them (`codeAction/resolve`).
+    #[must_use]
+    pub fn resolve_intention(&self, action: Value) -> ResolveReply {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::ResolveIntention { action, reply });
+        answer
+    }
+
     /// Asks for the code actions of one kind (for example `source.organizeImports`) on `range`.
     #[must_use]
     pub fn code_actions(&self, path: PathBuf, range: TextRange, kind: String) -> CodeActionReply {
@@ -599,6 +632,17 @@ fn execute(
             let result = server.format(&path, range, options, REQUEST_TIMEOUT, || {
                 !closing.load(Ordering::SeqCst)
             });
+            let _ = reply.send(result);
+        }
+        Command::Intentions { path, range, reply } => {
+            let result = server.intentions(&path, range, REQUEST_TIMEOUT, || {
+                !closing.load(Ordering::SeqCst)
+            });
+            let _ = reply.send(result);
+        }
+        Command::ResolveIntention { action, reply } => {
+            let result = server
+                .resolve_intention(&action, REQUEST_TIMEOUT, || !closing.load(Ordering::SeqCst));
             let _ = reply.send(result);
         }
         Command::CodeActions {
