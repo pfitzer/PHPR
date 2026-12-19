@@ -2959,6 +2959,18 @@
       "description": "The reads of the selected data source that failed (PhpStorm: Diagnostics)"
     },
     {
+      "id": "PHPR.DataSource.Dump",
+      "group": "Database",
+      "text": "Dump with 'mysqldump'...",
+      "description": "Write the data source or a schema to a file with the program of the database (PhpStorm: Tools)"
+    },
+    {
+      "id": "PHPR.DataSource.Restore",
+      "group": "Database",
+      "text": "Restore with 'mysql'...",
+      "description": "Read a dump file into the data source with the program of the database (PhpStorm: Tools)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

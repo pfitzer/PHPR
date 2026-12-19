@@ -5914,6 +5914,67 @@ fn the_introspection_level_limits_what_the_tree_reads_and_diagnostics_tell_how_i
 }
 
 #[gpui_kit::test]
+fn a_database_is_dumped_with_its_program_and_the_output_is_in_the_run_window(
+    cx: &mut TestAppContext,
+) {
+    let (settings, stand_in_dir) = run_stand_in("dump", false);
+    let program = stand_in_dir
+        .join(if cfg!(windows) { "php.cmd" } else { "php" })
+        .display()
+        .to_string();
+    let mut ui = Ui::start(cx, "dump", "<?php\n", settings, true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("dump.sqlite");
+    rusqlite::Connection::open(&file).unwrap();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "Dump");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, cx| {
+            this.open_tool_dialog(&id, phpr_db::ToolMode::Dump, None, cx);
+        });
+    });
+    // Without a file there is no command; with one it is shown (without any password).
+    assert!(matches!(
+        ui.window.read_with(&ui.cx, |w, _| w.tool_preview()),
+        Some(Err(text)) if text.contains("file")
+    ));
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, _| {
+            this.tool_type("file", r"C:\backup\dump.sql");
+            this.tool_type("program", &program);
+        });
+    });
+    let Some(Ok(preview)) = ui.window.read_with(&ui.cx, |w, _| w.tool_preview()) else {
+        panic!("a command");
+    };
+    assert!(preview.contains(".output C:/backup/dump.sql"), "{preview}");
+    assert!(preview.ends_with(" .dump"), "{preview}");
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.tool_run_for_test(w, cx)));
+    ui.wait("the dialog to go", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| !w.tool_dialog_open())
+    });
+    wait_run(&mut ui, "the output of the program", |ui| {
+        run_texts(ui).iter().any(|line| line.starts_with("args:"))
+    });
+    let output = run_texts(&ui).join("\n");
+    assert!(output.contains(".output C:/backup/dump.sql"), "{output}");
+    assert!(output.contains(".dump"), "{output}");
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,

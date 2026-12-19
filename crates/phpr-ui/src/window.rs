@@ -67,6 +67,7 @@ mod run_widget;
 mod running;
 mod structure_dialog;
 mod table_editor;
+mod tool_dialog;
 use running::composer_command;
 mod search;
 mod search_everywhere;
@@ -279,6 +280,8 @@ pub struct MainWindow {
     create_dialog: Option<create_dialog::CreateDialog>,
     /// `Import Data from File...` of a table.
     import_dialog: Option<import_dialog::ImportDialog>,
+    /// `Tools | Dump...` or `Restore...` of a data source.
+    tool_dialog: Option<tool_dialog::ToolDialog>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
@@ -713,6 +716,7 @@ impl MainWindow {
             structure_dialog: None,
             create_dialog: None,
             import_dialog: None,
+            tool_dialog: None,
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -1690,6 +1694,7 @@ impl MainWindow {
             || self.structure_dialog.is_some()
             || self.create_dialog.is_some()
             || self.import_dialog.is_some()
+            || self.tool_dialog.is_some()
             || self.new_project_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
@@ -1977,6 +1982,7 @@ impl MainWindow {
                 || self.structure_dialog.is_some()
                 || self.create_dialog.is_some()
                 || self.import_dialog.is_some()
+                || self.tool_dialog.is_some()
                 || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
                 || self.file_op_dialog.is_some()
@@ -2882,6 +2888,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.tool_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.new_project_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -3104,6 +3114,7 @@ impl Render for MainWindow {
             || self.structure_dialog.is_some()
             || self.create_dialog.is_some()
             || self.import_dialog.is_some()
+            || self.tool_dialog.is_some()
         {
             root = root.key_context(DATA_SOURCE_CONTEXT);
         }
@@ -3131,6 +3142,7 @@ impl Render for MainWindow {
             .children(self.structure_overlay(cx))
             .children(self.create_overlay(cx))
             .children(self.import_overlay(cx))
+            .children(self.tool_overlay(cx))
             .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))

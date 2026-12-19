@@ -620,7 +620,7 @@ impl MainWindow {
 
     /// Starts the program with the interpreter that was found and shows the output.
     #[allow(clippy::too_many_arguments, reason = "everything a run needs")]
-    fn begin_run(
+    pub(super) fn begin_run(
         &mut self,
         title: String,
         interpreter: PhpInterpreter,
