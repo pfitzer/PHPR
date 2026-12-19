@@ -74,7 +74,8 @@ fn is_local_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
-/// The IPv4 addresses in the output of `hostname -I`.
+/// The IPv4 addresses in the output of `hostname -I` (only Windows asks WSL).
+#[cfg(any(windows, test))]
 fn parse_addresses(output: &str) -> Vec<IpAddr> {
     output
         .split_whitespace()
