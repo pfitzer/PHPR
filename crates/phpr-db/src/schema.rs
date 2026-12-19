@@ -340,11 +340,35 @@ pub fn table_details(
     schema: &str,
     table: &str,
 ) -> Result<TableDetails, DbError> {
+    details_of(source, password, schema, table, true)
+}
+
+/// The columns of a table only (introspection level 2): the keys and indexes are not read, so
+/// the columns are not marked as key columns.
+///
+/// # Errors
+/// If the settings are incomplete or the server cannot be asked.
+pub fn table_columns(
+    source: &DataSource,
+    password: Option<&Password>,
+    schema: &str,
+    table: &str,
+) -> Result<TableDetails, DbError> {
+    details_of(source, password, schema, table, false)
+}
+
+fn details_of(
+    source: &DataSource,
+    password: Option<&Password>,
+    schema: &str,
+    table: &str,
+    full: bool,
+) -> Result<TableDetails, DbError> {
     source.validate()?;
     let mut details = match source.kind {
-        Kind::Sqlite => sqlite_details(&open_sqlite(source)?, table)?,
+        Kind::Sqlite => sqlite_details(&open_sqlite(source)?, table, full)?,
         Kind::MariaDb | Kind::MySql => {
-            mysql_details(&mut connect_mysql(source, password)?, schema, table)?
+            mysql_details(&mut connect_mysql(source, password)?, schema, table, full)?
         }
     };
     mark_key_columns(&mut details);
@@ -378,6 +402,7 @@ fn mysql_details(
     connection: &mut mysql::Conn,
     schema: &str,
     table: &str,
+    full: bool,
 ) -> Result<TableDetails, DbError> {
     let columns: Vec<ColumnRow> = connection
         .exec(
@@ -387,6 +412,23 @@ fn mysql_details(
             (schema, table),
         )
         .map_err(query_error)?;
+    if !full {
+        return Ok(TableDetails {
+            columns: columns
+                .into_iter()
+                .map(|(name, data_type, nullable, default)| Column {
+                    name,
+                    data_type,
+                    nullable: nullable.eq_ignore_ascii_case("YES"),
+                    default,
+                    primary_key: false,
+                    foreign_key: false,
+                })
+                .collect(),
+            keys: Vec::new(),
+            indexes: Vec::new(),
+        });
+    }
     let key_rows: Vec<KeyRow> = connection
         .exec(
             "SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, \
@@ -478,7 +520,11 @@ fn mysql_indexes(rows: Vec<(String, i64, Option<String>)>) -> Vec<Index> {
     indexes
 }
 
-fn sqlite_details(connection: &rusqlite::Connection, table: &str) -> Result<TableDetails, DbError> {
+fn sqlite_details(
+    connection: &rusqlite::Connection,
+    table: &str,
+    full: bool,
+) -> Result<TableDetails, DbError> {
     let quoted = sqlite_identifier(table);
     let mut columns = Vec::new();
     let mut primary: Vec<(i64, String)> = Vec::new();
@@ -511,6 +557,13 @@ fn sqlite_details(connection: &rusqlite::Connection, table: &str) -> Result<Tabl
                 foreign_key: false,
             });
         }
+    }
+    if !full {
+        return Ok(TableDetails {
+            columns,
+            keys: Vec::new(),
+            indexes: Vec::new(),
+        });
     }
     primary.sort();
     let mut keys = Vec::new();
@@ -848,6 +901,18 @@ mod tests {
             ddl(&source, None, "main", "missing", TableKind::Table),
             Err(DbError::Query { .. })
         ));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_columns_alone_are_read_without_keys_and_indexes() {
+        let (path, source) = database("columns-only", SHOP);
+        let details = table_columns(&source, None, "main", "customer").unwrap();
+        assert_eq!(details.columns.len(), 3);
+        assert!(details.keys.is_empty() && details.indexes.is_empty());
+        assert!(!details.columns[0].primary_key);
+        let full = table_details(&source, None, "main", "customer").unwrap();
+        assert!(full.columns[0].primary_key && !full.indexes.is_empty());
         std::fs::remove_file(path).unwrap();
     }
 

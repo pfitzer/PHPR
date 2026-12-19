@@ -3,6 +3,7 @@
 //! what was loaded; the window reads the database off the UI thread and hands the result back.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
@@ -32,7 +33,7 @@ pub(crate) enum StructureAction {
 }
 
 /// What the window is asked to read from a database.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum SchemaRequest {
     /// The schemas of a data source.
     Schemas {
@@ -135,6 +136,13 @@ enum Load<T> {
     Failed(String),
 }
 
+/// One read of the database, for `Diagnostics`.
+struct Reading {
+    what: String,
+    took: Duration,
+    error: Option<String>,
+}
+
 /// What was read of one data source.
 #[derive(Default)]
 struct SourceTree {
@@ -233,6 +241,10 @@ pub(crate) struct DatabaseView {
     selected: Option<String>,
     expanded: HashSet<String>,
     trees: HashMap<String, SourceTree>,
+    /// When the reads that are on their way were asked for.
+    asked: HashMap<SchemaRequest, Instant>,
+    /// The reads of each data source, for `Diagnostics`.
+    readings: HashMap<String, Vec<Reading>>,
 }
 
 impl EventEmitter<DatabaseEvent> for DatabaseView {}
@@ -300,6 +312,8 @@ impl DatabaseView {
             selected: None,
             expanded: HashSet::new(),
             trees: HashMap::new(),
+            asked: HashMap::new(),
+            readings: HashMap::new(),
         }
     }
 
@@ -549,7 +563,7 @@ impl DatabaseView {
         rows: &mut Vec<Row>,
     ) {
         let id = child_id(folder, &format!("t:{}", table.name));
-        let expanded = self.expanded.contains(&id);
+        let expanded = self.expanded.contains(&id) && source.introspection.number() >= 2;
         rows.push(Row {
             id: id.clone(),
             source: source.id.clone(),
@@ -565,7 +579,8 @@ impl DatabaseView {
                 TableKind::Table => Glyph::Table,
                 TableKind::View => Glyph::View,
             },
-            expandable: true,
+            // At level 1 only the names are read: a table has nothing below it.
+            expandable: source.introspection.number() >= 2,
             expanded,
             badge: String::new(),
             error: false,
@@ -725,8 +740,68 @@ impl DatabaseView {
                         .insert((schema.clone(), table.clone()), Load::Loading);
                 }
             }
+            self.asked.insert(request.clone(), Instant::now());
             cx.emit(DatabaseEvent::Load(request));
         }
+    }
+
+    /// Notes how long a read took and whether it failed.
+    fn record(&mut self, request: &SchemaRequest, source: &str, error: Option<String>) {
+        let took = self
+            .asked
+            .remove(request)
+            .map_or(Duration::ZERO, |started| started.elapsed());
+        let what = match request {
+            SchemaRequest::Schemas { .. } => "the schemas".to_owned(),
+            SchemaRequest::Tables { schema, .. } => format!("the tables of {schema}"),
+            SchemaRequest::Details { schema, table, .. } => {
+                format!("the columns of {schema}.{table}")
+            }
+        };
+        self.readings
+            .entry(source.to_owned())
+            .or_default()
+            .push(Reading { what, took, error });
+    }
+
+    /// How the reads of a data source went (`Diagnostics | Introspection Statistics`).
+    pub(crate) fn statistics(&self, source: &str) -> String {
+        let Some(readings) = self.readings.get(source).filter(|list| !list.is_empty()) else {
+            return "Nothing was read yet: open the data source in the tree".to_owned();
+        };
+        let total: Duration = readings.iter().map(|reading| reading.took).sum();
+        let slowest = readings.iter().max_by_key(|reading| reading.took);
+        let failed = readings
+            .iter()
+            .filter(|reading| reading.error.is_some())
+            .count();
+        let mut text = format!("{} reads in {} ms", readings.len(), total.as_millis());
+        if let Some(slowest) = slowest {
+            text.push_str(&format!(
+                ", the slowest was {} ({} ms)",
+                slowest.what,
+                slowest.took.as_millis()
+            ));
+        }
+        if failed > 0 {
+            text.push_str(&format!(", {failed} failed"));
+        }
+        text
+    }
+
+    /// The reads of a data source that failed (`Diagnostics | Show Introspection Errors`).
+    pub(crate) fn errors(&self, source: &str) -> Vec<String> {
+        self.readings
+            .get(source)
+            .into_iter()
+            .flatten()
+            .filter_map(|reading| {
+                reading
+                    .error
+                    .as_ref()
+                    .map(|error| format!("{}: {error}", reading.what))
+            })
+            .collect()
     }
 
     /// Opens or closes a row that has children. A failed read is tried again.
@@ -787,10 +862,15 @@ impl DatabaseView {
         result: Result<Vec<String>, String>,
         cx: &mut Context<Self>,
     ) {
+        let request = SchemaRequest::Schemas {
+            source: source.to_owned(),
+        };
         if let Some(tree) = self.trees.get_mut(source)
             && matches!(tree.schemas, Some(Load::Loading))
         {
+            let error = result.as_ref().err().cloned();
             tree.schemas = Some(finish(result));
+            self.record(&request, source, error);
             self.fill(source, cx);
             self.keep_selection();
             cx.notify();
@@ -805,10 +885,16 @@ impl DatabaseView {
         result: Result<Vec<TableEntry>, String>,
         cx: &mut Context<Self>,
     ) {
+        let request = SchemaRequest::Tables {
+            source: source.to_owned(),
+            schema: schema.to_owned(),
+        };
         if let Some(tree) = self.trees.get_mut(source)
             && matches!(tree.tables.get(schema), Some(Load::Loading))
         {
+            let error = result.as_ref().err().cloned();
             tree.tables.insert(schema.to_owned(), finish(result));
+            self.record(&request, source, error);
             self.fill(source, cx);
             self.keep_selection();
             cx.notify();
@@ -825,10 +911,17 @@ impl DatabaseView {
         cx: &mut Context<Self>,
     ) {
         let key = (schema.to_owned(), table.to_owned());
+        let request = SchemaRequest::Details {
+            source: source.to_owned(),
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+        };
         if let Some(tree) = self.trees.get_mut(source)
             && matches!(tree.details.get(&key), Some(Load::Loading))
         {
+            let error = result.as_ref().err().cloned();
             tree.details.insert(key, finish(result));
+            self.record(&request, source, error);
             cx.notify();
         }
     }

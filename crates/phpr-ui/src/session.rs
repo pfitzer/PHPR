@@ -764,6 +764,7 @@ fn data_source_of(saved: &phpr_settings::SavedDataSource) -> Option<phpr_db::Dat
             default: saved.schemas_default,
             names: saved.schemas.clone(),
         },
+        introspection: phpr_db::IntrospectionLevel::from_number(saved.introspection_level),
     })
 }
 
@@ -780,6 +781,7 @@ fn saved_data_source(source: &phpr_db::DataSource) -> phpr_settings::SavedDataSo
         schemas_all: source.schemas.all,
         schemas_default: source.schemas.default,
         schemas: source.schemas.names.clone(),
+        introspection_level: source.introspection.number(),
     }
 }
 
@@ -797,6 +799,7 @@ mod data_source_tests {
             default: false,
             names: vec!["app_db".to_owned()],
         };
+        source.introspection = phpr_db::IntrospectionLevel::Columns;
         session.set_data_sources("p".to_owned(), std::slice::from_ref(&source));
         assert_eq!(session.data_sources("p"), vec![source]);
         assert!(session.data_sources("other").is_empty());

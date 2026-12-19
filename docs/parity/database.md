@@ -249,3 +249,18 @@ has (they stay in the list so that they can be unchecked).
   different mapping per column), Excel and Markdown/HTML, importing JSON or SQL dumps (#526 for
   dumps), copying to another data source, a progress bar and `Cancel` for long transfers,
   detecting the character set (files are read as UTF-8).
+
+## Introspection level and diagnostics (#525)
+
+- `Introspection Level >` in the menu of a data source or a schema chooses how much the tree reads
+  of the data source: `Level 1: names` (schemas and the names of tables and views; a table has
+  nothing below it), `Level 2: columns` (the columns of a table, without keys and indexes, so the
+  columns are not marked `PK`/`FK`) and `Level 3: everything` (the default). The current level is
+  ticked. Changing it reads the open nodes again; the choice is kept with the data source.
+  The table editor and the other tools still read what they need (a table editor needs the keys).
+- `Diagnostics | Introspection Statistics` (in the menu of a data source) says how many reads the
+  tree did, how long they took in all and which was the slowest; `Show Introspection Errors` lists the
+  reads that failed (the failures are in the tree as well).
+- Differences: PhpStorm sets the level per schema and also reads sequences, routines and
+  triggers at higher levels; PHPR has one level for the data source. The statistics are in a
+  message, not in a dialog, and cover the reads since PHPR started.

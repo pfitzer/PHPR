@@ -100,6 +100,41 @@ fn new_id() -> String {
     )
 }
 
+/// How much of a schema the tree reads: the names of the tables, their columns, or everything
+/// (keys and indexes as well).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IntrospectionLevel {
+    /// Level 1: schemas and the names of tables and views.
+    Names,
+    /// Level 2: and the columns of a table.
+    Columns,
+    /// Level 3: and the keys and indexes.
+    #[default]
+    Everything,
+}
+
+impl IntrospectionLevel {
+    /// The level of a number (1 to 3); anything else is the full level.
+    #[must_use]
+    pub fn from_number(number: u8) -> IntrospectionLevel {
+        match number {
+            1 => IntrospectionLevel::Names,
+            2 => IntrospectionLevel::Columns,
+            _ => IntrospectionLevel::Everything,
+        }
+    }
+
+    /// The number of the level.
+    #[must_use]
+    pub fn number(self) -> u8 {
+        match self {
+            IntrospectionLevel::Names => 1,
+            IntrospectionLevel::Columns => 2,
+            IntrospectionLevel::Everything => 3,
+        }
+    }
+}
+
 /// Which schemas of a server a data source shows (the `Schemas` tab).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaSelection {
@@ -144,6 +179,8 @@ pub struct DataSource {
     pub wsl_distribution: Option<String>,
     /// The schemas the tree shows.
     pub schemas: SchemaSelection,
+    /// How much of them the tree reads.
+    pub introspection: IntrospectionLevel,
 }
 
 impl DataSource {
@@ -160,6 +197,7 @@ impl DataSource {
             database: String::new(),
             wsl_distribution: None,
             schemas: SchemaSelection::default(),
+            introspection: IntrospectionLevel::default(),
         }
     }
 
@@ -176,6 +214,7 @@ impl DataSource {
             database: path.to_owned(),
             wsl_distribution: None,
             schemas: SchemaSelection::default(),
+            introspection: IntrospectionLevel::default(),
         }
     }
 

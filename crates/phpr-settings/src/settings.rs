@@ -218,6 +218,13 @@ pub struct SavedDataSource {
     /// The schemas chosen by name.
     #[serde(default)]
     pub schemas: Vec<String>,
+    /// How much the tree reads of a data source: 1 names, 2 columns, 3 everything.
+    #[serde(default = "introspection_everything")]
+    pub introspection_level: u8,
+}
+
+fn introspection_everything() -> u8 {
+    3
 }
 
 fn schemas_default_on() -> bool {
@@ -1136,6 +1143,7 @@ mod tests {
                 schemas_all: false,
                 schemas_default: false,
                 schemas: vec!["app_db".to_owned()],
+                introspection_level: 2,
             }],
         );
         let json = serde_json::to_string(&settings).expect("serialize");
@@ -1150,6 +1158,7 @@ mod tests {
         )
         .expect("parse");
         assert!(saved.schemas_default && !saved.schemas_all && saved.schemas.is_empty());
+        assert_eq!(saved.introspection_level, 3);
         assert!(old.query_history.is_empty());
     }
 

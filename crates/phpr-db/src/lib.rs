@@ -25,9 +25,9 @@ pub use data::{
 pub use error::DbError;
 pub use schema::{
     Column, Index, Key, KeyKind, SQLITE_SCHEMA, TableDetails, TableEntry, TableKind, ddl, schemas,
-    server_schemas, table_details, tables,
+    server_schemas, table_columns, table_details, tables,
 };
-pub use settings::{DataSource, Kind, Password, SchemaSelection};
+pub use settings::{DataSource, IntrospectionLevel, Kind, Password, SchemaSelection};
 pub use structure::{
     Change as StructureChange, Object, apply as apply_structure, can_rename,
     statements as structure_statements,
