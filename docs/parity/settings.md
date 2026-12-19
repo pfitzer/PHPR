@@ -73,6 +73,21 @@ case, `\wsl$` and `\wsl.localhost` the same, lower case on Windows). The order i
 distribution or, for a local folder, the general path, then the default. A path is **never** read
 from a file of the project: a cloned repository must not choose a program PHPR starts.
 
+## PhpStorm reference for the PHP interpreter (seen in PhpStorm, #458)
+
+- `Settings | PHP | CLI Interpreter | ...` opens `CLI Interpreters`: a list of named interpreters at the
+  left (`+`, `-`, copy) and, at the right, `Name`, `Visible only for this project`, `PHP executable`,
+  `Configuration file`, `PHP version` and `Debugger`.
+- `+ | Remote...` opens `Configure Remote PHP Interpreter` with the types `SSH`, `Docker`, `Docker
+  Compose`, `Vagrant`, `WSL` and `DDEV`. `Docker Compose` has `Server` (with `New...`),
+  `Configuration files`, `Service`, `Environment variables` and `PHP interpreter path` (`php`).
+- `Open File or Project` has the tabs `Local`, `WSL` and `Docker`; the Docker tab lists the
+  containers and uses paths like `\docker.ij\<container id>@\`.
+- Deviation (intentional, for now): PHPR has one interpreter per project and chooses its place
+  (`This system`, `Compose service`, `Container`, `Image`) on the `PHP` page. The list of named
+  interpreters, the type dialog, `Configuration files`, `Environment variables` and the interpreter
+  path are follow-up work.
+
 ## Not there yet
 
 - Other pages (editor, keymap, themes, plugins, `Languages & Frameworks`), a list of several PHP
