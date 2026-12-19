@@ -64,6 +64,12 @@ runner, the command line, the TeamCity messages and the tree), `crates/phpr-ui/s
 
 ## The tools of the tree (#484)
 
+- **The root `Test Results`** is the first row of the tree (#492). It shows the counts and, when
+  chosen, the whole result in the pane at the right: the output of the runner with its header and
+  summary. That is also what the pane shows while a run goes on and no test is chosen; a click
+  on the root, `Up` from the first test, or `Escape` (with nothing typed in the search) goes back
+  to it from a chosen test or suite. The first failure is still chosen by itself when a run ends,
+  until something is chosen.
 - **Show Ignored** (toolbar, on by default as in PhpStorm) shows the skipped and incomplete
   tests; off, only the passed ones (`Show Passed`) and the failed ones are left, with their suites.
 - **Search**: typing in the tree (with the keyboard in the Run window) shows the tests whose name
