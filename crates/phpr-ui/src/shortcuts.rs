@@ -33,7 +33,7 @@ pub(crate) const WELCOME_ACTIONS: [&str; 2] = [WELCOME_OPEN, WELCOME_REMOVE];
 
 /// Actions the window implements itself. Their handlers only queue the id; the window drains the
 /// queue with [`Shortcuts::take_performed`] and applies the change to its own state.
-const WINDOW_ACTIONS: [&str; 119] = [
+const WINDOW_ACTIONS: [&str; 122] = [
     "PhprCsFixerFixFile",
     "ComposerInstallAction",
     "ComposerUpdateAction",
@@ -45,6 +45,9 @@ const WINDOW_ACTIONS: [&str; 119] = [
     "ComposerDiagnoseAction",
     "ComposerSelfUpdateAction",
     "ComposerClearCacheAction",
+    "com.jetbrains.php.composer.ComposerInitSupportAction",
+    "ComposerShowLogAction",
+    "ComposerAddDependencyAction",
     crate::desktop_entry::ACTION,
     "PhprDebugPathMappings",
     "EvaluateExpression",

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::composer::ComposerSettings;
 use crate::quality::QualityTools;
 
 /// The current settings format version. Bump it together with a migration in the store.
@@ -613,6 +614,9 @@ pub struct Settings {
     /// The quality tools (PHPStan, PHP_CodeSniffer) per project, by the key of the project. Not
     /// in a file of the project: a repository must not choose what PHPR starts.
     pub quality_tools: BTreeMap<String, QualityTools>,
+    /// Composer per project, by the key of the project. Not in a file of the project: a
+    /// repository must not choose what PHPR starts.
+    pub composer: BTreeMap<String, ComposerSettings>,
     /// Folders whose projects may run git; their subfolders included.
     pub trusted_projects: Vec<String>,
     /// The folded header lines per file.
@@ -660,6 +664,7 @@ impl Default for Settings {
             php: PhpSettings::default(),
             docker: BTreeMap::new(),
             quality_tools: BTreeMap::new(),
+            composer: BTreeMap::new(),
             trusted_projects: Vec::new(),
             folds: BTreeMap::new(),
             editors: BTreeMap::new(),

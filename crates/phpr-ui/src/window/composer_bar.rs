@@ -9,7 +9,7 @@ use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px,
 };
-use phpr_project::{ComposerCommand, ComposerManifest, PackageState, package_state};
+use phpr_project::{ComposerCommand, ComposerManifest, PackageState, package_state, project_key};
 
 use super::{MainWindow, color};
 
@@ -45,10 +45,12 @@ pub(super) fn message(state: PackageState) -> &'static str {
 
 /// How the packages of the project of `composer_json` stand; `None` if they are fine or the file
 /// cannot be used.
-fn check(composer_json: &Path) -> Option<PackageState> {
+fn check(composer_json: &Path, notify_vendor: bool) -> Option<PackageState> {
     let root = composer_json.parent()?;
     let manifest = ComposerManifest::read(root).ok()??;
-    package_state(root, &manifest).filter(|state| *state != PackageState::UpToDate)
+    package_state(root, &manifest).filter(|state| {
+        *state != PackageState::UpToDate && (notify_vendor || *state != PackageState::NotInstalled)
+    })
 }
 
 impl MainWindow {
@@ -61,9 +63,9 @@ impl MainWindow {
                     break;
                 };
                 let state = match path {
-                    Some(path) => {
+                    Some((path, notify_vendor)) => {
                         let file = path.clone();
-                        cx.background_spawn(async move { check(&file) })
+                        cx.background_spawn(async move { check(&file, notify_vendor) })
                             .await
                             .map(|state| (path, state))
                     }
@@ -85,10 +87,16 @@ impl MainWindow {
         .detach();
     }
 
-    /// The `composer.json` in the editor, if that is the file.
-    fn active_composer_json(&self, cx: &Context<Self>) -> Option<PathBuf> {
+    /// The `composer.json` in the editor, if that is the file, and whether to notify about a
+    /// missing `vendor` directory. `None` where the settings turn the bar off.
+    fn active_composer_json(&self, cx: &Context<Self>) -> Option<(PathBuf, bool)> {
         let path = self.active_editor()?.read(cx).path()?.to_owned();
-        (path.file_name()? == "composer.json").then_some(path)
+        if path.file_name()? != "composer.json" {
+            return None;
+        }
+        let project = self.project_view.read(cx).project_root()?;
+        let settings = self.session.composer_settings(&project_key(&project));
+        settings.top_panel.then_some((path, settings.notify_vendor))
     }
 
     /// Hides the bar until the state of the packages changes.

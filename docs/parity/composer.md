@@ -9,13 +9,13 @@ screenshots of `Settings | PHP | Composer` taken by the maintainer. Ticket #354.
 
 | Action id | Text | PHPR |
 |---|---|---|
-| `com.jetbrains.php.composer.ComposerInitSupportAction` | Init Composer... | not yet |
+| `com.jetbrains.php.composer.ComposerInitSupportAction` | Init Composer... | dialog for the package name, then `composer init --name=<name>` |
 | `ComposerSelfUpdateAction` | Self-Update | `composer self-update` |
 | `ComposerClearCacheAction` | Clear Cache | `composer clear-cache` |
-| `ComposerShowLogAction` | Show Log | not yet |
+| `ComposerShowLogAction` | Show Log | shows the Run window (see below) |
 | `ComposerInstallAction` | Install | `composer install` |
 | `ComposerUpdateAction` | Update | `composer update` |
-| `ComposerAddDependencyAction` | Manage Dependencies... | not yet |
+| `ComposerAddDependencyAction` | Manage Dependencies... | dialog: `composer require` / `remove` (see below) |
 | `ComposerValidateAction` | Validate... | `composer validate` |
 | `ComposerDumpAutoloadAction` | Dump Autoloader... | `composer dump-autoload` |
 | `ComposerDryRunUpdate` | Simulate Update | `composer update --dry-run` |
@@ -33,7 +33,7 @@ PhpStorm (`Settings | PHP | Composer | Execution`): `'composer' executable` (wit
 `composer.phar`, or `Remote Interpreter`; without a path the page warns `Execution not set up.
 Empty path to composer executable`.
 
-PHPR (without that page, see below): a `composer.phar` in the project folder runs with the `php` of
+PHPR (`Execution` on the settings page, see below; unset): a `composer.phar` in the project folder runs with the `php` of
 the project; otherwise `composer` is found as the terminal of the place finds it (`composer.bat` on
 Windows).
 
@@ -51,13 +51,44 @@ file in the editor and
 `Dismiss` hides the bar until the state changes. The files are looked at every two seconds off the
 UI thread. The texts of the bar were **not compared side by side**.
 
-## Settings | PHP | Composer (screenshot, not yet in PHPR)
+## Settings | PHP | Composer (#501)
 
-`Path to composer.json` (with `Open In Editor`); checkboxes `Add packages as libraries`,
-`Synchronize IDE Settings with composer.json` (PSR-0/PSR-4 roots and PHP language level, on),
-`Check for available package updates`, `Show composer.json top panel with quick actions`, `Notify
-about missing 'vendor' directory` (all on), `Run install/update with --ignore-platform-reqs` (off);
-`Execution` as above.
+Screenshot of PhpStorm: `Path to composer.json` (with `Open In Editor`); check boxes `Add packages
+as libraries`, `Synchronize IDE Settings with composer.json` (PSR-0/PSR-4 roots and PHP language
+level, on), `Check for available package updates`, `Show composer.json top panel with quick
+actions`, `Notify about missing 'vendor' directory` (all on), `Run install/update with
+--ignore-platform-reqs` (off); `Execution` as above.
+
+PHPR: the page `Composer` (a page at the top of the tree, per project, in the settings of the
+user and never in a file of the project). What each control does:
+
+| Control | Effect |
+|---|---|
+| `Path to composer.json` | Composer runs in the folder of that file (relative to the project, or absolute); empty = the project folder. `Open In Editor` applies the settings, closes the dialog and opens the file. |
+| `Show composer.json top panel...` | Off: no bar above `composer.json`. |
+| `Notify about missing 'vendor' directory` | Off: the bar does not say `Composer dependencies are not installed` (it still offers `Install`/`Update` for the other two states). |
+| `Run install/update with --ignore-platform-reqs` | `--ignore-platform-reqs` is added to `install`, `update`, `update --dry-run` and `require`. |
+| `Execution` | `'composer' executable` (path, empty = `composer` as the terminal finds it) or `composer.phar` (path, empty = `composer.phar` of the project; run with the PHP of the project). |
+| `Add packages as libraries`, `Synchronize IDE Settings with composer.json`, `Check for available package updates` | Saved, **no effect yet**: PHPR has no library model, always reads the PSR-4 roots from `composer.json` (`New | PHP Class`), and has no update check. |
+
+Deviations (intentional): no `Remote Interpreter` choice (a project in WSL or a container always
+uses its own interpreter, see above); no `Execution not set up` warning (an empty path falls back
+to the search); `Open In Editor` is a mouse-only button; the page is not a child of `PHP` (the tree
+has one level of groups).
+
+## Init Composer, Manage Dependencies, Show Log (#501)
+
+- `Init Composer...`: a dialog asks for the package name (`vendor/package`, lower case; it starts
+  as `vendor/<folder>`) and runs `composer init --name=<name> --no-interaction`. It refuses in a
+  project that has a `composer.json` already. PhpStorm's dialog has more choices (download of
+  `composer.phar`, existing file); these are not copied.
+- `Manage Dependencies...`: a dialog lists the `require` and `require-dev` entries of the file and
+  takes packages (`vendor/package` or `vendor/package:constraint`, separated by blanks) with the
+  boxes `Dev dependency` (`Alt+D`) and `Remove` (`Alt+R`): `composer require [--dev]` or
+  `composer remove [--dev]`. PhpStorm's dialog is a table with versions and a search of Packagist;
+  PHPR has a text field.
+- `Show Log`: shows the Run window, which holds the output of the last Composer run. PHPR keeps no
+  separate Composer log.
 
 ## Namespaces
 

@@ -4,11 +4,13 @@
 //! JetBrains files. Loading never fails (problems fall back to defaults and keep the broken file),
 //! saving is atomic. The crate is UI-independent.
 
+mod composer;
 mod error;
 mod quality;
 mod settings;
 mod store;
 
+pub use composer::{ComposerExecution, ComposerSettings};
 pub use error::SettingsError;
 pub use quality::{
     PHPSTAN_MAX_LEVEL, PhpCsFixerSettings, PhpCsSettings, PhpStanSettings, QualityRun,

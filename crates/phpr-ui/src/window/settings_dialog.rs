@@ -6,10 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
+mod composer;
 mod docker;
 mod interpreters;
 mod interpreters_ui;
 mod quality;
+#[cfg(test)]
+pub(in crate::window) use composer::{ComposerForm, Control as ComposerControl};
 #[cfg(test)]
 pub(in crate::window) use quality::{Control as QualityControl, Tool as QualityTool};
 
@@ -38,6 +41,8 @@ enum Page {
     Git,
     /// `PHP`.
     Php,
+    /// `Composer`.
+    Composer,
     /// `Quality Tools | PHPStan`.
     PhpStan,
     /// `Quality Tools | PHP_CodeSniffer`.
@@ -48,7 +53,7 @@ enum Page {
 
 /// The pages in the order of the tree, with the group they stand under (none for a page at the
 /// top) and what else finds them.
-const PAGES: [(Page, Option<&str>, &str, &str); 6] = [
+const PAGES: [(Page, Option<&str>, &str, &str); 7] = [
     (
         Page::System,
         Some("Appearance & Behavior"),
@@ -66,6 +71,12 @@ const PAGES: [(Page, Option<&str>, &str, &str); 6] = [
         None,
         "PHP",
         "cli interpreter php executable docker compose container image service remote",
+    ),
+    (
+        Page::Composer,
+        None,
+        "Composer",
+        "composer json packages vendor ignore platform reqs phar executable top panel libraries",
     ),
     (
         Page::PhpStan,
@@ -160,6 +171,8 @@ pub(super) struct SettingsDialog {
     reopen: bool,
     /// The quality tools of the project; none without one.
     quality: Option<quality::QualityForm>,
+    /// Composer of the project; none without one.
+    composer: Option<composer::ComposerForm>,
     /// The project the pages are about; `None` on the Welcome screen.
     project: Option<PathBuf>,
 }
@@ -176,7 +189,7 @@ impl SettingsDialog {
         match self.page {
             Page::Git => Some(Tool::Git),
             Page::Php => Some(Tool::Php),
-            Page::System | Page::PhpStan | Page::PhpCs | Page::PhpCsFixer => None,
+            Page::System | Page::Composer | Page::PhpStan | Page::PhpCs | Page::PhpCsFixer => None,
         }
     }
 
@@ -444,6 +457,13 @@ impl MainWindow {
                         .quality_tools(&phpr_project::project_key(project)),
                 )
             }),
+            composer: project.as_deref().map(|project| {
+                composer::ComposerForm::new(
+                    project,
+                    self.session
+                        .composer_settings(&phpr_project::project_key(project)),
+                )
+            }),
             project,
         });
         self.sync_focus(window, cx);
@@ -472,6 +492,11 @@ impl MainWindow {
             .as_ref()
             .map(|form| form.result())
             .zip(project.as_deref().map(phpr_project::project_key));
+        let composer = dialog
+            .composer
+            .as_ref()
+            .map(|form| form.result())
+            .zip(project.as_deref().map(phpr_project::project_key));
         let interpreters = dialog.interp.all.clone();
         let chosen = dialog.interp.chosen.clone();
         let docker = project
@@ -489,6 +514,9 @@ impl MainWindow {
         self.session.set_reopen_last_project(reopen);
         if let Some((tools, key)) = quality {
             self.session.set_quality_tools(key, tools);
+        }
+        if let Some((settings, key)) = composer {
+            self.session.set_composer_settings(key, settings);
         }
         self.session.save();
     }
@@ -625,6 +653,9 @@ impl MainWindow {
                 let stays = match (tool, dialog.quality.as_mut()) {
                     // Through the controls of the page, then back to the search.
                     (Some(tool), Some(form)) => form.next(tool),
+                    _ if dialog.page == Page::Composer => {
+                        dialog.composer.as_mut().is_some_and(|form| form.next())
+                    }
                     _ => false,
                 };
                 dialog.focus = match dialog.focus {
@@ -643,6 +674,7 @@ impl MainWindow {
                     None => dialog.search.handle_key(event, cx) == FieldKey::Changed,
                 };
             }
+            _ if dialog.page == Page::Composer => dialog.composer_key(event, cx),
             _ if quality::Tool::of_page(dialog.page).is_some() => {
                 if let Some(tool) = quality::Tool::of_page(dialog.page) {
                     dialog.quality_key(tool, event, cx);
@@ -1055,6 +1087,7 @@ impl MainWindow {
             Page::System => self.system_page(dialog, cx),
             Page::Git => self.executable_page(Tool::Git, dialog, cx),
             Page::Php => self.executable_page(Tool::Php, dialog, cx),
+            Page::Composer => self.composer_page(dialog, cx),
             Page::PhpStan => self.quality_page(quality::Tool::PhpStan, dialog, cx),
             Page::PhpCs => self.quality_page(quality::Tool::PhpCs, dialog, cx),
             Page::PhpCsFixer => self.quality_page(quality::Tool::PhpCsFixer, dialog, cx),

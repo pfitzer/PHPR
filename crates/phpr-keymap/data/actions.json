@@ -3136,6 +3136,24 @@
       "description": "Delete all content from Composer's cache directories"
     },
     {
+      "id": "com.jetbrains.php.composer.ComposerInitSupportAction",
+      "group": "Tools",
+      "text": "Init Composer...",
+      "description": "Create a composer.json in the project"
+    },
+    {
+      "id": "ComposerShowLogAction",
+      "group": "Tools",
+      "text": "Show Log",
+      "description": "Show the output of Composer"
+    },
+    {
+      "id": "ComposerAddDependencyAction",
+      "group": "Tools",
+      "text": "Manage Dependencies...",
+      "description": "Require or remove Composer packages"
+    },
+    {
       "id": "PhprCsFixerFixFile",
       "group": "Code",
       "text": "PHP CS Fixer: fix the whole file",

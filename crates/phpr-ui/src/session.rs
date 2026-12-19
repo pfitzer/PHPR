@@ -373,6 +373,28 @@ impl Session {
         }
     }
 
+    /// The Composer settings of a project, by its key.
+    pub(crate) fn composer_settings(&self, project: &str) -> phpr_settings::ComposerSettings {
+        self.settings
+            .composer
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Remembers the Composer settings of a project; the defaults are not stored.
+    pub(crate) fn set_composer_settings(
+        &mut self,
+        project: String,
+        settings: phpr_settings::ComposerSettings,
+    ) {
+        if settings == phpr_settings::ComposerSettings::default() {
+            self.settings.composer.remove(&project);
+        } else {
+            self.settings.composer.insert(project, settings);
+        }
+    }
+
     /// The configured PHP interpreters.
     pub(crate) fn php_paths(&self) -> phpr_project::PhpPaths {
         phpr_project::PhpPaths {
