@@ -10320,3 +10320,81 @@ fn the_bar_above_composer_json_offers_install_and_update_until_dismissed(cx: &mu
     });
     assert!(!shown(&ui));
 }
+
+#[gpui_kit::test]
+fn the_quality_tool_pages_keep_their_settings_per_project_and_say_what_is_missing(
+    cx: &mut TestAppContext,
+) {
+    use super::settings_dialog::{QualityControl, QualityTool};
+
+    let mut ui = Ui::start(
+        cx,
+        "settings quality",
+        "one
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let key = phpr_project::project_key(&ui.dir);
+    let stored = |ui: &Ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.session.quality_tools(&key))
+    };
+    // Nothing changed: nothing is stored, and without `vendor/bin` the page says so.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            dialog.show_quality_page(QualityTool::PhpStan);
+            let form = dialog.quality_form().unwrap();
+            assert_eq!(
+                form.problem_for_test(QualityTool::PhpStan).as_deref(),
+                Some("PHPStan path is empty for selected configuration")
+            );
+        });
+    });
+    ui.keys("enter");
+    assert_eq!(stored(&ui), phpr_settings::QualityTools::default());
+
+    // Typed values, a check box with the keyboard and a drop-down are saved with `OK`.
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            dialog.show_quality_page(QualityTool::PhpStan);
+            let form = dialog.quality_form().unwrap();
+            form.type_into(QualityTool::PhpStan, QualityControl::Level, "99");
+            form.type_into(QualityTool::PhpStan, QualityControl::MemoryLimit, "1G");
+            form.toggle_for_test(QualityTool::PhpStan, QualityControl::Inspection);
+            form.toggle_for_test(QualityTool::PhpCs, QualityControl::ShowWarning);
+            form.type_into(QualityTool::PhpCs, QualityControl::Standard, "PSR12");
+            form.focus_for_test(QualityTool::PhpStan, QualityControl::Path);
+        });
+    });
+    // The keyboard: `Tab` moves from `Path` to `Full project run`, `Space` checks it.
+    ui.keys("tab");
+    ui.keys("space");
+    ui.keys("enter");
+    let tools = stored(&ui);
+    assert!(tools.phpstan.inspection);
+    assert!(tools.phpstan.full_project_run);
+    assert_eq!(tools.phpstan.level, 10, "the level is at most 10");
+    assert_eq!(tools.phpstan.memory_limit, "1G");
+    assert_eq!(tools.phpcs.show_warning_as, None);
+    assert_eq!(tools.phpcs.standard, "PSR12");
+
+    // With the program in `vendor/bin` the error line is gone.
+    let bin = ui.dir.join("vendor").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("phpstan"), "").unwrap();
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            let dialog = w.settings_dialog.as_mut().unwrap();
+            let form = dialog.quality_form().unwrap();
+            assert_eq!(form.problem_for_test(QualityTool::PhpStan), None);
+            assert!(form.problem_for_test(QualityTool::PhpCs).is_some());
+        });
+    });
+}

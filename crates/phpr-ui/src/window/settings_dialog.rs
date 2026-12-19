@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 mod docker;
 mod interpreters;
 mod interpreters_ui;
+mod quality;
+#[cfg(test)]
+pub(in crate::window) use quality::{Control as QualityControl, Tool as QualityTool};
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
@@ -35,11 +38,15 @@ enum Page {
     Git,
     /// `PHP`.
     Php,
+    /// `Quality Tools | PHPStan`.
+    PhpStan,
+    /// `Quality Tools | PHP_CodeSniffer`.
+    PhpCs,
 }
 
 /// The pages in the order of the tree, with the group they stand under (none for a page at the
 /// top) and what else finds them.
-const PAGES: [(Page, Option<&str>, &str, &str); 3] = [
+const PAGES: [(Page, Option<&str>, &str, &str); 5] = [
     (
         Page::System,
         Some("Appearance & Behavior"),
@@ -57,6 +64,18 @@ const PAGES: [(Page, Option<&str>, &str, &str); 3] = [
         None,
         "PHP",
         "cli interpreter php executable docker compose container image service remote",
+    ),
+    (
+        Page::PhpStan,
+        Some("Quality Tools"),
+        "PHPStan",
+        "phpstan inspection level configuration file autoload memory limit run mode idle",
+    ),
+    (
+        Page::PhpCs,
+        Some("Quality Tools"),
+        "PHP_CodeSniffer",
+        "phpcs codesniffer sniff coding standard extensions warning run mode idle",
     ),
 ];
 
@@ -131,6 +150,8 @@ pub(super) struct SettingsDialog {
     docker: docker::DockerPage,
     interp: interpreters::Interpreters,
     reopen: bool,
+    /// The quality tools of the project; none without one.
+    quality: Option<quality::QualityForm>,
     /// The project the pages are about; `None` on the Welcome screen.
     project: Option<PathBuf>,
 }
@@ -147,7 +168,7 @@ impl SettingsDialog {
         match self.page {
             Page::Git => Some(Tool::Git),
             Page::Php => Some(Tool::Php),
-            Page::System => None,
+            Page::System | Page::PhpStan | Page::PhpCs => None,
         }
     }
 
@@ -408,6 +429,13 @@ impl MainWindow {
             docker: docker::DockerPage::new(target.as_ref()),
             interp: interpreters::Interpreters::new(all, key, chosen, default_path),
             reopen: self.session.reopen_last_project(),
+            quality: project.as_deref().map(|project| {
+                quality::QualityForm::new(
+                    project,
+                    self.session
+                        .quality_tools(&phpr_project::project_key(project)),
+                )
+            }),
             project,
         });
         self.sync_focus(window, cx);
@@ -431,6 +459,11 @@ impl MainWindow {
             (dialog.php.in_project.text(), dialog.php.everywhere.text()),
         );
         let reopen = dialog.reopen;
+        let quality = dialog
+            .quality
+            .as_ref()
+            .map(|form| form.result())
+            .zip(project.as_deref().map(phpr_project::project_key));
         let interpreters = dialog.interp.all.clone();
         let chosen = dialog.interp.chosen.clone();
         let docker = project
@@ -446,6 +479,9 @@ impl MainWindow {
         self.session
             .set_executables(Tool::Php, project.as_deref(), &php.0, &php.1);
         self.session.set_reopen_last_project(reopen);
+        if let Some((tools, key)) = quality {
+            self.session.set_quality_tools(key, tools);
+        }
         self.session.save();
     }
 
@@ -577,8 +613,15 @@ impl MainWindow {
             "escape" => self.close_settings_dialog(window, cx),
             "enter" if !event.is_held => self.confirm_settings(window, cx),
             "tab" => {
+                let tool = quality::Tool::of_page(dialog.page);
+                let stays = match (tool, dialog.quality.as_mut()) {
+                    // Through the controls of the page, then back to the search.
+                    (Some(tool), Some(form)) => form.next(tool),
+                    _ => false,
+                };
                 dialog.focus = match dialog.focus {
                     Focus::Search => Focus::Page,
+                    Focus::Page if stays => Focus::Page,
                     Focus::Page => Focus::Search,
                 };
             }
@@ -591,6 +634,11 @@ impl MainWindow {
                     Some(text) => dialog.search.insert(text),
                     None => dialog.search.handle_key(event, cx) == FieldKey::Changed,
                 };
+            }
+            _ if quality::Tool::of_page(dialog.page).is_some() => {
+                if let Some(tool) = quality::Tool::of_page(dialog.page) {
+                    dialog.quality_key(tool, event, cx);
+                }
             }
             // The folder in the container of the interpreter that the PHP page shows.
             _ if dialog.page == Page::Php
@@ -999,6 +1047,8 @@ impl MainWindow {
             Page::System => self.system_page(dialog, cx),
             Page::Git => self.executable_page(Tool::Git, dialog, cx),
             Page::Php => self.executable_page(Tool::Php, dialog, cx),
+            Page::PhpStan => self.quality_page(quality::Tool::PhpStan, dialog, cx),
+            Page::PhpCs => self.quality_page(quality::Tool::PhpCs, dialog, cx),
         };
         let left = div()
             .flex()
