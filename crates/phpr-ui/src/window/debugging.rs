@@ -16,7 +16,7 @@ use phpr_debug::{
     StackFrame, file_uri_to_path,
 };
 use phpr_editor::TextChange;
-use phpr_project::WslPath;
+use phpr_project::{DockerKind, DockerTarget, WslPath};
 use phpr_settings::PathMapping;
 
 use super::MainWindow;
@@ -33,6 +33,66 @@ const DEFAULT_PORT: u16 = 9003;
 const POLL: Duration = Duration::from_millis(50);
 /// The environment variable that overrides the address to listen on (`host:port`).
 const ADDRESS_ENV: &str = "PHPR_DEBUG_ADDR";
+/// How long a script in a container may take to connect before PHPR says what to check. Xdebug
+/// connects when the script starts, so a connection that is not there by now is not coming.
+pub(super) const NO_CONNECTION_AFTER: Duration = Duration::from_secs(5);
+/// How long the check for Xdebug in the container may take.
+pub(super) const XDEBUG_CHECK_LIMIT: Duration = Duration::from_secs(30);
+
+/// What the container is called in messages: `the compose service web`.
+fn container_name(target: &DockerTarget) -> String {
+    let kind = match target.kind {
+        DockerKind::Service => "compose service",
+        DockerKind::Container => "container",
+        DockerKind::Image => "image",
+    };
+    format!("the {kind} {}", target.name)
+}
+
+/// The message for a debug start where the container has no Xdebug (PhpStorm: `Xdebug extension
+/// is not installed`).
+pub(super) fn missing_xdebug_message(target: &DockerTarget) -> String {
+    format!(
+        concat!(
+            "Xdebug extension is not installed in {}: the script was not started. ",
+            "Install it there (for example `pecl install xdebug` and ",
+            "`docker-php-ext-enable xdebug` in the image) and debug again.",
+        ),
+        container_name(target)
+    )
+}
+
+/// What to check when a script in a container does not connect to the listener at `listen`.
+/// `linux` adds the firewall rule that a host with `ufw` needs.
+pub(super) fn no_connection_hint(listen: SocketAddr, linux: bool) -> String {
+    let port = listen.port();
+    let mut text = format!(
+        concat!(
+            "No debug connection arrived from the container within {seconds} seconds. ",
+            "Check that:\n",
+            "- Xdebug is loaded there: PHPR starts the script with xdebug.mode=debug and ",
+            "xdebug.client_host={host}, but a php.ini that does not load the extension ",
+            "cannot be overruled;\n",
+            "- the container reaches this machine under that name (on Linux add ",
+            "`extra_hosts: [\"host.docker.internal:host-gateway\"]` to the service);\n",
+            "- port {port} is open for the container: PHPR listens on {listen}.",
+        ),
+        seconds = NO_CONNECTION_AFTER.as_secs(),
+        host = super::running::DOCKER_HOST,
+        port = port,
+        listen = listen,
+    );
+    if linux {
+        text.push_str(&format!(
+            concat!(
+                "\n  With a firewall such as ufw, allow the Docker network: ",
+                "sudo ufw allow from 172.16.0.0/12 to any port {} proto tcp",
+            ),
+            port
+        ));
+    }
+    text
+}
 
 /// The interface to listen on: all of them where the debugged PHP is not on the loopback of the
 /// host, else only the loopback. The listener closes connections from public addresses anyway.
@@ -106,6 +166,11 @@ pub(super) struct Debugging {
     pub(super) launch: Vec<Mapping>,
     /// The last run was started with the debugger (`Rerun` does the same again).
     pub(super) debug_run: bool,
+    /// Counts the runs of a script in a container with the debugger, so that the hint for a
+    /// missing connection is only given for the run it was set up for.
+    pub(super) attempt: u64,
+    /// A connection from Xdebug has arrived since the last such run started.
+    pub(super) connected: bool,
 }
 
 impl Default for Debugging {
@@ -131,6 +196,8 @@ impl Default for Debugging {
                 .and_then(|text| text.parse().ok()),
             launch: Vec::new(),
             debug_run: false,
+            attempt: 0,
+            connected: false,
         }
     }
 }
@@ -253,7 +320,10 @@ impl MainWindow {
 
     fn handle_debug_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            Event::Incoming(incoming) => self.accept_connection(*incoming, window, cx),
+            Event::Incoming(incoming) => {
+                self.debugging.connected = true;
+                self.accept_connection(*incoming, window, cx);
+            }
             Event::Stopped { frames, .. } => {
                 if frames.is_empty() {
                     return;
@@ -1034,5 +1104,37 @@ mod tests {
         assert_eq!(listen_ip(false, false), [127, 0, 0, 1]);
         assert_eq!(listen_ip(true, false), [0, 0, 0, 0]);
         assert_eq!(listen_ip(false, true), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_container_without_xdebug_is_named() {
+        let target = DockerTarget {
+            kind: DockerKind::Service,
+            name: "web".to_owned(),
+            workdir: "/app".to_owned(),
+        };
+        let message = missing_xdebug_message(&target);
+        assert!(
+            message.starts_with("Xdebug extension is not installed in the compose service web"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_hint_for_a_missing_connection_names_the_settings_the_address_and_the_firewall() {
+        let listen: SocketAddr = "0.0.0.0:9003".parse().unwrap();
+        let hint = no_connection_hint(listen, true);
+        assert!(hint.contains("xdebug.mode=debug"), "{hint}");
+        assert!(
+            hint.contains("xdebug.client_host=host.docker.internal"),
+            "{hint}"
+        );
+        assert!(hint.contains("listens on 0.0.0.0:9003"), "{hint}");
+        assert!(
+            hint.contains("sudo ufw allow from 172.16.0.0/12 to any port 9003 proto tcp"),
+            "{hint}"
+        );
+        // The rule for `ufw` is for Linux only.
+        assert!(!no_connection_hint(listen, false).contains("ufw"));
     }
 }

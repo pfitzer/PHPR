@@ -56,6 +56,26 @@ circle), not PhpStorm's icon.
 run configuration with Xdebug options that connect to PHPR, so that no `php.ini` or browser
 extension is needed; see [run.md](run.md#debug-369).
 
+## Xdebug in a container (#459)
+
+Reference: PhpStorm 2026.3 resources (`PhpBundle.properties` of the PHP plugin). PhpStorm says
+`Xdebug extension is not installed` (a notification) and has `Validate Debugger Configuration on
+Web Server` (`php.web.server.validation.*`), which lists `xdebug.client_host` (Xdebug 3) and says
+that the value must be reachable from the server. Not compared on screen with a running PhpStorm.
+
+- For a project with a Docker target, `Debug` first asks PHP in the container whether the
+  extension is loaded (`php -r "echo extension_loaded('xdebug') ..."`, off the UI thread). A clear
+  `no` stops the start and the Run window says `Xdebug extension is not installed in the compose
+  service web: ...` (PhpStorm only warns; PHPR does not start a script that cannot be debugged,
+  and `Run` is not affected). An answer that is not a clear `no` lets the run go on.
+- If Xdebug is loaded but no connection arrived five seconds after the start, the Run window lists
+  what to check: `xdebug.mode=debug` and `xdebug.client_host=host.docker.internal` (which PHPR
+  passes), `extra_hosts` for Linux, the port and the address PHPR listens on, and on Linux the
+  rule `sudo ufw allow from 172.16.0.0/12 to any port 9003 proto tcp` for a firewall. The status
+  bar message points to the Run window. No hint is given if a connection came, if another run was
+  started, or if the run did not start.
+- PHPR does not install Xdebug.
+
 ## `Incoming Connection From Xdebug` (#243)
 
 Layout and texts are from a screenshot of PhpStorm 2026.3 (Darcula).
