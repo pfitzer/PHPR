@@ -290,6 +290,23 @@ impl RunView {
         cx.notify();
     }
 
+    /// Whether the run shown could not be started or failed.
+    pub(crate) fn has_failed(&self) -> bool {
+        self.status == RunStatus::Failed
+    }
+
+    /// Adds a message of PHPR to the output of the run that is shown.
+    pub(crate) fn note(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.push(
+            Kind::Info,
+            &format!(
+                "{message}
+"
+            ),
+        );
+        cx.notify();
+    }
+
     /// Ends the program (the Stop button).
     pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(process) = &self.process

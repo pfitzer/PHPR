@@ -2366,6 +2366,165 @@ fn debugging_in_a_container_connects_to_the_docker_host_and_maps_the_project(
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// A stand-in `docker` that answers the question whether Xdebug is loaded with `answer` and
+/// every other call like `fake_docker_run`.
+fn fake_docker_xdebug(dir: &std::path::Path, answer: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let (name, script) = if cfg!(windows) {
+        (
+            "docker.cmd",
+            format!(
+                "@echo off\r\nif \"%1\"==\"compose\" if \"%2\"==\"ps\" (echo php& exit /b 0)\r\necho %* | findstr extension_loaded >nul && (echo {answer}& exit /b 0)\r\necho %* > \"%~dp0args.txt\"\r\necho ran in the container\r\nexit /b 0\r\n"
+            ),
+        )
+    } else {
+        (
+            "docker",
+            format!(
+                "#!/bin/sh\nif [ \"$1 $2\" = 'compose ps' ]; then echo php; exit 0; fi\ncase \"$*\" in *extension_loaded*) echo {answer}; exit 0;; esac\necho \"$*\" > \"$(dirname \"$0\")/args.txt\"\necho ran in the container\nexit 0\n"
+            ),
+        )
+    };
+    let path = dir.join(name);
+    std::fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+#[gpui_kit::test]
+fn debugging_in_a_container_without_xdebug_says_so_and_does_not_start_the_script(
+    cx: &mut TestAppContext,
+) {
+    use super::running::RunMode;
+
+    let mut ui = Ui::start(
+        cx,
+        "debug docker no xdebug",
+        "<?php\necho 1;\n",
+        Settings::default(),
+        true,
+    );
+    let scratch = folder_of_test("debug-docker-no-xdebug");
+    let docker = fake_docker_xdebug(&scratch, "0");
+    make_docker_project(&mut ui, &docker);
+    open_test_file(&mut ui);
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.run_current_file(RunMode::Debug, w, cx));
+    });
+    wait_run(&mut ui, "the message", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Xdebug is not installed in the compose service php"))
+    });
+    // The script did not run.
+    assert!(!scratch.join("args.txt").exists());
+    // A plain `Run` does not need Xdebug.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.run_current_file(RunMode::Run, w, cx));
+    });
+    wait_run(&mut ui, "the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[gpui_kit::test]
+fn a_container_that_does_not_connect_gets_a_hint_after_a_while(cx: &mut TestAppContext) {
+    use super::running::RunMode;
+
+    let mut ui = Ui::start(
+        cx,
+        "debug docker no connection",
+        "<?php\necho 1;\n",
+        Settings::default(),
+        true,
+    );
+    let scratch = folder_of_test("debug-docker-no-connection");
+    let docker = fake_docker_xdebug(&scratch, "1");
+    make_docker_project(&mut ui, &docker);
+    open_test_file(&mut ui);
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.run_current_file(RunMode::Debug, w, cx));
+    });
+    wait_run(&mut ui, "the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    // Nothing connected and there is no hint yet.
+    assert!(
+        !run_texts(&ui)
+            .iter()
+            .any(|line| line.starts_with("No debug connection"))
+    );
+    ui.cx
+        .executor()
+        .advance_clock(super::debugging::NO_CONNECTION_AFTER + Duration::from_secs(1));
+    ui.cx.run_until_parked();
+    let texts = run_texts(&ui);
+    assert!(
+        texts
+            .iter()
+            .any(|line| line.starts_with("No debug connection arrived from the container")),
+        "{texts:?}"
+    );
+    assert!(texts.iter().any(|line| line.contains("xdebug.mode=debug")));
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[gpui_kit::test]
+fn a_container_that_connects_gets_no_hint(cx: &mut TestAppContext) {
+    use super::running::RunMode;
+
+    let mut ui = Ui::start(
+        cx,
+        "debug docker connected",
+        "<?php\necho 1;\n",
+        Settings::default(),
+        true,
+    );
+    let scratch = folder_of_test("debug-docker-connected");
+    let docker = fake_docker_xdebug(&scratch, "1");
+    make_docker_project(&mut ui, &docker);
+    open_test_file(&mut ui);
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.run_current_file(RunMode::Debug, w, cx));
+    });
+    wait_run(&mut ui, "the run", |ui| {
+        run_texts(ui)
+            .iter()
+            .any(|line| line.starts_with("Process finished"))
+    });
+    // A connection came in the meantime.
+    ui.window
+        .update_in(&mut ui.cx, |w, _, _| w.debugging.connected = true);
+    ui.cx
+        .executor()
+        .advance_clock(super::debugging::NO_CONNECTION_AFTER + Duration::from_secs(1));
+    ui.cx.run_until_parked();
+    assert!(
+        !run_texts(&ui)
+            .iter()
+            .any(|line| line.starts_with("No debug connection"))
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 #[gpui_kit::test]
 fn a_missing_docker_is_named_in_the_run_window(cx: &mut TestAppContext) {
     let mut ui = Ui::start(

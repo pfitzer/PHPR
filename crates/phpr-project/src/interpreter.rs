@@ -277,6 +277,25 @@ impl PhpInterpreter {
         }
     }
 
+    /// Asks the interpreter whether the Xdebug extension is loaded, waiting `limit` at most.
+    ///
+    /// `Ok(None)` if the answer is not one of the two expected (a stand-in or a wrapper that
+    /// prints something else): the caller should not treat that as a missing extension.
+    ///
+    /// # Errors
+    /// As [`run_within`](Self::run_within).
+    pub fn xdebug_loaded(&self, limit: Duration) -> Result<Option<bool>, InterpreterError> {
+        let output = self.run_within(
+            ["-r", "echo extension_loaded('xdebug') ? '1' : '0';"],
+            Some(limit),
+        )?;
+        Ok(if output.code == Some(0) {
+            parse_extension_answer(&output.stdout)
+        } else {
+            None
+        })
+    }
+
     /// Where `docker` is looked for, for messages.
     fn place_of_docker(&self) -> String {
         match &self.location {
@@ -494,6 +513,16 @@ impl PhpInterpreter {
 /// from nothing.
 pub const DETECT_LIMIT: Duration = Duration::from_secs(120);
 
+/// What `php -r "echo extension_loaded(...) ? '1' : '0';"` printed: `Some(true)` for `1`,
+/// `Some(false)` for `0`, else `None`.
+fn parse_extension_answer(stdout: &str) -> Option<bool> {
+    match stdout.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
 /// How often a running program is looked at.
 const POLL: Duration = Duration::from_millis(25);
 
@@ -576,6 +605,14 @@ mod tests {
 
     fn wsl(path: &str) -> WslPath {
         WslPath::parse(Path::new(path)).unwrap_or_else(|| panic!("{path}"))
+    }
+
+    #[test]
+    fn the_answer_about_an_extension_is_one_zero_or_not_understood() {
+        assert_eq!(parse_extension_answer("1"), Some(true));
+        assert_eq!(parse_extension_answer("0\n"), Some(false));
+        assert_eq!(parse_extension_answer("ran in the container"), None);
+        assert_eq!(parse_extension_answer(""), None);
     }
 
     #[test]

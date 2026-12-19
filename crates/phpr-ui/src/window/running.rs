@@ -15,6 +15,9 @@ use phpr_project::{
 use phpr_settings::{RunConfiguration, RunConfigurations};
 
 use super::MainWindow;
+use super::debugging::{
+    NO_CONNECTION_AFTER, XDEBUG_CHECK_LIMIT, missing_xdebug_message, no_connection_hint,
+};
 use super::symbol_rename::display_name;
 
 /// The name under which a container reaches the listener of PHPR on this system (Docker Desktop;
@@ -270,6 +273,47 @@ impl MainWindow {
         let docker = self.session.docker_target(&project_key(&project));
         self.debugging.launch = launch_mappings(&project, script.as_deref(), docker.as_ref());
         self.launch(configuration, xdebug_options(host, port), window, cx);
+        if docker.is_some() {
+            self.expect_connection_from_container(window, cx);
+        }
+    }
+
+    /// Says what to check if the script in the container has not connected after a while.
+    fn expect_connection_from_container(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.debugging.connected = false;
+        self.debugging.attempt += 1;
+        let attempt = self.debugging.attempt;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(NO_CONNECTION_AFTER).await;
+            this.update(cx, |this, cx| this.hint_no_connection(attempt, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// The hint for a connection that did not come, unless it came, the run is not the one the
+    /// hint was set up for, or the run did not even start (Xdebug missing, Docker not running).
+    fn hint_no_connection(&mut self, attempt: u64, cx: &mut Context<Self>) {
+        let debugging = &self.debugging;
+        if debugging.attempt != attempt || debugging.connected || debugging.session.is_some() {
+            return;
+        }
+        let Some(listen) = debugging
+            .listener
+            .as_ref()
+            .map(|listener| listener.local_addr())
+        else {
+            return;
+        };
+        if self.run_view.read(cx).has_failed() {
+            return;
+        }
+        let hint = no_connection_hint(listen, cfg!(target_os = "linux"));
+        self.run_view.update(cx, |view, cx| view.note(&hint, cx));
+        self.show_message(
+            "No debug connection from the container: see the Run window".to_owned(),
+            cx,
+        );
     }
 
     /// Starts the program with `options` for PHP in front of the script: it runs off the UI
@@ -332,16 +376,26 @@ impl MainWindow {
         let trusted = self.session.is_trusted(&project);
         let docker = self.docker_for(&project);
         let (working, variables) = (working.to_owned(), variables.to_vec());
+        // A debug run needs Xdebug in the container: without it nothing would connect.
+        let needs_xdebug = self.debugging.debug_run && !tests;
         cx.spawn_in(window, async move |this, cx| {
             let interpreter = cx
                 .background_spawn(async move {
                     let running = docker
                         .is_running(&project, &target)
                         .map_err(|err| err.to_string())?;
-                    PhpInterpreter::for_docker_in(
+                    let interpreter = PhpInterpreter::for_docker_in(
                         docker, &project, &working, &target, running, trusted,
                     )
-                    .map_err(|err| err.to_string())
+                    .map_err(|err| err.to_string())?;
+                    // An answer that is not a clear `no` (or an error of the check itself) lets
+                    // the run go on: it shows its own errors.
+                    if needs_xdebug
+                        && let Ok(Some(false)) = interpreter.xdebug_loaded(XDEBUG_CHECK_LIMIT)
+                    {
+                        return Err(missing_xdebug_message(&target));
+                    }
+                    Ok(interpreter)
                 })
                 .await;
             this.update_in(cx, |this, window, cx| match interpreter {
