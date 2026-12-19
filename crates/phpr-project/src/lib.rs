@@ -8,6 +8,7 @@
 //! and a [`ProjectWatcher`] reports changes of the directories the tree shows.
 
 mod composer;
+mod databases;
 mod delete;
 mod docker;
 mod docker_run;
@@ -42,6 +43,10 @@ pub use composer::{
     ComposerCommand, ComposerError, ComposerLaunch, ComposerManifest, ComposerProgram,
     PackageState, composer_root, launch as composer_launch, launch_with as composer_launch_with,
     package_state,
+};
+pub use databases::{
+    DatabaseCandidate, DatabaseKind, Detection, candidates_from_compose, candidates_from_env,
+    candidates_from_inspect, detect_databases, detect_databases_with,
 };
 pub use delete::{DeleteError, Disposal, delete};
 pub use docker::{ASK_LIMIT, Container, Docker, DockerError, MountCheck};

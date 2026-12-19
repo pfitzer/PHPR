@@ -37,6 +37,7 @@ mod context_menu;
 mod data_source_dialog;
 mod debugging;
 mod delete_dialog;
+mod detected_databases;
 mod file_paste;
 mod git_status;
 mod git_tabs;
@@ -261,6 +262,9 @@ pub struct MainWindow {
     table: Option<Entity<TableView>>,
     /// The SQL console of the Database tool window; it stands in for the editor area.
     sql_console: Option<Entity<QueryConsole>>,
+    /// Databases found in the project files and in Docker, offered by the `+` of the Database
+    /// tool window.
+    detected_databases: Vec<phpr_project::DatabaseCandidate>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
@@ -544,7 +548,11 @@ impl MainWindow {
             &database,
             window,
             |this, _view, event, window, cx| match event {
-                DatabaseEvent::Add(position) => this.open_data_source_menu(*position, cx),
+                DatabaseEvent::Add(position) => {
+                    // What is found now is in the menu the next time.
+                    this.open_data_source_menu(*position, cx);
+                    this.detect_databases(cx);
+                }
                 DatabaseEvent::Edit(id) => this.edit_data_source(id, window, cx),
                 DatabaseEvent::Remove(id) => this.remove_data_source(id, cx),
                 DatabaseEvent::Menu {
@@ -660,6 +668,7 @@ impl MainWindow {
             diff: None,
             table: None,
             sql_console: None,
+            detected_databases: Vec::new(),
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -1229,6 +1238,8 @@ impl MainWindow {
         self.start_intelligence(Path::new(&root), cx);
         self.start_git(Path::new(&root), cx);
         self.refresh_data_sources(cx);
+        self.detected_databases.clear();
+        self.detect_databases(cx);
         // A shell of the previous project ends; a visible terminal starts again in the new one.
         self.diff = None;
         self.table = None;

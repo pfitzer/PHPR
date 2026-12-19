@@ -251,6 +251,37 @@ impl Docker {
             .map(|output| parse_services(&output))
     }
 
+    /// The Compose configuration of `directory` as JSON (`docker compose config --format json`):
+    /// the services with their images, ports and environment, with the variables resolved.
+    ///
+    /// # Errors
+    /// [`DockerError::NoCompose`] without a Compose file, and the errors of every question.
+    pub fn compose_config(&self, directory: &Path) -> Result<String, DockerError> {
+        let words = ["compose", "config", "--format", "json"].map(str::to_owned);
+        self.ask_words(Some(directory), &words)
+    }
+
+    /// The details of all running containers as JSON (`docker inspect` of `docker ps -q`); `[]`
+    /// if none runs.
+    ///
+    /// # Errors
+    /// The errors of every question.
+    pub fn running_inspect(&self) -> Result<String, DockerError> {
+        let listed = self.ask(None, &["ps", "-q"])?;
+        let mut words = vec!["inspect".to_owned()];
+        words.extend(
+            listed
+                .lines()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+        );
+        if words.len() == 1 {
+            return Ok("[]".to_owned());
+        }
+        self.ask_words(None, &words)
+    }
+
     /// All containers of the daemon, running ones and stopped ones.
     ///
     /// # Errors

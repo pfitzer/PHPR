@@ -2815,6 +2815,66 @@
       "description": "Open a SQL console for the selected data source (PhpStorm: New | Query Console)"
     },
     {
+      "id": "PHPR.DataSource.Detected0",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected1",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected2",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected3",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected4",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected5",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected6",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected7",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected8",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
+      "id": "PHPR.DataSource.Detected9",
+      "group": "Database",
+      "text": "Detected data source",
+      "description": "Add a data source found in the project files or in Docker (not an action of PhpStorm)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

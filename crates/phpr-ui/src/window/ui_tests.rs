@@ -5193,6 +5193,62 @@ fn the_sql_console_runs_statements_keeps_a_history_and_has_a_manual_transaction_
 }
 
 #[gpui_kit::test]
+fn found_databases_are_offered_and_fill_the_data_source_dialog_without_connecting(
+    cx: &mut TestAppContext,
+) {
+    use phpr_project::{DatabaseCandidate, DatabaseKind};
+    let mut ui = Ui::start(
+        cx,
+        "found databases",
+        "<?php
+",
+        Settings::default(),
+        true,
+    );
+    let window = ui.window.clone();
+    let candidate = |name: &str, port: u16| DatabaseCandidate {
+        origin: "Compose service db".to_owned(),
+        name: name.to_owned(),
+        kind: DatabaseKind::MariaDb,
+        host: "localhost".to_owned(),
+        port,
+        user: "root".to_owned(),
+        password: "root".to_owned(),
+        database: "app_db".to_owned(),
+    };
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, _| {
+            this.detected_databases = vec![candidate("db", 3307), candidate("other", 3308)];
+        });
+    });
+    let offered = ui.window.read_with(&ui.cx, |w, cx| w.detected_entries(cx));
+    assert_eq!(offered.len(), 2);
+    // Choosing one opens the dialog with its settings and its password; nothing is saved yet.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| this.new_data_source_from(&offered[0], w, cx));
+    });
+    ui.window.read_with(&ui.cx, |w, _| {
+        let dialog = w.data_source_dialog.as_ref().expect("the dialog is open");
+        assert_eq!(dialog.text_of("name"), "db");
+        assert_eq!(dialog.text_of("host"), "localhost");
+        assert_eq!(dialog.text_of("port"), "3307");
+        assert_eq!(dialog.text_of("user"), "root");
+        assert_eq!(dialog.text_of("password"), "root");
+        assert_eq!(dialog.text_of("database"), "app_db");
+    });
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    assert!(database.read_with(&ui.cx, |v, _| v.names()).is_empty());
+    // After `OK` the data source is there and is not offered again; the other one still is.
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.save_data_source(w, cx)));
+    ui.cx.run_until_parked();
+    assert_eq!(database.read_with(&ui.cx, |v, _| v.names()), ["db"]);
+    let offered = ui.window.read_with(&ui.cx, |w, cx| w.detected_entries(cx));
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].name, "other");
+}
+
+#[gpui_kit::test]
 fn the_log_lists_commits_and_an_annotation_click_selects_its_commit(cx: &mut TestAppContext) {
     let mut ui = Ui::start(
         cx,

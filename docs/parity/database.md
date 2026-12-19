@@ -122,3 +122,33 @@ parameters (`:name` asks for values), `Explain Plan`, stored procedures with `DE
 consoles per data source, the `Output` timestamps and the fetch/execution timing, paging of a
 result (use the table editor for that), a popup for the history, `Services` window, console
 files that are kept between runs.
+
+## WSL and Docker (#416)
+
+- **From Project and Docker** (`+` menu, next to `Data Source`): databases PHPR found for the open
+  project. Choosing one opens the Data Source dialog filled in; **nothing connects and nothing is
+  stored** until `OK` (or `Test Connection`). Databases that already are data sources (same host,
+  port and database, or the same file) are not offered again.
+- Sources: the project's `.env` (Laravel `DB_CONNECTION`/`DB_HOST`/`DB_PORT`/`DB_DATABASE`/
+  `DB_USERNAME`/`DB_PASSWORD`, Symfony `DATABASE_URL` with `mysql://`, `mariadb://`, `sqlite://`),
+  the services of the Compose file (`docker compose config --format json`, so `.env` variables
+  of Compose are resolved) with an image `mariadb`, `mysql` or `percona` that publishes port
+  3306, and the running containers (`docker inspect`) of such images with a published port. A
+  `DB_HOST` that is the name of a Compose service (`db`) is not reachable from the IDE; the
+  published host and port of that service are offered instead.
+- User and password: from `MARIADB_USER`/`MYSQL_USER` and their password, else `root` with
+  `MARIADB_ROOT_PASSWORD`/`MYSQL_ROOT_PASSWORD`. The password is shown in the dialog (as plain
+  dots); it goes to the keychain only with `OK`.
+- A project in a WSL distribution uses the `docker` of that distribution (as the Docker
+  interpreters do). The search runs in the background when the project opens and when the `+`
+  is pressed: what it finds is in the menu the next time it opens.
+- A data source created in a project in WSL remembers the distribution. If `localhost` does not
+  reach the server (WSL does not forward the port), the address of the distribution
+  (`hostname -I` in it) is tried as well, after `localhost`. Data sources of other places are not
+  touched.
+
+Not there yet: PostgreSQL (not offered), servers behind SSH tunnels, containers whose port is
+not published (their address in the Docker network), several `.env` files (`.env.local`), `compose`
+files with profiles that are not started, a button in the dialog to search again, and detecting
+`DB_HOST` values in `docker-compose` override files of another folder. PhpStorm has none of this
+detection for data sources (it only lists the containers of the Docker plugin).

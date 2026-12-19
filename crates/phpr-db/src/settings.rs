@@ -117,6 +117,9 @@ pub struct DataSource {
     pub user: String,
     /// The database of a server (may be empty), or the path of the SQLite file.
     pub database: String,
+    /// The WSL distribution the server runs in, for a data source of a project there: if
+    /// `localhost` does not reach the server, the address of the distribution is tried.
+    pub wsl_distribution: Option<String>,
 }
 
 impl DataSource {
@@ -131,6 +134,7 @@ impl DataSource {
             port: kind.default_port().unwrap_or_default(),
             user: String::new(),
             database: String::new(),
+            wsl_distribution: None,
         }
     }
 
@@ -145,6 +149,7 @@ impl DataSource {
             port: 0,
             user: String::new(),
             database: path.to_owned(),
+            wsl_distribution: None,
         }
     }
 

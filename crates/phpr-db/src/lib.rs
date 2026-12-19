@@ -68,27 +68,119 @@ fn unreachable(err: &mysql::Error) -> bool {
     )
 }
 
+/// Whether `host` is this system: where a published port of a container or of a WSL distribution
+/// shows up.
+fn is_local_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+/// The IPv4 addresses in the output of `hostname -I` (only Windows asks WSL).
+#[cfg(any(windows, test))]
+fn parse_addresses(output: &str) -> Vec<IpAddr> {
+    output
+        .split_whitespace()
+        .filter_map(|word| word.parse::<IpAddr>().ok())
+        .filter(IpAddr::is_ipv4)
+        .collect()
+}
+
+/// How long to wait for `wsl.exe` to tell the address of a distribution (it may have to start it).
+#[cfg(windows)]
+const WSL_ASK_LIMIT: Duration = Duration::from_secs(15);
+
+/// The addresses of a WSL distribution as seen from Windows, from `hostname -I` in it. Empty if it
+/// cannot be told.
+#[cfg(windows)]
+fn wsl_addresses(distribution: &str) -> Vec<IpAddr> {
+    use std::io::Read as _;
+    use std::os::windows::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+
+    // CREATE_NO_WINDOW
+    let spawned = Command::new("wsl.exe")
+        .args(["-d", distribution, "-e", "hostname", "-I"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(0x0800_0000)
+        .spawn();
+    let Ok(mut child) = spawned else {
+        return Vec::new();
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        return Vec::new();
+    };
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).ok();
+        text
+    });
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) if started.elapsed() >= WSL_ASK_LIMIT => {
+                child.kill().ok();
+                child.wait().ok();
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    parse_addresses(&reader.join().unwrap_or_default())
+}
+
+#[cfg(not(windows))]
+fn wsl_addresses(_distribution: &str) -> Vec<IpAddr> {
+    Vec::new()
+}
+
+/// One try to connect to `ip`.
+fn connect_address(
+    source: &DataSource,
+    password: Option<&Password>,
+    ip: IpAddr,
+    timeout: Duration,
+) -> Result<mysql::Conn, mysql::Error> {
+    let options = mysql::OptsBuilder::new()
+        .ip_or_hostname(Some(ip.to_string()))
+        .tcp_port(source.port)
+        .user(Some(source.user.clone()))
+        .pass(password.map(|password| password.expose().to_owned()))
+        .db_name((!source.database.is_empty()).then(|| source.database.clone()))
+        .tcp_connect_timeout(Some(timeout))
+        .read_timeout(Some(CONNECT_TIMEOUT))
+        .write_timeout(Some(CONNECT_TIMEOUT));
+    mysql::Conn::new(options)
+}
+
 /// Opens a connection, trying the addresses of the host one after the other. The error of the
-/// first address is the one reported if none answers.
+/// first address is the one reported if none answers. A data source of a WSL project that is
+/// on `localhost` tries the address of the distribution last: `localhost` only reaches it if
+/// WSL forwards its ports.
 fn connect_mysql(source: &DataSource, password: Option<&Password>) -> Result<mysql::Conn, DbError> {
+    connect_mysql_with(source, password, wsl_addresses)
+}
+
+fn connect_mysql_with(
+    source: &DataSource,
+    password: Option<&Password>,
+    wsl: impl Fn(&str) -> Vec<IpAddr>,
+) -> Result<mysql::Conn, DbError> {
     let candidates = addresses(&source.host, source.port)?;
-    let timeout = if candidates.len() > 1 {
+    let distribution = source
+        .wsl_distribution
+        .as_deref()
+        .filter(|_| is_local_host(&source.host));
+    let timeout = if candidates.len() > 1 || distribution.is_some() {
         ATTEMPT_TIMEOUT
     } else {
         CONNECT_TIMEOUT
     };
     let mut first = None;
+    let mut tried = Vec::new();
     for ip in candidates {
-        let options = mysql::OptsBuilder::new()
-            .ip_or_hostname(Some(ip.to_string()))
-            .tcp_port(source.port)
-            .user(Some(source.user.clone()))
-            .pass(password.map(|password| password.expose().to_owned()))
-            .db_name((!source.database.is_empty()).then(|| source.database.clone()))
-            .tcp_connect_timeout(Some(timeout))
-            .read_timeout(Some(CONNECT_TIMEOUT))
-            .write_timeout(Some(CONNECT_TIMEOUT));
-        match mysql::Conn::new(options) {
+        match connect_address(source, password, ip, timeout) {
             Ok(connection) => return Ok(connection),
             Err(err) if unreachable(&err) => {
                 first.get_or_insert(err);
@@ -97,6 +189,25 @@ fn connect_mysql(source: &DataSource, password: Option<&Password>) -> Result<mys
                 return Err(DbError::Connect {
                     message: err.to_string(),
                 });
+            }
+        }
+        tried.push(ip);
+    }
+    if let Some(distribution) = distribution {
+        for ip in wsl(distribution) {
+            if tried.contains(&ip) {
+                continue;
+            }
+            match connect_address(source, password, ip, timeout) {
+                Ok(connection) => return Ok(connection),
+                Err(err) if unreachable(&err) => {
+                    first.get_or_insert(err);
+                }
+                Err(err) => {
+                    return Err(DbError::Connect {
+                        message: err.to_string(),
+                    });
+                }
             }
         }
     }
@@ -258,6 +369,61 @@ mod tests {
         assert!(!unreachable(&mysql::Error::DriverError(
             mysql::DriverError::PacketOutOfSync
         )));
+    }
+
+    #[test]
+    fn the_address_of_a_distribution_is_tried_when_localhost_does_not_answer() {
+        // Nothing listens on the loopback address `127.0.0.1`, but on `127.0.0.2`: that stands in
+        // for the address of the WSL distribution.
+        let listener = std::net::TcpListener::bind("127.0.0.2:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || listener.accept().is_ok());
+        let mut source = DataSource::server(Kind::MariaDb, "Wsl");
+        source.port = port;
+        source.user = "root".to_owned();
+        source.wsl_distribution = Some("Ubuntu".to_owned());
+        let asked = std::cell::RefCell::new(Vec::new());
+        let result = connect_mysql_with(&source, None, |distribution| {
+            asked.borrow_mut().push(distribution.to_owned());
+            vec!["127.0.0.2".parse().unwrap()]
+        });
+        assert!(result.is_err(), "the stand-in is not a server");
+        assert!(
+            server.join().unwrap(),
+            "the distribution's address was never tried"
+        );
+        assert_eq!(asked.into_inner(), ["Ubuntu"]);
+    }
+
+    #[test]
+    fn without_a_distribution_or_for_another_host_wsl_is_not_asked() {
+        let mut source = DataSource::server(Kind::MariaDb, "Local");
+        source.port = 1;
+        source.user = "root".to_owned();
+        let asked = std::cell::Cell::new(false);
+        let _ = connect_mysql_with(&source, None, |_| {
+            asked.set(true);
+            Vec::new()
+        });
+        assert!(!asked.get());
+        source.wsl_distribution = Some("Ubuntu".to_owned());
+        source.host = "10.255.255.1".to_owned();
+        source.port = 1;
+        // A host that is not this system is not what a distribution forwards.
+        assert!(!is_local_host(&source.host));
+    }
+
+    #[test]
+    fn the_addresses_of_hostname_dash_i_are_read() {
+        assert_eq!(
+            parse_addresses("172.20.10.5 172.17.0.1 fd00::1 \n"),
+            [
+                "172.20.10.5".parse::<IpAddr>().unwrap(),
+                "172.17.0.1".parse().unwrap()
+            ]
+        );
+        assert!(parse_addresses("").is_empty());
+        assert!(is_local_host("LocalHost") && is_local_host("::1") && !is_local_host("db"));
     }
 
     /// `localhost` is `::1` and `127.0.0.1`: a server on the IPv4 address is reached, whatever the
