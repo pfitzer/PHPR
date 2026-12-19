@@ -12,7 +12,7 @@ mod interpreters_ui;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, SharedString,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, PathPromptOptions, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_project::{ExecutablePaths, Location, PhpInterpreter, Source};
@@ -211,6 +211,18 @@ impl SettingsDialog {
             Tool::Git => self.git.field().text(),
             Tool::Php => self.php.field().text(),
         }
+    }
+
+    /// Whether the search of the tree has the keyboard, for tests.
+    #[cfg(test)]
+    pub(super) fn search_has_keyboard(&self) -> bool {
+        self.focus == Focus::Search
+    }
+
+    /// What is typed in the search of the tree, for tests.
+    #[cfg(test)]
+    pub(super) fn search_text(&self) -> String {
+        self.search.text()
     }
 
     #[cfg(test)]
@@ -611,6 +623,35 @@ impl MainWindow {
         true
     }
 
+    /// A text field that takes the keyboard when it is clicked: `focus` says what that means for
+    /// the dialog (which field has the keyboard).
+    pub(super) fn settings_input(
+        &self,
+        id: &'static str,
+        field: &TextField,
+        active: bool,
+        placeholder: &str,
+        cx: &mut Context<Self>,
+        focus: impl Fn(&mut SettingsDialog) + 'static,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .flex()
+            .flex_1()
+            .min_w(px(0.0))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    if let Some(dialog) = &mut this.settings_dialog {
+                        focus(dialog);
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(self.settings_field(field, active, placeholder))
+            .into_any_element()
+    }
+
     /// A text field of the dialog: the text with a caret while it has the keyboard.
     pub(super) fn settings_field(
         &self,
@@ -813,10 +854,13 @@ impl MainWindow {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(self.settings_field(
+                .child(self.settings_input(
+                    "settings-path",
                     executable.field(),
                     dialog.focus == Focus::Page,
                     &format!("empty: {} as it is found", tool_name(tool)),
+                    cx,
+                    |dialog| dialog.focus = Focus::Page,
                 ))
                 .child(
                     self.settings_button("settings-browse", "...", false, true)
@@ -971,10 +1015,13 @@ impl MainWindow {
                     .flex()
                     .flex_row()
                     .flex_none()
-                    .child(self.settings_field(
+                    .child(self.settings_input(
+                        "settings-search",
                         &dialog.search,
                         dialog.focus == Focus::Search,
                         "Search",
+                        cx,
+                        |dialog| dialog.focus = Focus::Search,
                     )),
             )
             .child(tree);

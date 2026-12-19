@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_vcs::{NewWorktree, WORKTREE_INCLUDE, copy_worktree_include};
 
@@ -167,6 +167,19 @@ impl WorktreeDialog {
     #[cfg(test)]
     pub(super) fn offers_include(&self) -> bool {
         self.has_include && !self.branches.is_empty()
+    }
+
+    /// Which field of `New Worktree` has the keyboard, for tests.
+    #[cfg(test)]
+    pub(super) fn focused_field(&self) -> Option<&'static str> {
+        match &self.mode {
+            Mode::New { focused, .. } => Some(match focused {
+                Field::Branch => "branch",
+                Field::Start => "start",
+                Field::Path => "path",
+            }),
+            _ => None,
+        }
     }
 
     #[cfg(test)]
@@ -536,11 +549,34 @@ impl MainWindow {
         true
     }
 
-    fn worktree_field(&self, label: &'static str, field: &TextField, focused: bool) -> AnyElement {
+    /// One field of `New Worktree`: a click gives it the keyboard.
+    fn worktree_field(
+        &self,
+        label: &'static str,
+        field: &TextField,
+        which: Field,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ui = &self.theme.ui;
         let (before, selected, after) = field.split3();
         let mut input = div()
+            .id(label)
+            .debug_selector(move || format!("worktree-field-{label}"))
             .flex()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    if let Some(WorktreeDialog {
+                        mode: Mode::New { focused, .. },
+                        ..
+                    }) = &mut this.worktree_dialog
+                    {
+                        *focused = which;
+                        cx.notify();
+                    }
+                }),
+            )
             .flex_row()
             .items_center()
             .flex_1()
@@ -639,7 +675,13 @@ impl MainWindow {
                         .child(label)
                 };
                 panel = panel
-                    .child(self.worktree_field("Branch:", branch, *focused == Field::Branch))
+                    .child(self.worktree_field(
+                        "Branch:",
+                        branch,
+                        Field::Branch,
+                        *focused == Field::Branch,
+                        cx,
+                    ))
                     .child(
                         checkbox(
                             "worktree-create-branch",
@@ -663,7 +705,9 @@ impl MainWindow {
                     panel = panel.child(self.worktree_field(
                         "Start point:",
                         start,
+                        Field::Start,
                         *focused == Field::Start,
+                        cx,
                     ));
                 }
                 let suggestions = dialog.suggestions();
@@ -695,7 +739,13 @@ impl MainWindow {
                     }
                     panel = panel.child(list);
                 }
-                panel = panel.child(self.worktree_field("Path:", path, *focused == Field::Path));
+                panel = panel.child(self.worktree_field(
+                    "Path:",
+                    path,
+                    Field::Path,
+                    *focused == Field::Path,
+                    cx,
+                ));
                 if dialog.has_include {
                     panel = panel.child(
                         checkbox(

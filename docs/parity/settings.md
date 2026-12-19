@@ -13,6 +13,9 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
   nothing; `Enter` or `OK` writes and closes; `Apply` writes and keeps it open. Everything is
   written to the user's `settings.json` through the settings store, on the UI thread as the other
   settings (a small file).
+- Every text field takes the keyboard when it is clicked (#496): the search of the tree, the path of
+  Git and PHP, the folder in the container, and `Name` and `PHP executable` of `CLI Interpreters`;
+  `Tab` still goes through them.
 - A tree at the left with a search field (`Tab` goes between the search and the page): the groups
   `Appearance & Behavior` (page `System Settings`), `Version Control` (page `Git`) and the page
   `PHP`. The search matches the names and what is on a page (`reopen`, `executable`, ...).

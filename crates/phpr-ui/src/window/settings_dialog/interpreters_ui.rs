@@ -131,6 +131,15 @@ impl SettingsDialog {
             .and_then(|remote| remote.sources.clone())
     }
 
+    /// Whether the field `Name:` of `CLI Interpreters` has the keyboard, for tests.
+    #[cfg(test)]
+    pub(in crate::window) fn cli_name_has_keyboard(&self) -> bool {
+        self.interp
+            .cli
+            .as_ref()
+            .is_some_and(|cli| cli.field == CliField::Name)
+    }
+
     /// Whether `CLI Interpreters` is open, for tests.
     #[cfg(test)]
     pub(in crate::window) fn cli_open(&self) -> bool {
@@ -619,10 +628,13 @@ impl MainWindow {
                 let selected = cli.selected;
                 detail = detail
                     .child(div().text_color(muted).child("Name:"))
-                    .child(div().flex().flex_row().child(self.settings_field(
+                    .child(div().flex().flex_row().child(self.cli_input(
+                        "cli-name",
                         &cli.name,
                         cli.remote.is_none() && cli.field == CliField::Name,
                         "Interpreter name",
+                        CliField::Name,
+                        cx,
                     )))
                     .child(
                         div()
@@ -657,10 +669,13 @@ impl MainWindow {
                     PhpInterpreterKind::Local { .. } => {
                         detail = detail
                             .child(div().text_color(muted).child("PHP executable:"))
-                            .child(div().flex().flex_row().child(self.settings_field(
+                            .child(div().flex().flex_row().child(self.cli_input(
+                                "cli-path",
                                 &cli.path,
                                 cli.remote.is_none() && cli.field == CliField::Path,
                                 "empty: php as it is found",
+                                CliField::Path,
+                                cx,
                             )));
                     }
                     PhpInterpreterKind::Docker {
@@ -785,6 +800,23 @@ impl MainWindow {
             layer = layer.child(remote);
         }
         Some(layer.into_any_element())
+    }
+
+    /// A field of `CLI Interpreters` that takes the keyboard when it is clicked.
+    fn cli_input(
+        &self,
+        id: &'static str,
+        field: &TextField,
+        active: bool,
+        placeholder: &str,
+        which: CliField,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.settings_input(id, field, active, placeholder, cx, move |dialog| {
+            if let Some(cli) = &mut dialog.interp.cli {
+                cli.field = which;
+            }
+        })
     }
 
     /// `Configure Remote PHP Interpreter`.

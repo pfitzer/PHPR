@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, AppContext as _, ClickEvent, Context, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_project::{Docker, DockerKind, DockerTarget, PhpInterpreter};
 use phpr_settings::DockerOptions;
@@ -331,14 +331,14 @@ impl MainWindow {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .id("docker-workdir")
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(self.settings_field(&page.workdir, active, "e.g. /app")),
-                    )
+                    .child(self.settings_input(
+                        "docker-workdir",
+                        &page.workdir,
+                        active,
+                        "e.g. /app",
+                        cx,
+                        |dialog| dialog.focus = super::Focus::Page,
+                    ))
                     .child(
                         self.settings_button("docker-detect", "Detect", false, ready)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
