@@ -2340,6 +2340,9 @@ fn debugging_in_a_container_connects_to_the_docker_host_and_maps_the_project(
     let docker = fake_docker_run(&scratch);
     make_docker_project(&mut ui, &docker);
     open_test_file(&mut ui);
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
     let window = ui.window.clone();
     ui.cx.update(|w, cx| {
         window.update(cx, |this, cx| this.run_current_file(RunMode::Debug, w, cx));
@@ -2412,14 +2415,17 @@ fn debugging_in_a_container_without_xdebug_says_so_and_does_not_start_the_script
     let docker = fake_docker_xdebug(&scratch, "0");
     make_docker_project(&mut ui, &docker);
     open_test_file(&mut ui);
+    ui.window.update_in(&mut ui.cx, |w, _, _| {
+        w.debugging.address = Some("127.0.0.1:0".parse().unwrap());
+    });
     let window = ui.window.clone();
     ui.cx.update(|w, cx| {
         window.update(cx, |this, cx| this.run_current_file(RunMode::Debug, w, cx));
     });
     wait_run(&mut ui, "the message", |ui| {
-        run_texts(ui)
-            .iter()
-            .any(|line| line.starts_with("Xdebug is not installed in the compose service php"))
+        run_texts(ui).iter().any(|line| {
+            line.starts_with("Xdebug extension is not installed in the compose service php")
+        })
     });
     // The script did not run.
     assert!(!scratch.join("args.txt").exists());

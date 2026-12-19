@@ -49,10 +49,15 @@ fn container_name(target: &DockerTarget) -> String {
     format!("the {kind} {}", target.name)
 }
 
-/// The message for a debug start where the container has no Xdebug.
+/// The message for a debug start where the container has no Xdebug (PhpStorm: `Xdebug extension
+/// is not installed`).
 pub(super) fn missing_xdebug_message(target: &DockerTarget) -> String {
     format!(
-        "Xdebug is not installed in {}: the script was not started. Install the Xdebug extension          there (for example `pecl install xdebug` and `docker-php-ext-enable xdebug` in the          image) and debug again.",
+        concat!(
+            "Xdebug extension is not installed in {}: the script was not started. ",
+            "Install it there (for example `pecl install xdebug` and ",
+            "`docker-php-ext-enable xdebug` in the image) and debug again.",
+        ),
         container_name(target)
     )
 }
@@ -62,17 +67,28 @@ pub(super) fn missing_xdebug_message(target: &DockerTarget) -> String {
 pub(super) fn no_connection_hint(listen: SocketAddr, linux: bool) -> String {
     let port = listen.port();
     let mut text = format!(
-        "No debug connection arrived from the container within {} seconds. Check that:
-         - Xdebug is loaded there and not switched off: PHPR starts the script with          xdebug.mode=debug and xdebug.client_host={}, but a `php.ini` that does not load          the extension cannot be overruled;
-         - the container reaches this machine under that name (on Linux add          `extra_hosts: [\"host.docker.internal:host-gateway\"]` to the service);
-         - port {port} is open for the container: PHPR listens on {listen}.",
-        NO_CONNECTION_AFTER.as_secs(),
-        super::running::DOCKER_HOST,
+        concat!(
+            "No debug connection arrived from the container within {seconds} seconds. ",
+            "Check that:\n",
+            "- Xdebug is loaded there: PHPR starts the script with xdebug.mode=debug and ",
+            "xdebug.client_host={host}, but a php.ini that does not load the extension ",
+            "cannot be overruled;\n",
+            "- the container reaches this machine under that name (on Linux add ",
+            "`extra_hosts: [\"host.docker.internal:host-gateway\"]` to the service);\n",
+            "- port {port} is open for the container: PHPR listens on {listen}.",
+        ),
+        seconds = NO_CONNECTION_AFTER.as_secs(),
+        host = super::running::DOCKER_HOST,
+        port = port,
+        listen = listen,
     );
     if linux {
         text.push_str(&format!(
-            "
-  With a firewall such as ufw allow the Docker network:              sudo ufw allow from 172.16.0.0/12 to any port {port} proto tcp"
+            concat!(
+                "\n  With a firewall such as ufw, allow the Docker network: ",
+                "sudo ufw allow from 172.16.0.0/12 to any port {} proto tcp",
+            ),
+            port
         ));
     }
     text
@@ -1099,7 +1115,7 @@ mod tests {
         };
         let message = missing_xdebug_message(&target);
         assert!(
-            message.starts_with("Xdebug is not installed in the compose service web"),
+            message.starts_with("Xdebug extension is not installed in the compose service web"),
             "{message}"
         );
     }

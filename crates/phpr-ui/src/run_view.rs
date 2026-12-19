@@ -297,13 +297,7 @@ impl RunView {
 
     /// Adds a message of PHPR to the output of the run that is shown.
     pub(crate) fn note(&mut self, message: &str, cx: &mut Context<Self>) {
-        self.push(
-            Kind::Info,
-            &format!(
-                "{message}
-"
-            ),
-        );
+        self.push(Kind::Info, &format!("{message}\n"));
         cx.notify();
     }
 
