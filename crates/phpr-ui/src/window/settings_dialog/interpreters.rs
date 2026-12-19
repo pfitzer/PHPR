@@ -5,7 +5,9 @@
 //! tests and Debug read what they read before.
 
 use phpr_project::DockerKind;
-use phpr_settings::{DockerOptions, EnvironmentVariable, PhpInterpreterEntry, PhpInterpreterKind};
+use phpr_settings::{
+    DockerOptions, EnvironmentVariable, Lifecycle, PhpInterpreterEntry, PhpInterpreterKind,
+};
 
 use crate::text_field::TextField;
 
@@ -33,6 +35,15 @@ pub(super) fn kind_title(kind: DockerKind) -> &'static str {
         DockerKind::Service => "Docker Compose",
         DockerKind::Image => "Docker",
         DockerKind::Container => "Container",
+    }
+}
+
+/// The text of a `Lifecycle` in the dialog: PhpStorm's words for the two it has, and `Automatic`.
+pub(super) fn lifecycle_title(lifecycle: Lifecycle) -> &'static str {
+    match lifecycle {
+        Lifecycle::Automatic => "Automatic (exec if the service runs, else a new container)",
+        Lifecycle::Run => "Always start a new container ('docker-compose run')",
+        Lifecycle::Exec => "Connect to existing container ('docker-compose exec')",
     }
 }
 
@@ -270,6 +281,8 @@ pub(super) struct Remote {
     pub(super) environment: TextField,
     /// `PHP interpreter path:`.
     pub(super) php_path: TextField,
+    /// `Lifecycle` of a Docker Compose interpreter.
+    pub(super) lifecycle: Lifecycle,
     pub(super) field: RemoteField,
     /// The position of the interpreter that `OK` changes; `None` adds a new one.
     pub(super) editing: Option<usize>,
@@ -291,6 +304,7 @@ impl Remote {
             config_files: TextField::new(),
             environment: TextField::new(),
             php_path: TextField::with_text("php"),
+            lifecycle: Lifecycle::Automatic,
             field: RemoteField::Name,
             editing: None,
             sources: None,
@@ -317,6 +331,7 @@ impl Remote {
         } else {
             &options.php_path
         });
+        remote.lifecycle = options.lifecycle;
         remote.editing = Some(index);
         remote
     }
@@ -364,6 +379,12 @@ impl Remote {
                 String::new()
             } else {
                 php_path
+            },
+            // Only a Compose service has a lifecycle.
+            lifecycle: if self.kind == DockerKind::Service {
+                self.lifecycle
+            } else {
+                Lifecycle::Automatic
             },
         }
     }
@@ -562,8 +583,10 @@ mod tests {
             config_files: vec!["a.yml".to_owned(), "b.yml".to_owned()],
             environment: split_environment("K=v"),
             php_path: String::new(),
+            lifecycle: Lifecycle::Run,
         };
         let mut remote = Remote::editing(3, DockerKind::Service, "web", &options);
+        assert_eq!(remote.lifecycle, Lifecycle::Run);
         assert_eq!(remote.editing, Some(3));
         assert_eq!(remote.config_files.text(), "a.yml;b.yml");
         assert_eq!(remote.environment.text(), "K=v");

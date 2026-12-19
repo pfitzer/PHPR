@@ -21,6 +21,20 @@ pub enum DockerKind {
     Image,
 }
 
+/// How a command goes into a Compose service: PhpStorm's `Lifecycle` of the Docker Compose
+/// interpreter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lifecycle {
+    /// `exec` in the service if it runs, else a new container (`run --rm`).
+    #[default]
+    Automatic,
+    /// Always a new container (`docker compose run --rm`).
+    Run,
+    /// Always the container that runs (`docker compose exec`); a service that does not run is an
+    /// error.
+    Exec,
+}
+
 /// The container of a project.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DockerTarget {
@@ -37,6 +51,8 @@ pub struct DockerTarget {
     pub environment: Vec<(String, String)>,
     /// The PHP in the container; empty means `php`.
     pub php_path: String,
+    /// For a Compose service: `exec` in the running container or a new one with `run --rm`.
+    pub lifecycle: Lifecycle,
 }
 
 /// What a shell in a container runs: bash if the container has it, else `sh`.
@@ -49,6 +65,23 @@ impl DockerTarget {
     pub fn php(&self) -> &str {
         let path = self.php_path.trim();
         if path.is_empty() { "php" } else { path }
+    }
+
+    /// Whether a command for a Compose service goes into the container that runs (`exec`) and not
+    /// into a new one (`run --rm`), as the [`Lifecycle`] and whether the service `running` say.
+    ///
+    /// # Errors
+    /// The reason why there is no way: the `Exec` lifecycle and a service that does not run.
+    pub fn service_uses_exec(&self, running: bool) -> Result<bool, String> {
+        match self.lifecycle {
+            Lifecycle::Automatic => Ok(running),
+            Lifecycle::Run => Ok(false),
+            Lifecycle::Exec if running => Ok(true),
+            Lifecycle::Exec => Err(format!(
+                "the service {} is not running: start it first (docker compose up -d {})",
+                self.name, self.name
+            )),
+        }
     }
 
     /// `compose` with the `-f` of every configuration file: what a Compose command starts with.
@@ -69,14 +102,13 @@ impl DockerTarget {
             return Err("the folder of the project in the container is not set".to_owned());
         }
         let mut words: Vec<String> = match (self.kind, running) {
-            (DockerKind::Service, true) => {
+            (DockerKind::Service, _) => {
                 let mut words = self.compose_words();
-                words.push("exec".to_owned());
-                words
-            }
-            (DockerKind::Service, false) => {
-                let mut words = self.compose_words();
-                words.extend(["run", "--rm"].map(str::to_owned));
+                if self.service_uses_exec(running)? {
+                    words.push("exec".to_owned());
+                } else {
+                    words.extend(["run", "--rm"].map(str::to_owned));
+                }
                 words
             }
             (DockerKind::Container, true) => vec!["exec".to_owned(), "-it".to_owned()],
@@ -251,7 +283,9 @@ impl DockerRun {
         let mut words: Vec<OsString> = Vec::new();
         let mut push = |word: &str| words.push(OsString::from(word));
         let compose = self.target.compose_words();
-        let (verb, name): (Vec<&str>, &str) = match (self.target.kind, self.running) {
+        // A service that has to run but does not was refused when the interpreter was made.
+        let exec = self.target.service_uses_exec(self.running).unwrap_or(false);
+        let (verb, name): (Vec<&str>, &str) = match (self.target.kind, exec) {
             (DockerKind::Service, true) => (
                 compose
                     .iter()
@@ -347,6 +381,7 @@ mod tests {
             config_files: vec!["dev.yml".to_owned()],
             environment: vec![("K".to_owned(), "v".to_owned())],
             php_path: String::new(),
+            lifecycle: Lifecycle::Automatic,
         };
         let words = target.shell_words(true, Path::new("/work/shop")).unwrap();
         assert_eq!(
@@ -358,6 +393,47 @@ mod tests {
             &words[..6],
             ["compose", "-f", "dev.yml", "run", "--rm", "-e"]
         );
+    }
+
+    #[test]
+    fn the_lifecycle_decides_between_exec_and_a_new_container() {
+        let service = |lifecycle| DockerTarget {
+            kind: DockerKind::Service,
+            name: "web".to_owned(),
+            lifecycle,
+            ..DockerTarget::default()
+        };
+        let uses = |lifecycle, running| service(lifecycle).service_uses_exec(running);
+        // Automatic follows the service.
+        assert_eq!(uses(Lifecycle::Automatic, true), Ok(true));
+        assert_eq!(uses(Lifecycle::Automatic, false), Ok(false));
+        // `run` is a new container although the service runs.
+        assert_eq!(uses(Lifecycle::Run, true), Ok(false));
+        assert_eq!(uses(Lifecycle::Run, false), Ok(false));
+        // `exec` needs the service, and says what to do if it does not run.
+        assert_eq!(uses(Lifecycle::Exec, true), Ok(true));
+        let err = uses(Lifecycle::Exec, false).unwrap_err();
+        assert!(
+            err.contains("web is not running") && err.contains("up -d web"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_shell_of_a_service_follows_its_lifecycle() {
+        let target = |lifecycle| DockerTarget {
+            kind: DockerKind::Service,
+            name: "web".to_owned(),
+            workdir: "/app".to_owned(),
+            lifecycle,
+            ..DockerTarget::default()
+        };
+        let dir = Path::new("/work/shop");
+        let words = target(Lifecycle::Run).shell_words(true, dir).unwrap();
+        assert_eq!(&words[..3], ["compose", "run", "--rm"]);
+        let words = target(Lifecycle::Exec).shell_words(true, dir).unwrap();
+        assert_eq!(&words[..2], ["compose", "exec"]);
+        assert!(target(Lifecycle::Exec).shell_words(false, dir).is_err());
     }
 
     #[test]

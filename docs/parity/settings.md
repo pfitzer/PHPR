@@ -48,7 +48,14 @@ Implementation: `crates/phpr-ui/src/window/settings_dialog.rs`. The paths are ch
   are listed from them, asked again when `Tab` leaves the field), `Environment variables`
   (`NAME=value;NAME2=value2`, given to every command in the container with `-e`; PhpStorm opens
   an editor dialog for them) and `PHP interpreter path` (`php`; used for Run, tests, `Test` and
-  Debug). `Tab` goes through the fields, a click chooses one. The detail pane of a Docker
+  Debug). `Tab` goes through the fields, a click chooses one. For Docker Compose a group
+  `Lifecycle` (#494) chooses how a command goes into the service, with PhpStorm's two texts:
+  `Always start a new container ('docker-compose run')` (`compose run --rm`, a fresh container even
+  if the service runs, so that a test run does not share the running service) and `Connect to
+  existing container ('docker-compose exec')` (the container that runs; a service that does not
+  run is reported with `docker compose up -d <service>`). PHPR adds `Automatic`, the default and
+  what it did before: `exec` if the service runs, else `run --rm`. Run, tests, `Test`, Debug and
+  the shell of the Terminal follow it. The dialog's body scrolls when the window is low. The detail pane of a Docker
   interpreter in `CLI Interpreters` lists them and has `Configure...`, which opens the dialog
   again for that interpreter (`OK` changes it, its name stays).
 - A container saved before the named interpreters (the `Docker` page of #391/#458, which is gone)

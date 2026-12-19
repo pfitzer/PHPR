@@ -7,11 +7,11 @@ use gpui_kit::gpui::{
     div, px,
 };
 use phpr_project::{Docker, DockerKind};
-use phpr_settings::{PhpInterpreterEntry, PhpInterpreterKind};
+use phpr_settings::{Lifecycle, PhpInterpreterEntry, PhpInterpreterKind};
 
 use super::interpreters::{
     Cli, CliField, Remote, RemoteField, join_environment, join_files, kind_noun, kind_title,
-    project_kind,
+    lifecycle_title, project_kind,
 };
 use super::{Focus, MainWindow, Scope, SettingsDialog, color};
 use crate::text_field::{FieldKey, TextField};
@@ -110,6 +110,14 @@ impl SettingsDialog {
             remote.config_files = TextField::with_text(files);
             remote.environment = TextField::with_text(env);
             remote.php_path = TextField::with_text(php);
+        }
+    }
+
+    /// Chooses the lifecycle in `Configure Remote PHP Interpreter`, for tests.
+    #[cfg(test)]
+    pub(in crate::window) fn type_remote_lifecycle(&mut self, lifecycle: Lifecycle) {
+        if let Some(remote) = self.interp.cli.as_mut().and_then(|cli| cli.remote.as_mut()) {
+            remote.lifecycle = lifecycle;
         }
     }
 
@@ -686,6 +694,11 @@ impl MainWindow {
                                 &options.php_path
                             }
                         ));
+                        if kind == DockerKind::Service && options.lifecycle != Lifecycle::Automatic
+                        {
+                            lines
+                                .push(format!("Lifecycle: {}", lifecycle_title(options.lifecycle)));
+                        }
                         lines.push(
                             "The folder in the container is set on the PHP page, per project."
                                 .to_owned(),
@@ -930,6 +943,56 @@ impl MainWindow {
                 RemoteField::PhpPath,
                 "PHP interpreter path",
             ));
+        // How a command goes into a Compose service (#494).
+        if remote.kind == DockerKind::Service {
+            let mut group = div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(div().text_color(muted).child("Lifecycle:"));
+            for choice in [Lifecycle::Automatic, Lifecycle::Run, Lifecycle::Exec] {
+                let on = remote.lifecycle == choice;
+                group = group.child(
+                    div()
+                        .id(SharedString::from(format!("remote-lifecycle-{choice:?}")))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if let Some(remote) = this.remote_mut() {
+                                remote.lifecycle = choice;
+                                cx.notify();
+                            }
+                        }))
+                        .child(
+                            div()
+                                .w(px(14.0))
+                                .h(px(14.0))
+                                .rounded(px(7.0))
+                                .border_1()
+                                .flex_none()
+                                .border_color(color(if on {
+                                    ui.tab_selected_underline
+                                } else {
+                                    ui.popup_border
+                                }))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .children(on.then(|| {
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded(px(3.0))
+                                        .bg(color(ui.tab_selected_underline))
+                                })),
+                        )
+                        .child(lifecycle_title(choice)),
+                );
+            }
+            body = body.child(group);
+        }
         if dialog.project.is_none() {
             body = body.child(
                 div()
@@ -961,7 +1024,8 @@ impl MainWindow {
                     .py(px(8.0))
                     .child("Configure Remote PHP Interpreter"),
             )
-            .child(body)
+            // The form scrolls if the window is too low for it.
+            .child(body.id("remote-body").max_h(px(380.0)).overflow_y_scroll())
             .child(
                 div()
                     .flex()

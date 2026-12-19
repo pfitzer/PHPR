@@ -188,6 +188,11 @@ impl PhpInterpreter {
         if target.kind == DockerKind::Container && !running {
             return Err(fail("the container is not running: start it first"));
         }
+        if target.kind == DockerKind::Service
+            && let Err(message) = target.service_uses_exec(running)
+        {
+            return Err(fail(&message));
+        }
         Ok(PhpInterpreter {
             location: Location::of(directory),
             program: target.php().to_owned(),
@@ -602,6 +607,7 @@ pub(crate) fn paths_in(text: &str, convert: impl Fn(&str) -> Option<String>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::docker_run::Lifecycle;
 
     fn wsl(path: &str) -> WslPath {
         WslPath::parse(Path::new(path)).unwrap_or_else(|| panic!("{path}"))
@@ -762,6 +768,33 @@ mod tests {
                 "-v"
             ]
         );
+    }
+
+    #[test]
+    fn the_lifecycle_of_a_service_chooses_exec_or_run_and_refuses_a_stopped_service() {
+        let with = |lifecycle, running| {
+            let target = DockerTarget {
+                lifecycle,
+                ..target(DockerKind::Service, "web")
+            };
+            PhpInterpreter::for_docker(Path::new("/work/shop"), &target, running, true)
+        };
+        // A new container although the service runs.
+        let run = with(Lifecycle::Run, true).unwrap();
+        assert_eq!(
+            args_of(&run.command(["-v"]))[..4],
+            ["compose", "run", "--rm", "-T"]
+        );
+        // The running container, or an error that says so.
+        let exec = with(Lifecycle::Exec, true).unwrap();
+        assert_eq!(
+            args_of(&exec.command(["-v"]))[..3],
+            ["compose", "exec", "-T"]
+        );
+        let err = with(Lifecycle::Exec, false).unwrap_err().to_string();
+        assert!(err.contains("not running"), "{err}");
+        // Automatic is the same as before.
+        assert!(with(Lifecycle::Automatic, false).is_ok());
     }
 
     #[test]

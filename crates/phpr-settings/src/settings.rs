@@ -486,6 +486,25 @@ pub enum PhpInterpreterKind {
     },
 }
 
+/// How a command goes into a Compose service (`Lifecycle` of PhpStorm's Docker Compose interpreter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lifecycle {
+    /// `docker compose exec` if the service runs, else a new container.
+    #[default]
+    Automatic,
+    /// Always a new container (`docker compose run --rm`).
+    Run,
+    /// Always the container that runs (`docker compose exec`).
+    Exec,
+}
+
+impl Lifecycle {
+    fn is_automatic(&self) -> bool {
+        *self == Lifecycle::Automatic
+    }
+}
+
 /// How PHP is started in a container besides which one: the fields of `Configure Remote PHP
 /// Interpreter` after the service, container or image (#478).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -500,6 +519,9 @@ pub struct DockerOptions {
     /// The PHP in the container; empty means `php`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub php_path: String,
+    /// For a Compose service: `exec` in the container that runs or a new one (#494).
+    #[serde(default, skip_serializing_if = "Lifecycle::is_automatic")]
+    pub lifecycle: Lifecycle,
 }
 
 /// Which kind of thing runs the tools of a Docker project (ADR 0010).
@@ -949,6 +971,7 @@ mod tests {
                             value: "debug".to_owned(),
                         }],
                         php_path: "/usr/local/bin/php8.3".to_owned(),
+                        lifecycle: Lifecycle::Run,
                     },
                 },
             },
@@ -1023,7 +1046,9 @@ mod tests {
         assert_eq!(no_workdir.docker["/p"].workdir, "");
         // The options are not written when there are none, and a file without them still reads.
         assert!(
-            !json.contains("config_files") && !json.contains("php_path"),
+            !json.contains("config_files")
+                && !json.contains("php_path")
+                && !json.contains("lifecycle"),
             "{json}"
         );
         assert_eq!(no_workdir.docker["/p"].options, DockerOptions::default());
