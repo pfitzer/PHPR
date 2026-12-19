@@ -65,7 +65,8 @@ const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
 pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 26] = [
+const DATABASE_ACTIONS: [&str; 27] = [
+    "PHPR.DataSource.Compare",
     "PHPR.DataSource.Dump",
     "PHPR.DataSource.Restore",
     "PHPR.DataSource.Level1",
@@ -682,6 +683,7 @@ fn data_source_node_menu(
     }
     items.push(action("PHPR.DataSource.Refresh"));
     if schema {
+        items.push(action("PHPR.DataSource.Compare"));
         items.push(introspection_menu());
         items.push(tools_menu());
     }
@@ -1552,6 +1554,11 @@ impl MainWindow {
                             phpr_db::ToolMode::Restore
                         };
                         self.open_tool_dialog(&id, mode, schema, cx);
+                    }
+                    "PHPR.DataSource.Compare" => {
+                        if let Some(schema) = schema {
+                            self.open_compare_dialog(&id, &schema, cx);
+                        }
                     }
                     "PHPR.DataSource.NewTable" => {
                         if let Some(schema) = schema {

@@ -2,6 +2,7 @@
 //! MariaDB, MySQL and SQLite. Everything here blocks, so callers run it off the UI thread (see
 //! ADR 0011).
 
+mod compare;
 mod console;
 mod create;
 mod credentials;
@@ -13,6 +14,10 @@ mod structure;
 mod tools;
 mod transfer;
 
+pub use compare::{
+    Difference, SchemaSnapshot, TableSnapshot, compare as compare_schemas,
+    migration as migration_script, snapshot as schema_snapshot,
+};
 pub use console::{
     Console, Outcome, RESULT_ROW_LIMIT, RunReport, StatementResult, statement_at, statement_ranges,
 };

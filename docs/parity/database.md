@@ -284,3 +284,21 @@ has (they stay in the list so that they can be unchecked).
 - Not there yet: running the tool in the WSL distribution or the container, a progress bar,
   presets of options (`--single-transaction`, routines, triggers) as check boxes, choosing tables,
   compressing the dump, other databases than MariaDB, MySQL and SQLite.
+
+## Compare schema structure (#524)
+
+- `Compare Schema Structure` in the menu of a schema (`Ctrl+D` on it; MariaDB and MySQL, SQLite has
+  one schema) opens a dialog with the other schemas of the data source. Choosing one reads both
+  schemas (all tables and views, their columns, keys and indexes) off the UI thread and shows the
+  differences with `+` (only in the first schema), `-` (only in the second) and `~` (differs):
+  tables and views, columns (type, `NOT NULL`, default), indexes (columns, `UNIQUE`) and the
+  primary and foreign keys (as a whole).
+- Below the list is the **migration** that makes the second schema like the first: `CREATE
+  TABLE` (from the table's DDL) for new tables, `ADD COLUMN`, `MODIFY COLUMN` (not in SQLite:
+  said in a comment), `CREATE INDEX`, `DROP INDEX` plus `CREATE INDEX` for a changed index. What
+  destroys data (`DROP TABLE`, `DROP COLUMN`, `DROP INDEX` of an index only the second has) and
+  differing keys are written as **comments** for the maintainer to decide. `Copy Migration`
+  (`Ctrl+C`) copies it, for example into the SQL console.
+- Not there yet: comparing across data sources and servers, comparing single tables, ignoring
+  differences (charsets, comments), views' definitions, triggers and routines, and running the
+  migration from the dialog.

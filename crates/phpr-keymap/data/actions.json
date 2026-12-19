@@ -2971,6 +2971,12 @@
       "description": "Read a dump file into the data source with the program of the database (PhpStorm: Tools)"
     },
     {
+      "id": "PHPR.DataSource.Compare",
+      "group": "Database",
+      "text": "Compare Schema Structure",
+      "description": "Compare the structure of the selected schema with another schema (PhpStorm: Compare Schema Structure)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",
