@@ -226,3 +226,26 @@ has (they stay in the list so that they can be unchecked).
 - Not there yet: foreign keys, indexes and keys while creating a table (add the index afterwards),
   column comments, charsets and collations, table options (engine), generated columns, a type
   list/completion, `DDL` tab editing, `New | Schema`, `New | View`.
+
+## Import, export and copy (#522)
+
+- `Import/Export | Export Data to File...` on a table or view asks for a file and writes **all
+  rows** (streamed, off the UI thread) in the format of the extension: `.csv` (also for any other
+  name), `.tsv`, `.json` (an array of objects; every value is a string, `NULL` is `null`) and
+  `.sql` (one `INSERT` per row; binary data cannot be written and becomes `NULL`). The table
+  editor's `Export...` button does the same for the rows of its filter and order. A message says
+  how many rows were written.
+- `Import/Export | Import Data from File...` on a table reads a CSV (or `.tsv`, or `;` separated)
+  file and opens a dialog: how many rows, how many columns of the file match, the matching per
+  column of the table and the first rows. `The first row names the columns` is on if the first row
+  has a column name; the columns are matched by name (case does not matter), without the header by
+  position. `Import` inserts all rows in **one transaction**: if the table refuses one (a key, a
+  type) nothing is written and the message stays in the dialog. An empty field is `NULL`.
+- `Copy/Paste | Copy Table to...` copies a table with its rows under another name (`schema.name`
+  into another schema of a server). MariaDB and MySQL use `CREATE TABLE ... LIKE` and `INSERT ...
+  SELECT`, so keys and indexes come along; SQLite uses `CREATE TABLE ... AS SELECT`, which keeps the
+  columns and rows only.
+- Not there yet: choosing the format or options in a dialog (delimiter, quote, `NULL` text, a
+  different mapping per column), Excel and Markdown/HTML, importing JSON or SQL dumps (#526 for
+  dumps), copying to another data source, a progress bar and `Cancel` for long transfers,
+  detecting the character set (files are read as UTF-8).

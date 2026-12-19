@@ -27,6 +27,8 @@ pub(crate) enum StructureAction {
     Truncate,
     /// `Rename...`.
     Rename,
+    /// `Copy Table to...`.
+    Copy,
 }
 
 /// What the window is asked to read from a database.

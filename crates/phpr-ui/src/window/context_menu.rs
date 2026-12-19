@@ -65,7 +65,10 @@ const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
 pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 16] = [
+const DATABASE_ACTIONS: [&str; 19] = [
+    "PHPR.DataSource.Export",
+    "PHPR.DataSource.Import",
+    "PHPR.DataSource.CopyTable",
     "PHPR.DataSource.NewTable",
     "PHPR.DataSource.NewColumn",
     "PHPR.DataSource.NewIndex",
@@ -576,6 +579,26 @@ fn data_source_node_menu(
             ],
         ));
         items.push(MenuItem::Separator);
+    }
+    if matches!(object, Some(Object::Table { .. } | Object::View { .. })) {
+        let mut transfer = vec![action("PHPR.DataSource.Export")];
+        if matches!(object, Some(Object::Table { .. })) {
+            transfer.push(action("PHPR.DataSource.Import"));
+        }
+        items.push(submenu(
+            "DataSourceImportExport",
+            "Import/Export",
+            'I',
+            transfer,
+        ));
+    }
+    if matches!(object, Some(Object::Table { .. })) {
+        items.push(submenu(
+            "DataSourceCopyPaste",
+            "Copy/Paste",
+            'C',
+            vec![action("PHPR.DataSource.CopyTable")],
+        ));
     }
     items.push(action("PHPR.DataSource.Refresh"));
     if object.is_some() && can_rename {
@@ -1399,6 +1422,33 @@ impl MainWindow {
                             self.show_ddl(&id, &schema, &table, is_view, copy, cx);
                         }
                     }
+                    "PHPR.DataSource.Export"
+                    | "PHPR.DataSource.Import"
+                    | "PHPR.DataSource.CopyTable" => match (&object, action.as_str()) {
+                        (
+                            Some(
+                                phpr_db::Object::Table { schema, table }
+                                | phpr_db::Object::View {
+                                    schema,
+                                    view: table,
+                                },
+                            ),
+                            "PHPR.DataSource.Export",
+                        ) => self.export_object(&id, schema, table, window, cx),
+                        (
+                            Some(phpr_db::Object::Table { schema, table }),
+                            "PHPR.DataSource.Import",
+                        ) => self.import_into_table(&id, schema, table, window, cx),
+                        (Some(object @ phpr_db::Object::Table { .. }), _) => {
+                            self.open_structure_dialog(
+                                &id,
+                                StructureAction::Copy,
+                                object.clone(),
+                                cx,
+                            );
+                        }
+                        _ => {}
+                    },
                     "PHPR.DataSource.NewTable" => {
                         if let Some(schema) = schema {
                             self.open_create_dialog(&id, &schema, NewTarget::Table, cx);
