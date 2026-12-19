@@ -16,6 +16,7 @@ pub mod format;
 mod framing;
 pub mod handle;
 pub mod hover;
+pub mod intentions;
 pub mod navigation;
 mod paths;
 pub mod process;
@@ -35,10 +36,11 @@ pub use error::LspError;
 pub use format::{CodeAction, FormatOptions, ORGANIZE_IMPORTS};
 pub use handle::{
     CodeActionReply, CompletionReply, DiagnosticReply, FormatReply, HighlightReply, HoverReply,
-    NavigationReply, PrepareRenameReply, ProjectDiagnosticReply, RenameReply, ServerHandle,
-    SignatureReply, SymbolReply, SymbolRequester,
+    IntentionReply, NavigationReply, PrepareRenameReply, ProjectDiagnosticReply, RenameReply,
+    ResolveReply, ServerHandle, SignatureReply, SymbolReply, SymbolRequester,
 };
 pub use hover::{Hover, Parameter, Signature, SignatureHelp};
+pub use intentions::Intention;
 pub use navigation::{Highlight, Location};
 pub use phpr_project::InstallError;
 pub use process::{ServerCommand, ServerProcess};

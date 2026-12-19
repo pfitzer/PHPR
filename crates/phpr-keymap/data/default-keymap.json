@@ -207,6 +207,12 @@
       ]
     },
     {
+      "action": "ShowIntentionActions",
+      "shortcuts": [
+        "alt ENTER"
+      ]
+    },
+    {
       "action": "EditorStartNewLineBefore",
       "shortcuts": [
         "control alt ENTER"

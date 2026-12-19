@@ -150,7 +150,10 @@ pub fn client_capabilities() -> Value {
             "rangeFormatting": {"dynamicRegistration": false},
             "codeAction": {"dynamicRegistration": false,
                 "codeActionLiteralSupport": {"codeActionKind": {"valueSet": [
-                    "quickfix", "source.organizeImports"]}}},
+                    "quickfix", "refactor", "refactor.extract", "refactor.inline",
+                    "refactor.rewrite", "source", "source.organizeImports"]}},
+                "resolveSupport": {"properties": ["edit"]}, "isPreferredSupport": true,
+                "dataSupport": true},
             "diagnostic": {"dynamicRegistration": false, "relatedDocumentSupport": false},
             "publishDiagnostics": {"relatedInformation": true},
         },

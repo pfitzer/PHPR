@@ -203,7 +203,17 @@ fn fake_launcher(log: Arc<Log>, sync_kind: u64) -> phpr_lsp::Launcher {
                              "edit": {"changes": {"file:///project/A.php": [{"newText": "",
                                 "range": {"start": {"line": 2, "character": 0},
                                           "end": {"line": 3, "character": 0}}}]}}},
-                            {"title": "A command", "command": {"title": "x", "command": "y"}}]}),
+                            {"title": "A command", "command": {"title": "x", "command": "y"}},
+                            {"title": "Needs resolve", "kind": "quickfix", "data": {"id": 7}}]}),
+                    ),
+                    "codeAction/resolve" => write_message(
+                        &mut server_out,
+                        &json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                            "title": message["params"]["title"],
+                            "edit": {"changes": {"file:///project/A.php": [{
+                                "newText": format!("id={}", message["params"]["data"]["id"]),
+                                "range": {"start": {"line": 0, "character": 0},
+                                          "end": {"line": 0, "character": 0}}}]}}}}),
                     ),
                     "textDocument/hover" => write_message(
                         &mut server_out,
@@ -626,11 +636,39 @@ fn formatting_and_code_actions_are_asked_for() {
     let actions = server
         .code_actions(file, range, phpr_lsp::ORGANIZE_IMPORTS, WAIT, || true)
         .unwrap();
-    assert_eq!(actions.len(), 1);
+    // The action without changes is resolved; the command without changes is left out.
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[1].title, "Needs resolve");
+    assert_eq!(actions[1].edit.files[0].edits[0].new_text, "id=7");
     assert_eq!(
         actions[0].edit.files[0].path,
         PathBuf::from("/project/A.php")
     );
+    server.shutdown();
+}
+
+#[test]
+fn context_actions_come_with_their_changes_or_are_resolved() {
+    let log = Arc::new(Log::default());
+    let mut server = server(&log, 2);
+    let file = Path::new("/project/A.php");
+    let range = phpr_lsp::TextRange {
+        line: 0,
+        character: 0,
+        end_line: 0,
+        end_character: 0,
+    };
+    let actions = server.intentions(file, range, WAIT, || true).unwrap();
+    // The command without changes is left out; the one with `data` waits to be resolved.
+    let titles: Vec<&str> = actions.iter().map(|a| a.title.as_str()).collect();
+    assert_eq!(titles, ["Sort use statements", "Needs resolve"]);
+    assert!(actions[0].edit.is_some());
+    let pending = actions[1].unresolved.clone().unwrap();
+    let edit = server
+        .resolve_intention(&pending, WAIT, || true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(edit.files[0].edits[0].new_text, "id=7");
     server.shutdown();
 }
 
@@ -1075,4 +1113,57 @@ fn real_typescript_server_resolves_an_import_and_completes() {
     );
     server.shutdown();
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// With a real backend (see above): a quick fix is resolved and removes the unused import, and a
+/// selected statement can be extracted into a function.
+#[test]
+fn real_backend_offers_a_quick_fix_and_an_extract() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-intentions-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("A.php");
+    let text = "<?php\nnamespace App;\n\nuse Foo\\Unused;\n\nclass A {\n    public function run(int $x): int {\n        $y = $x * 2 + 1;\n        return $y;\n    }\n}\n";
+    std::fs::write(&file, text).unwrap();
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&file, text).unwrap();
+    let at = |line, from, to| phpr_lsp::TextRange {
+        line,
+        character: from,
+        end_line: line,
+        end_character: to,
+    };
+    let resolve = |server: &mut LanguageServer, action: &phpr_lsp::Intention| match &action.edit {
+        Some(edit) => edit.clone(),
+        None => server
+            .resolve_intention(action.unresolved.as_ref().unwrap(), WAIT, || true)
+            .unwrap()
+            .unwrap(),
+    };
+    let fixes = server
+        .intentions(&file, at(3, 4, 16), WAIT, || true)
+        .unwrap();
+    let remove = fixes
+        .iter()
+        .find(|action| action.is_quick_fix() && action.title.starts_with("Remove unused import"))
+        .expect("a quick fix for the unused import");
+    let edit = resolve(&mut server, remove);
+    let fixed = phpr_lsp::apply_edits(text, &edit.files[0].edits).unwrap();
+    assert!(!fixed.contains("Unused"), "{fixed}");
+
+    let extracts = server
+        .intentions(&file, at(7, 8, 24), WAIT, || true)
+        .unwrap();
+    let extract = extracts
+        .iter()
+        .find(|action| action.title == "Extract function")
+        .expect("Extract function for a statement");
+    assert!(extract.kind_is("refactor.extract"));
+    let edit = resolve(&mut server, extract);
+    let extracted = phpr_lsp::apply_edits(text, &edit.files[0].edits).unwrap();
+    assert!(extracted.contains("$this->"), "{extracted}");
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap_or_default();
 }

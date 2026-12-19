@@ -244,8 +244,25 @@ impl MainWindow {
             self.rename_failed("There is nothing to rename".to_owned(), cx);
             return;
         }
-        let usages = edit.count();
-        let files = edit.files.len();
+        let (usages, files) = (edit.count(), edit.files.len());
+        self.apply_workspace_edit(edit, window, cx, move |this, problems, window, cx| {
+            this.file_op_dialog = None;
+            this.show_message(summary(usages, files, &problems), cx);
+            this.sync_focus(window, cx);
+            cx.notify();
+        });
+    }
+
+    /// Applies the changes of a `WorkspaceEdit`: open documents at once (one undo step per
+    /// editor), other files on a thread. `finish` runs on the UI thread afterwards with the names
+    /// of the files that could not be changed.
+    pub(super) fn apply_workspace_edit(
+        &mut self,
+        edit: WorkspaceEdit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        finish: impl FnOnce(&mut Self, Vec<String>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let mut problems: Vec<String> = Vec::new();
         let mut on_disk: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();
         for file in edit.files {
@@ -293,10 +310,7 @@ impl MainWindow {
                         }
                     }
                 }
-                this.file_op_dialog = None;
-                this.show_message(summary(usages, files, &problems), cx);
-                this.sync_focus(window, cx);
-                cx.notify();
+                finish(this, problems, window, cx);
             })
             .ok();
         })

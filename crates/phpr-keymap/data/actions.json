@@ -550,6 +550,15 @@
       ]
     },
     {
+      "id": "ShowIntentionActions",
+      "group": "Edit",
+      "text": "Show Conte_xt Actions",
+      "description": "Show quick fixes and refactorings for the code at the caret or the selection",
+      "requires": [
+        "editor_focused"
+      ]
+    },
+    {
       "id": "AutoIndentLines",
       "group": "Edit",
       "text": "_Auto-Indent Lines",

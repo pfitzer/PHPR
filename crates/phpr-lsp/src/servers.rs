@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 
 use phpr_editor::TextChange;
 use phpr_syntax::Language;
+use serde_json::Value;
 
 use crate::format::FormatOptions;
 use crate::handle::{
     CodeActionReply, CompletionReply, DiagnosticReply, FormatReply, HighlightReply, HoverReply,
-    NavigationReply, PrepareRenameReply, ProjectDiagnosticReply, RenameReply, ServerHandle,
-    SignatureReply, SymbolRequester,
+    IntentionReply, NavigationReply, PrepareRenameReply, ProjectDiagnosticReply, RenameReply,
+    ResolveReply, ServerHandle, SignatureReply, SymbolRequester,
 };
 use crate::rename::TextRange;
 
@@ -196,6 +197,21 @@ impl ServerSet {
     ) -> Option<FormatReply> {
         let handle = self.for_path(&path)?;
         Some(handle.format(path, range, options))
+    }
+
+    /// Asks the server of the file for every context action on `range`; `None` if no server
+    /// handles the file.
+    #[must_use]
+    pub fn intentions(&self, path: PathBuf, range: TextRange) -> Option<IntentionReply> {
+        let handle = self.for_path(&path)?;
+        Some(handle.intentions(path, range))
+    }
+
+    /// Asks the server of the file for the changes of an action that came without them.
+    #[must_use]
+    pub fn resolve_intention(&self, path: &Path, action: Value) -> Option<ResolveReply> {
+        let handle = self.for_path(path)?;
+        Some(handle.resolve_intention(action))
     }
 
     /// Asks the server of the file for its code actions of one kind on `range`; `None` if no

@@ -42,6 +42,7 @@ mod git_status;
 mod git_tabs;
 mod groups;
 mod intelligence;
+mod intentions;
 mod menu_bar;
 mod merge_dialog;
 mod new_element;
@@ -325,6 +326,8 @@ pub struct MainWindow {
     busy_message: Option<u64>,
     /// The declarations offered by the open chooser popup; empty for other popups.
     declaration_targets: Vec<Location>,
+    /// The open `Alt+Enter` list of context actions.
+    intentions: Option<intentions::IntentionList>,
     /// The declarations shown in the chooser, in list order.
     popup_choices: Vec<Location>,
     /// A message in the status bar and the number that identifies it.
@@ -661,6 +664,7 @@ impl MainWindow {
             waiting_nav: None,
             busy_message: None,
             declaration_targets: Vec::new(),
+            intentions: None,
             popup_choices: Vec::new(),
             message: None,
             message_seq: 0,
@@ -944,6 +948,7 @@ impl MainWindow {
         self.everywhere = None;
         self.place_popup = None;
         self.declaration_targets.clear();
+        self.intentions = None;
         self.popup_choices.clear();
         self.search_seq += 1;
         self.sync_focus(window, cx);
@@ -957,6 +962,10 @@ impl MainWindow {
         }
         if self.place_popup.is_some() {
             self.confirm_place_popup(index, window, cx);
+            return;
+        }
+        if self.intentions.is_some() {
+            self.confirm_intention(index, window, cx);
             return;
         }
         if !self.declaration_targets.is_empty() {
@@ -1005,6 +1014,10 @@ impl MainWindow {
         }
         if self.place_popup.is_some() {
             self.refresh_place_popup(cx);
+            return;
+        }
+        if self.intentions.is_some() {
+            self.refresh_intention_popup(cx);
             return;
         }
         if !self.declaration_targets.is_empty() {
@@ -1942,6 +1955,9 @@ impl MainWindow {
                 "QuickJavaDoc" => self.show_quick_documentation(cx),
                 "ParameterInfo" => self.show_parameter_info(cx),
                 "OptimizeImports" => self.optimize_imports(window, cx),
+                "ShowIntentionActions" => self.show_context_actions(window, cx),
+                "ExtractMethod" => self.extract_method(window, cx),
+                "IntroduceVariable" => self.introduce_variable(window, cx),
                 "GotoNextError" => self.go_to_problem(true, cx),
                 "GotoPreviousError" => self.go_to_problem(false, cx),
                 "GotoClass" => {

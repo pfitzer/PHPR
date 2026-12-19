@@ -21,10 +21,11 @@ use crate::diagnostics::{
 };
 use crate::error::LspError;
 use crate::format::{
-    CodeAction, FormatOptions, code_action_params, formatting_params, parse_code_actions,
-    parse_formatting, range_formatting_params,
+    CodeAction, FormatOptions, code_action_params, formatting_params, parse_formatting,
+    range_formatting_params,
 };
 use crate::hover::{Hover, SignatureHelp, parse_hover, parse_signature_help};
+use crate::intentions::{Intention, intention_params, parse_intentions, parse_resolved};
 use crate::navigation::{
     Highlight, Location, parse_highlights, parse_locations, position_params, references_params,
 };
@@ -541,8 +542,70 @@ impl LanguageServer {
                 "textDocument/codeAction",
                 code_action_params(&uri, range, kind),
             )?
+            .wait_while(timeout, &keep_waiting)?;
+        // Actions that come without their changes (the client announces `resolveSupport`) are
+        // resolved here; the ones that cannot be are left out.
+        let mut actions = Vec::new();
+        for intention in parse_intentions(&answer, |uri| paths.path(uri)) {
+            let edit = match (intention.edit, intention.unresolved) {
+                (Some(edit), _) => edit,
+                (None, Some(raw)) => match self.resolve_intention(&raw, timeout, &keep_waiting)? {
+                    Some(edit) => edit,
+                    None => continue,
+                },
+                (None, None) => continue,
+            };
+            actions.push(CodeAction {
+                title: intention.title,
+                edit,
+            });
+        }
+        Ok(actions)
+    }
+
+    /// Every context action on `range` of the document at `path`: quick fixes and refactorings.
+    /// Empty if the server has none.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn intentions(
+        &mut self,
+        path: &Path,
+        range: TextRange,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Vec<Intention>, LspError> {
+        let paths = self.paths.clone();
+        let Some(uri) = paths.uri(path) else {
+            return Ok(Vec::new());
+        };
+        let (client, _) = self.ensure_running()?;
+        if !client.capabilities().code_action {
+            return Ok(Vec::new());
+        }
+        let answer = client
+            .request("textDocument/codeAction", intention_params(&uri, range))?
             .wait_while(timeout, keep_waiting)?;
-        Ok(parse_code_actions(&answer, |uri| paths.path(uri)))
+        Ok(parse_intentions(&answer, |uri| paths.path(uri)))
+    }
+
+    /// The changes of an action that came without them (`codeAction/resolve`); `None` if the
+    /// server has none.
+    ///
+    /// # Errors
+    /// As [`definition`](Self::definition).
+    pub fn resolve_intention(
+        &mut self,
+        action: &serde_json::Value,
+        timeout: Duration,
+        keep_waiting: impl Fn() -> bool,
+    ) -> Result<Option<WorkspaceEdit>, LspError> {
+        let paths = self.paths.clone();
+        let (client, _) = self.ensure_running()?;
+        let answer = client
+            .request("codeAction/resolve", action.clone())?
+            .wait_while(timeout, keep_waiting)?;
+        Ok(parse_resolved(&answer, |uri| paths.path(uri)))
     }
 
     /// The documentation of the symbol at a position; `None` if the server has none.
