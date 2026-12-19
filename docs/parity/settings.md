@@ -82,7 +82,7 @@ from a file of the project: a cloned repository must not choose a program PHPR s
   Compose`, `Vagrant`, `WSL` and `DDEV`. `Docker Compose` has `Server` (with `New...`),
   `Configuration files`, `Service`, `Environment variables` and `PHP interpreter path` (`php`).
 - `Open File or Project` has the tabs `Local`, `WSL` and `Docker`; the Docker tab lists the
-  containers and uses paths like `\docker.ij\<container id>@\`.
+  containers and uses paths like `\\docker.ij\<container id>@\`.
 - Deviation (intentional, for now): PHPR has one interpreter per project and chooses its place
   (`This system`, `Compose service`, `Container`, `Image`) on the `PHP` page. The list of named
   interpreters, the type dialog, `Configuration files`, `Environment variables` and the interpreter
