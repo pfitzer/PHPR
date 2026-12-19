@@ -65,7 +65,9 @@ const DETECTED_PREFIX: &str = "PHPR.DataSource.Detected";
 pub(super) const DETECTED_ENTRIES: usize = 10;
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 11] = [
+const DATABASE_ACTIONS: [&str; 13] = [
+    "PHPR.DataSource.Truncate",
+    "RenameElement",
     "PHPR.DataSource.ShowDdl",
     "PHPR.DataSource.CopyDdl",
     "PHPR.DataSource.OpenConsole",
@@ -157,8 +159,8 @@ enum ContextTarget {
         id: String,
         /// The name of the row.
         name: String,
-        /// The schema, name and kind (view) if the row is a table or a view.
-        table: Option<(String, String, bool)>,
+        /// The object the row is, if it is a table, a view, a column or an index.
+        object: Option<phpr_db::Object>,
     },
 }
 
@@ -535,7 +537,9 @@ fn data_source_menu() -> MainMenu {
 }
 
 /// The menu of a schema, table, column, key or index.
-fn data_source_node_menu(table: bool) -> MainMenu {
+fn data_source_node_menu(object: Option<&phpr_db::Object>, can_rename: bool) -> MainMenu {
+    use phpr_db::Object;
+    let table = matches!(object, Some(Object::Table { .. } | Object::View { .. }));
     let mut items = Vec::new();
     if table {
         items.push(action("PHPR.DataSource.OpenTable"));
@@ -552,8 +556,24 @@ fn data_source_node_menu(table: bool) -> MainMenu {
         items.push(MenuItem::Separator);
     }
     items.push(action("PHPR.DataSource.Refresh"));
+    if object.is_some() && can_rename {
+        items.push(action("RenameElement"));
+    }
+    if matches!(object, Some(Object::Table { .. })) {
+        items.push(MenuItem::Separator);
+        items.push(submenu(
+            "DataSourceObjectActions",
+            "Object Actions",
+            'O',
+            vec![action("PHPR.DataSource.Truncate")],
+        ));
+    }
     items.push(MenuItem::Separator);
     items.push(action("$Copy"));
+    if object.is_some() {
+        items.push(MenuItem::Separator);
+        items.push(action("$Delete"));
+    }
     MainMenu {
         menus: vec![Menu {
             id: "DatabaseViewPopupMenu.Node".to_owned(),
@@ -883,20 +903,31 @@ impl MainWindow {
         &mut self,
         id: &str,
         name: Option<String>,
-        table: Option<(String, String, bool)>,
+        object: Option<phpr_db::Object>,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
         self.navigator.close_all();
+        let delete_text = if name.is_some() {
+            "Drop..."
+        } else {
+            "Remove Data Source"
+        };
         let (menu, target) = match name {
-            Some(name) => (
-                data_source_node_menu(table.is_some()),
-                ContextTarget::DataSourceNode {
-                    id: id.to_owned(),
-                    name,
-                    table,
-                },
-            ),
+            Some(name) => {
+                let can_rename = match (&object, self.data_source_kind(id, cx)) {
+                    (Some(object), Some(kind)) => phpr_db::can_rename(kind, object),
+                    _ => false,
+                };
+                (
+                    data_source_node_menu(object.as_ref(), can_rename),
+                    ContextTarget::DataSourceNode {
+                        id: id.to_owned(),
+                        name,
+                        object,
+                    },
+                )
+            }
             None => (data_source_menu(), ContextTarget::DataSource(id.to_owned())),
         };
         let mut navigator = MenuNavigator::new();
@@ -908,7 +939,10 @@ impl MainWindow {
             target,
             named: Vec::new(),
             unavailable: Vec::new(),
-            texts: vec![(ActionId::new("$Delete"), "Remove Data Source")],
+            texts: vec![
+                (ActionId::new("$Delete"), delete_text),
+                (ActionId::new("RenameElement"), "Rename..."),
+            ],
         });
         cx.notify();
     }
@@ -1312,7 +1346,17 @@ impl MainWindow {
                 cx.notify();
                 return;
             }
-            ContextTarget::DataSourceNode { id, name, table } => {
+            ContextTarget::DataSourceNode { id, name, object } => {
+                use crate::database_view::StructureAction;
+                let table = match &object {
+                    Some(phpr_db::Object::Table { schema, table }) => {
+                        Some((schema.clone(), table.clone(), false))
+                    }
+                    Some(phpr_db::Object::View { schema, view }) => {
+                        Some((schema.clone(), view.clone(), true))
+                    }
+                    _ => None,
+                };
                 match action.as_str() {
                     "PHPR.DataSource.OpenTable" => {
                         if let Some((schema, table, is_view)) = table {
@@ -1323,6 +1367,16 @@ impl MainWindow {
                         if let Some((schema, table, is_view)) = table {
                             let copy = action.as_str() == "PHPR.DataSource.CopyDdl";
                             self.show_ddl(&id, &schema, &table, is_view, copy, cx);
+                        }
+                    }
+                    "RenameElement" | "PHPR.DataSource.Truncate" | "$Delete" => {
+                        if let Some(object) = object {
+                            let structure = match action.as_str() {
+                                "RenameElement" => StructureAction::Rename,
+                                "PHPR.DataSource.Truncate" => StructureAction::Truncate,
+                                _ => StructureAction::Drop,
+                            };
+                            self.open_structure_dialog(&id, structure, object, cx);
                         }
                     }
                     "PHPR.DataSource.Refresh" => {

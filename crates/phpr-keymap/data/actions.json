@@ -2887,6 +2887,12 @@
       "description": "Copy the CREATE statement of the selected table or view (PhpStorm: SQL Scripts)"
     },
     {
+      "id": "PHPR.DataSource.Truncate",
+      "group": "Database",
+      "text": "Truncate...",
+      "description": "Remove all rows of the selected table (PhpStorm: Object Actions | Truncate)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

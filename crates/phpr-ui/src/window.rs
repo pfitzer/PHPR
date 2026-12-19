@@ -63,6 +63,7 @@ mod rollback_dialog;
 mod run_config_dialog;
 mod run_widget;
 mod running;
+mod structure_dialog;
 mod table_editor;
 use running::composer_command;
 mod search;
@@ -269,6 +270,8 @@ pub struct MainWindow {
     /// The DDL of a table or view.
     ddl_dialog: Option<ddl_dialog::DdlDialog>,
     ddl_generation: u64,
+    /// `Drop...`, `Truncate...` or `Rename...` of an object of the Database tool window.
+    structure_dialog: Option<structure_dialog::StructureDialog>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
@@ -562,13 +565,18 @@ impl MainWindow {
                 DatabaseEvent::Menu {
                     id,
                     name,
-                    table,
+                    object,
                     position,
                 } => {
-                    this.open_data_source_row_menu(id, name.clone(), table.clone(), *position, cx);
+                    this.open_data_source_row_menu(id, name.clone(), object.clone(), *position, cx);
                 }
                 DatabaseEvent::Load(request) => this.load_schema(request.clone(), cx),
                 DatabaseEvent::OpenConsole(source) => this.open_console(source, window, cx),
+                DatabaseEvent::Structure {
+                    source,
+                    action,
+                    object,
+                } => this.open_structure_dialog(source, *action, object.clone(), cx),
                 DatabaseEvent::Ddl {
                     source,
                     schema,
@@ -682,6 +690,7 @@ impl MainWindow {
             detected_databases: Vec::new(),
             ddl_dialog: None,
             ddl_generation: 0,
+            structure_dialog: None,
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -1656,6 +1665,7 @@ impl MainWindow {
             || self.worktree_dialog.is_some()
             || self.data_source_dialog.is_some()
             || self.ddl_dialog.is_some()
+            || self.structure_dialog.is_some()
             || self.new_project_dialog.is_some()
             || self.new_element.is_some()
             || self.delete_dialog.is_some()
@@ -1940,6 +1950,7 @@ impl MainWindow {
                 || self.worktree_dialog.is_some()
                 || self.data_source_dialog.is_some()
                 || self.ddl_dialog.is_some()
+                || self.structure_dialog.is_some()
                 || self.new_project_dialog.is_some()
                 || self.delete_dialog.is_some()
                 || self.file_op_dialog.is_some()
@@ -2833,6 +2844,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.structure_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.new_project_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -3050,7 +3065,10 @@ impl Render for MainWindow {
         if self.worktree_dialog.is_some() {
             root = root.key_context(WORKTREE_CONTEXT);
         }
-        if self.data_source_dialog.is_some() || self.ddl_dialog.is_some() {
+        if self.data_source_dialog.is_some()
+            || self.ddl_dialog.is_some()
+            || self.structure_dialog.is_some()
+        {
             root = root.key_context(DATA_SOURCE_CONTEXT);
         }
         if self.new_project_dialog.is_some() {
@@ -3074,6 +3092,7 @@ impl Render for MainWindow {
             .children(self.worktree_overlay(cx))
             .children(self.data_source_overlay(cx))
             .children(self.ddl_overlay(cx))
+            .children(self.structure_overlay(cx))
             .children(self.new_project_overlay(cx))
             .children(self.new_element_overlay(cx))
             .children(self.context_menu_overlay(cx))
