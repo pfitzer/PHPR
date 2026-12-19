@@ -278,7 +278,7 @@ impl SettingsDialog {
 ///
 /// # Errors
 /// The message for a file that a project in WSL cannot use: one outside its distribution.
-fn chosen_executable(chosen: &Path, project: Option<&Path>) -> Result<String, String> {
+pub(super) fn chosen_executable(chosen: &Path, project: Option<&Path>) -> Result<String, String> {
     if let Some(Location::Wsl(wsl)) = project.map(Location::of) {
         return wsl.to_linux(chosen).ok_or_else(|| {
             format!(

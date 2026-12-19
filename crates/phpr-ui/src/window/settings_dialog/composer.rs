@@ -96,6 +96,15 @@ impl Control {
             Control::Phar => "composer-phar",
         }
     }
+
+    /// The id of the browse button behind a path field.
+    fn browse_id(self) -> &'static str {
+        match self {
+            Control::ComposerJson => "composer-json-browse",
+            Control::Executable => "composer-executable-browse",
+            _ => "composer-phar-browse",
+        }
+    }
 }
 
 /// The Composer settings as they are being edited.
@@ -191,6 +200,23 @@ impl ComposerForm {
         }
     }
 
+    /// Whether the path field of `control` is used by the way Composer starts now: the executable
+    /// with `'composer' executable`, the phar with `composer.phar`.
+    fn path_in_use(&self, control: Control) -> bool {
+        match control {
+            Control::Executable => self.settings.execution == ComposerExecution::Executable,
+            Control::Phar => self.settings.execution == ComposerExecution::Phar,
+            _ => true,
+        }
+    }
+
+    /// Replaces the text of a path field.
+    pub(in crate::window) fn set_text(&mut self, control: Control, text: &str) {
+        if let Some(field) = self.texts.get_mut(&control) {
+            *field = TextField::with_text(text);
+        }
+    }
+
     fn field(&self, control: Control) -> Option<&TextField> {
         self.texts.get(&control)
     }
@@ -232,6 +258,21 @@ impl ComposerForm {
         if let Some(field) = self.texts.get_mut(&control) {
             *field = TextField::with_text(text);
         }
+    }
+
+    /// The text of a path field, for tests.
+    #[cfg(test)]
+    pub(in crate::window) fn text_of(&self, control: Control) -> String {
+        self.texts
+            .get(&control)
+            .map(TextField::text)
+            .unwrap_or_default()
+    }
+
+    /// Whether the browse button of a path is usable now, for tests.
+    #[cfg(test)]
+    pub(in crate::window) fn browse_enabled(&self, control: Control) -> bool {
+        self.path_in_use(control)
     }
 
     /// Toggles a check box, for tests.
@@ -311,6 +352,8 @@ impl MainWindow {
                 .into_any_element();
         };
         let current = (dialog.focus == Focus::Page).then(|| form.current());
+        // The paths of a project that runs Composer in a container are paths in it.
+        let in_container = dialog.docker.has_container();
         let border = |active: bool| {
             color(if active {
                 ui.tab_selected_underline
@@ -370,6 +413,19 @@ impl MainWindow {
                             .child(SharedString::from(label)),
                     )
                     .child(self.composer_input(control, form, active, cx))
+                    .child(
+                        self.settings_button(
+                            control.browse_id(),
+                            "...",
+                            false,
+                            !in_container && form.path_in_use(control),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| {
+                                this.browse_composer_path(control, window, cx);
+                            },
+                        )),
+                    )
                     .into_any_element(),
                 Kind::Choice => div()
                     .flex()
@@ -429,10 +485,78 @@ impl MainWindow {
             };
             page = page.child(row);
         }
+        if in_container {
+            page = page.child(div().text_color(muted).child(
+                "The project runs in a container: type the paths inside it. The file chooser shows this system only.",
+            ));
+        }
         page.child(div().text_color(muted).child(
             "Empty paths: composer.json of the project, composer.phar of the project or `composer` as the terminal finds it. Takes effect when Composer runs.",
         ))
         .into_any_element()
+    }
+
+    /// The button behind a path: the file chooser of the system; the file goes into the field.
+    /// For a project in WSL the path of the program is the one in the distribution.
+    fn browse_composer_path(
+        &mut self,
+        control: Control,
+        window: &mut gpui_kit::gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_dialog.is_none() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(gpui_kit::gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = match paths.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(err)) => {
+                    tracing::error!(%err, "the file dialog failed");
+                    None
+                }
+            };
+            if let Some(path) = chosen {
+                this.update(cx, |this, cx| this.set_composer_path(control, &path, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Puts a file of the chooser into a path field of the page. The `composer.json` stays a path
+    /// of this system (PHPR reads it); a program is the path where it runs.
+    pub(in crate::window) fn set_composer_path(
+        &mut self,
+        control: Control,
+        chosen: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let text = if control == Control::ComposerJson {
+            Ok(chosen.to_string_lossy().into_owned())
+        } else {
+            super::chosen_executable(chosen, dialog.project.as_deref())
+        };
+        dialog.focus = Focus::Page;
+        match text {
+            Ok(text) => {
+                if let Some(form) = &mut dialog.composer {
+                    form.set_text(control, &text);
+                    form.focus(control);
+                }
+            }
+            Err(message) => self.show_message(message, cx),
+        }
+        cx.notify();
     }
 
     /// `Open In Editor`: keeps what is set, closes the dialog and opens the `composer.json`.
