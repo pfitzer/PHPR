@@ -57,7 +57,8 @@ const CHANGES_ACTIONS: [&str; 10] = [
 ];
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 7] = [
+const DATABASE_ACTIONS: [&str; 8] = [
+    "PHPR.DataSource.OpenTable",
     "PHPR.DataSource.Refresh",
     "$Copy",
     "PHPR.DataSource.MariaDb",
@@ -145,6 +146,8 @@ enum ContextTarget {
         id: String,
         /// The name of the row.
         name: String,
+        /// The schema, name and kind (view) if the row is a table or a view.
+        table: Option<(String, String, bool)>,
     },
 }
 
@@ -506,17 +509,21 @@ fn data_source_menu() -> MainMenu {
 }
 
 /// The menu of a schema, table, column, key or index.
-fn data_source_node_menu() -> MainMenu {
+fn data_source_node_menu(table: bool) -> MainMenu {
+    let mut items = Vec::new();
+    if table {
+        items.push(action("PHPR.DataSource.OpenTable"));
+        items.push(MenuItem::Separator);
+    }
+    items.push(action("PHPR.DataSource.Refresh"));
+    items.push(MenuItem::Separator);
+    items.push(action("$Copy"));
     MainMenu {
         menus: vec![Menu {
             id: "DatabaseViewPopupMenu.Node".to_owned(),
             text: String::new(),
             mnemonic: None,
-            items: vec![
-                action("PHPR.DataSource.Refresh"),
-                MenuItem::Separator,
-                action("$Copy"),
-            ],
+            items,
         }],
     }
 }
@@ -829,16 +836,18 @@ impl MainWindow {
         &mut self,
         id: &str,
         name: Option<String>,
+        table: Option<(String, String, bool)>,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
         self.navigator.close_all();
         let (menu, target) = match name {
             Some(name) => (
-                data_source_node_menu(),
+                data_source_node_menu(table.is_some()),
                 ContextTarget::DataSourceNode {
                     id: id.to_owned(),
                     name,
+                    table,
                 },
             ),
             None => (data_source_menu(), ContextTarget::DataSource(id.to_owned())),
@@ -1245,8 +1254,13 @@ impl MainWindow {
                 cx.notify();
                 return;
             }
-            ContextTarget::DataSourceNode { id, name } => {
+            ContextTarget::DataSourceNode { id, name, table } => {
                 match action.as_str() {
+                    "PHPR.DataSource.OpenTable" => {
+                        if let Some((schema, table, is_view)) = table {
+                            self.open_table(&id, &schema, &table, is_view, window, cx);
+                        }
+                    }
                     "PHPR.DataSource.Refresh" => {
                         self.database.update(cx, |view, cx| view.refresh(&id, cx))
                     }

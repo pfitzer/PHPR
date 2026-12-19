@@ -60,6 +60,7 @@ mod rollback_dialog;
 mod run_config_dialog;
 mod run_widget;
 mod running;
+mod table_editor;
 use running::composer_command;
 mod search;
 mod search_everywhere;
@@ -108,6 +109,7 @@ use crate::run_view::{RunView, RunViewEvent};
 use crate::search_bar::SearchBar;
 use crate::session::Session;
 use crate::shortcuts::{Focus, Shortcuts};
+use crate::table_view::TableView;
 use crate::tabs::CloseSet;
 use crate::theme::{Color, Theme, ThemeKind};
 use crate::tool_window::{self, Anchor, ToolWindowViews, ToolWindows};
@@ -253,6 +255,8 @@ pub struct MainWindow {
     commit: Entity<CommitView>,
     /// The open diff; it takes the place of the editor.
     diff: Option<Entity<DiffView>>,
+    /// The table editor of the Database tool window; it stands in for the editor area.
+    table: Option<Entity<TableView>>,
     /// The results of the last project-wide search.
     find_view: Entity<FindView>,
     debug_view: Entity<DebugView>,
@@ -539,10 +543,21 @@ impl MainWindow {
                 DatabaseEvent::Add(position) => this.open_data_source_menu(*position, cx),
                 DatabaseEvent::Edit(id) => this.edit_data_source(id, window, cx),
                 DatabaseEvent::Remove(id) => this.remove_data_source(id, cx),
-                DatabaseEvent::Menu { id, name, position } => {
-                    this.open_data_source_row_menu(id, name.clone(), *position, cx);
+                DatabaseEvent::Menu {
+                    id,
+                    name,
+                    table,
+                    position,
+                } => {
+                    this.open_data_source_row_menu(id, name.clone(), table.clone(), *position, cx);
                 }
                 DatabaseEvent::Load(request) => this.load_schema(request.clone(), cx),
+                DatabaseEvent::OpenTable {
+                    source,
+                    schema,
+                    table,
+                    is_view,
+                } => this.open_table(source, schema, table, *is_view, window, cx),
             },
         )
         .detach();
@@ -638,6 +653,7 @@ impl MainWindow {
             debug_view,
             commit,
             diff: None,
+            table: None,
             console,
             console_view,
             terminals: terminal_tabs::TerminalTabs::default(),
@@ -1209,6 +1225,7 @@ impl MainWindow {
         self.refresh_data_sources(cx);
         // A shell of the previous project ends; a visible terminal starts again in the new one.
         self.diff = None;
+        self.table = None;
         self.close_all_terminals(cx);
         self.sync_terminal(window, cx);
         self.session.add_recent_project(&root);
@@ -1659,7 +1676,15 @@ impl MainWindow {
             window.defer(cx, move |window, cx| window.focus(&target, cx));
             return;
         }
-        // The diff stands in for the editor.
+        // The table editor and the diff stand in for the editor.
+        if self.tool_windows.active().is_none()
+            && let Some(table) = &self.table
+        {
+            self.shortcuts.set_focus(Focus::ToolWindow);
+            let target = table.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+            return;
+        }
         if self.tool_windows.active().is_none()
             && let Some(diff) = &self.diff
         {
@@ -2411,6 +2436,7 @@ impl MainWindow {
         )
         .detach();
         self.diff = Some(diff);
+        self.table = None;
         self.change_tool_windows(window, cx, ToolWindows::deactivate);
     }
 
@@ -2639,13 +2665,18 @@ impl Render for MainWindow {
                     }
                 }),
             )
-            .child(match &self.diff {
-                Some(diff) => div()
+            .child(match (&self.table, &self.diff) {
+                (Some(table), _) => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(table.clone())
+                    .into_any_element(),
+                (None, Some(diff)) => div()
                     .flex_1()
                     .min_h(px(0.0))
                     .child(diff.clone())
                     .into_any_element(),
-                None => self.editor_area(cx).into_any_element(),
+                (None, None) => self.editor_area(cx).into_any_element(),
             });
         let mut upper = div().flex().flex_row().flex_1().min_h(px(0.0));
         if let Some(panel) = self.tool_window_panel(Anchor::Left, window, cx) {

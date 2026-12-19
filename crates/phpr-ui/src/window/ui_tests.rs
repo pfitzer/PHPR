@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::Context as ViewContext;
+use gpui_kit::gpui::Entity as ViewEntity;
 use gpui_kit::gpui::{
     AppContext as _, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels,
     Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size,
@@ -4802,6 +4803,16 @@ fn the_database_tree_loads_lazily_down_to_columns_keys_and_indexes(cx: &mut Test
         Some("orders".to_owned())
     );
 
+    // `Enter` on a table opens it in the table editor, in place of the editor area.
+    act(&mut ui, &|v, cx| {
+        v.select_label("orders", cx);
+        v.enter_selected(cx);
+    });
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.table.is_some()));
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.close_table(w, cx)));
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.table.is_none()));
+
     // A refresh reads everything that is open again and shows a table that is new.
     rusqlite::Connection::open(&file)
         .unwrap()
@@ -4822,6 +4833,210 @@ fn the_database_tree_loads_lazily_down_to_columns_keys_and_indexes(cx: &mut Test
         rows.len() == 2 && rows[1].trim() != "Loading\u{2026}"
     });
     assert!(!visible(&ui)[1].contains("main"));
+}
+
+#[gpui_kit::test]
+fn a_table_opens_pages_sorts_filters_and_writes_its_changes_in_one_transaction(
+    cx: &mut TestAppContext,
+) {
+    use crate::table_view::TableView;
+    let mut ui = Ui::start(cx, "table editor", "<?php\n", Settings::default(), true);
+    let window = ui.window.clone();
+    let database = ui.window.read_with(&ui.cx, |w, _| w.database.clone());
+    let file = ui.dir.join("people.sqlite");
+    {
+        let connection = rusqlite::Connection::open(&file).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER);
+                 CREATE TABLE log (msg TEXT);
+                 CREATE VIEW names AS SELECT name FROM person;
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1100)
+                 INSERT INTO person SELECT i, printf('Person %04d', i), NULL FROM n;",
+            )
+            .unwrap();
+    }
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::Sqlite, w, cx);
+            if let Some(dialog) = &mut this.data_source_dialog {
+                dialog.set("name", "People");
+                dialog.set("database", &file.to_string_lossy());
+            }
+            this.save_data_source(w, cx);
+        });
+    });
+    let id = database
+        .read_with(&ui.cx, |v, _| v.selected().map(str::to_owned))
+        .unwrap();
+    let open = |ui: &mut Ui, table: &str, is_view: bool| {
+        let (id, table) = (id.clone(), table.to_owned());
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| {
+                this.open_table(&id, "main", &table, is_view, w, cx)
+            });
+        });
+    };
+    let editor = |ui: &Ui| -> ViewEntity<TableView> {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.table.clone())
+            .expect("the table editor is open")
+    };
+    let act = |ui: &mut Ui, action: &str| {
+        let view = editor(ui);
+        ui.cx
+            .update(|_, cx| view.update(cx, |v, cx| v.act(action, cx)));
+    };
+    let shown = |ui: &Ui, row: usize, column: usize| {
+        editor(ui).read_with(&ui.cx, |v, _| v.shown(row, column))
+    };
+    let ready = |ui: &Ui| editor(ui).read_with(&ui.cx, |v, _| v.is_ready());
+
+    open(&mut ui, "person", false);
+    ui.wait("the first page and the count", |ui| {
+        ready(ui) && editor(ui).read_with(&ui.cx, |v, _| v.total()) == Some(1100)
+    });
+    assert!(editor(&ui).read_with(&ui.cx, |v, _| v.is_editable()));
+    assert_eq!(
+        editor(&ui).read_with(&ui.cx, |v, _| v.column_names()),
+        ["id", "name", "age"]
+    );
+    assert_eq!(editor(&ui).read_with(&ui.cx, |v, _| v.shown_rows()), 500);
+    assert_eq!(shown(&ui, 0, 1), "Person 0001");
+    assert_eq!(shown(&ui, 0, 2), "NULL");
+
+    // Paging.
+    act(&mut ui, "next");
+    ui.wait("the next page", |ui| ready(ui) && shown(ui, 0, 0) == "501");
+    let view = editor(&ui);
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.go_to_for_test(1000, cx)));
+    ui.wait("the last page", |ui| {
+        ready(ui) && editor(ui).read_with(&ui.cx, |v, _| v.shown_rows()) == 100
+    });
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.go_to_for_test(0, cx)));
+    ui.wait("the first page", |ui| ready(ui) && shown(ui, 0, 0) == "1");
+
+    // Sorting: ascending, then descending, then as stored.
+    act(&mut ui, "sort:name");
+    act(&mut ui, "sort:name");
+    ui.wait("the descending order", |ui| {
+        ready(ui) && shown(ui, 0, 1) == "Person 1100"
+    });
+    act(&mut ui, "sort:name");
+    ui.wait("the stored order", |ui| {
+        ready(ui) && shown(ui, 0, 1) == "Person 0001"
+    });
+
+    // The filter changes the rows and the count.
+    let view = editor(&ui);
+    view.update(&mut ui.cx, |v, _| v.set_filter("id <= 3"));
+    act(&mut ui, "apply-filter");
+    ui.wait("the filtered rows", |ui| {
+        ready(ui)
+            && editor(ui).read_with(&ui.cx, |v, _| (v.shown_rows(), v.total())) == (3, Some(3))
+    });
+
+    // A filter that is not SQL shows the database's message and keeps the page.
+    view.update(&mut ui.cx, |v, _| v.set_filter("id <="));
+    act(&mut ui, "apply-filter");
+    ui.wait("the filter error", |ui| {
+        editor(ui)
+            .read_with(&ui.cx, |v, _| v.status_line_text())
+            .contains("syntax error")
+    });
+    assert_eq!(shown(&ui, 0, 0), "1");
+    view.update(&mut ui.cx, |v, _| v.set_filter("id <= 3"));
+    act(&mut ui, "apply-filter");
+    ui.wait("the valid filter", |ui| {
+        ready(ui)
+            && editor(ui)
+                .read_with(&ui.cx, |v, _| v.status_line_text())
+                .is_empty()
+    });
+
+    // Edit, add and delete, then submit: one transaction.
+    let view = editor(&ui);
+    ui.cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.select_cell(0, 1, cx);
+            v.type_into_cell("Edited", cx);
+            v.act("add", cx);
+            v.select_cell(3, 0, cx);
+            v.type_into_cell("5000", cx);
+            v.select_cell(3, 1, cx);
+            v.type_into_cell("Added", cx);
+            v.select_cell(1, 0, cx);
+            v.act("delete", cx);
+        });
+    });
+    assert_eq!(shown(&ui, 0, 1), "Edited");
+    assert_eq!(shown(&ui, 3, 2), "<default>");
+    // Paging, sorting and reloading wait for `Submit` or `Revert`.
+    act(&mut ui, "reload");
+    assert!(
+        editor(&ui)
+            .read_with(&ui.cx, |v, _| v.status_text().map(str::to_owned))
+            .is_some_and(|text| text.contains("Submit or revert"))
+    );
+    act(&mut ui, "close");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.table.is_some()));
+    act(&mut ui, "submit");
+    ui.wait("the written rows", |ui| {
+        ready(ui)
+            && editor(ui)
+                .read_with(&ui.cx, |v, _| v.status_text().map(str::to_owned))
+                .is_some_and(|text| text == "3 rows written")
+            && editor(ui).read_with(&ui.cx, |v, _| v.total()) == Some(2)
+    });
+    assert_eq!(shown(&ui, 0, 1), "Edited");
+    assert_eq!(shown(&ui, 1, 0), "3");
+    let check = rusqlite::Connection::open(&file).unwrap();
+    let added: String = check
+        .query_row("SELECT name FROM person WHERE id = 5000", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(added, "Added");
+
+    // A change the database refuses writes nothing and stays to be corrected.
+    ui.cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.select_cell(1, 1, cx);
+            v.type_into_cell("Fine", cx);
+            v.select_cell(0, 1, cx);
+            v.act("null", cx);
+        });
+    });
+    act(&mut ui, "submit");
+    ui.wait("the refusal", |ui| {
+        editor(ui)
+            .read_with(&ui.cx, |v, _| v.status_text().map(str::to_owned))
+            .is_some_and(|text| text.starts_with("Nothing was written"))
+    });
+    let name: String = check
+        .query_row("SELECT name FROM person WHERE id = 3", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        name, "Person 0003",
+        "the valid change was not written either"
+    );
+    act(&mut ui, "revert");
+    assert_eq!(shown(&ui, 0, 1), "Edited");
+    assert_eq!(shown(&ui, 1, 1), "Person 0003");
+    act(&mut ui, "close");
+    assert!(ui.window.read_with(&ui.cx, |w, _| w.table.is_none()));
+
+    // A table without a primary key and a view are read-only.
+    for (table, is_view) in [("log", false), ("names", true)] {
+        open(&mut ui, table, is_view);
+        ui.wait("the page", |ui| ready(ui));
+        ui.cx.run_until_parked();
+        assert!(
+            !editor(&ui).read_with(&ui.cx, |v, _| v.is_editable()),
+            "{table}"
+        );
+        act(&mut ui, "close");
+    }
 }
 
 #[gpui_kit::test]

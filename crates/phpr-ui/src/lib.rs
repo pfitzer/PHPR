@@ -43,6 +43,7 @@ mod session;
 mod shortcuts;
 mod shutdown;
 mod stash_view;
+mod table_view;
 mod tabs;
 mod terminal_links;
 mod terminal_view;
