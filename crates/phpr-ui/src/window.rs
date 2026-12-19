@@ -49,6 +49,7 @@ mod paste_history;
 mod places;
 mod problems;
 mod push_dialog;
+mod quality_tools;
 mod quick_doc;
 mod recent_menu;
 mod reformat;
@@ -256,6 +257,8 @@ pub struct MainWindow {
     last_test_run: Option<running::TestRun>,
     /// The bar above `composer.json`.
     composer_bar: composer_bar::ComposerBar,
+    /// The runs of PHPStan and PHP_CodeSniffer.
+    quality: quality_tools::QualityState,
     /// The output of the script that runs or ran last.
     run_view: Entity<RunView>,
     /// The message of the problem under the mouse.
@@ -616,6 +619,7 @@ impl MainWindow {
             run_view,
             last_test_run: None,
             composer_bar: composer_bar::ComposerBar::default(),
+            quality: quality_tools::QualityState::default(),
             problem_tooltip: None,
             quick_doc: None,
             param_hint: None,
@@ -1368,7 +1372,17 @@ impl MainWindow {
                     this.show_documentation_on_hover(editor, *line, *character, *at, cx);
                 }
                 EditorViewEvent::DocHoverEnded => this.end_documentation_hover(cx),
-                EditorViewEvent::TextEdited => this.follow_parameter_info(editor, true, cx),
+                EditorViewEvent::Saved => {
+                    if let Some(path) = editor.read(cx).path().map(Path::to_owned) {
+                        this.schedule_quality(&path, quality_tools::Trigger::Save, cx);
+                    }
+                }
+                EditorViewEvent::TextEdited => {
+                    if let Some(path) = editor.read(cx).path().map(Path::to_owned) {
+                        this.schedule_quality(&path, quality_tools::Trigger::Edit, cx);
+                    }
+                    this.follow_parameter_info(editor, true, cx);
+                }
                 EditorViewEvent::CaretMoved => this.follow_parameter_info(editor, false, cx),
                 EditorViewEvent::DocDismissed => this.hide_doc_popups(cx),
                 EditorViewEvent::ValueHoverEnded => {
@@ -1381,6 +1395,9 @@ impl MainWindow {
         )
         .detach();
         self.sync_open(&editor, cx);
+        if let Some(path) = editor.read(cx).path().map(Path::to_owned) {
+            self.schedule_quality(&path, quality_tools::Trigger::Open, cx);
+        }
         let replaced = if preview {
             self.tabs.preview_index()
         } else {

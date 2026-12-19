@@ -10398,3 +10398,140 @@ fn the_quality_tool_pages_keep_their_settings_per_project_and_say_what_is_missin
         });
     });
 }
+
+/// A project folder for the quality tools: a stand-in `php` that prints `json` and ends with
+/// `code`, and `vendor/bin/phpstan` as a file, unless `installed` is false.
+fn quality_project(name: &str, json: &str, code: i32, installed: bool) -> (Settings, PathBuf) {
+    // The folder `Ui::start` will use for `name`.
+    let dir = std::env::temp_dir().join(format!("phpr-ui-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(dir.join("vendor").join("bin")).unwrap();
+    if installed {
+        std::fs::write(dir.join("vendor").join("bin").join("phpstan"), "").unwrap();
+    }
+    let (file, text) = if cfg!(windows) {
+        (
+            "php.cmd",
+            format!("@echo off\r\necho {json}\r\nexit /b {code}\r\n"),
+        )
+    } else {
+        (
+            "php",
+            format!("#!/bin/sh\ncat <<'EOF'\n{json}\nEOF\nexit {code}\n"),
+        )
+    };
+    let program = dir.join(file);
+    std::fs::write(&program, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut settings = Settings::default();
+    settings.php.path = Some(program.display().to_string());
+    let mut tools = phpr_settings::QualityTools::default();
+    tools.phpstan.inspection = true;
+    tools.phpstan.run.idle_threshold_ms = 0;
+    tools.phpstan.run.minimum_interval_ms = 0;
+    settings
+        .quality_tools
+        .insert(phpr_project::project_key(&dir), tools);
+    (settings, dir)
+}
+
+fn editor_problems(ui: &Ui) -> Vec<(usize, String)> {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.active_editor()
+            .map(|editor| {
+                editor
+                    .read(cx)
+                    .problem_items()
+                    .into_iter()
+                    .map(|item| (item.line, item.message))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+#[gpui_kit::test]
+fn phpstan_findings_are_problems_of_the_editor_at_their_line(cx: &mut TestAppContext) {
+    let json = r#"{"totals":{"errors":0,"file_errors":1},"files":{"test.php":{"errors":1,"messages":[{"message":"Undefined variable: $x","line":2,"identifier":"variable.undefined"}]}},"errors":[]}"#;
+    let (settings, _) = quality_project("quality-stan", json, 1, true);
+    let mut ui = Ui::start(cx, "quality-stan", "<?php\necho $x;\n", settings, true);
+    open_test_file(&mut ui);
+    wait_run(&mut ui, "the findings of PHPStan", |ui| {
+        !editor_problems(ui).is_empty()
+    });
+    let problems = editor_problems(&ui);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, 2);
+    assert_eq!(
+        problems[0].1,
+        "PHPStan: Undefined variable: $x (variable.undefined)"
+    );
+}
+
+#[gpui_kit::test]
+fn a_missing_phpstan_is_said_and_gives_no_problems(cx: &mut TestAppContext) {
+    let (settings, _) = quality_project("quality-missing", "{}", 0, false);
+    let mut ui = Ui::start(cx, "quality-missing", "<?php\necho 1;\n", settings, true);
+    open_test_file(&mut ui);
+    wait_run(&mut ui, "the message", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.message
+                .as_ref()
+                .is_some_and(|(_, text)| text.contains("PHPStan is not installed"))
+        })
+    });
+    assert!(editor_problems(&ui).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_tool_that_fails_is_said_and_keeps_the_problems_of_the_server(cx: &mut TestAppContext) {
+    let (settings, _) = quality_project(
+        "quality-broken",
+        "Invalid configuration: phpstan.neon is not valid",
+        255,
+        true,
+    );
+    let mut ui = Ui::start(cx, "quality-broken", "<?php\necho 1;\n", settings, true);
+    open_test_file(&mut ui);
+    set_problems(
+        &mut ui,
+        &[problem(0, phpr_lsp::Severity::Warning, "from the server")],
+    );
+    wait_run(&mut ui, "the message", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.message
+                .as_ref()
+                .is_some_and(|(_, text)| text.contains("Invalid configuration"))
+        })
+    });
+    assert_eq!(editor_problems(&ui).len(), 1, "the server's problem stays");
+}
+
+#[gpui_kit::test]
+fn the_project_errors_tab_lists_what_phpstan_finds_in_the_project(cx: &mut TestAppContext) {
+    let json = r#"{"totals":{"errors":0,"file_errors":1},"files":{"src/B.php":{"errors":1,"messages":[{"message":"Class X not found","line":7,"identifier":"class.notFound"}]}},"errors":[]}"#;
+    let (settings, dir) = quality_project("quality-project", json, 1, true);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let mut ui = Ui::start(cx, "quality-project", "<?php\n", settings, true);
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.problems_view.update(cx, |view, cx| {
+                view.choose_tab(crate::problems_view::ProblemsTab::Project, cx)
+            });
+            w.refresh_project_problems(cx);
+        });
+    });
+    wait_run(&mut ui, "the project problems", |ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.problems_view
+                .read(cx)
+                .texts()
+                .iter()
+                .any(|text| text.contains("Class X not found"))
+        })
+    });
+}

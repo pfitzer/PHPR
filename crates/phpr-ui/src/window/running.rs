@@ -602,7 +602,7 @@ impl MainWindow {
     }
 
     /// The Docker CLI that serves a project.
-    fn docker_for(&self, project: &Path) -> Docker {
+    pub(super) fn docker_for(&self, project: &Path) -> Docker {
         let docker = Docker::for_directory(project);
         #[cfg(test)]
         if let Some(program) = &self.docker_program {

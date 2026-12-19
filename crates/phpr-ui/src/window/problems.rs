@@ -110,31 +110,61 @@ impl MainWindow {
 
     /// Asks for the problems of the whole project (the tab `Project Errors`).
     pub(super) fn refresh_project_problems(&mut self, cx: &mut Context<Self>) {
+        // PHPStan and PHP_CodeSniffer look at the project at the same time.
+        self.run_project_quality(cx);
         let Some(reply) = self.intelligence.workspace_diagnostics(ServerKind::Php) else {
-            self.problems_view.update(cx, |view, cx| {
-                view.set_project_note("PHP intelligence is not available".to_owned(), cx);
-            });
+            self.quality.server_project.clear();
+            self.show_project_problems(cx);
             return;
         };
-        let root = self.project_view.read(cx).project_root();
         cx.spawn(async move |this, cx| {
             let answer = cx
                 .background_spawn(async move { reply.recv_timeout(TIMEOUT) })
                 .await;
-            this.update(cx, |this, cx| {
-                let files = match answer {
-                    Ok(Ok(files)) => Ok(project_files(files, root.as_deref())),
-                    Ok(Err(err)) => Err(format!("The language server failed: {err}")),
-                    Err(_) => Err("The language server did not answer".to_owned()),
-                };
-                this.problems_view.update(cx, |view, cx| match files {
-                    Ok(files) => view.set_project(files, cx),
-                    Err(note) => view.set_project_note(note, cx),
-                });
+            this.update(cx, |this, cx| match answer {
+                Ok(Ok(files)) => {
+                    this.quality.server_project = files;
+                    this.show_project_problems(cx);
+                }
+                Ok(Err(err)) => {
+                    this.project_problems_note(format!("The language server failed: {err}"), cx);
+                }
+                Err(_) => {
+                    this.project_problems_note("The language server did not answer".to_owned(), cx)
+                }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The note of the tab `Project Errors` when the language server gave no list.
+    fn project_problems_note(&mut self, note: String, cx: &mut Context<Self>) {
+        self.quality.server_project.clear();
+        self.problems_view
+            .update(cx, |view, cx| view.set_project_note(note, cx));
+    }
+
+    /// Shows the problems of the language server and of the quality tools in the tab `Project
+    /// Errors`.
+    pub(super) fn show_project_problems(&mut self, cx: &mut Context<Self>) {
+        let root = self.project_view.read(cx).project_root();
+        let mut files = self.quality.server_project.clone();
+        for tool_file in &self.quality.project {
+            match files.iter_mut().find(|file| file.path == tool_file.path) {
+                Some(file) => file.items.extend(tool_file.items.iter().cloned()),
+                None => files.push(tool_file.clone()),
+            }
+        }
+        if files.is_empty() && !self.intelligence.has(ServerKind::Php) {
+            self.problems_view.update(cx, |view, cx| {
+                view.set_project_note("PHP intelligence is not available".to_owned(), cx);
+            });
+            return;
+        }
+        let files = project_files(files, root.as_deref());
+        self.problems_view
+            .update(cx, |view, cx| view.set_project(files, cx));
     }
 
     /// `Navigate | Next Highlighted Error` (`F2`) and `Previous Highlighted Error` (`Shift+F2`).

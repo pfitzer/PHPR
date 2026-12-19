@@ -262,6 +262,8 @@ pub(crate) struct EditorView {
     usage_highlights: Vec<Range<usize>>,
     /// The problems of the language server.
     problems: Vec<problems::Problem>,
+    /// The problems by who found them (the server, each quality tool); `problems` is all of them.
+    problem_sources: std::collections::BTreeMap<&'static str, Vec<problems::Problem>>,
     problem_hover: problems::ProblemHover,
     doc_hover: documenting::DocHover,
     /// Header lines to fold when the regions are known.
@@ -386,6 +388,8 @@ pub(crate) enum EditorViewEvent {
     },
     /// The mouse left the name.
     DocHoverEnded,
+    /// The file was written.
+    Saved,
     /// The text was edited.
     TextEdited,
     /// The caret moved or the text changed.
@@ -438,6 +442,7 @@ impl EditorView {
             errors: Vec::new(),
             usage_highlights: Vec::new(),
             problems: Vec::new(),
+            problem_sources: std::collections::BTreeMap::new(),
             problem_hover: problems::ProblemHover::default(),
             doc_hover: documenting::DocHover::default(),
             folds_to_restore: Vec::new(),
@@ -1863,6 +1868,7 @@ impl EditorView {
                         this.lossy = false;
                         // Only what was written is saved: edits made meanwhile stay modified.
                         this.document.mark_saved_at(save_point);
+                        cx.emit(EditorViewEvent::Saved);
                     }
                     Err(err) => {
                         tracing::error!(%err, "saving failed");
