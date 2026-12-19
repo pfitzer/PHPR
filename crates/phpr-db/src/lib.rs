@@ -18,7 +18,7 @@ pub use data::{
 };
 pub use error::DbError;
 pub use schema::{
-    Column, Index, Key, KeyKind, SQLITE_SCHEMA, TableDetails, TableEntry, TableKind, schemas,
+    Column, Index, Key, KeyKind, SQLITE_SCHEMA, TableDetails, TableEntry, TableKind, ddl, schemas,
     server_schemas, table_details, tables,
 };
 pub use settings::{DataSource, Kind, Password, SchemaSelection};

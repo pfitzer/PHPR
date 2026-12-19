@@ -66,6 +66,19 @@ pub(crate) enum DatabaseEvent {
     },
     /// Something has to be read from the database.
     Load(SchemaRequest),
+    /// Show the DDL of a table or view (`Ctrl+Q`), or copy it.
+    Ddl {
+        /// The id of the data source.
+        source: String,
+        /// The schema.
+        schema: String,
+        /// The table or view.
+        table: String,
+        /// Whether it is a view.
+        is_view: bool,
+        /// Put it on the clipboard instead of showing it.
+        copy: bool,
+    },
     /// Open the SQL console of the data source with this id (`Ctrl+Shift+F10`).
     OpenConsole(String),
     /// Open a table or view in the table editor (`F4`, `Enter`, double click).
@@ -856,6 +869,27 @@ impl DatabaseView {
                         return false;
                     };
                     self.refresh(&row.source, cx);
+                    true
+                }
+                "q" => {
+                    let Some(row) = self.selected_row() else {
+                        return false;
+                    };
+                    let Node::Table {
+                        schema,
+                        table,
+                        is_view,
+                    } = row.node
+                    else {
+                        return false;
+                    };
+                    cx.emit(DatabaseEvent::Ddl {
+                        source: row.source,
+                        schema,
+                        table,
+                        is_view,
+                        copy: false,
+                    });
                     true
                 }
                 "c" => {
