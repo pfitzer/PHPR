@@ -1,7 +1,7 @@
 //! The errors of database access.
 
 /// Why a database operation failed. The messages never contain passwords.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum DbError {
     /// The settings of the data source are incomplete or wrong.
     #[error("{message}")]

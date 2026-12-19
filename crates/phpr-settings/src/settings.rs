@@ -639,6 +639,8 @@ pub struct Settings {
     /// The data sources of the Database tool window, by the key of the project. Not in a file of
     /// the project: a repository must not choose where PHPR connects.
     pub data_sources: BTreeMap<String, Vec<SavedDataSource>>,
+    /// The statements run in the SQL console of a data source (by its id), newest first.
+    pub query_history: BTreeMap<String, Vec<String>>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
     /// The last project was closed (`File | Close Project`): the next start shows the Welcome
@@ -675,6 +677,7 @@ impl Default for Settings {
             path_mappings: BTreeMap::new(),
             run_configurations: BTreeMap::new(),
             data_sources: BTreeMap::new(),
+            query_history: BTreeMap::new(),
             recent_projects: Vec::new(),
             project_closed: false,
             reopen_last_project: true,
@@ -1121,6 +1124,7 @@ mod tests {
         assert_eq!(back.data_sources, settings.data_sources);
         let old: Settings = serde_json::from_str(r#"{"theme":"light"}"#).expect("parse");
         assert!(old.data_sources.is_empty());
+        assert!(old.query_history.is_empty());
     }
 
     #[test]

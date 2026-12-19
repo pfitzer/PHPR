@@ -33,6 +33,8 @@ pub enum Language {
     Json,
     /// XML.
     Xml,
+    /// SQL (one grammar for the dialects of MariaDB, MySQL, SQLite and others).
+    Sql,
 }
 
 /// What XML is colored with: the tag names, the brackets around them and the prolog in the tag
@@ -55,6 +57,17 @@ const XML_QUERY: &str = r#"
 (XMLDecl (EncName) @string)
 (XMLDecl ["\"" "'"] @string)
 ["<" ">" "</" "/>" "<?" "?>" "<!"] @tag
+"#;
+
+/// What SQL adds to the grammar's query: numbers (it colors every literal as a string) and the
+/// names of called functions (it colors them as types, like table names) come first, so that they
+/// win.
+const SQL_EXTRA: &str = r#"
+(invocation
+  (object_reference
+    name: (identifier) @function.call))
+((literal) @number
+  (#match? @number "^[-+]?[0-9]*[.]?[0-9]+([eE][-+]?[0-9]+)?$"))
 "#;
 
 /// What JSON is colored with. Keys come first: they are strings as well and would be colored as
@@ -116,6 +129,7 @@ impl Language {
             "yml" | "yaml" => Self::Yaml,
             "twig" => Self::Twig,
             "json" | "jsonc" | "geojson" | "webmanifest" => Self::Json,
+            "sql" | "mysql" | "ddl" => Self::Sql,
             "xml" | "xsd" | "xsl" | "xslt" | "svg" | "plist" | "xliff" | "wsdl" | "csproj" => {
                 Self::Xml
             }
@@ -149,6 +163,7 @@ impl Language {
             Self::Twig => tree_sitter_jinja_dialects::LANGUAGE.into(),
             Self::Json => tree_sitter_json::LANGUAGE.into(),
             Self::Xml => tree_sitter_xml::LANGUAGE_XML.into(),
+            Self::Sql => tree_sitter_sequel::LANGUAGE.into(),
         }
     }
 
@@ -193,6 +208,11 @@ impl Language {
                 .replace("\"{#\" \"{#-\" \"{#~\" \"#}\" \"-#}\" \"~#}\"", ""),
             Self::Json => JSON_QUERY.to_owned(),
             Self::Xml => XML_QUERY.to_owned(),
+            Self::Sql => format!(
+                "{SQL_EXTRA}
+{}",
+                tree_sitter_sequel::HIGHLIGHTS_QUERY
+            ),
         }
     }
 
@@ -257,6 +277,18 @@ impl Language {
                 "attribute" => G::Attribute,
                 "string" => G::AttributeValue,
                 "comment" => G::Comment,
+                _ => return None,
+            }),
+            Self::Sql => Some(match capture {
+                "keyword" | "keyword.operator" | "conditional" | "storageclass" | "attribute"
+                | "boolean" => G::Keyword,
+                "string" => G::String,
+                "number" | "float" => G::Number,
+                "comment" => G::Comment,
+                "function.call" => G::Function,
+                "type" | "type.builtin" | "type.qualifier" => G::Type,
+                "field" => G::Property,
+                "parameter" => G::Variable,
                 _ => return None,
             }),
             Self::Yaml => Some(match capture {

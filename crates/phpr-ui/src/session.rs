@@ -141,6 +141,23 @@ impl Session {
             .unwrap_or_default()
     }
 
+    /// The statements run in the SQL console of a data source, newest first.
+    pub(crate) fn query_history(&self, source: &str) -> Vec<String> {
+        self.settings
+            .query_history
+            .get(source)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_query_history(&mut self, source: String, history: Vec<String>) {
+        if history.is_empty() {
+            self.settings.query_history.remove(&source);
+        } else {
+            self.settings.query_history.insert(source, history);
+        }
+    }
+
     pub(crate) fn set_data_sources(&mut self, project: String, sources: &[phpr_db::DataSource]) {
         if sources.is_empty() {
             self.settings.data_sources.remove(&project);

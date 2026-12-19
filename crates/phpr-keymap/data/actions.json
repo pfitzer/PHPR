@@ -2809,6 +2809,12 @@
       "description": "Open the selected table or view in the table editor (PhpStorm: Jump to Source)"
     },
     {
+      "id": "PHPR.DataSource.OpenConsole",
+      "group": "Database",
+      "text": "Query Console",
+      "description": "Open a SQL console for the selected data source (PhpStorm: New | Query Console)"
+    },
+    {
       "id": "PHPR.DataSource.Refresh",
       "group": "Database",
       "text": "Refresh",

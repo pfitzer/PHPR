@@ -39,7 +39,8 @@ impl ServerKind {
             | Language::Yaml
             | Language::Twig
             | Language::Json
-            | Language::Xml => None,
+            | Language::Xml
+            | Language::Sql => None,
         }
     }
 

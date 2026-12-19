@@ -21,6 +21,7 @@ tree-sitter-jinja-dialects.workspace = true
 tree-sitter-javascript.workspace = true
 tree-sitter-less.workspace = true
 tree-sitter-php.workspace = true
+tree-sitter-sequel.workspace = true
 cortexkit-tree-sitter-scss.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-xml.workspace = true

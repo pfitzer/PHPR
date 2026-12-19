@@ -57,7 +57,8 @@ const CHANGES_ACTIONS: [&str; 10] = [
 ];
 
 /// The actions of the menus of the Database tool window.
-const DATABASE_ACTIONS: [&str; 8] = [
+const DATABASE_ACTIONS: [&str; 9] = [
+    "PHPR.DataSource.OpenConsole",
     "PHPR.DataSource.OpenTable",
     "PHPR.DataSource.Refresh",
     "$Copy",
@@ -499,6 +500,8 @@ fn data_source_menu() -> MainMenu {
             text: String::new(),
             mnemonic: None,
             items: vec![
+                action("PHPR.DataSource.OpenConsole"),
+                MenuItem::Separator,
                 action("PHPR.DataSource.Refresh"),
                 action("PHPR.DataSource.Properties"),
                 MenuItem::Separator,
@@ -1275,6 +1278,7 @@ impl MainWindow {
             ContextTarget::DataSource(id) => {
                 match action.as_str() {
                     "PHPR.DataSource.Properties" => self.edit_data_source(&id, window, cx),
+                    "PHPR.DataSource.OpenConsole" => self.open_console(&id, window, cx),
                     "PHPR.DataSource.Refresh" => {
                         self.database.update(cx, |view, cx| view.refresh(&id, cx))
                     }
