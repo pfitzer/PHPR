@@ -80,6 +80,11 @@ impl EditorView {
         self.lsp_position(self.caret_position())
     }
 
+    /// The whole text, for what is read off the UI thread.
+    pub(crate) fn document_text(&self) -> String {
+        self.document.buffer().text()
+    }
+
     /// The char before the caret, if it is on the same line.
     pub(crate) fn char_before_caret(&self) -> Option<char> {
         let caret = self.caret_position();

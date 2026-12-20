@@ -32,6 +32,17 @@ retriggers `,` and `)`), checked 2026-12-17 on a fixture with a documented metho
   the parameters as offset pairs into it (UTF-16 units) with their `@param` text, and the active
   parameter (`0`..`2` while the caret goes through `greet("a", 2, true)`).
 
+## Without a docblock (#456)
+
+The server answers for a use of a symbol (`$p->run()`, `helper()`, `new Plain`, `$p->count`) with
+its declaration even without a docblock, but says nothing for the name in the declaration itself
+(checked 2026-12-20, `real_backend_declares_uses_but_not_declarations_without_a_docblock`). Where it
+has nothing, PHPR reads the declaration from the text of the file (`phpr_syntax::declaration_at`):
+the namespace, the class that owns a method, property or constant, and the signature with its
+types, followed by the file and line. That covers classes, interfaces, traits, enums, functions,
+methods, properties, constants and enum cases. Where there is no name of a declaration either, a
+message says `No documentation found`.
+
 ## Known deviations
 
 - Links in the documentation are shown in the link color but cannot be clicked; there are no
