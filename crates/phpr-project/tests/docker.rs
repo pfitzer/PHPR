@@ -163,12 +163,17 @@ fn a_daemon_that_does_not_run_is_named() {
     assert!(err.to_string().contains("daemon is not running"));
 }
 
-/// Against the real Docker: only checks that the answer is a list or a named error.
+/// Against the real Docker: only checks that the answer is a list or a named error. A daemon that
+/// is still starting or hangs (as on a CI runner) is named by the time limit.
 #[test]
 fn the_real_docker_answers_or_is_named() {
     match Docker::local().images() {
         Ok(images) => assert!(images.iter().all(|image| !image.contains("<none>"))),
-        Err(DockerError::NotInstalled { .. } | DockerError::DaemonNotRunning { .. }) => {}
+        Err(
+            DockerError::NotInstalled { .. }
+            | DockerError::DaemonNotRunning { .. }
+            | DockerError::TimedOut { .. },
+        ) => {}
         Err(other) => panic!("unexpected: {other}"),
     }
 }
