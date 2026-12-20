@@ -1167,3 +1167,44 @@ fn real_backend_offers_a_quick_fix_and_an_extract() {
     server.shutdown();
     std::fs::remove_dir_all(&root).unwrap_or_default();
 }
+
+/// With a real backend (see above): a use of a symbol without a docblock gets its declaration,
+/// the name in the declaration itself gets nothing (PHPR reads that declaration from the text).
+#[test]
+fn real_backend_declares_uses_but_not_declarations_without_a_docblock() {
+    let Some(program) = std::env::var_os("PHPR_TEST_LSP_BACKEND") else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("phpr-lsp-nodoc-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("A.php");
+    let text = "<?php
+namespace App;
+class Plain {
+    public function run(string $a, int $b = 2): bool { return true; }
+}
+$p = new Plain();
+$p->run('a');
+";
+    std::fs::write(&file, text).unwrap();
+    let mut server = LanguageServer::new(ServerCommand::new(program), &root);
+    server.open_document(&file, text).unwrap();
+    let mut usage = None;
+    for _ in 0..40 {
+        usage = server.hover(&file, 6, 6, WAIT, || true).unwrap();
+        if usage.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let declaration = server.hover(&file, 2, 8, WAIT, || true).unwrap();
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+    let usage = usage.expect("no declaration for a use");
+    assert!(
+        usage
+            .markdown
+            .contains("function run(string $a, int $b = 2): bool")
+    );
+    assert_eq!(declaration, None);
+}
