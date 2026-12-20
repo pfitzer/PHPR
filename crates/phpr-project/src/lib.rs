@@ -49,7 +49,7 @@ pub use databases::{
     candidates_from_inspect, detect_databases, detect_databases_with,
 };
 pub use delete::{DeleteError, Disposal, delete};
-pub use docker::{ASK_LIMIT, Container, Docker, DockerError, MountCheck};
+pub use docker::{ASK_LIMIT, Container, Docker, DockerError, MountCheck, RemoteEntry};
 pub use docker_run::{DockerKind, DockerTarget, Lifecycle, PathMap, host_path};
 pub use error::ProjectError;
 pub use executables::{Chosen, ExecutablePaths, Source, project_key};

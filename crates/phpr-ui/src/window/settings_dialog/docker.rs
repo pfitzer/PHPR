@@ -107,7 +107,7 @@ impl DockerPage {
         self.note = None;
     }
 
-    fn docker(&self, project: &Path) -> Docker {
+    pub(super) fn docker(&self, project: &Path) -> Docker {
         let docker = Docker::for_directory(project);
         match &self.program {
             Some(program) => docker.with_program(program),

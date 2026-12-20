@@ -62,6 +62,7 @@ mod query_console;
 mod quick_doc;
 mod recent_menu;
 mod reformat;
+mod remote_dialog;
 mod rename_dialog;
 mod rollback_dialog;
 mod run_config_dialog;
@@ -287,6 +288,8 @@ pub struct MainWindow {
     import_dialog: Option<import_dialog::ImportDialog>,
     /// `Tools | Dump...` or `Restore...` of a data source.
     tool_dialog: Option<tool_dialog::ToolDialog>,
+    /// The path chooser for a container, over the settings.
+    remote_dialog: Option<remote_dialog::RemoteDialog>,
     /// `Compare Schema Structure` of a schema.
     compare_dialog: Option<compare_dialog::CompareDialog>,
     /// The results of the last project-wide search.
@@ -728,6 +731,7 @@ impl MainWindow {
             create_dialog: None,
             import_dialog: None,
             tool_dialog: None,
+            remote_dialog: None,
             compare_dialog: None,
             console,
             console_view,
@@ -2885,6 +2889,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.remote_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.settings_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -3149,6 +3157,7 @@ impl Render for MainWindow {
             || self.import_dialog.is_some()
             || self.tool_dialog.is_some()
             || self.compare_dialog.is_some()
+            || self.remote_dialog.is_some()
         {
             root = root.key_context(DATA_SOURCE_CONTEXT);
         }
@@ -3169,6 +3178,7 @@ impl Render for MainWindow {
             .children(self.stash_overlay(cx))
             .children(self.composer_overlay(cx))
             .children(self.settings_overlay(cx))
+            .children(self.remote_overlay(cx))
             .children(self.run_dialog_overlay(cx))
             .children(self.worktree_overlay(cx))
             .children(self.data_source_overlay(cx))
