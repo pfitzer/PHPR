@@ -4,6 +4,60 @@ All notable changes to PHPR, generated from the Conventional Commits with
 [git-cliff](https://git-cliff.org). Versions follow [Semantic Versioning](https://semver.org);
 see `docs/releasing.md`.
 
+## [0.5.0-alpha.1] - 2026-12-20
+
+### Features
+
+- **ui:** Run icons for tests in the gutter, with Run and Debug ([#379](https://github.com/pfitzer/PHPR/issues/379))
+- **ui:** PHPUnit and Pest run configurations and Run/Debug in the Project view ([#483](https://github.com/pfitzer/PHPR/issues/483))
+- **ui:** Show Ignored, search, collapsing and the comparison diff in the test results ([#484](https://github.com/pfitzer/PHPR/issues/484))
+- **project:** Lifecycle (run or exec) for Docker Compose interpreters ([#494](https://github.com/pfitzer/PHPR/issues/494))
+- **project:** Add Tools | Composer and a bar above composer.json ([#354](https://github.com/pfitzer/PHPR/issues/354))
+- **ui:** Add the Quality Tools settings pages for PHPStan and PHP_CodeSniffer ([#503](https://github.com/pfitzer/PHPR/issues/503))
+- **ui:** Run PHPStan and PHP_CodeSniffer and show their findings as problems ([#504](https://github.com/pfitzer/PHPR/issues/504))
+- **ui:** Add PHP CS Fixer as a quality tool ([#505](https://github.com/pfitzer/PHPR/issues/505))
+- **ui:** Add the Composer settings page, Manage Dependencies, Init Composer and Show Log ([#501](https://github.com/pfitzer/PHPR/issues/501))
+- **ui:** Add context actions (Alt+Enter), quick fixes and the extract shortcuts ([#349](https://github.com/pfitzer/PHPR/issues/349))
+- **ui:** Show the database schema as a lazy tree in the Database tool window ([#413](https://github.com/pfitzer/PHPR/issues/413))
+- **ui:** Add the table editor with paging, sorting, filter, editing and CSV export ([#414](https://github.com/pfitzer/PHPR/issues/414))
+- **ui:** Add the SQL console with results, manual transactions and history ([#415](https://github.com/pfitzer/PHPR/issues/415))
+- **db:** Offer databases of the project and Docker, reach WSL databases ([#416](https://github.com/pfitzer/PHPR/issues/416))
+- **ui:** Choose the schemas of a data source on a Schemas tab ([#518](https://github.com/pfitzer/PHPR/issues/518))
+- **ui:** Add browse buttons to the path fields of the Composer settings ([#517](https://github.com/pfitzer/PHPR/issues/517))
+- **ui:** Show and copy the DDL of tables and views ([#519](https://github.com/pfitzer/PHPR/issues/519))
+- **ui:** Drop, truncate and rename tables, views, columns and indexes ([#520](https://github.com/pfitzer/PHPR/issues/520))
+- **ui:** Create tables, columns and indexes from the Database tool window ([#521](https://github.com/pfitzer/PHPR/issues/521))
+- **ui:** Import and export table data, copy tables ([#522](https://github.com/pfitzer/PHPR/issues/522))
+- **ui:** Add introspection levels and diagnostics for data sources ([#525](https://github.com/pfitzer/PHPR/issues/525))
+- **ui:** Dump and restore databases with mysqldump, mysql and sqlite3 ([#526](https://github.com/pfitzer/PHPR/issues/526))
+- **ui:** Compare the structure of two schemas ([#524](https://github.com/pfitzer/PHPR/issues/524))
+- **ui:** Show the tables of a schema as a diagram ([#523](https://github.com/pfitzer/PHPR/issues/523))
+- **ui:** Choose paths inside a container in the Composer settings ([#530](https://github.com/pfitzer/PHPR/issues/530))
+- **ui:** Start the file and folder choosers in the project folder ([#497](https://github.com/pfitzer/PHPR/issues/497))
+- **db:** Add an export dialog with format choice and SQL/JSON options ([#547](https://github.com/pfitzer/PHPR/issues/547))
+
+### Bug fixes
+
+- **ui:** Scroll the run configuration form, the Settings pages and CLI Interpreters ([#488](https://github.com/pfitzer/PHPR/issues/488))
+- **ui:** Keep the stripe line out of this change ([#488](https://github.com/pfitzer/PHPR/issues/488))
+- **ui:** Set the tool window stripes off with a line at their inner edge ([#490](https://github.com/pfitzer/PHPR/issues/490))
+- **ui:** Add the root Test Results to the test tree to get back to the whole result ([#492](https://github.com/pfitzer/PHPR/issues/492))
+- **ui:** Text fields of Settings, CLI Interpreters and New Worktree take the keyboard on a click ([#496](https://github.com/pfitzer/PHPR/issues/496))
+- **lsp:** Resolve code actions that come without changes for Optimize Imports ([#349](https://github.com/pfitzer/PHPR/issues/349))
+- **ui:** Paint console error output in the console error color ([#510](https://github.com/pfitzer/PHPR/issues/510))
+- **db:** Compile parse_addresses only where WSL is asked ([#416](https://github.com/pfitzer/PHPR/issues/416))
+- **project:** Start a busy program again after a short wait ([#540](https://github.com/pfitzer/PHPR/issues/540))
+- **ui:** Show the declaration in Quick Documentation without a docblock ([#456](https://github.com/pfitzer/PHPR/issues/456))
+
+### Documentation
+
+- Add a GitHub Pages site with screenshots of the features ([#511](https://github.com/pfitzer/PHPR/issues/511))
+
+### Maintenance
+
+- **skills:** Add desktop-ui-design, adapted to PHPR ([#495](https://github.com/pfitzer/PHPR/issues/495))
+- **project:** Accept a timeout of the real Docker as a named answer ([#545](https://github.com/pfitzer/PHPR/issues/545))
+- **release:** 0.5.0-alpha.1 ([#549](https://github.com/pfitzer/PHPR/issues/549))
 ## [0.4.1-alpha.1] - 2026-12-19
 
 ### Features
@@ -35,6 +89,7 @@ see `docs/releasing.md`.
 ### Maintenance
 
 - **ui:** Make the merge UI tests independent of the Git locale ([#465](https://github.com/pfitzer/PHPR/issues/465))
+- **release:** 0.4.1-alpha.1 ([#481](https://github.com/pfitzer/PHPR/issues/481))
 ## [0.4.0-alpha.1] - 2026-12-18
 
 ### Features
@@ -357,6 +412,7 @@ see `docs/releasing.md`.
 - **release:** Make the release scripts executable ([#21](https://github.com/pfitzer/PHPR/issues/21))
 - **release:** Install the MSI per user without administrator rights ([#278](https://github.com/pfitzer/PHPR/issues/278))
 - **release:** Prepare 0.1.0-alpha.1 ([#231](https://github.com/pfitzer/PHPR/issues/231))
+[0.5.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.4.1-alpha.1...v0.5.0-alpha.1
 [0.4.1-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.4.0-alpha.1...v0.4.1-alpha.1
 [0.4.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.3.0-alpha.1...v0.4.0-alpha.1
 [0.3.0-alpha.1]: https://github.com/pfitzer/PHPR/compare/v0.2.0-alpha.1...v0.3.0-alpha.1
