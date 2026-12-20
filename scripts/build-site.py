@@ -142,8 +142,15 @@ PAGES = [
     ]),
     ("database", "Database and terminal", "Data sources and shells.", [
         ("database", "Data sources",
-         "MariaDB, MySQL and SQLite; passwords go to the system keychain. Schema, table data and "
-         "the SQL console " + issue(417, "follow") + ". " + docs("parity/database.md"),
+         "MariaDB, MySQL and SQLite; passwords go to the system keychain. The schema tree, a table "
+         "editor with paging, sorting, a filter and editing in one transaction, and the SQL "
+         "console (<code>Ctrl+Shift+F10</code>) with results, manual transactions and history. "
+         "<code>+ | From Project and Docker</code> offers the databases of <code>.env</code>, the "
+         "Compose file and running containers, also for projects in WSL. Show and copy the DDL; "
+         "create, rename, drop and truncate tables, columns and indexes; import and export table "
+         "data (CSV, TSV, JSON, SQL); copy tables; compare two schemas; show the tables of a "
+         "schema as a diagram; dump and restore with <code>mysqldump</code> and "
+         "<code>sqlite3</code>. " + docs("parity/database.md"),
          "The Database window with an SQLite data source"),
         ("terminal", "Terminal",
          "<code>Alt+F12</code>: several tabs, clickable URLs and file paths. "
@@ -192,7 +199,8 @@ Problems window does not have the inspections of PhpStorm.</li>
 of worktrees, <code>Unstash Changes</code>.</li>
 <li>{issue(325, "Unsplit")}, resizing editor groups and
 {issue(326, "dragging tabs between them")}.</li>
-<li>Database schema, table data and SQL console.</li>
+<li>The table editor is not an editor tab yet and opens one table at a time; the Database tool
+window supports MariaDB, MySQL and SQLite only.</li>
 <li>A {issue(266, "signed Windows installer")}; macOS.</li>
 <li>The <code>Structure</code> and <code>Notifications</code> tool windows are still empty.</li>
 </ul>

@@ -21,7 +21,7 @@ PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpSt
 
 ## Overview of Rust crate licenses
 
-- [MIT License](#MIT) (593)
+- [MIT License](#MIT) (597)
 - [Apache License 2.0](#Apache-2.0) (48)
 - [Unicode License v3](#Unicode-3.0) (23)
 - [BSD 3-Clause "New" or "Revised" License](#BSD-3-Clause) (9)
@@ -1123,18 +1123,18 @@ Apache License
 
 Used by:
 
-- phpr-app 0.4.1-alpha.1
-- phpr-db 0.4.1-alpha.1
-- phpr-debug 0.4.1-alpha.1
-- phpr-editor 0.4.1-alpha.1
-- phpr-keymap 0.4.1-alpha.1
-- phpr-lsp 0.4.1-alpha.1
-- phpr-project 0.4.1-alpha.1
-- phpr-settings 0.4.1-alpha.1
-- phpr-syntax 0.4.1-alpha.1
-- phpr-terminal 0.4.1-alpha.1
-- phpr-ui 0.4.1-alpha.1
-- phpr-vcs 0.4.1-alpha.1
+- phpr-app 0.5.0-alpha.1
+- phpr-db 0.5.0-alpha.1
+- phpr-debug 0.5.0-alpha.1
+- phpr-editor 0.5.0-alpha.1
+- phpr-keymap 0.5.0-alpha.1
+- phpr-lsp 0.5.0-alpha.1
+- phpr-project 0.5.0-alpha.1
+- phpr-settings 0.5.0-alpha.1
+- phpr-syntax 0.5.0-alpha.1
+- phpr-terminal 0.5.0-alpha.1
+- phpr-ui 0.5.0-alpha.1
+- phpr-vcs 0.5.0-alpha.1
 - dunce 1.0.5
 - gl_generator 0.14.0
 - gpui-kit-assets 0.12.0
@@ -6909,6 +6909,7 @@ DEALINGS IN THE SOFTWARE.
 Used by:
 
 - pollster 0.4.0
+- pollster 1.0.3
 
 ```text
 Copyright (c) 2020-2021 Joshua Barretto
@@ -8895,6 +8896,7 @@ SOFTWARE.
 Used by:
 
 - ashpd 0.13.13
+- rfd 0.18.0
 
 ```text
 MIT License
@@ -9069,12 +9071,74 @@ SOFTWARE.
 
 Used by:
 
+- tree-sitter-sequel 0.3.13
+
+```text
+MIT License
+
+Copyright (c) 2021 Derek Stride
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+```
+
+### MIT License
+
+Used by:
+
 - rust-i18n 4.2.4
 
 ```text
 MIT License
 
 Copyright (c) 2021 Longbridge
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+```
+
+### MIT License
+
+Used by:
+
+- rfd 0.18.0
+
+```text
+MIT License
+
+Copyright (c) 2022 Bartłomiej Maryńczak
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
