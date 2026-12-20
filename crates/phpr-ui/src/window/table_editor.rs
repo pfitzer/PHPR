@@ -1,11 +1,10 @@
 //! The table editor in the main window: opening a table from the Database tool window and doing
 //! what the editor asks for (read a page, count, write the changes, export) off the UI thread.
 
-use std::io::BufWriter;
 use std::sync::Arc;
 
 use gpui_kit::gpui::{AppContext as _, Context, Entity, Window};
-use phpr_db::{DbError, Page, TableDetails, TableQuery};
+use phpr_db::{DbError, Page, TableDetails};
 
 use super::{MainWindow, ToolWindows};
 use crate::table_view::{TableEvent, TableRequest, TableView};
@@ -65,7 +64,7 @@ impl MainWindow {
                 TableEvent::Close => this.close_table(window, cx),
                 TableEvent::Load(request) => this.load_table(&editor, request.clone(), cx),
                 TableEvent::Export { source, query } => {
-                    this.export_table(&editor, source.clone(), query.clone(), window, cx);
+                    this.open_export_dialog(source, query.clone(), Some(editor.clone()), cx);
                 }
             },
         )
@@ -192,138 +191,4 @@ impl MainWindow {
         })
         .detach();
     }
-
-    /// `Export Data to File...` of a table or view in the tree: asks where to save, then writes
-    /// every row in the format of the file's extension (`.csv`, `.tsv`, `.json`, `.sql`).
-    pub(super) fn export_object(
-        &mut self,
-        source_id: &str,
-        schema: &str,
-        table: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(source) = self.data_source_key(cx).and_then(|key| {
-            self.session
-                .data_sources(&key)
-                .into_iter()
-                .find(|known| known.id == source_id)
-        }) else {
-            return;
-        };
-        let query = TableQuery {
-            schema: schema.to_owned(),
-            table: table.to_owned(),
-            ..TableQuery::default()
-        };
-        let directory = self
-            .project_view
-            .read(cx)
-            .project_root()
-            .unwrap_or_else(std::env::temp_dir);
-        let chosen = cx.prompt_for_new_path(&directory, Some(&format!("{table}.csv")));
-        let store = Arc::clone(&self.passwords);
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = chosen.await else {
-                return;
-            };
-            let name = path
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-            let outcome = cx
-                .background_spawn(async move { export_to_file(&source, &store, &query, &path) })
-                .await;
-            this.update(cx, |this, cx| {
-                let text = match outcome {
-                    Ok(count) => format!("{} rows exported to {name}", crate::grid::grouped(count)),
-                    Err(message) => format!("Export failed: {message}"),
-                };
-                this.show_message(text, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// `Export CSV`: asks where to save, then writes every row the query matches.
-    fn export_table(
-        &mut self,
-        editor: &Entity<TableView>,
-        source_id: String,
-        query: TableQuery,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let found = self.data_source_key(cx).and_then(|key| {
-            self.session
-                .data_sources(&key)
-                .into_iter()
-                .find(|known| known.id == source_id)
-        });
-        let Some(source) = found else {
-            return;
-        };
-        let directory = self
-            .project_view
-            .read(cx)
-            .project_root()
-            .unwrap_or_else(std::env::temp_dir);
-        let suggested = format!("{}.csv", query.table);
-        let chosen = cx.prompt_for_new_path(&directory, Some(&suggested));
-        let store = Arc::clone(&self.passwords);
-        let editor = editor.clone();
-        cx.spawn_in(window, async move |_this, cx| {
-            let Ok(Ok(Some(path))) = chosen.await else {
-                return;
-            };
-            let name = path
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-            let name_for_format = name.clone();
-            let outcome = cx
-                .background_spawn(async move {
-                    let password = if source.kind.is_server() {
-                        store.load(&source.id).map_err(|err| err.to_string())?
-                    } else {
-                        None
-                    };
-                    let file = std::fs::File::create(&path)
-                        .map_err(|err| format!("cannot create {}: {err}", path.display()))?;
-                    let mut out = BufWriter::new(file);
-                    let format = phpr_db::Format::of_file_name(&name_for_format);
-                    let count =
-                        phpr_db::export(&source, password.as_ref(), &query, format, &mut out)
-                            .map_err(|err| err.to_string())?;
-                    std::io::Write::flush(&mut out).map_err(|err| err.to_string())?;
-                    Ok::<_, String>(count)
-                })
-                .await;
-            editor.update(cx, |view, cx| {
-                view.exported(outcome.map(|count| (count, name)), cx);
-            });
-        })
-        .detach();
-    }
-}
-
-/// Writes the rows of `query` to `path` in the format of its extension.
-fn export_to_file(
-    source: &phpr_db::DataSource,
-    store: &Arc<dyn phpr_db::PasswordStore>,
-    query: &TableQuery,
-    path: &std::path::Path,
-) -> Result<u64, String> {
-    let password = if source.kind.is_server() {
-        store.load(&source.id).map_err(|err| err.to_string())?
-    } else {
-        None
-    };
-    let file = std::fs::File::create(path)
-        .map_err(|err| format!("cannot create {}: {err}", path.display()))?;
-    let mut out = BufWriter::new(file);
-    let format = phpr_db::Format::of_file_name(&path.to_string_lossy());
-    let count = phpr_db::export(source, password.as_ref(), query, format, &mut out)
-        .map_err(|err| err.to_string())?;
-    std::io::Write::flush(&mut out).map_err(|err| err.to_string())?;
-    Ok(count)
 }

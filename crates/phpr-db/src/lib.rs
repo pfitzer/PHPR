@@ -44,7 +44,9 @@ pub use structure::{
     statements as structure_statements,
 };
 pub use tools::{ToolCommand, ToolMode, ToolOptions, command as tool_command, default_program};
-pub use transfer::{Format, export, import_rows, map_columns, parse_csv};
+pub use transfer::{
+    ExportOptions, Format, JsonOptions, SqlOptions, export, import_rows, map_columns, parse_csv,
+};
 
 use std::net::{IpAddr, ToSocketAddrs as _};
 use std::time::Duration;

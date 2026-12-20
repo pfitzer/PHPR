@@ -63,7 +63,7 @@ is `Synchronize`, whose shortcut `Ctrl+F5` it keeps).
   configurable yet), `1-500 of 12,345` shows where you are (the count is read in the background,
   the first page does not wait for it), `Reload` (`Ctrl+F5`), `+` adds a row (`Insert` or
   `Alt+Insert`), `-` deletes the selected row (`Ctrl+Delete`), `Revert`, `Submit` (`Ctrl+Enter`)
-  and `Export CSV`. The buttons are text, not icons (#26).
+  and `Export...`. The buttons are text, not icons (#26).
 - `WHERE` field below the toolbar: a condition without the keyword; `Enter` applies it and starts at
   the first page. An invalid condition shows the database's message in the status line; the last page stays.
 - A click on a column header sorts: ascending, descending, unsorted. Primary key columns are bold.
@@ -78,9 +78,8 @@ is `Synchronize`, whose shortcut `Ctrl+F5` it keeps).
 - `Submit` writes updates, deletes and inserts in **one transaction**: if the database refuses one
   (a constraint, a type) or a row was removed meanwhile, nothing is written and the message
   is shown, the changes stay to be corrected. Rows are found by their primary key values.
-- `Ctrl+C` copies the selected cell (`NULL` as empty text). `Export CSV` asks for a file and
-  writes **all** rows that match the filter and the order (not only the page), streamed, with a
-  header line and `NULL` as an empty field.
+- `Ctrl+C` copies the selected cell (`NULL` as empty text). `Export...` opens `Export Data`
+  (see below) for **all** rows that match the filter and the order (not only the page).
 - Keys: arrows, `Tab`, `Home`, `End`, `PageUp`/`PageDown` (20 rows) move the selection.
 
 Not there yet: several tables at once as editor tabs, selecting and copying ranges or rows,
@@ -229,12 +228,31 @@ has (they stay in the list so that they can be unchecked).
 
 ## Import, export and copy (#522)
 
-- `Import/Export | Export Data to File...` on a table or view asks for a file and writes **all
-  rows** (streamed, off the UI thread) in the format of the extension: `.csv` (also for any other
-  name), `.tsv`, `.json` (an array of objects; every value is a string, `NULL` is `null`) and
-  `.sql` (one `INSERT` per row; binary data cannot be written and becomes `NULL`). The table
-  editor's `Export...` button does the same for the rows of its filter and order. A message says
-  how many rows were written.
+- `Import/Export | Export Data to File...` on a table or view (and `Export...` in the table
+  editor's toolbar, for the rows of its filter and order) opens `Export Data` (#547). `Extractor`
+  chooses the format, below it are the options of that format, and the data goes to a file
+  (`Save to File...`, which asks for the name; the suggested extension follows the format) or to
+  the clipboard (`Copy to Clipboard`). **All rows** are written (streamed, off the UI thread); a
+  message says how many. Keys: `Tab`/`Shift+Tab` move, `Left`/`Right` change the extractor, `Space`
+  switches an option, `Enter` saves, `Escape` closes. The last choices are remembered per data
+  source (`export_options` in the settings).
+  - `CSV` and `TSV`: a header line, `NULL` as an empty field; no options.
+  - `JSON`: `Rows as arrays instead of objects` (off), `Numbers and booleans as such` (on; by the
+    column type, and only if the text is a valid JSON number, so `007` stays a string; off writes
+    every value as a string), `One row per line` (on; off writes everything on one line). `NULL` is
+    `null`.
+  - `SQL`: `INSERT statements` (on), `CREATE TABLE statement` (off; the table's DDL, with the
+    indexes for SQLite), `DROP TABLE IF EXISTS before it` (off, only with the `CREATE`), `Name the
+    columns in the INSERT` (on), `One INSERT for up to 100 rows` (off), `Table name with its
+    schema` (off, so the dump restores into any schema; the `CREATE` statement is the DDL as the
+    database wrote it). Numbers are not quoted, strings are (`'` doubled, and `\` doubled for
+    MariaDB/MySQL); binary data cannot be written and becomes `NULL`. Neither `INSERT` nor
+    `CREATE` is refused. Without `INSERT` only the structure is written.
+  - Not there yet: the formats XML, HTML, Markdown, Excel and `SQL Updates`, `Open in editor`,
+    exporting several tables at once (one file or one per table) and the files of a whole schema
+    (use `Tools | Dump with 'mysqldump'`, #526). The option names are PHPR's own: the PhpStorm
+    dialog (`Extractor`, `Output: Copy to clipboard / Save to file`) was not compared option by
+    option.
 - `Import/Export | Import Data from File...` on a table reads a CSV (or `.tsv`, or `;` separated)
   file and opens a dialog: how many rows, how many columns of the file match, the matching per
   column of the table and the first rows. `The first row names the columns` is on if the first row

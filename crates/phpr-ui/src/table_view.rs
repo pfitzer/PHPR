@@ -441,14 +441,10 @@ impl TableView {
         }
     }
 
-    /// The export was finished or failed.
-    pub(crate) fn exported(
-        &mut self,
-        result: Result<(u64, String), String>,
-        cx: &mut Context<Self>,
-    ) {
+    /// The export was finished (with what to tell about it) or failed.
+    pub(crate) fn exported(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
         self.status = Some(match result {
-            Ok((count, file)) => format!("{} rows exported to {file}", grouped(count)),
+            Ok(text) => text,
             Err(text) => format!("Export failed: {text}"),
         });
         cx.notify();

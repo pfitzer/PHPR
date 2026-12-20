@@ -42,6 +42,7 @@ mod debugging;
 mod delete_dialog;
 mod detected_databases;
 mod diagram;
+mod export_dialog;
 mod file_paste;
 mod git_status;
 mod git_tabs;
@@ -286,6 +287,7 @@ pub struct MainWindow {
     create_dialog: Option<create_dialog::CreateDialog>,
     /// `Import Data from File...` of a table.
     import_dialog: Option<import_dialog::ImportDialog>,
+    export_dialog: Option<export_dialog::ExportDialog>,
     /// `Tools | Dump...` or `Restore...` of a data source.
     tool_dialog: Option<tool_dialog::ToolDialog>,
     /// The path chooser for a container, over the settings.
@@ -730,6 +732,7 @@ impl MainWindow {
             structure_dialog: None,
             create_dialog: None,
             import_dialog: None,
+            export_dialog: None,
             tool_dialog: None,
             remote_dialog: None,
             compare_dialog: None,
@@ -1703,6 +1706,7 @@ impl MainWindow {
             || self.structure_dialog.is_some()
             || self.create_dialog.is_some()
             || self.import_dialog.is_some()
+            || self.export_dialog.is_some()
             || self.tool_dialog.is_some()
             || self.compare_dialog.is_some()
             || self.new_project_dialog.is_some()
@@ -2000,6 +2004,7 @@ impl MainWindow {
                 || self.structure_dialog.is_some()
                 || self.create_dialog.is_some()
                 || self.import_dialog.is_some()
+                || self.export_dialog.is_some()
                 || self.tool_dialog.is_some()
                 || self.compare_dialog.is_some()
                 || self.new_project_dialog.is_some()
@@ -2917,6 +2922,10 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                if this.export_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.tool_key_down(event, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -3147,6 +3156,7 @@ impl Render for MainWindow {
             || self.structure_dialog.is_some()
             || self.create_dialog.is_some()
             || self.import_dialog.is_some()
+            || self.export_dialog.is_some()
             || self.tool_dialog.is_some()
             || self.compare_dialog.is_some()
             || self.remote_dialog.is_some()
@@ -3178,6 +3188,7 @@ impl Render for MainWindow {
             .children(self.structure_overlay(cx))
             .children(self.create_overlay(cx))
             .children(self.import_overlay(cx))
+            .children(self.export_overlay(cx))
             .children(self.tool_overlay(cx))
             .children(self.compare_overlay(cx))
             .children(self.new_project_overlay(cx))

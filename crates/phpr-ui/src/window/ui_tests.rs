@@ -5818,6 +5818,66 @@ fn tables_are_imported_and_copied(cx: &mut TestAppContext) {
             .read_with(&ui.cx, |w, _| !w.structure_dialog_open())
     });
     assert_eq!(count("person_copy"), 5);
+
+    // `Export Data` chooses the format and its options and copies the result.
+    let open_export = |ui: &mut Ui| {
+        let id = id.clone();
+        ui.cx.update(|_, cx| {
+            window.update(cx, |this, cx| {
+                let query = phpr_db::TableQuery {
+                    schema: "main".to_owned(),
+                    table: "person".to_owned(),
+                    ..phpr_db::TableQuery::default()
+                };
+                this.open_export_dialog(&id, query, None, cx);
+            });
+        });
+    };
+    open_export(&mut ui);
+    assert_eq!(
+        ui.window.read_with(&ui.cx, |w, _| w.export_choice()),
+        Some((phpr_db::Format::Csv, phpr_db::ExportOptions::default()))
+    );
+    ui.cx.update(|_, cx| {
+        window.update(cx, |this, _| {
+            this.export_choose_format(phpr_db::Format::Sql);
+            this.export_toggle_create();
+        });
+    });
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.export_copy(w, cx)));
+    ui.wait("the export", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| !w.export_dialog_open())
+    });
+    let copied = ui.cx.read_from_clipboard().and_then(|item| item.text());
+    let copied = copied.unwrap_or_default();
+    assert!(copied.starts_with("CREATE TABLE person"), "{copied}");
+    assert!(
+        copied.contains("INSERT INTO \"person\" (\"id\", \"name\") VALUES (1, 'Ann');"),
+        "{copied}"
+    );
+    // The choices are remembered for the data source.
+    open_export(&mut ui);
+    let (format, options) = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.export_choice())
+        .unwrap();
+    assert_eq!(format, phpr_db::Format::Sql);
+    assert!(options.sql.create_table && options.sql.inserts);
+    // Neither data nor structure is refused and keeps the dialog.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.export_toggle_create();
+            this.export_toggle_inserts();
+            this.export_copy(w, cx);
+        });
+    });
+    assert!(
+        ui.window
+            .read_with(&ui.cx, |w, _| w.export_dialog_open() && !w.export_running())
+    );
+    ui.keys("escape");
+    assert!(!ui.window.read_with(&ui.cx, |w, _| w.export_dialog_open()));
 }
 
 #[gpui_kit::test]
