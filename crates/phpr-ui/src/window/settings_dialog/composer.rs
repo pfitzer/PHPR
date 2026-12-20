@@ -550,22 +550,22 @@ impl MainWindow {
         if self.open_remote_dialog(control, cx) {
             return;
         }
-        let paths = cx.prompt_for_paths(gpui_kit::gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
+        let (current, project) = self
+            .settings_dialog
+            .as_ref()
+            .map(|dialog| {
+                let text = dialog
+                    .composer
+                    .as_ref()
+                    .map(|form| form.text_of_field(control))
+                    .unwrap_or_default();
+                (text, dialog.project.clone())
+            })
+            .unwrap_or_default();
+        let start = crate::file_dialog::start_folder(&current, project.as_deref());
+        let chosen = crate::file_dialog::choose(window, cx, crate::file_dialog::Pick::File, start);
         cx.spawn_in(window, async move |this, cx| {
-            let chosen = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(err)) => {
-                    tracing::error!(%err, "the file dialog failed");
-                    None
-                }
-            };
-            if let Some(path) = chosen {
+            if let Some(path) = chosen.await {
                 this.update(cx, |this, cx| this.set_composer_path(control, &path, cx))
                     .ok();
             }

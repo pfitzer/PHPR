@@ -12,8 +12,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgba,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgba,
 };
 use phpr_keymap::{ActionId, MainMenu, MenuNavigator};
 use phpr_lsp::{Location, ServerSet};
@@ -1639,23 +1639,15 @@ impl MainWindow {
 
     /// `File | Open...`: asks for a directory or file and opens it.
     pub(super) fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: true,
-            multiple: false,
-            prompt: None,
-        });
+        // A folder is what is opened as a project; the dialog starts in the current project.
+        let start = crate::file_dialog::start_folder(
+            "",
+            self.project_view.read(cx).project_root().as_deref(),
+        );
+        let chosen =
+            crate::file_dialog::choose(window, cx, crate::file_dialog::Pick::Folder, start);
         cx.spawn_in(window, async move |this, cx| {
-            let chosen = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) => None,
-                Ok(Err(err)) => {
-                    tracing::error!(%err, "the file dialog failed");
-                    None
-                }
-                Err(_) => None,
-            };
-            if let Some(path) = chosen {
+            if let Some(path) = chosen.await {
                 this.update_in(cx, |this, window, cx| this.open_path(&path, window, cx))
                     .ok();
             }

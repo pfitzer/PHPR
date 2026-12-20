@@ -19,7 +19,7 @@ pub(in crate::window) use quality::{Control as QualityControl, Tool as QualityTo
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, PathPromptOptions, SharedString,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_project::{ExecutablePaths, Location, PhpInterpreter, Source};
@@ -143,6 +143,11 @@ impl Executable {
             testing: false,
             generation: 0,
         }
+    }
+
+    /// The text of the field of the scope that is set.
+    fn active_text(&self) -> String {
+        self.field().text()
     }
 
     fn field(&self) -> &TextField {
@@ -539,22 +544,18 @@ impl MainWindow {
         if self.settings_dialog.is_none() {
             return;
         }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
+        let (current, project) = self
+            .settings_dialog
+            .as_mut()
+            .map(|dialog| {
+                let text = dialog.executable(tool).active_text();
+                (text, dialog.project.clone())
+            })
+            .unwrap_or_default();
+        let start = crate::file_dialog::start_folder(&current, project.as_deref());
+        let chosen = crate::file_dialog::choose(window, cx, crate::file_dialog::Pick::File, start);
         cx.spawn_in(window, async move |this, cx| {
-            let chosen = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(err)) => {
-                    tracing::error!(%err, "the file dialog failed");
-                    None
-                }
-            };
-            if let Some(path) = chosen {
+            if let Some(path) = chosen.await {
                 this.update(cx, |this, cx| this.set_chosen_path(tool, &path, cx))
                     .ok();
             }
