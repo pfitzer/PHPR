@@ -210,6 +210,14 @@ impl ComposerForm {
         }
     }
 
+    /// The text of a path field.
+    fn text_of_field(&self, control: Control) -> String {
+        self.texts
+            .get(&control)
+            .map(TextField::text)
+            .unwrap_or_default()
+    }
+
     /// Replaces the text of a path field.
     pub(in crate::window) fn set_text(&mut self, control: Control, text: &str) {
         if let Some(field) = self.texts.get_mut(&control) {
@@ -289,6 +297,37 @@ impl ComposerForm {
 }
 
 impl SettingsDialog {
+    /// What the chooser for a container needs for a path of the page: the project folder, the
+    /// container, `docker` and the text in the field. `None` where the path is one of this system
+    /// (the `composer.json`, which PHPR reads) or the project has no container.
+    pub(in crate::window) fn container_chooser(
+        &self,
+        control: Control,
+    ) -> Option<(
+        std::path::PathBuf,
+        phpr_project::DockerTarget,
+        phpr_project::Docker,
+        String,
+    )> {
+        if control == Control::ComposerJson {
+            return None;
+        }
+        let project = self.project.clone()?;
+        let target = self.docker.target()?;
+        let docker = self.docker.docker(&project);
+        let text = self.composer.as_ref()?.text_of_field(control);
+        Some((project, target, docker, text))
+    }
+
+    /// Puts a path inside the container into a field of the page.
+    pub(in crate::window) fn set_container_path(&mut self, control: Control, text: &str) {
+        self.focus = Focus::Page;
+        if let Some(form) = &mut self.composer {
+            form.set_text(control, text);
+            form.focus(control);
+        }
+    }
+
     /// Shows the page with the keyboard on its first control, for tests.
     #[cfg(test)]
     pub(in crate::window) fn show_composer_page(&mut self) {
@@ -418,7 +457,7 @@ impl MainWindow {
                             control.browse_id(),
                             "...",
                             false,
-                            !in_container && form.path_in_use(control),
+                            form.path_in_use(control),
                         )
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, window, cx| {
@@ -487,7 +526,7 @@ impl MainWindow {
         }
         if in_container {
             page = page.child(div().text_color(muted).child(
-                "The project runs in a container: type the paths inside it. The file chooser shows this system only.",
+                "The project runs in a container: the paths of the program are paths inside it, which the ... buttons let you choose (the composer.json is a file of this system).",
             ));
         }
         page.child(div().text_color(muted).child(
@@ -505,6 +544,10 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         if self.settings_dialog.is_none() {
+            return;
+        }
+        // A project in a container: the files of the container, not of this system.
+        if self.open_remote_dialog(control, cx) {
             return;
         }
         let paths = cx.prompt_for_paths(gpui_kit::gpui::PathPromptOptions {

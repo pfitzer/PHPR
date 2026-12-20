@@ -54,6 +54,15 @@ pub enum DockerError {
     },
 }
 
+/// An entry of a folder inside a container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteEntry {
+    /// The name, without the folder.
+    pub name: String,
+    /// Whether it is a folder (a link to a folder counts as one).
+    pub directory: bool,
+}
+
 /// A container of the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Container {
@@ -380,6 +389,34 @@ impl Docker {
         Ok(MountCheck { workdir, covered })
     }
 
+    /// The entries of the folder `path` inside the container of `target`, folders first, by name:
+    /// what the path chooser of the settings shows. `directory` is the project folder, in which
+    /// `docker compose` finds its files.
+    ///
+    /// # Errors
+    /// The container does not run, there is no such folder, and the errors of every question.
+    pub fn list_directory(
+        &self,
+        directory: &Path,
+        target: &DockerTarget,
+        path: &str,
+    ) -> Result<Vec<RemoteEntry>, DockerError> {
+        let running = match target.kind {
+            DockerKind::Image => false,
+            _ => self.is_running(directory, target)?,
+        };
+        let words = listing_words(target, running, path)?;
+        match self.ask_words(Some(directory), &words) {
+            Ok(output) => Ok(parse_listing(&output)),
+            Err(DockerError::Failed { message }) if message.trim().is_empty() => {
+                Err(DockerError::Failed {
+                    message: format!("there is no folder {path} in the container"),
+                })
+            }
+            Err(other) => Err(other),
+        }
+    }
+
     /// The tagged images of the daemon, as `repository:tag`.
     ///
     /// # Errors
@@ -595,6 +632,72 @@ pub(crate) fn parse_images(output: &str) -> Vec<String> {
     images
 }
 
+/// The words after `docker` that list a folder in the container: `ls` for the entries (a link to
+/// a folder is shown as a folder), and a failure if the folder does not exist.
+pub(crate) fn listing_words(
+    target: &DockerTarget,
+    running: bool,
+    path: &str,
+) -> Result<Vec<String>, DockerError> {
+    let mut words: Vec<String> = match target.kind {
+        DockerKind::Service => {
+            let mut words = target.compose_words();
+            if target
+                .service_uses_exec(running)
+                .map_err(|message| DockerError::Failed { message })?
+            {
+                words.extend(["exec", "-T"].map(str::to_owned));
+            } else {
+                words.extend(["run", "--rm", "-T"].map(str::to_owned));
+            }
+            words
+        }
+        DockerKind::Container if running => vec!["exec".to_owned()],
+        DockerKind::Container => {
+            return Err(DockerError::Failed {
+                message: format!(
+                    "the container {} is not running: start it first",
+                    target.name
+                ),
+            });
+        }
+        DockerKind::Image => ["run", "--rm"].map(str::to_owned).to_vec(),
+    };
+    words.push(target.name.clone());
+    words.extend(
+        [
+            "sh",
+            "-c",
+            "ls -1ApL -- \"$1\" 2>/dev/null; [ -d \"$1\" ]",
+            "sh",
+            path,
+        ]
+        .map(str::to_owned),
+    );
+    Ok(words)
+}
+
+/// The entries of an `ls -1Ap` listing: folders (marked with `/`) first, each group by name.
+pub(crate) fn parse_listing(output: &str) -> Vec<RemoteEntry> {
+    let mut entries: Vec<RemoteEntry> = output
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.strip_suffix('/') {
+            Some(name) => RemoteEntry {
+                name: name.to_owned(),
+                directory: true,
+            },
+            None => RemoteEntry {
+                name: line.to_owned(),
+                directory: false,
+            },
+        })
+        .collect();
+    entries.sort_by_key(|entry| (!entry.directory, entry.name.to_lowercase()));
+    entries
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,5 +821,55 @@ mod tests {
             Docker::for_directory(Path::new("C:/work")).place(),
             "on this system"
         );
+    }
+
+    #[test]
+    fn a_listing_has_folders_first() {
+        let entries = parse_listing(
+            "php
+bin/
+Composer.phar
+
+android/
+",
+        );
+        let names: Vec<(&str, bool)> = entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.directory))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("android", true),
+                ("bin", true),
+                ("Composer.phar", false),
+                ("php", false)
+            ]
+        );
+        assert!(parse_listing("").is_empty());
+    }
+
+    #[test]
+    fn a_listing_goes_through_exec_or_run_like_the_tools() {
+        let mut target = DockerTarget {
+            kind: DockerKind::Service,
+            name: "php".to_owned(),
+            ..DockerTarget::default()
+        };
+        let running = listing_words(&target, true, "/usr/bin").unwrap_or_default();
+        assert_eq!(&running[..4], ["compose", "exec", "-T", "php"]);
+        assert_eq!(running.last().map(String::as_str), Some("/usr/bin"));
+        let stopped = listing_words(&target, false, "/").unwrap_or_default();
+        assert_eq!(&stopped[..5], ["compose", "run", "--rm", "-T", "php"]);
+        target.kind = DockerKind::Container;
+        let words = listing_words(&target, true, "/").unwrap_or_default();
+        assert_eq!(&words[..2], ["exec", "php"]);
+        assert!(matches!(
+            listing_words(&target, false, "/"),
+            Err(DockerError::Failed { message }) if message.contains("not running")
+        ));
+        target.kind = DockerKind::Image;
+        let words = listing_words(&target, false, "/").unwrap_or_default();
+        assert_eq!(&words[..3], ["run", "--rm", "php"]);
     }
 }

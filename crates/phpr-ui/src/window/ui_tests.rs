@@ -12523,3 +12523,83 @@ fn alt_enter_without_a_server_and_without_actions_says_so(cx: &mut TestAppContex
         "the shortcut did nothing"
     );
 }
+
+#[gpui_kit::test]
+fn the_browse_buttons_of_a_container_project_open_the_container_chooser(cx: &mut TestAppContext) {
+    use super::settings_dialog::ComposerControl;
+
+    let (settings, _) = run_stand_in("composer-container", false);
+    let mut ui = Ui::start(cx, "composer-container", "<?php\n", settings, true);
+    let key = phpr_project::project_key(&ui.dir);
+    let target = phpr_project::DockerTarget {
+        kind: phpr_project::DockerKind::Service,
+        name: "php".to_owned(),
+        workdir: "/app".to_owned(),
+        ..Default::default()
+    };
+    let window = ui.window.clone();
+    ui.window.update(&mut ui.cx, |w, _| {
+        w.session.set_docker_target(key, Some(target));
+    });
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            let settings = w.settings_dialog.as_mut().unwrap();
+            // `docker` is not there: the chooser says so in the dialog.
+            settings.type_docker("/app", "phpr-no-such-docker");
+            settings.show_composer_page();
+            assert!(w.open_remote_dialog(ComposerControl::Executable, cx));
+        });
+    });
+    ui.wait("the answer of Docker", |ui| {
+        ui.window
+            .read_with(&ui.cx, |w, _| w.remote_error().is_some())
+    });
+    let error = ui.window.read_with(&ui.cx, |w, _| w.remote_error());
+    assert!(error.unwrap_or_default().contains("Docker was not found"));
+    // The listing of a container: a file is chosen, the path goes into the field.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.remote_fill_for_test("/usr/bin", vec![("php", false), ("local", true)]);
+            let (folder, _, rows) = this.remote_state().unwrap();
+            assert_eq!(folder, "/usr/bin");
+            assert_eq!(rows, ["..", "php", "local"]);
+            this.remote_choose_for_test(1, w, cx);
+        });
+    });
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, _| {
+            assert!(!w.remote_dialog_open());
+            let form = w.settings_dialog.as_mut().unwrap().composer_form().unwrap();
+            assert_eq!(form.text_of(ComposerControl::Executable), "/usr/bin/php");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn the_composer_json_of_a_container_project_is_chosen_on_this_system(cx: &mut TestAppContext) {
+    use super::settings_dialog::ComposerControl;
+
+    let (settings, _) = run_stand_in("composer-container-json", false);
+    let mut ui = Ui::start(cx, "composer-container-json", "<?php\n", settings, true);
+    let key = phpr_project::project_key(&ui.dir);
+    let target = phpr_project::DockerTarget {
+        kind: phpr_project::DockerKind::Container,
+        name: "app".to_owned(),
+        workdir: "/app".to_owned(),
+        ..Default::default()
+    };
+    let window = ui.window.clone();
+    ui.window.update(&mut ui.cx, |w, _| {
+        w.session.set_docker_target(key, Some(target));
+    });
+    open_settings(&mut ui);
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.settings_dialog.as_mut().unwrap().show_composer_page();
+            // The `composer.json` is read by PHPR: no chooser for the container.
+            assert!(!w.open_remote_dialog(ComposerControl::ComposerJson, cx));
+            assert!(!w.remote_dialog_open());
+        });
+    });
+}

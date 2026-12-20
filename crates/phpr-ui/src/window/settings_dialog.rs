@@ -12,7 +12,8 @@ mod interpreters;
 mod interpreters_ui;
 mod quality;
 #[cfg(test)]
-pub(in crate::window) use composer::{ComposerForm, Control as ComposerControl};
+pub(in crate::window) use composer::ComposerForm;
+pub(in crate::window) use composer::Control as ComposerControl;
 #[cfg(test)]
 pub(in crate::window) use quality::{Control as QualityControl, Tool as QualityTool};
 

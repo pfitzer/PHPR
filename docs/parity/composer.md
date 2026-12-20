@@ -100,6 +100,21 @@ has one level of groups).
 that opens the file chooser of the system and puts the file into the field. The `composer.json`
 stays a path of this system (PHPR reads it); the executable and the phar are paths where Composer
 runs: for a project in WSL the Linux path in the distribution (a file outside it is refused with
-the reason). The button of the path that `Execution` does not use is disabled. For a project that
-runs Composer in a container the buttons are disabled and a note says to type the path inside the
-container: a chooser for the container's files is #530. Where the chooser starts is #497.
+the reason). The button of the path that `Execution` does not use is disabled. Where the chooser
+starts is #497.
+
+### Path chooser for a container (#530)
+
+For a project that runs Composer in a Docker (Compose) container, the `...` of `'composer'
+executable` and `composer.phar` opens `Select Path in service|container|image <name>`: the path
+field, the folder of the container as a list (`..`, folders first, then files) and `OK` / `Cancel`.
+It starts in the folder of the path in the field, else the project folder in the container. `Enter`
+or a double click on a folder lists it, on a file chooses it; a single click on a file fills the
+path field; `Backspace` in the list goes up; `Tab` moves between path, list and buttons. The
+listing runs off the UI thread with `ls` through `docker exec` (a Compose service that does not
+run through `docker compose run --rm`, like every other tool run). A stopped container, a missing
+`docker` or a folder that does not exist is a message in the dialog. The `composer.json` stays a
+file of this system and keeps the system chooser.
+
+Not there yet: no tree (one folder at a time), no `Create Folder`, no SSH hosts, and no other
+settings page takes a path in the container (the PHP in the container of the `PHP` page is typed).
