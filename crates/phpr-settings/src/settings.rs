@@ -603,6 +603,49 @@ pub struct IntelligenceSettings {
     pub typescript_command: Vec<String>,
 }
 
+/// The last choices of the `Export Data` dialog for a data source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedExport {
+    /// The format: `csv`, `tsv`, `json` or `sql` (the extension of its files).
+    pub format: String,
+    /// SQL: `INSERT` statements.
+    pub sql_inserts: bool,
+    /// SQL: the `CREATE TABLE` statement.
+    pub sql_create_table: bool,
+    /// SQL: `DROP TABLE IF EXISTS` before it.
+    pub sql_drop_table: bool,
+    /// SQL: the columns are named in the `INSERT`.
+    pub sql_column_list: bool,
+    /// SQL: one `INSERT` for many rows.
+    pub sql_multi_row: bool,
+    /// SQL: the table name carries its schema.
+    pub sql_qualified_name: bool,
+    /// JSON: rows are arrays instead of objects.
+    pub json_rows_as_arrays: bool,
+    /// JSON: numbers and booleans are written as such.
+    pub json_typed_values: bool,
+    /// JSON: one row per line.
+    pub json_pretty: bool,
+}
+
+impl Default for SavedExport {
+    fn default() -> SavedExport {
+        SavedExport {
+            format: "csv".to_owned(),
+            sql_inserts: true,
+            sql_create_table: false,
+            sql_drop_table: false,
+            sql_column_list: true,
+            sql_multi_row: false,
+            sql_qualified_name: false,
+            json_rows_as_arrays: false,
+            json_typed_values: true,
+            json_pretty: true,
+        }
+    }
+}
+
 /// All persisted user settings. Unknown fields are ignored and missing fields fall back to their
 /// defaults, so older and slightly newer files stay readable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -664,6 +707,8 @@ pub struct Settings {
     pub data_sources: BTreeMap<String, Vec<SavedDataSource>>,
     /// The statements run in the SQL console of a data source (by its id), newest first.
     pub query_history: BTreeMap<String, Vec<String>>,
+    /// The last choices of the `Export Data` dialog per data source (by its id).
+    pub export_options: BTreeMap<String, SavedExport>,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<RecentProject>,
     /// The last project was closed (`File | Close Project`): the next start shows the Welcome
@@ -701,6 +746,7 @@ impl Default for Settings {
             run_configurations: BTreeMap::new(),
             data_sources: BTreeMap::new(),
             query_history: BTreeMap::new(),
+            export_options: BTreeMap::new(),
             recent_projects: Vec::new(),
             project_closed: false,
             reopen_last_project: true,
@@ -1111,6 +1157,26 @@ mod tests {
         let json = serde_json::to_string(&settings).expect("serialize");
         let back: Settings = serde_json::from_str(&json).expect("parse");
         assert_eq!(back.project_view, settings.project_view);
+    }
+
+    #[test]
+    fn the_export_choices_are_remembered_per_data_source() {
+        let mut settings = Settings::default();
+        assert!(settings.export_options.is_empty());
+        let saved = SavedExport {
+            format: "sql".to_owned(),
+            sql_create_table: true,
+            ..SavedExport::default()
+        };
+        settings
+            .export_options
+            .insert("db".to_owned(), saved.clone());
+        let json = serde_json::to_string(&settings).expect("serialize");
+        let back: Settings = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back.export_options.get("db"), Some(&saved));
+        // An older file without the choices, or with some of them, still reads.
+        let partial: SavedExport = serde_json::from_str(r#"{"format":"json"}"#).expect("parse");
+        assert!(partial.json_typed_values && partial.sql_inserts);
     }
 
     #[test]

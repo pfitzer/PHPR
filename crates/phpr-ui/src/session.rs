@@ -158,6 +158,59 @@ impl Session {
         }
     }
 
+    /// The last choices of the export dialog for a data source, defaults for a new one.
+    pub(crate) fn export_options(&self, source: &str) -> (phpr_db::Format, phpr_db::ExportOptions) {
+        let saved = self
+            .settings
+            .export_options
+            .get(source)
+            .cloned()
+            .unwrap_or_default();
+        let format = phpr_db::Format::ALL
+            .into_iter()
+            .find(|format| format.extension() == saved.format)
+            .unwrap_or(phpr_db::Format::Csv);
+        let options = phpr_db::ExportOptions {
+            sql: phpr_db::SqlOptions {
+                inserts: saved.sql_inserts,
+                create_table: saved.sql_create_table,
+                drop_table: saved.sql_drop_table,
+                column_list: saved.sql_column_list,
+                multi_row: saved.sql_multi_row,
+                qualified_name: saved.sql_qualified_name,
+            },
+            json: phpr_db::JsonOptions {
+                rows_as_arrays: saved.json_rows_as_arrays,
+                typed_values: saved.json_typed_values,
+                pretty: saved.json_pretty,
+            },
+        };
+        (format, options)
+    }
+
+    pub(crate) fn set_export_options(
+        &mut self,
+        source: String,
+        format: phpr_db::Format,
+        options: &phpr_db::ExportOptions,
+    ) {
+        self.settings.export_options.insert(
+            source,
+            phpr_settings::SavedExport {
+                format: format.extension().to_owned(),
+                sql_inserts: options.sql.inserts,
+                sql_create_table: options.sql.create_table,
+                sql_drop_table: options.sql.drop_table,
+                sql_column_list: options.sql.column_list,
+                sql_multi_row: options.sql.multi_row,
+                sql_qualified_name: options.sql.qualified_name,
+                json_rows_as_arrays: options.json.rows_as_arrays,
+                json_typed_values: options.json.typed_values,
+                json_pretty: options.json.pretty,
+            },
+        );
+    }
+
     pub(crate) fn set_data_sources(&mut self, project: String, sources: &[phpr_db::DataSource]) {
         if sources.is_empty() {
             self.settings.data_sources.remove(&project);
