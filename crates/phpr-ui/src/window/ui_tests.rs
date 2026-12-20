@@ -11627,6 +11627,57 @@ fn the_documentation_popup_closes_with_escape_and_when_typing(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn quick_documentation_on_a_declaration_without_a_docblock_shows_the_declaration(
+    cx: &mut TestAppContext,
+) {
+    let text = "<?php
+class Plain {
+    public function run(int $a): bool { return true; }
+}
+";
+    let mut ui = Ui::open(cx, "quick-doc-declaration", text);
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.show_declaration_for_test(2, 22, point(px(100.0), px(100.0)), cx);
+        });
+    });
+    ui.wait("the declaration", |ui| doc_popups(ui).0);
+    let shown = ui.window.read_with(&ui.cx, |w, _| w.quick_doc_text());
+    assert!(
+        shown.contains("public function run(int $a): bool;"),
+        "{shown}"
+    );
+    assert!(shown.contains("class Plain"), "{shown}");
+    assert!(shown.contains("test.php:3"), "{shown}");
+}
+
+#[gpui_kit::test]
+fn quick_documentation_where_nothing_is_known_says_so(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(
+        cx,
+        "quick-doc-nothing",
+        "<?php
+$a = 1;
+",
+    );
+    let window = ui.window.clone();
+    ui.cx.update(|_, cx| {
+        window.update(cx, |w, cx| {
+            w.show_declaration_for_test(1, 1, point(px(100.0), px(100.0)), cx);
+        });
+    });
+    ui.wait("the message", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.message
+                .as_ref()
+                .is_some_and(|(_, text)| text == "No documentation found")
+        })
+    });
+    assert_eq!(doc_popups(&ui), (false, false));
+}
+
+#[gpui_kit::test]
 fn the_parameter_hint_shows_the_signature_and_closes_with_escape(cx: &mut TestAppContext) {
     let mut ui = Ui::open(cx, "param-hint", "<?php\n$a = 1;\n");
     let help = phpr_lsp::SignatureHelp {

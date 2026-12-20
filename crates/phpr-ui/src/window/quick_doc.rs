@@ -127,6 +127,7 @@ impl MainWindow {
         self.doc_seq += 1;
         self.doc_request_from_mouse = from_mouse;
         let seq = self.doc_seq;
+        let editor = editor.clone();
         cx.spawn(async move |this, cx| {
             let answer = cx
                 .background_spawn(async move { reply.recv_timeout(TIMEOUT) })
@@ -139,9 +140,9 @@ impl MainWindow {
                     Ok(Ok(Some(hover))) => {
                         let blocks = markdown::parse(&hover.markdown);
                         if blocks.is_empty() {
-                            if !from_mouse {
-                                this.show_message("No documentation found".to_owned(), cx);
-                            }
+                            this.show_declaration(
+                                &editor, line, character, at, from_mouse, seq, cx,
+                            );
                             return;
                         }
                         this.param_hint = None;
@@ -154,9 +155,7 @@ impl MainWindow {
                         cx.notify();
                     }
                     Ok(Ok(None)) => {
-                        if !from_mouse {
-                            this.show_message("No documentation found".to_owned(), cx);
-                        }
+                        this.show_declaration(&editor, line, character, at, from_mouse, seq, cx);
                     }
                     Ok(Err(err)) => tracing::debug!(%err, "no documentation"),
                     Err(_) => {
@@ -165,6 +164,80 @@ impl MainWindow {
                         }
                     }
                 }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The server has nothing for the name under the position (it answers for uses, not for the
+    /// name of a declaration): shows the declaration read from the text, or says there is none.
+    #[allow(clippy::too_many_arguments)]
+    fn show_declaration(
+        &mut self,
+        editor: &Entity<EditorView>,
+        line: u32,
+        character: u32,
+        at: Point<Pixels>,
+        from_mouse: bool,
+        seq: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let path = editor.read(cx).path().map(ToOwned::to_owned);
+        let is_php = path.as_ref().is_some_and(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    ["php", "phtml", "inc"]
+                        .iter()
+                        .any(|php| extension.eq_ignore_ascii_case(php))
+                })
+        });
+        if !is_php {
+            if !from_mouse {
+                self.show_message("No documentation found".to_owned(), cx);
+            }
+            return;
+        }
+        let text = editor.read(cx).document_text();
+        let file = path
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move {
+                    phpr_syntax::declaration_at(&text, line as usize, character as usize)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.doc_seq != seq {
+                    return;
+                }
+                let Some(declaration) = found else {
+                    if !from_mouse {
+                        this.show_message("No documentation found".to_owned(), cx);
+                    }
+                    return;
+                };
+                let markdown = format!(
+                    "```php
+{}
+```
+
+`{file}:{}`",
+                    declaration.code,
+                    declaration.line + 1
+                );
+                this.param_hint = None;
+                this.quick_doc = Some(DocPopup {
+                    blocks: markdown::parse(&markdown),
+                    at,
+                    from_mouse,
+                });
+                this.sync_doc_popup_flag(cx);
+                cx.notify();
             })
             .ok();
         })
@@ -275,6 +348,48 @@ impl MainWindow {
         });
         self.sync_doc_popup_flag(cx);
         cx.notify();
+    }
+
+    /// The text of the popup, for the tests.
+    #[cfg(test)]
+    pub(super) fn quick_doc_text(&self) -> String {
+        self.quick_doc
+            .as_ref()
+            .map(|popup| {
+                popup
+                    .blocks
+                    .iter()
+                    .map(|block| match block {
+                        Block::Paragraph(spans) => spans
+                            .iter()
+                            .map(|span| span.text.as_str())
+                            .collect::<String>(),
+                        Block::Code(code) => code.clone(),
+                        Block::Rule => String::new(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(
+                        "
+",
+                    )
+            })
+            .unwrap_or_default()
+    }
+
+    /// What `Quick Documentation` does when the server has nothing for the position.
+    #[cfg(test)]
+    pub(super) fn show_declaration_for_test(
+        &mut self,
+        line: u32,
+        character: u32,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        let seq = self.doc_seq;
+        self.show_declaration(&editor, line, character, at, false, seq, cx);
     }
 
     /// Shows the parameter hint of `help` as `Parameter Info` would, without a server.

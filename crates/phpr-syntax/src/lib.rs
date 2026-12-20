@@ -12,6 +12,7 @@
 //!   schemes (see `docs/parity/php-highlighting.md`).
 
 mod analysis;
+mod declaration;
 mod error;
 mod folding;
 mod group;
@@ -26,6 +27,7 @@ mod worker;
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use analysis::{Analysis, analyze, analyze_as};
+pub use declaration::{Declaration, declaration_at};
 pub use error::SyntaxError;
 pub use group::{HighlightGroup, HighlightSpan};
 pub use language::Language;
