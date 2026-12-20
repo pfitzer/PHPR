@@ -34,6 +34,7 @@ see `docs/releasing.md`.
 - **ui:** Show the tables of a schema as a diagram ([#523](https://github.com/pfitzer/PHPR/issues/523))
 - **ui:** Choose paths inside a container in the Composer settings ([#530](https://github.com/pfitzer/PHPR/issues/530))
 - **ui:** Start the file and folder choosers in the project folder ([#497](https://github.com/pfitzer/PHPR/issues/497))
+- **db:** Add an export dialog with format choice and SQL/JSON options ([#547](https://github.com/pfitzer/PHPR/issues/547))
 
 ### Bug fixes
 
@@ -56,6 +57,7 @@ see `docs/releasing.md`.
 
 - **skills:** Add desktop-ui-design, adapted to PHPR ([#495](https://github.com/pfitzer/PHPR/issues/495))
 - **project:** Accept a timeout of the real Docker as a named answer ([#545](https://github.com/pfitzer/PHPR/issues/545))
+- **release:** 0.5.0-alpha.1 ([#549](https://github.com/pfitzer/PHPR/issues/549))
 ## [0.4.1-alpha.1] - 2026-12-19
 
 ### Features
