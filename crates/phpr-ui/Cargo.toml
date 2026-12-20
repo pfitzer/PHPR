@@ -26,6 +26,7 @@ phpr-vcs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+rfd.workspace = true
 tracing.workspace = true
 
 # Files on the Windows clipboard (CF_HDROP and the drop effect), which the UI library cannot write.

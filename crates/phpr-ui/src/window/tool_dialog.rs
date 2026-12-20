@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, PathPromptOptions, SharedString,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_db::{DataSource, ToolMode, ToolOptions};
@@ -157,12 +157,12 @@ impl MainWindow {
         } else {
             (
                 None,
-                Some(cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: None,
-                })),
+                Some(crate::file_dialog::choose(
+                    window,
+                    cx,
+                    crate::file_dialog::Pick::File,
+                    crate::file_dialog::start_folder("", Some(&directory)),
+                )),
             )
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -171,10 +171,7 @@ impl MainWindow {
                     Ok(Ok(path)) => path,
                     _ => None,
                 },
-                (_, Some(receiver)) => match receiver.await {
-                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                    _ => None,
-                },
+                (_, Some(task)) => task.await,
                 _ => None,
             };
             if let Some(path) = path {

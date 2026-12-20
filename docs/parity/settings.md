@@ -118,8 +118,18 @@ from a file of the project: a cloned repository must not choose a program PHPR s
 ## Not there yet
 
 - Other pages (editor, keymap, themes, plugins, `Languages & Frameworks`), the `Debugger` and `Configuration file` fields of an interpreter, and the check of `php.ini`, Composer and the language level.
-- `Detect`. The chooser does not start in the folder of the path in the field (the platform
-  interface has no starting folder).
+- `Detect`.
 - Keyboard use of the scope buttons (a click chooses), a `Reset` and the hint `Not saved` while
   the dialog has changes.
 - Changes to the Git path take effect when the project is opened again.
+
+## File and folder choosers (#497)
+
+The `...` buttons (PHP and Git path, Composer paths, run configuration fields, `Restore` of a
+dump, `Import Data from File`), `File | Open` and `Clone` open the chooser of the system in a
+folder we choose: the folder of the path in the field (relative paths from the project folder),
+else the project folder, else the home folder. For a project in WSL that is the UNC path of the
+folder. The dialogs come from the `rfd` crate (MIT) because the UI library's chooser has no starting
+folder: on Windows the common item dialog, on Linux the desktop portal. `File | Open` picks a
+folder, as before. Not there yet: no combined file-or-folder chooser, and the dialogs that save a
+file (`Export`, `Dump`) keep their own starting folder.

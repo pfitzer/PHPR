@@ -94,19 +94,15 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let paths = cx.prompt_for_paths(gpui_kit::gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
+        let start = crate::file_dialog::start_folder(
+            "",
+            self.project_view.read(cx).project_root().as_deref(),
+        );
+        let chosen = crate::file_dialog::choose(window, cx, crate::file_dialog::Pick::File, start);
         let (source_id, schema, table) =
             (source_id.to_owned(), schema.to_owned(), table.to_owned());
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(chosen))) = paths.await else {
-                return;
-            };
-            let Some(path) = chosen.into_iter().next() else {
+            let Some(path) = chosen.await else {
                 return;
             };
             this.update(cx, |this, cx| {

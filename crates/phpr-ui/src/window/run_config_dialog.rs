@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, PathPromptOptions, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_settings::{EnvironmentVariable, RunConfiguration, RunConfigurations, RunKind};
 
@@ -399,22 +398,23 @@ impl MainWindow {
             .is_some_and(|dialog| dialog.kind() != RunKind::Script);
         // The working directory and the folder of the tests are folders; the rest are files.
         let folders = field == FOLDER || (tests && field == SCRIPT);
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: !folders,
-            directories: folders,
-            multiple: false,
-            prompt: None,
-        });
+        let current = self
+            .run_dialog
+            .as_ref()
+            .map(|dialog| dialog.fields[field].text())
+            .unwrap_or_default();
+        let start = crate::file_dialog::start_folder(
+            &current,
+            self.project_view.read(cx).project_root().as_deref(),
+        );
+        let pick = if folders {
+            crate::file_dialog::Pick::Folder
+        } else {
+            crate::file_dialog::Pick::File
+        };
+        let chosen = crate::file_dialog::choose(window, cx, pick, start);
         cx.spawn_in(window, async move |this, cx| {
-            let chosen = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(err)) => {
-                    tracing::error!(%err, "the file dialog failed");
-                    None
-                }
-            };
-            if let Some(path) = chosen {
+            if let Some(path) = chosen.await {
                 this.update(cx, |this, cx| this.set_chosen_run_path(field, &path, cx))
                     .ok();
             }

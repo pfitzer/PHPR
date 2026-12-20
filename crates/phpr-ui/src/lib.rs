@@ -18,6 +18,7 @@ mod editor_groups;
 mod editor_view;
 mod evaluate_dialog;
 mod file_clipboard;
+mod file_dialog;
 mod find_dialog;
 mod find_view;
 mod graph_view;

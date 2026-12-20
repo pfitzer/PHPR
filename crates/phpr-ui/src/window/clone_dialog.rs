@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, px,
 };
 use phpr_vcs::{CloneProgress, GitError, clone_repository, repository_name, validate_clone};
 
@@ -288,17 +288,13 @@ impl MainWindow {
 
     /// The folder button: chooses the folder the clone goes into.
     fn choose_clone_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: None,
+        let start = self.clone_dialog.as_ref().and_then(|dialog| {
+            crate::file_dialog::start_folder(&dialog.parent.to_string_lossy(), None)
         });
+        let chosen =
+            crate::file_dialog::choose(window, cx, crate::file_dialog::Pick::Folder, start);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(chosen))) = paths.await else {
-                return;
-            };
-            let Some(folder) = chosen.into_iter().next() else {
+            let Some(folder) = chosen.await else {
                 return;
             };
             this.update(cx, |this, cx| {
