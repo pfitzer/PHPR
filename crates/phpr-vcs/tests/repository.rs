@@ -1491,6 +1491,72 @@ fn adding_listing_removing_and_pruning_worktrees() {
     assert_eq!(repository.worktrees().unwrap().len(), 1);
 }
 
+#[test]
+fn a_locked_worktree_is_neither_deleted_nor_pruned_until_it_is_unlocked() {
+    let folder = Folder::new("worktree lock");
+    folder.git(&["init", "-q", "-b", "main"]);
+    folder.write("a.php", "1\n");
+    folder.git(&["add", "."]);
+    folder.git(&["commit", "-q", "-m", "first"]);
+    let repository = open(&folder.0).unwrap();
+    let other = folder
+        .0
+        .with_file_name(format!("phpr vcs worktree locked {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&other);
+    repository
+        .add_worktree(&phpr_vcs::NewWorktree {
+            path: other.clone(),
+            branch: "topic".to_owned(),
+            create: true,
+            start: None,
+        })
+        .unwrap();
+
+    repository.lock_worktree(&other).unwrap();
+    assert_eq!(
+        repository.worktrees().unwrap()[1].locked.as_deref(),
+        Some("")
+    );
+    assert!(repository.lock_worktree(&other).is_err(), "locked twice");
+    for force in [false, true] {
+        let refused = repository.remove_worktree(&other, force).unwrap_err();
+        assert!(
+            matches!(refused, phpr_vcs::GitError::WorktreeLocked(_)),
+            "{refused}"
+        );
+        assert!(refused.to_string().contains("Unlock it"), "{refused}");
+    }
+    assert!(other.join("a.php").is_file(), "nothing was deleted");
+
+    repository.unlock_worktree(&other).unwrap();
+    assert_eq!(repository.worktrees().unwrap()[1].locked, None);
+    assert!(repository.unlock_worktree(&other).is_err(), "not locked");
+
+    // A reason given on the command line is part of the refusal.
+    folder.git(&[
+        "worktree",
+        "lock",
+        "--reason",
+        "on a stick",
+        &other.to_string_lossy(),
+    ]);
+    let refused = repository.remove_worktree(&other, true).unwrap_err();
+    assert!(refused.to_string().contains("(on a stick)"), "{refused}");
+
+    // Pruning leaves it alone while its folder is missing, and unlocking works all the same. The
+    // path is the one git lists: short names cannot be resolved once the folder is gone.
+    let listed = repository.worktrees().unwrap()[1].path.clone();
+    std::fs::remove_dir_all(&other).unwrap();
+    repository.prune_worktrees().unwrap();
+    assert_eq!(repository.worktrees().unwrap().len(), 2);
+    repository.unlock_worktree(&listed).unwrap();
+    repository.prune_worktrees().unwrap();
+    assert_eq!(repository.worktrees().unwrap().len(), 1);
+
+    let refused = repository.lock_worktree(&folder.0).unwrap_err();
+    assert!(refused.to_string().contains("main worktree"), "{refused}");
+}
+
 /// Commits a change of `file` as `author` on `date` (`2026-01-10`).
 fn commit_as(folder: &Folder, file: &str, text: &str, message: &str, author: &str, date: &str) {
     folder.write(file, text);

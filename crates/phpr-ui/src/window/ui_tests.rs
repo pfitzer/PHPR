@@ -9855,6 +9855,85 @@ fn the_worktrees_tab_lists_adds_and_deletes_worktrees(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_worktree_is_locked_and_unlocked_from_its_context_menu(cx: &mut TestAppContext) {
+    const TOGGLE: &str = "Git.WorkingTrees.ToggleLock";
+    let mut ui = Ui::start(cx, "git worktree lock", "one\n", Settings::default(), true);
+    let (_dir, linked) = repository_with_worktree(&mut ui);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.show_worktrees(w, cx)));
+    let view = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.git_tabs.worktrees_view().cloned().unwrap());
+    ui.wait("the two worktrees", |ui| {
+        view.read_with(&ui.cx, |v, _| v.paths().len() == 2)
+    });
+    draw(&mut ui);
+    let right_click = |ui: &mut Ui, selector: &'static str| {
+        let at = ui.cx.debug_bounds(selector).expect("the row").center();
+        ui.cx
+            .simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        ui.cx
+            .simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        ui.cx.run_until_parked();
+    };
+    let toggle_text = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            let id = phpr_keymap::ActionId::new(TOGGLE);
+            assert!(
+                w.shortcuts.registry().get(&id).is_some(),
+                "an action that is not registered is not drawn"
+            );
+            w.context_menu.as_ref().and_then(|menu| menu.text_of(&id))
+        })
+    };
+
+    // The main worktree, which is also the open one, can be neither locked nor deleted.
+    right_click(&mut ui, "worktree-0");
+    let (_, off) = context_menu_entries(&ui).expect("the menu of the main worktree");
+    assert_eq!(off, ["Git.WorkingTrees.Open", TOGGLE, "$Delete"]);
+    ui.keys("escape");
+
+    right_click(&mut ui, "worktree-1");
+    let (entries, off) = context_menu_entries(&ui).expect("the menu of the linked worktree");
+    assert_eq!(entries, ["Git.WorkingTrees.Open", TOGGLE, "$Delete"]);
+    assert!(off.is_empty());
+    assert_eq!(toggle_text(&ui).as_deref(), Some("Lock"));
+    choose_in_context_menu(&mut ui, TOGGLE);
+    ui.wait("the lock", |ui| {
+        view.read_with(&ui.cx, |v, _| v.locked() == [false, true])
+    });
+
+    // Deleting it is refused with a hint, and `Delete Anyway` is not offered.
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.ask_delete_worktree(linked.clone(), w, cx)
+        });
+    });
+    ui.keys("enter");
+    ui.wait("the refusal", |ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.worktree_dialog.as_ref().is_some_and(|d| {
+                !d.is_running()
+                    && !d.is_force()
+                    && d.problem().is_some_and(|text| text.contains("Unlock it"))
+            })
+        })
+    });
+    assert!(linked.join("test.php").is_file());
+    ui.keys("escape");
+
+    draw(&mut ui);
+    right_click(&mut ui, "worktree-1");
+    assert_eq!(toggle_text(&ui).as_deref(), Some("Unlock"));
+    choose_in_context_menu(&mut ui, TOGGLE);
+    ui.wait("the unlocked worktree", |ui| {
+        view.read_with(&ui.cx, |v, _| v.locked() == [false, false])
+    });
+    std::fs::remove_dir_all(&linked).ok();
+}
+
+#[gpui_kit::test]
 fn a_new_worktree_starts_at_a_branch_and_copies_the_listed_files(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "git worktree start", "one\n", Settings::default(), true);
     let (dir, linked) = repository_with_worktree(&mut ui);

@@ -12,6 +12,7 @@ use phpr_keymap::{ActionId, MainMenu, Menu, MenuHost, MenuItem, MenuNavigator};
 use phpr_project::WslPath;
 use phpr_project::testing::Selection;
 use phpr_settings::{ProjectSort, ProjectViewSettings};
+use phpr_vcs::Worktree;
 
 use super::detected_databases::detected_label;
 use super::new_element::TEMPLATE_ACTIONS;
@@ -55,6 +56,13 @@ const CHANGES_ACTIONS: [&str; 10] = [
     "$Delete",
     "ChangesView.AddUnversioned",
     "Vcs.ShowTabbedFileHistory",
+];
+
+/// The actions of the menu of a worktree. `Open Review` is left out: PHPR has no reviews.
+const WORKTREE_ACTIONS: [&str; 3] = [
+    "Git.WorkingTrees.Open",
+    "Git.WorkingTrees.ToggleLock",
+    "$Delete",
 ];
 
 /// The ids of the entries for databases that were found: this and a number (at most
@@ -164,6 +172,8 @@ enum ContextTarget {
     RecentProject(String),
     /// A file of the Commit window's Changes tree.
     Change(Change),
+    /// A worktree of the `Worktrees` tab.
+    Worktree(Worktree),
     /// The `+` of the Database tool window, with the databases found in the project.
     DataSourceNew(Vec<phpr_project::DatabaseCandidate>),
     /// The data source with this id.
@@ -223,6 +233,7 @@ impl MenuHost for ContextHost<'_> {
             || TAB_ACTIONS.contains(&action.as_str())
             || TEST_ACTIONS.contains(&action.as_str())
             || CHANGES_ACTIONS.contains(&action.as_str())
+            || WORKTREE_ACTIONS.contains(&action.as_str())
             || DATABASE_ACTIONS.contains(&action.as_str())
             || action.as_str().starts_with(DETECTED_PREFIX)
             || OPTION_ACTIONS.contains(&action.as_str())
@@ -474,6 +485,37 @@ fn changes_menu() -> MainMenu {
             ],
         }],
     }
+}
+
+/// PhpStorm's menu of a worktree (`Git.WorkingTrees.ToolwindowGroup.Popup`), in its order.
+fn worktree_menu() -> MainMenu {
+    MainMenu {
+        menus: vec![Menu {
+            id: "Git.WorkingTrees.ToolwindowGroup.Popup".to_owned(),
+            text: String::new(),
+            mnemonic: None,
+            items: vec![
+                action("Git.WorkingTrees.Open"),
+                action("Git.WorkingTrees.ToggleLock"),
+                MenuItem::Separator,
+                action("$Delete"),
+            ],
+        }],
+    }
+}
+
+/// The entries of a worktree's menu that do not apply to it.
+fn worktree_unavailable(tree: &Worktree) -> Vec<ActionId> {
+    let mut off = Vec::new();
+    if tree.current || tree.prunable.is_some() {
+        off.push(ActionId::new("Git.WorkingTrees.Open"));
+    }
+    // The open one and the one with the repository can be neither locked nor deleted.
+    if tree.main || tree.current {
+        off.push(ActionId::new("Git.WorkingTrees.ToggleLock"));
+        off.push(ActionId::new("$Delete"));
+    }
+    off
 }
 
 /// The entries of the Changes tree's menu that do not apply to a file with this status.
@@ -962,6 +1004,55 @@ impl MainWindow {
             ],
         });
         cx.notify();
+    }
+
+    /// Opens the menu of a worktree of the `Worktrees` tab.
+    pub(super) fn open_worktree_menu(
+        &mut self,
+        tree: Worktree,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigator.close_all();
+        let menu = worktree_menu();
+        let mut navigator = MenuNavigator::new();
+        navigator.click_menu(0, &menu);
+        let lock = if tree.locked.is_some() {
+            "Unlock"
+        } else {
+            "Lock"
+        };
+        self.context_menu = Some(ContextMenu {
+            menu,
+            navigator,
+            position,
+            unavailable: worktree_unavailable(&tree),
+            target: ContextTarget::Worktree(tree),
+            named: Vec::new(),
+            texts: vec![
+                (ActionId::new("Git.WorkingTrees.ToggleLock"), lock),
+                (ActionId::new("$Delete"), "Delete\u{2026}"),
+            ],
+        });
+        cx.notify();
+    }
+
+    /// An entry of the menu of a worktree was chosen.
+    fn perform_worktree(
+        &mut self,
+        tree: Worktree,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            "Git.WorkingTrees.Open" => self.open_project(&tree.path, window, cx),
+            "Git.WorkingTrees.ToggleLock" => {
+                self.set_worktree_locked(tree.path, tree.locked.is_none(), cx);
+            }
+            "$Delete" => self.ask_delete_worktree(tree.path, window, cx),
+            other => tracing::debug!(action = other, "worktree menu entry without behavior"),
+        }
     }
 
     /// An entry of the menu of a file of the Changes tree was chosen.
@@ -1481,6 +1572,11 @@ impl MainWindow {
                 cx.notify();
                 return;
             }
+            ContextTarget::Worktree(tree) => {
+                self.perform_worktree(tree, action.as_str(), window, cx);
+                cx.notify();
+                return;
+            }
             ContextTarget::DataSourceNew(detected) => {
                 if let Some(index) = action
                     .as_str()
@@ -1806,6 +1902,32 @@ mod tests {
         for id in found {
             assert!(CHANGES_ACTIONS.contains(&id.as_str()), "{id}");
         }
+    }
+
+    #[test]
+    fn the_worktree_menu_greys_out_what_does_not_apply() {
+        let tree = |main, current, prunable: bool| Worktree {
+            path: PathBuf::from("/p"),
+            head: String::new(),
+            branch: None,
+            main,
+            current,
+            locked: None,
+            prunable: prunable.then(String::new),
+        };
+        let off = |tree: &Worktree| -> Vec<String> {
+            worktree_unavailable(tree)
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect()
+        };
+        assert!(off(&tree(false, false, false)).is_empty());
+        assert_eq!(off(&tree(false, false, true)), ["Git.WorkingTrees.Open"]);
+        assert_eq!(
+            off(&tree(true, false, false)),
+            ["Git.WorkingTrees.ToggleLock", "$Delete"]
+        );
+        assert_eq!(off(&tree(false, true, false)), WORKTREE_ACTIONS);
     }
 
     #[test]

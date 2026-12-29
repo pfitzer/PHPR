@@ -106,6 +106,15 @@ impl fmt::Display for System {
     }
 }
 
+/// The reason of a lock for a message; empty when there is none.
+fn lock_reason(reason: &str) -> String {
+    if reason.is_empty() {
+        String::new()
+    } else {
+        format!(" ({reason})")
+    }
+}
+
 /// Why git could not be used.
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -134,6 +143,9 @@ pub enum GitError {
     /// The user ended the operation.
     #[error("cancelled")]
     Cancelled,
+    /// The worktree is locked, so it is not deleted, not even with force.
+    #[error("The worktree is locked{}. Unlock it before deleting it", lock_reason(.0))]
+    WorktreeLocked(String),
     /// Git, or the way to it, failed.
     #[error("git on {system} failed: {message}")]
     Failed {

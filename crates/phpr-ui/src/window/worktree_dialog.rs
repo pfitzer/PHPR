@@ -302,6 +302,45 @@ impl MainWindow {
         }
     }
 
+    /// `Lock` and `Unlock` for a worktree; the list is read again afterwards.
+    pub(super) fn set_worktree_locked(
+        &mut self,
+        path: PathBuf,
+        lock: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repository) = self.repository.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let folder = path.clone();
+            let result = cx
+                .background_spawn(async move {
+                    if lock {
+                        repository.lock_worktree(&folder)
+                    } else {
+                        repository.unlock_worktree(&folder)
+                    }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let path = path.to_string_lossy();
+                let message = match (&result, lock) {
+                    (Ok(()), true) => format!("Successfully locked worktree `{path}`"),
+                    (Ok(()), false) => format!("Successfully unlocked worktree `{path}`"),
+                    (Err(err), true) => format!("Failed to lock worktree: {err}"),
+                    (Err(err), false) => format!("Failed to unlock worktree: {err}"),
+                };
+                this.show_message(message, cx);
+                if let Some(view) = this.git_tabs.worktrees.clone() {
+                    view.update(cx, |view, cx| view.reload(cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// `Prune`: asks about the folders that are gone, or says there are none.
     pub(super) fn ask_prune_worktrees(
         &mut self,
@@ -398,8 +437,10 @@ impl MainWindow {
                         if let Some(dialog) = &mut this.worktree_dialog {
                             dialog.running = false;
                             dialog.problem = Some(err.to_string());
-                            // The next answer to a refusal of a delete means it.
-                            if let Mode::Delete { force, .. } = &mut dialog.mode {
+                            // The next answer to a refusal of a delete means it, but a lock stays.
+                            if let Mode::Delete { force, .. } = &mut dialog.mode
+                                && !matches!(err, phpr_vcs::GitError::WorktreeLocked(_))
+                            {
                                 *force = true;
                             }
                         }
