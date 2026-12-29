@@ -102,11 +102,11 @@ impl MainWindow {
         let (source_id, schema, table) =
             (source_id.to_owned(), schema.to_owned(), table.to_owned());
         cx.spawn_in(window, async move |this, cx| {
-            let Some(path) = chosen.await else {
-                return;
-            };
+            let chosen = chosen.await;
             this.update(cx, |this, cx| {
-                this.open_import_dialog(&source_id, &schema, &table, path, cx);
+                if let Some(path) = this.chosen_path(chosen, cx) {
+                    this.open_import_dialog(&source_id, &schema, &table, path, cx);
+                }
             })
             .ok();
         })

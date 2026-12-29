@@ -41,7 +41,8 @@ Unpack `PHPR-<version>-linux-x86_64.tar.gz` and run `./install.sh` in the folder
 without administrator rights; `./install.sh --uninstall` removes it again). PHPR then starts with
 `phpr` or from the application menu. It needs the libraries of its UI toolkit, on Debian and
 Ubuntu: `sudo apt-get install libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libx11-xcb1
-libxcb1 libfontconfig1 libvulkan1`, and a Vulkan driver for your GPU. Linux is less tested than
+libxcb1 libfontconfig1 libvulkan1`, and a Vulkan driver for your GPU. The file choosers need
+`xdg-desktop-portal` or `zenity`, which a WSL distribution may not have. Linux is less tested than
 Windows. Check the file with `sha256sum -c` against the checksums below.
 
 Or use the AppImage, which needs no installation: `chmod +x PHPR-<version>-linux-x86_64.AppImage`

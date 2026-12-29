@@ -294,11 +294,11 @@ impl MainWindow {
         let chosen =
             crate::file_dialog::choose(window, cx, crate::file_dialog::Pick::Folder, start);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(folder) = chosen.await else {
-                return;
-            };
+            let chosen = chosen.await;
             this.update(cx, |this, cx| {
-                if let Some(dialog) = &mut this.clone_dialog {
+                if let Some(folder) = this.chosen_path(chosen, cx)
+                    && let Some(dialog) = &mut this.clone_dialog
+                {
                     dialog.parent = folder;
                     dialog.directory_edited = false;
                     dialog.follow_url();

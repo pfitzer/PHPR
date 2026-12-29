@@ -102,6 +102,10 @@ The Linux archive of a release needs the same libraries on the machine that runs
 without `-dev`: `libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libx11-xcb1 libxcb1
 libfontconfig1 libvulkan1`, and a Vulkan driver for the GPU); the release notes say so.
 
+The file and folder choosers come from the desktop: `xdg-desktop-portal` with a backend (for example
+`xdg-desktop-portal-gtk`), or `zenity` for the choosers that open something. Desktops have the portal;
+a plain WSL distribution has neither: `sudo apt-get install zenity`.
+
 Windows needs only the MSVC build tools. macOS is not supported by CI yet (see below).
 
 macOS is not part of the CI matrix for now: the hosted macOS runners queued for a long time. Add a

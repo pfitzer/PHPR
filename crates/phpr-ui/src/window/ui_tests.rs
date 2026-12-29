@@ -8892,6 +8892,28 @@ fn the_welcome_screen_shows_while_nothing_is_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_missing_file_chooser_is_said_on_the_welcome_screen(cx: &mut TestAppContext) {
+    use crate::file_dialog::{ChooserError, Chosen};
+
+    let mut ui = Ui::welcome(cx, "welcome no chooser", Settings::default());
+    let window = ui.window.clone();
+    let mut answer = |chosen: Chosen| {
+        let path = ui
+            .cx
+            .update(|_, cx| window.update(cx, |this, cx| this.chosen_path(chosen, cx)));
+        ui.cx.run_until_parked();
+        let message = window.read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone()));
+        (path, message, ui.cx.debug_bounds("status-bar").is_some())
+    };
+    // Cancelled: nothing to say, and the screen has no status bar.
+    assert_eq!(answer(Ok(None)), (None, None, false));
+    let (path, message, shown) = answer(Err(ChooserError::Missing));
+    assert_eq!(path, None);
+    assert!(message.is_some_and(|text| text.contains("zenity")));
+    assert!(shown);
+}
+
+#[gpui_kit::test]
 fn typing_searches_and_enter_opens_the_selected_recent_project(cx: &mut TestAppContext) {
     let base = std::env::temp_dir().join(format!("phpr-welcome-{}", std::process::id()));
     let shop = base.join("shop");
