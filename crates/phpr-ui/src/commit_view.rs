@@ -1,6 +1,6 @@
 //! The Commit tool window: the changed files with checkboxes, the message and `Commit`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
@@ -47,6 +47,8 @@ pub(crate) enum CommitViewEvent {
     Open(PathBuf),
     /// Show the diff of the file with this path in the repository (double click, `Ctrl+D`).
     ShowDiff(String),
+    /// A file without included blocks was checked: all its blocks go into the commit.
+    IncludeAllBlocks(String),
     /// `Accept Yours` or `Accept Theirs` for a file in conflict.
     AcceptConflict { path: String, side: phpr_vcs::Side },
     /// `Merge...` for a file in conflict.
@@ -85,8 +87,9 @@ pub(crate) struct CommitView {
     changes: Vec<Change>,
     /// The checked files, by their path in the repository.
     checked: HashSet<String>,
-    /// The files with blocks left out of the commit, as the window knows them.
-    partial: HashSet<String>,
+    /// The files with blocks left out of the commit, as the window knows them: `Partial`, or
+    /// `Unchecked` if no block is left.
+    partial: HashMap<String, CheckState>,
     /// The file under the selection.
     selected: Option<String>,
     message: Entity<TextareaState>,
@@ -137,7 +140,7 @@ impl CommitView {
             focus: cx.focus_handle(),
             changes: Vec::new(),
             checked: HashSet::new(),
-            partial: HashSet::new(),
+            partial: HashMap::new(),
             selected: None,
             message,
             busy: false,
@@ -160,7 +163,11 @@ impl CommitView {
     }
 
     /// Takes the files with blocks left out of the commit.
-    pub(crate) fn set_partial(&mut self, partial: HashSet<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_partial(
+        &mut self,
+        partial: HashMap<String, CheckState>,
+        cx: &mut Context<Self>,
+    ) {
         if self.partial != partial {
             self.partial = partial;
             cx.notify();
@@ -169,11 +176,27 @@ impl CommitView {
 
     /// The box of a file: an unchecked one is empty, whatever its diff leaves out.
     pub(crate) fn file_state(&self, path: &str) -> CheckState {
-        if self.checked.contains(path) && self.partial.contains(path) {
-            CheckState::Partial
-        } else {
-            self.checked.contains(path).into()
+        if !self.checked.contains(path) {
+            return CheckState::Unchecked;
         }
+        self.partial
+            .get(path)
+            .copied()
+            .unwrap_or(CheckState::Checked)
+    }
+
+    /// Whether anything of a file goes into the commit.
+    fn is_included(&self, path: &str) -> bool {
+        self.file_state(path) != CheckState::Unchecked
+    }
+
+    /// Checks a file. If its diff leaves out every block, all of them are included again.
+    fn check(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.partial.get(&path) == Some(&CheckState::Unchecked) {
+            self.partial.remove(&path);
+            cx.emit(CommitViewEvent::IncludeAllBlocks(path.clone()));
+        }
+        self.checked.insert(path);
     }
 
     /// The box of a group: partial unless all its files are alike.
@@ -291,8 +314,10 @@ impl CommitView {
             .changes
             .iter()
             .any(|c| c.file.path == path && c.status != FileStatus::Conflict);
-        if !self.checked.remove(path) && committable {
-            self.checked.insert(path.to_owned());
+        if self.is_included(path) {
+            self.checked.remove(path);
+        } else if committable {
+            self.check(path.to_owned(), cx);
         }
         self.problem = None;
         cx.notify();
@@ -307,7 +332,7 @@ impl CommitView {
             .changes
             .iter()
             .filter(wanted)
-            .filter(|c| self.checked.contains(&c.file.path))
+            .filter(|c| self.is_included(&c.file.path))
             .cloned()
             .collect();
         if !checked.is_empty() {
@@ -353,12 +378,14 @@ impl CommitView {
             .filter(|c| c.status != FileStatus::Conflict)
             .map(|c| c.file.path.clone())
             .collect();
-        if paths.iter().all(|path| self.checked.contains(path)) {
+        if paths.iter().all(|path| self.is_included(path)) {
             for path in paths {
                 self.checked.remove(&path);
             }
         } else {
-            self.checked.extend(paths);
+            for path in paths {
+                self.check(path, cx);
+            }
         }
         self.problem = None;
         cx.notify();
@@ -502,7 +529,7 @@ impl CommitView {
         let files: Vec<CommitFile> = self
             .changes
             .iter()
-            .filter(|c| self.checked.contains(&c.file.path))
+            .filter(|c| self.is_included(&c.file.path))
             .map(|c| c.file.clone())
             .collect();
         let message = self.message.read(cx).value().trim().to_owned();

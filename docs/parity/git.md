@@ -105,6 +105,9 @@ side by side.
   mark goes away when all blocks are included again, when the commit used up the choice and when the
   file is no longer changed. An unchecked file has an empty checkbox (nothing of it is committed);
   checked again it is partial again. With `Amend` the mark stays, as the choice does.
+- With no block included the file counts as unchecked: its checkbox is empty and `Commit` and
+  `Rollback` leave it out. Including a block brings it back; its checkbox (or that of the group)
+  includes all blocks again.
 - The checkbox of a group is partially filled if a file in it is, or if only some of its files are
   checked.
 - The documentation does not describe the checkbox of a partially included file, so these rules are

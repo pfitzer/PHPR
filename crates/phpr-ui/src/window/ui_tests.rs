@@ -9798,6 +9798,60 @@ fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_file_without_included_blocks_is_not_committed(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "git parts none", "1\n", Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("other.php"), "1\n").unwrap();
+    git(&dir, &["add", "test.php", "other.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    std::fs::write(dir.join("test.php"), "one\n").unwrap();
+    std::fs::write(dir.join("other.php"), "one\n").unwrap();
+    ui.keys("ctrl-k");
+    let window = ui.window.clone();
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    ui.wait("the changed files in the Commit window", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        commit.read_with(&ui.cx, |view, _| view.listed() == ["other.php", "test.php"])
+    });
+    ui.cx.update(|w, cx| {
+        commit.update(cx, |v, cx| v.check_all(cx));
+        window.update(cx, |this, cx| this.show_diff("test.php", w, cx));
+    });
+    let view = ui
+        .window
+        .read_with(&ui.cx, |w, _| w.diff.clone().expect("the diff"));
+    ui.wait("the diff with its block", |ui| {
+        view.read_with(&ui.cx, |v, _| v.differences() == 1)
+    });
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(0, cx)));
+    ui.cx.update(|w, cx| {
+        commit.update(cx, |v, cx| {
+            v.set_message("only the other", w, cx);
+            v.commit(false, cx);
+        });
+    });
+    ui.wait("the message of the commit", |ui| {
+        window.read_with(&ui.cx, |w, _| w.message.is_some())
+    });
+    let message = window.read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone()));
+    assert_eq!(message.as_deref(), Some("1 file committed"));
+    assert_eq!(
+        commit.read_with(&ui.cx, |view, _| view.listed().join(" ")),
+        "test.php"
+    );
+    // With nothing else checked there is nothing to commit.
+    ui.cx.update(|w, cx| {
+        commit.update(cx, |v, cx| {
+            v.set_message("nothing", w, cx);
+            v.commit(false, cx);
+            assert!(v.problem().is_some());
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn a_file_with_blocks_left_out_is_marked_in_the_commit_window(cx: &mut TestAppContext) {
     let numbered = "1\n2\n3\n4\n5\n6\n7\n8\n";
     let mut ui = Ui::start(cx, "git parts mark", numbered, Settings::default(), true);
@@ -9872,6 +9926,37 @@ fn a_file_with_blocks_left_out_is_marked_in_the_commit_window(cx: &mut TestAppCo
     toggle_block(&mut ui);
     assert_eq!(states(&ui), (Checked, Checked));
 
+    // No block is left: nothing of the file is committed or rolled back.
+    let toggle_first = |ui: &mut Ui| {
+        ui.cx
+            .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(0, cx)));
+    };
+    let rolled_back = |ui: &Ui| {
+        commit.read_with(&ui.cx, |v, _| {
+            let files = v.rollback_candidates();
+            files.into_iter().map(|c| c.file.path).collect::<Vec<_>>()
+        })
+    };
+    toggle_block(&mut ui);
+    toggle_first(&mut ui);
+    assert_eq!(states(&ui), (Unchecked, Partial));
+    assert_eq!(rolled_back(&ui), ["other.php"]);
+    // A block brings the file back.
+    toggle_first(&mut ui);
+    assert_eq!(states(&ui), (Partial, Partial));
+    // The box of the file or of its group includes all blocks again, also in the open diff.
+    toggle_first(&mut ui);
+    toggle(&mut ui, "test.php");
+    assert_eq!(states(&ui), (Checked, Checked));
+    let blocks = |ui: &Ui| view.read_with(&ui.cx, |v, _| v.included().to_vec());
+    assert_eq!(blocks(&ui), [true, true]);
+    toggle_block(&mut ui);
+    toggle_first(&mut ui);
+    ui.cx
+        .update(|_, cx| commit.update(cx, |v, cx| v.check_all(cx)));
+    assert_eq!(states(&ui), (Checked, Checked));
+    assert_eq!(blocks(&ui), [true, true]);
+
     // The file has other blocks when its diff is opened again: all of them are included.
     toggle_block(&mut ui);
     assert_eq!(states(&ui), (Partial, Partial));
@@ -9883,7 +9968,7 @@ fn a_file_with_blocks_left_out_is_marked_in_the_commit_window(cx: &mut TestAppCo
     // The file is gone from the changes: a later change of it starts without a mark.
     ui.cx
         .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(0, cx)));
-    assert_eq!(states(&ui), (Partial, Partial));
+    assert_eq!(states(&ui), (Unchecked, Partial));
     std::fs::write(dir.join("test.php"), numbered).unwrap();
     wait_for_files(&mut ui, &["other.php"]);
     std::fs::write(dir.join("test.php"), changed).unwrap();

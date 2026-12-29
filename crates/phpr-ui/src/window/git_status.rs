@@ -12,6 +12,7 @@ use phpr_vcs::{
 };
 
 use super::MainWindow;
+use crate::commit_view::CheckState;
 
 /// The pause between two reads.
 const INTERVAL: Duration = Duration::from_secs(2);
@@ -466,7 +467,18 @@ impl MainWindow {
     /// Tells the Commit window which files have blocks left out; call it after every change of
     /// `partial_commits`.
     pub(super) fn sync_partial_commits(&self, cx: &mut Context<Self>) {
-        let partial = self.partial_commits.keys().cloned().collect();
+        let partial = self
+            .partial_commits
+            .iter()
+            .map(|(name, (included, _))| {
+                let state = if included.contains(&true) {
+                    CheckState::Partial
+                } else {
+                    CheckState::Unchecked
+                };
+                (name.clone(), state)
+            })
+            .collect();
         self.commit
             .update(cx, |view, cx| view.set_partial(partial, cx));
     }

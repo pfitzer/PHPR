@@ -266,6 +266,13 @@ impl DiffView {
         self.included = self.included_for_shown();
     }
 
+    /// Includes all blocks of a file again.
+    pub(crate) fn include_all(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.parts.remove(name);
+        self.included = self.included_for_shown();
+        cx.notify();
+    }
+
     /// The included blocks of the shown file; all of them unless it was chosen otherwise.
     fn included_for_shown(&self) -> Vec<bool> {
         let blocks = self.starts().len();
