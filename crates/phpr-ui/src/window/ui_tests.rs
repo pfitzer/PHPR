@@ -9742,11 +9742,11 @@ fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
     });
     assert_eq!(
         view.read_with(&ui.cx, |v, _| v.included().to_vec()),
-        [true, true]
+        [false, false]
     );
-    // The second block stays out.
+    // The file is not checked; its first block goes into the commit, the second one stays out.
     ui.cx
-        .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(1, cx)));
+        .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(0, cx)));
     assert_eq!(
         view.read_with(&ui.cx, |v, _| v.included().to_vec()),
         [true, false]
@@ -9754,7 +9754,6 @@ fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
     ui.cx.update(|w, cx| {
         commit.update(cx, |v, cx| {
             v.set_message("first block", w, cx);
-            v.check_all(cx);
             assert_eq!(v.file_state("test.php"), CheckState::Partial);
             v.commit(false, cx);
         });
@@ -9918,20 +9917,28 @@ fn a_file_with_blocks_left_out_is_marked_in_the_commit_window(cx: &mut TestAppCo
     draw(&mut ui);
     assert!(ui.cx.debug_bounds("partial-check").is_some());
 
-    // An unchecked file is not committed at all; the choice comes back with the check.
+    // The box of the file is the box of all its blocks.
+    let blocks = |ui: &Ui| view.read_with(&ui.cx, |v, _| v.included().to_vec());
+    assert_eq!(blocks(&ui), [true, false]);
     toggle(&mut ui, "test.php");
     assert_eq!(states(&ui), (Unchecked, Partial));
-    toggle(&mut ui, "other.php");
-    assert_eq!(states(&ui), (Unchecked, Unchecked));
+    assert_eq!(blocks(&ui), [false, false]);
     toggle(&mut ui, "test.php");
-    toggle(&mut ui, "other.php");
-    assert_eq!(states(&ui), (Partial, Partial));
-
-    // All blocks are included again.
-    toggle_block(&mut ui);
     assert_eq!(states(&ui), (Checked, Checked));
+    assert_eq!(blocks(&ui), [true, true]);
+    // So is the box of the group.
+    let toggle_group = |ui: &mut Ui| {
+        ui.cx
+            .update(|_, cx| commit.update(cx, |v, cx| v.check_all(cx)));
+    };
+    toggle_group(&mut ui);
+    assert_eq!(states(&ui), (Unchecked, Unchecked));
+    assert_eq!(blocks(&ui), [false, false]);
+    toggle_group(&mut ui);
+    assert_eq!(states(&ui), (Checked, Checked));
+    assert_eq!(blocks(&ui), [true, true]);
 
-    // No block is left: nothing of the file is committed or rolled back.
+    // Without its last block nothing of the file is committed or rolled back.
     let toggle_first = |ui: &mut Ui| {
         ui.cx
             .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(0, cx)));
@@ -9946,21 +9953,12 @@ fn a_file_with_blocks_left_out_is_marked_in_the_commit_window(cx: &mut TestAppCo
     toggle_first(&mut ui);
     assert_eq!(states(&ui), (Unchecked, Partial));
     assert_eq!(rolled_back(&ui), ["other.php"]);
-    // A block brings the file back.
+    // A block of an unchecked file checks it in part, the last one whole.
     toggle_first(&mut ui);
     assert_eq!(states(&ui), (Partial, Partial));
-    // The box of the file or of its group includes all blocks again, also in the open diff.
-    toggle_first(&mut ui);
-    toggle(&mut ui, "test.php");
-    assert_eq!(states(&ui), (Checked, Checked));
-    let blocks = |ui: &Ui| view.read_with(&ui.cx, |v, _| v.included().to_vec());
-    assert_eq!(blocks(&ui), [true, true]);
+    assert_eq!(blocks(&ui), [true, false]);
     toggle_block(&mut ui);
-    toggle_first(&mut ui);
-    ui.cx
-        .update(|_, cx| commit.update(cx, |v, cx| v.check_all(cx)));
     assert_eq!(states(&ui), (Checked, Checked));
-    assert_eq!(blocks(&ui), [true, true]);
 
     // The file has other blocks when its diff is opened again: all of them are included.
     toggle_block(&mut ui);
