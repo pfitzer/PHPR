@@ -69,6 +69,15 @@ impl Scan {
         self.html.iter().any(|range| range.contains(&offset))
     }
 
+    /// The `/* */` comment that a caret at `offset` is in or right behind.
+    pub(crate) fn block_comment(&self, offset: usize) -> Option<Range<usize>> {
+        self.comments
+            .iter()
+            .find(|(range, _)| range.start < offset && offset <= range.end)
+            .filter(|(_, markers)| *markers == BLOCK)
+            .map(|(range, _)| range.clone())
+    }
+
     /// The surroundings of a caret at `offset`.
     pub(crate) fn context(&self, offset: usize) -> Context {
         let index = self
@@ -95,7 +104,7 @@ impl Scan {
     }
 }
 
-fn starts_with(chars: &[char], at: usize, what: &str) -> bool {
+pub(crate) fn starts_with(chars: &[char], at: usize, what: &str) -> bool {
     what.chars()
         .enumerate()
         .all(|(i, c)| chars.get(at + i) == Some(&c))

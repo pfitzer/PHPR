@@ -12,6 +12,7 @@ mod buffer;
 mod carets;
 mod changes;
 mod comment;
+mod doc_comment;
 mod document;
 mod error;
 mod folding;

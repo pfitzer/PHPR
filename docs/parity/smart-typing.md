@@ -39,7 +39,8 @@ Sizes are limited to 1..16. The settings apply to files opened afterwards.
 - Indentation comes from the brackets in the text, not from the syntax tree. Alternative syntax
   (`if (x):`), braceless `if`/`for` and operator continuation lines are not indented further.
 - Heredoc and nowdoc are not recognized.
-- No ` * ` continuation of doc comments on Enter.
+- Enter in `/** */` comments continues the ` * ` lines, see
+  [phpdoc-generation.md](phpdoc-generation.md); plain `/* */` comments only keep their indentation.
 - HTML tags and `<script>`/`<style>` parts have no rules.
 - No settings dialog, no per-language settings, no `.editorconfig`.
 

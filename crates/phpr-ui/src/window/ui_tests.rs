@@ -220,6 +220,25 @@ fn typing_closes_pairs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn enter_behind_a_doc_comment_start_generates_the_phpdoc_block(cx: &mut TestAppContext) {
+    let start = "<?php\nclass A\n{\n    \n    public function a(int $b): ?string {}\n}\n";
+    let mut ui = Ui::open(cx, "phpdoc", start);
+    ui.keys("down down down end");
+    ui.type_text("/**");
+    ui.keys("enter");
+    let block = |text: &str| {
+        let tags = "     * @param int $b\n     * @return string|null\n     */";
+        start.replacen("{\n    \n", &format!("{{\n    /**\n{text}\n{tags}\n"), 1)
+    };
+    assert_eq!(ui.text(), block("     * "));
+    // The caret is in the description line, and the next line continues the block.
+    ui.type_text("Does a.");
+    ui.keys("enter");
+    ui.type_text("Well.");
+    assert_eq!(ui.text(), block("     * Does a.\n     * Well."));
+}
+
+#[gpui_kit::test]
 fn line_actions_have_their_shortcuts(cx: &mut TestAppContext) {
     let mut ui = Ui::open(cx, "lines", "<?php\n$a;\n$b;\n");
     ui.keys("down ctrl-d");
