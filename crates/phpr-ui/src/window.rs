@@ -2566,6 +2566,7 @@ impl MainWindow {
                         Some(chosen) => this.partial_commits.insert(name.clone(), chosen.clone()),
                         None => this.partial_commits.remove(name),
                     };
+                    this.sync_partial_commits(cx);
                 }
             },
         )

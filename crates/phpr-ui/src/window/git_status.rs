@@ -159,6 +159,8 @@ impl MainWindow {
         self.git_tabs.drop_log();
         self.sync_git_view(cx);
         self.set_git_state(GitState::default(), cx);
+        self.partial_commits.clear();
+        self.sync_partial_commits(cx);
         self.clear_bases(cx);
     }
 
@@ -358,6 +360,7 @@ impl MainWindow {
                         for name in &committed_names {
                             this.partial_commits.remove(name);
                         }
+                        this.sync_partial_commits(cx);
                         if let Some((state, _)) = read {
                             this.set_git_state(state, cx);
                         }
@@ -460,6 +463,14 @@ impl MainWindow {
         }
     }
 
+    /// Tells the Commit window which files have blocks left out; call it after every change of
+    /// `partial_commits`.
+    pub(super) fn sync_partial_commits(&self, cx: &mut Context<Self>) {
+        let partial = self.partial_commits.keys().cloned().collect();
+        self.commit
+            .update(cx, |view, cx| view.set_partial(partial, cx));
+    }
+
     fn set_git_state(&mut self, state: GitState, cx: &mut Context<Self>) {
         if self.git == state {
             return;
@@ -467,6 +478,12 @@ impl MainWindow {
         let files = Arc::clone(&state.files);
         let changes = state.changes.clone();
         self.git = state;
+        // A failed read (no repository) does not mean that the files are gone.
+        if self.repository.is_some() {
+            self.partial_commits
+                .retain(|name, _| changes.iter().any(|change| &change.file.path == name));
+            self.sync_partial_commits(cx);
+        }
         self.commit
             .update(cx, |view, cx| view.set_changes(changes, cx));
         self.project_view

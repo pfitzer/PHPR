@@ -277,6 +277,24 @@ impl DiffView {
             .unwrap_or_else(|| vec![true; blocks])
     }
 
+    /// Forgets the choice for the shown file if its blocks are others now: all are shown as
+    /// included, so all have to be.
+    fn drop_outdated_choice(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.files.get(self.index) else {
+            return;
+        };
+        let outdated = self.parts_enabled()
+            && self
+                .parts
+                .get(&file.name)
+                .is_some_and(|chosen| chosen.len() != self.included.len());
+        if outdated {
+            let name = file.name.clone();
+            self.parts.remove(&name);
+            cx.emit(DiffViewEvent::Parts(name, None));
+        }
+    }
+
     /// The first rows of the blocks of what is shown.
     fn starts(&self) -> &[usize] {
         match &self.state {
@@ -341,6 +359,7 @@ impl DiffView {
                     Err(problem) => State::Failed(problem),
                 };
                 this.included = this.included_for_shown();
+                this.drop_outdated_choice(cx);
                 this.jump(0);
                 cx.notify();
             })

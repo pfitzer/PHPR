@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::commit_view::CheckState;
 use crate::database_view::StructureAction;
 use gpui_kit::gpui::Context as ViewContext;
 use gpui_kit::gpui::Entity as ViewEntity;
@@ -9754,6 +9755,7 @@ fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
         commit.update(cx, |v, cx| {
             v.set_message("first block", w, cx);
             v.check_all(cx);
+            assert_eq!(v.file_state("test.php"), CheckState::Partial);
             v.commit(false, cx);
         });
     });
@@ -9778,7 +9780,13 @@ fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
         ui.cx.executor().advance_clock(Duration::from_secs(11));
         commit.read_with(&ui.cx, |view, _| view.listed() == ["test.php"])
     });
-    // The choice is used up: a new diff starts with both blocks included.
+    // The choice is used up: no mark, and a new diff starts with both blocks included.
+    ui.cx.update(|_, cx| {
+        commit.update(cx, |v, cx| {
+            v.check_all(cx);
+            assert_eq!(v.file_state("test.php"), CheckState::Checked);
+        });
+    });
     ui.cx.update(|w, cx| {
         window.update(cx, |this, cx| this.show_diff("test.php", w, cx));
     });
@@ -9787,6 +9795,101 @@ fn blocks_of_a_file_can_be_left_out_of_a_commit(cx: &mut TestAppContext) {
         view.read_with(&ui.cx, |v, _| v.differences() == 1)
     });
     assert_eq!(view.read_with(&ui.cx, |v, _| v.included().to_vec()), [true]);
+}
+
+#[gpui_kit::test]
+fn a_file_with_blocks_left_out_is_marked_in_the_commit_window(cx: &mut TestAppContext) {
+    let numbered = "1\n2\n3\n4\n5\n6\n7\n8\n";
+    let mut ui = Ui::start(cx, "git parts mark", numbered, Settings::default(), true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("other.php"), "1\n").unwrap();
+    git(&dir, &["add", "test.php", "other.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    let changed = "one\n2\n3\n4\n5\n6\n7\neight\n";
+    std::fs::write(dir.join("test.php"), changed).unwrap();
+    std::fs::write(dir.join("other.php"), "one\n").unwrap();
+    ui.keys("ctrl-k");
+    let window = ui.window.clone();
+    let commit = ui.window.read_with(&ui.cx, |w, _| w.commit.clone());
+    let wait_for_files = |ui: &mut Ui, files: &[&str]| {
+        ui.wait("the changed files in the Commit window", |ui| {
+            ui.cx.executor().advance_clock(Duration::from_secs(11));
+            commit.read_with(&ui.cx, |view, _| view.listed() == files)
+        });
+    };
+    let show_diff = |ui: &mut Ui, blocks: usize| {
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| this.show_diff("test.php", w, cx));
+        });
+        let view = ui
+            .window
+            .read_with(&ui.cx, |w, _| w.diff.clone().expect("the diff"));
+        ui.wait("the diff with its blocks", |ui| {
+            view.read_with(&ui.cx, |v, _| v.differences() == blocks)
+        });
+        view
+    };
+    // The boxes of the file and of its group.
+    let states = |ui: &Ui| {
+        commit.read_with(&ui.cx, |v, _| {
+            (v.file_state("test.php"), v.group_state(false))
+        })
+    };
+    let toggle = |ui: &mut Ui, path: &str| {
+        ui.cx
+            .update(|_, cx| commit.update(cx, |v, cx| v.toggle(path, cx)));
+    };
+    use CheckState::{Checked, Partial, Unchecked};
+
+    wait_for_files(&mut ui, &["other.php", "test.php"]);
+    ui.cx
+        .update(|_, cx| commit.update(cx, |v, cx| v.check_all(cx)));
+    assert_eq!(states(&ui), (Checked, Checked));
+    draw(&mut ui);
+    assert!(ui.cx.debug_bounds("partial-check").is_none());
+
+    let view = show_diff(&mut ui, 2);
+    let toggle_block = |ui: &mut Ui| {
+        ui.cx
+            .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(1, cx)));
+    };
+    toggle_block(&mut ui);
+    assert_eq!(states(&ui), (Partial, Partial));
+    draw(&mut ui);
+    assert!(ui.cx.debug_bounds("partial-check").is_some());
+
+    // An unchecked file is not committed at all; the choice comes back with the check.
+    toggle(&mut ui, "test.php");
+    assert_eq!(states(&ui), (Unchecked, Partial));
+    toggle(&mut ui, "other.php");
+    assert_eq!(states(&ui), (Unchecked, Unchecked));
+    toggle(&mut ui, "test.php");
+    toggle(&mut ui, "other.php");
+    assert_eq!(states(&ui), (Partial, Partial));
+
+    // All blocks are included again.
+    toggle_block(&mut ui);
+    assert_eq!(states(&ui), (Checked, Checked));
+
+    // The file has other blocks when its diff is opened again: all of them are included.
+    toggle_block(&mut ui);
+    assert_eq!(states(&ui), (Partial, Partial));
+    std::fs::write(dir.join("test.php"), "one\n2\n3\n4\n5\n6\n7\n8\n").unwrap();
+    let view = show_diff(&mut ui, 1);
+    assert_eq!(view.read_with(&ui.cx, |v, _| v.included().to_vec()), [true]);
+    assert_eq!(states(&ui), (Checked, Checked));
+
+    // The file is gone from the changes: a later change of it starts without a mark.
+    ui.cx
+        .update(|_, cx| view.update(cx, |v, cx| v.toggle_block(0, cx)));
+    assert_eq!(states(&ui), (Partial, Partial));
+    std::fs::write(dir.join("test.php"), numbered).unwrap();
+    wait_for_files(&mut ui, &["other.php"]);
+    std::fs::write(dir.join("test.php"), changed).unwrap();
+    wait_for_files(&mut ui, &["other.php", "test.php"]);
+    toggle(&mut ui, "test.php");
+    assert_eq!(states(&ui), (Checked, Checked));
 }
 
 /// A repository with one commit in the folder of the window, and a linked worktree next to it.

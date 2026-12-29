@@ -84,7 +84,9 @@ history, commit checks, folders as groups, a resizable message field.
 ## Commit parts of a file (#168)
 
 Reference: PhpStorm's partial commit, where the diff of a file opened from the Commit window has a
-checkbox per change block. Not compared with PhpStorm side by side.
+checkbox per change block
+(<https://www.jetbrains.com/help/phpstorm/commit-and-push-changes.html>). Not compared with PhpStorm
+side by side.
 
 - The diff opened from the Commit window (`Ctrl+D`) shows a checkbox in front of every block of
   changes (side by side and unified). `Space` toggles the block last jumped to (`F7`). The toolbar
@@ -99,9 +101,16 @@ checkbox per change block. Not compared with PhpStorm side by side.
   against the file on disk. The choice is kept for the file as it was then: if it changes before
   the commit, the commit says so and the diff has to be opened again.
 - `Amend` and a merge in progress refuse parts of a file.
+- The Commit window shows a checked file with blocks left out with a partially filled checkbox. The
+  mark goes away when all blocks are included again, when the commit used up the choice and when the
+  file is no longer changed. An unchecked file has an empty checkbox (nothing of it is committed);
+  checked again it is partial again. With `Amend` the mark stays, as the choice does.
+- The checkbox of a group is partially filled if a file in it is, or if only some of its files are
+  checked.
+- The documentation does not describe the checkbox of a partially included file, so these rules are
+  not compared with PhpStorm.
 
-Not there: a marker in the Commit window's list for files committed in parts, choosing single
-lines, and parts of new files.
+Not there: choosing single lines, and parts of new files.
 
 ## Amend and push (#167)
 
