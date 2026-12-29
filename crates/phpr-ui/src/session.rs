@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::gpui::{Bounds, Pixels, WindowBounds, point, px, size};
 use phpr_settings::{
-    DisplayRect, IntelligenceSettings, LayoutState, ProjectViewSettings, Settings, SettingsStore,
-    WindowState,
+    DisplayRect, GitLogSettings, IntelligenceSettings, LayoutState, ProjectViewSettings, Settings,
+    SettingsStore, WindowState,
 };
 
 /// Minimum time between two saves triggered by window moves and resizes.
@@ -66,6 +66,16 @@ impl Session {
     /// Remembers the options of the Project view.
     pub(crate) fn set_project_view(&mut self, options: ProjectViewSettings) {
         self.settings.project_view = options;
+    }
+
+    /// The sizes of the `Log` tab.
+    pub(crate) fn git_log(&self) -> GitLogSettings {
+        self.settings.git_log
+    }
+
+    /// Remembers the sizes of the `Log` tab.
+    pub(crate) fn set_git_log(&mut self, sizes: GitLogSettings) {
+        self.settings.git_log = sizes;
     }
 
     /// The configured shell of the Terminal tool window.

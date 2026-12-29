@@ -19,11 +19,12 @@ pub use quality::{
 pub use settings::{
     Backend, Bookmark, Breakpoint, CURRENT_VERSION, CodeStyleSettings,
     DEFAULT_HIGHLIGHT_LIMIT_BYTES, DisplayRect, DockerKind, DockerOptions, DockerTarget,
-    EditorSettings, EnvironmentVariable, IntelligenceSettings, LayoutState, Lifecycle,
-    MAX_RECENT_PROJECTS, MIN_WINDOW_SIZE, PathMapping, PhpInterpreterEntry, PhpInterpreterKind,
-    PhpSettings, ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration,
-    RunConfigurations, RunKind, SavedDataSource, SavedEditors, SavedExport, SavedGroup,
-    SavedLayout, SavedTab, Settings, ToolWindowState, WindowState,
+    EditorSettings, EnvironmentVariable, GIT_LOG_DETAILS_SHARES, GIT_LOG_TREE_WIDTHS,
+    GitLogSettings, IntelligenceSettings, LayoutState, Lifecycle, MAX_RECENT_PROJECTS,
+    MIN_WINDOW_SIZE, PathMapping, PhpInterpreterEntry, PhpInterpreterKind, PhpSettings,
+    ProjectSort, ProjectViewSettings, RecentProject, RunConfiguration, RunConfigurations, RunKind,
+    SavedDataSource, SavedEditors, SavedExport, SavedGroup, SavedLayout, SavedTab, Settings,
+    ToolWindowState, WindowState,
 };
 pub use store::{
     CONFIG_DIR_ENV, LoadNotice, LoadOutcome, MIGRATIONS, Migration, Os, SETTINGS_FILE,

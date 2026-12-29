@@ -49,6 +49,7 @@ they can contain paths of your projects.
 - `editor.save_on_frame_deactivation` (default `true`): modified files are saved when the window loses the focus.
 - `code_style.tab_size`, `code_style.indent_size` (default 4, limited to 1..16) and `code_style.use_tab_character` (default `false`): tab width and indentation (see `docs/parity/smart-typing.md`).
 - `git.path` (default none) and `git.wsl_paths` (distribution to path): the git executable per system; without them `git` from the `PATH` of that system (ADR 0004).
+- `git_log.tree_visible` (default `true`), `git_log.tree_width` (default 230, limited to 120..600) and `git_log.details_share` (default 0.5, limited to 0.2..0.8): the tree and the details of the `Log` tab, for all projects (see `docs/parity/git.md`).
 - `trusted_projects` (default empty): folders in which git may run, subfolders included.
 - `terminal.shell_path` (default none): the program the Terminal tool window runs. Without it Windows PowerShell on Windows, `$SHELL` elsewhere; projects in WSL always use the shell of their distribution.
 - `project_view.preview_tab` (default `false`), `project_view.open_files_with_single_click` (default `false`), `project_view.open_directories_with_single_click` (default `false`) and `project_view.always_select_opened_file` (default `false`): the `Behavior` options of the Project view (see `docs/parity/project-view.md`). They are in the `⋮` menu of the Project view, too.
