@@ -4,7 +4,6 @@
 //! handed over in the environment.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::gpui::{
@@ -166,27 +165,23 @@ impl MainWindow {
             )
         };
         cx.spawn_in(window, async move |this, cx| {
-            let path: Option<PathBuf> = match (chosen_new, chosen_existing) {
-                (Some(receiver), _) => match receiver.await {
-                    Ok(Ok(path)) => path,
-                    _ => None,
-                },
+            let chosen = match (chosen_new, chosen_existing) {
+                (Some(receiver), _) => crate::file_dialog::chosen_new(receiver.await),
                 (_, Some(task)) => task.await,
-                _ => None,
+                _ => Ok(None),
             };
-            if let Some(path) = path {
-                this.update(cx, |this, cx| {
-                    if let Some(dialog) = &mut this.tool_dialog
-                        && let Some(field) = dialog.field_mut(spot)
-                    {
-                        *field = TextField::with_text(&path.to_string_lossy());
-                        dialog.error = None;
-                        dialog.spot = spot;
-                    }
-                    cx.notify();
-                })
-                .ok();
-            }
+            this.update(cx, |this, cx| {
+                if let Some(path) = this.chosen_path(chosen, cx)
+                    && let Some(dialog) = &mut this.tool_dialog
+                    && let Some(field) = dialog.field_mut(spot)
+                {
+                    *field = TextField::with_text(&path.to_string_lossy());
+                    dialog.error = None;
+                    dialog.spot = spot;
+                }
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }

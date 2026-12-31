@@ -1650,12 +1650,28 @@ impl MainWindow {
         let chosen =
             crate::file_dialog::choose(window, cx, crate::file_dialog::Pick::Folder, start);
         cx.spawn_in(window, async move |this, cx| {
-            if let Some(path) = chosen.await {
-                this.update_in(cx, |this, window, cx| this.open_path(&path, window, cx))
-                    .ok();
-            }
+            let chosen = chosen.await;
+            this.update_in(cx, |this, window, cx| {
+                if let Some(path) = this.chosen_path(chosen, cx) {
+                    this.open_path(&path, window, cx);
+                }
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// The path of a chooser, if there is one; says so if the chooser could not be shown.
+    pub(super) fn chosen_path(
+        &mut self,
+        chosen: crate::file_dialog::Chosen,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
+        chosen.unwrap_or_else(|err| {
+            tracing::warn!(%err, "no file chooser");
+            self.show_message(err.to_string(), cx);
+            None
+        })
     }
 
     /// Everything to do before the window goes away.
@@ -2711,6 +2727,7 @@ impl MainWindow {
                 .child(text)
         };
         div()
+            .debug_selector(|| "status-bar".to_owned())
             .flex()
             .flex_row()
             .items_center()
@@ -3065,7 +3082,13 @@ impl Render for MainWindow {
             .text_size(px(metrics::UI_FONT_SIZE))
             .child(header)
             .child(body);
-        if self.show_status_bar && !welcome {
+        // The Welcome screen has no status bar, but its messages have to be seen.
+        let status_bar = if welcome {
+            self.message.is_some()
+        } else {
+            self.show_status_bar
+        };
+        if status_bar {
             root = root.child(self.status_bar(cx));
         }
         let overlay: Option<AnyElement> = self

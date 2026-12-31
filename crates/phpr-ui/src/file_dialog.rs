@@ -6,6 +6,20 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::gpui::{App, AppContext as _, Task, Window};
 
+/// Why there is no path although the user did not cancel.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ChooserError {
+    /// The system has nothing that shows a chooser.
+    #[error("The file chooser could not be opened. Install zenity or xdg-desktop-portal")]
+    Missing,
+    /// The chooser for a new file failed.
+    #[error("The file chooser could not be opened: {0}")]
+    Failed(String),
+}
+
+/// A chosen path, `None` if the user cancelled.
+pub(crate) type Chosen = Result<Option<PathBuf>, ChooserError>;
+
 /// What the chooser lets the user pick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pick {
@@ -47,14 +61,57 @@ fn home_folder() -> Option<PathBuf> {
         .filter(|home| home.is_dir())
 }
 
-/// Opens the chooser over `window`, starting in `start`; resolves to the path, `None` if the
-/// user cancelled. The dialog runs off the UI thread.
+/// Whether a chooser can be shown on Linux: by the desktop portal, which D-Bus starts from its
+/// service file, or by `zenity`. These are the ways `rfd` tries.
+fn has_chooser(data: &[PathBuf], programs: &[PathBuf]) -> bool {
+    data.iter().any(|folder| {
+        folder
+            .join("dbus-1/services/org.freedesktop.portal.Desktop.service")
+            .is_file()
+    }) || programs
+        .iter()
+        .any(|folder| folder.join("zenity").is_file())
+}
+
+/// The folders of a variable like `PATH`, or of `default` if it is not set.
+fn folders(variable: &str, default: &str) -> Vec<PathBuf> {
+    let value = std::env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| default.into());
+    std::env::split_paths(&value).collect()
+}
+
+/// Tells a cancelled chooser from one that could not be shown: `rfd` returns nothing for both.
+fn without_path() -> Chosen {
+    if cfg!(target_os = "linux") {
+        let mut data = folders("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
+        data.extend(home_folder().map(|home| home.join(".local/share")));
+        if !has_chooser(&data, &folders("PATH", "")) {
+            return Err(ChooserError::Missing);
+        }
+    }
+    Ok(None)
+}
+
+/// The answer of the chooser for a new file, which comes from the UI library.
+pub(crate) fn chosen_new<E: std::fmt::Display, C>(
+    answer: Result<Result<Option<PathBuf>, E>, C>,
+) -> Chosen {
+    match answer {
+        Ok(Ok(path)) => Ok(path),
+        Ok(Err(err)) => Err(ChooserError::Failed(err.to_string())),
+        // The window went away.
+        Err(_) => Ok(None),
+    }
+}
+
+/// Opens the chooser over `window`, starting in `start`. The dialog runs off the UI thread.
 pub(crate) fn choose(
     window: &Window,
     cx: &App,
     pick: Pick,
     start: Option<PathBuf>,
-) -> Task<Option<PathBuf>> {
+) -> Task<Chosen> {
     let mut dialog = rfd::AsyncFileDialog::new().set_parent(window);
     if let Some(start) = start {
         dialog = dialog.set_directory(start);
@@ -64,13 +121,48 @@ pub(crate) fn choose(
             Pick::File => dialog.pick_file().await,
             Pick::Folder => dialog.pick_folder().await,
         };
-        handle.map(|handle| handle.path().to_owned())
+        match handle {
+            Some(handle) => Ok(Some(handle.path().to_owned())),
+            None => without_path(),
+        }
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chooser_needs_the_portal_or_zenity() {
+        let dir = std::env::temp_dir().join(format!("phpr-chooser-{}", std::process::id()));
+        let (data, programs) = (dir.join("share"), dir.join("bin"));
+        let services = data.join("dbus-1/services");
+        std::fs::create_dir_all(&services).unwrap();
+        std::fs::create_dir_all(&programs).unwrap();
+        let found = || has_chooser(std::slice::from_ref(&data), std::slice::from_ref(&programs));
+        assert!(!found());
+        std::fs::write(programs.join("zenity"), "").unwrap();
+        assert!(found());
+        std::fs::remove_file(programs.join("zenity")).unwrap();
+        std::fs::write(services.join("org.freedesktop.portal.Desktop.service"), "").unwrap();
+        assert!(found());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_failed_chooser_for_a_new_file_is_not_a_cancelled_one() {
+        let path = PathBuf::from("a.sql");
+        assert_eq!(
+            chosen_new::<String, ()>(Ok(Ok(Some(path.clone())))),
+            Ok(Some(path))
+        );
+        assert_eq!(chosen_new::<String, ()>(Ok(Ok(None))), Ok(None));
+        assert_eq!(chosen_new::<String, ()>(Err(())), Ok(None));
+        assert_eq!(
+            chosen_new::<_, ()>(Ok(Err("no portal"))),
+            Err(ChooserError::Failed("no portal".to_owned()))
+        );
+    }
 
     #[test]
     fn the_start_is_the_folder_of_the_field_else_the_project() {

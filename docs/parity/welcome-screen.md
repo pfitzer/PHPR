@@ -13,6 +13,7 @@ itself is stored by `phpr-settings` (`Settings::recent_projects`, ticket #24).
 | Search | `Search projects` field | Typing filters; every word has to occur in the name or the path (case-insensitive); `Escape` clears it |
 | Keyboard | `Up`/`Down`, `Enter` | same; the first row is selected, a new search selects the first match |
 | Open | `Open` button, native folder picker | `Open` button runs `File | Open...` |
+| Messages | Not compared | The screen has no status bar; it shows for a few seconds while there is a message, for example that the folder picker could not be opened |
 | Missing folder | Entry is greyed; the context menu has `Remove from Welcome Screen` | The folders are looked at on background tasks (one per project, so a slow drive does not hold up the rest); missing ones are greyed (icon, name, path). A click or `Enter` still shows a message and keeps the entry |
 | Branch line | A branch icon and the branch name under the path | same, read from `.git/HEAD` (the folder or a parent, also a worktree's `.git` file) on the background task of the entry; no git is run, so it works for projects that are not trusted. A detached `HEAD` shows the first 8 digits of the commit. No line for a folder that is no repository |
 | WSL projects | `(WSL: Ubuntu-24.04)` after the name, the `\\wsl.localhost\...` path | same; the distribution comes from the path |

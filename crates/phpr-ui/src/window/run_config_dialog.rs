@@ -414,10 +414,13 @@ impl MainWindow {
         };
         let chosen = crate::file_dialog::choose(window, cx, pick, start);
         cx.spawn_in(window, async move |this, cx| {
-            if let Some(path) = chosen.await {
-                this.update(cx, |this, cx| this.set_chosen_run_path(field, &path, cx))
-                    .ok();
-            }
+            let chosen = chosen.await;
+            this.update(cx, |this, cx| {
+                if let Some(path) = this.chosen_path(chosen, cx) {
+                    this.set_chosen_run_path(field, &path, cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }
