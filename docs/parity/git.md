@@ -299,11 +299,11 @@ and the syntax colors of the file type, `Ctrl+Z`/`Ctrl+Shift+Z` and the other ed
 starts with the base version of each conflict (the lines both sides started from, found by comparing
 the stages of the index with `git cat-file :1:`, `:2:`, `:3:`; empty where the comparison does not
 find the same conflict as git did). The conflicts are regions of that text with a tinted
-background (red while open, gray once dealt with); the regions follow what is typed, so `»`, `«`
-and `×` replace the text of a conflict where it is now, also after lines were added above it. Taking
+background (red while open, gray once dealt with); the regions follow what is typed, so `Â»`, `Â«`
+and `Ã—` replace the text of a conflict where it is now, also after lines were added above it. Taking
 the other side as well keeps both; an edit inside a conflict clears that, so the next arrow replaces
 what was typed. A conflict counts as dealt with when a side was taken or its text differs from the
-base; undoing back to the base opens it again. `×` in the result takes the conflict back to the
+base; undoing back to the base opens it again. `Ã—` in the result takes the conflict back to the
 base version. `Apply Changes` writes the text of the result as it is.
 
 The left and the right column are scrolled with the result: between two conflicts the lines are
