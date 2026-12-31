@@ -24,7 +24,9 @@ use phpr_project::CompiledQuery;
 use phpr_project::testing::{TestMark, is_test_file, test_marks};
 use phpr_project::{FileEncoding, FileStamp, LoadedFile, read_file, write_file};
 use phpr_settings::EditorSettings;
-use phpr_syntax::{StatementMove, SyntaxTheme, SyntaxWorker, TextEdit, statement_move};
+use phpr_syntax::{
+    StatementMove, SyntaxTheme, SyntaxWorker, TextEdit, phpdoc_tags, statement_move,
+};
 
 use crate::clipboard::ClipEntry;
 use crate::metrics;
@@ -176,7 +178,8 @@ fn is_editing_action(action: &str) -> bool {
     )
 }
 
-/// The largest file `Move Statement` parses; larger ones move lines.
+/// The largest code that is parsed on the UI thread: the file for `Move Statement` (larger ones
+/// move lines), the declaration for a PHPDoc block (larger ones get no tags).
 const STATEMENT_PARSE_LIMIT: usize = 512 * 1024;
 
 /// Lines requested before and after the visible ones, so that scrolling finds colors ready.
@@ -1536,7 +1539,15 @@ impl EditorView {
             "EditorEnter" => {
                 // Unknown file types keep the indentation, like the rules of `#` languages.
                 let language = self.language().unwrap_or(CommentLanguage::Hash);
-                let result = self.document.smart_enter(language, self.indent);
+                let tags = |code: &str| {
+                    // Parsed right here, so only up to a size that takes no noticeable time.
+                    (language == CommentLanguage::Php && code.len() <= STATEMENT_PARSE_LIMIT)
+                        .then(|| phpdoc_tags(code))
+                        .flatten()
+                };
+                let result = self
+                    .document
+                    .smart_enter_with_tags(language, self.indent, tags);
                 self.edited(result, cx);
             }
             "EditorTab" | "EditorIndentSelection" => {

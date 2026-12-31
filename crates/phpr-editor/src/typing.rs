@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use crate::comment::{CommentLanguage, Context, Scan, scan};
+use crate::doc_comment::DocEnter;
 use crate::history::EditKind;
 use crate::lines::{lines_of, merge};
 use crate::{Buffer, Document, EditError, Selection, Selections, visual_column};
@@ -142,11 +143,11 @@ fn may_close_before(next: Option<char>) -> bool {
 
 /// One caret's part of an action: what to replace and where the selection ends up, relative to
 /// the start of the replaced range.
-struct Step {
-    range: Range<usize>,
-    text: String,
-    anchor: usize,
-    head: usize,
+pub(crate) struct Step {
+    pub(crate) range: Range<usize>,
+    pub(crate) text: String,
+    pub(crate) anchor: usize,
+    pub(crate) head: usize,
 }
 
 impl Step {
@@ -298,12 +299,35 @@ impl Document {
         language: CommentLanguage,
         style: IndentStyle,
     ) -> Result<(), EditError> {
+        self.smart_enter_with_tags(language, style, |_| None)
+    }
+
+    /// [`Document::smart_enter`] that fills a new PHPDoc block: `tags` gets the PHP code of the
+    /// declaration behind `/**` (of a class only its header) and gives the tag lines, or `None`
+    /// if it is no declaration.
+    ///
+    /// # Errors
+    /// Returns an error only if an internal invariant is violated.
+    pub fn smart_enter_with_tags(
+        &mut self,
+        language: CommentLanguage,
+        style: IndentStyle,
+        tags: impl Fn(&str) -> Option<Vec<String>>,
+    ) -> Result<(), EditError> {
         let buffer = self.buffer();
         let ending = buffer.line_ending().as_str();
         let rules = rules(language);
         let source = Source::new(buffer, language);
+        let doc = DocEnter::new(&source.chars, &source.scan, language, ending);
+        // Several carets behind `/**` would see each other's open comment.
+        let several = self.selections().len() > 1;
+        let simple = several && self.selections().iter().any(|s| doc.opens_block(s.range()));
         let mut steps = Vec::new();
         for &selection in self.selections().iter() {
+            if !simple && let Some(step) = doc.step(selection.range(), &tags) {
+                steps.push(step);
+                continue;
+            }
             let at = selection.start();
             let position = buffer.offset_to_position(at)?;
             let line_start = buffer.line_start(position.line)?;
