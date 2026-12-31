@@ -440,8 +440,17 @@ Reference: the `Log` tab of PhpStorm's Git tool window (`Alt+9`).
   deleted) and the diff of the selected file, side by side.
   The right side starts with half of the width (it was a fixed 520 px, which cut the lines of the
   diff, #332); the divider between the list and the details can be dragged, between a fifth and
-  four fifths of the width. The share is not kept after a restart. Lines that are still longer
+  four fifths of the width beside the tree. Lines that are still longer
   than a column are cut: `Shift+Wheel` scrolls them sideways; there is no scrollbar for that.
+- **Sizes (#338):** the divider between the tree and the list can be dragged, from 120 to 600 px and
+  at most half of the tab, so that the list keeps room in a narrow window. The left arrow next to
+  `Branch or tag` hides the tree (PhpStorm: `Hide Git Branches`, "Hide the Branches pane",
+  <https://www.jetbrains.com/help/phpstorm/log-tab.html>, read 2026-12-29). A narrow strip with a
+  right arrow stays and shows it again; the arrow is highlighted while the list is limited to a
+  branch or tag. The width, the share of the details and whether the tree is shown are saved for all
+  projects when the mouse button is released or the arrow is clicked, and restored after a restart.
+  Not compared with PhpStorm: how the pane is shown again (the page does not say), the limits and
+  the default width, and whether PhpStorm keeps the sizes per project. The buttons have no tooltips.
 - The log is read again when `HEAD` moves (commit, pull, checkout).
 - **Graph (#204):** the first column of the list is the commit graph. Every commit is a dot in a
   lane, lines join it to its parents; a merge opens a lane for each further parent, and lines that
