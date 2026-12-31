@@ -270,6 +270,9 @@ impl MainWindow {
                         WorktreesEvent::Prune(paths) => {
                             this.ask_prune_worktrees(paths.clone(), window, cx);
                         }
+                        WorktreesEvent::ContextMenu(tree, position) => {
+                            this.open_worktree_menu(tree.clone(), *position, cx);
+                        }
                     },
                 )
                 .detach();

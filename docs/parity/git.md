@@ -418,10 +418,19 @@ refresh, delete and prune), and the texts and action ids of the installed PhpSto
   or files it does not know, the dialog shows what git said and the button becomes `Delete
   Anyway`; nothing is discarded before that second answer. The main worktree and the one that is
   open are never deleted.
+- The context menu of a worktree (right click, `Git.WorkingTrees.ToolwindowGroup.Popup`) has `Open
+  Worktree`, `Lock` or `Unlock` (`Git.WorkingTrees.ToggleLock`, #315) and `Delete...`, in the order
+  of PhpStorm 2026.3.2, which offers the lock only there and not in the toolbar. As there, the main
+  worktree and the open one can be neither locked nor deleted. `Lock` runs `git worktree lock`; the
+  message is `Successfully locked worktree ...` (`unlocked`), or `Failed to lock worktree` with what
+  git said. There is no field for a reason; one given on the command line is shown when a delete is
+  refused.
+- A locked worktree is not pruned. `Delete...` refuses it and says to unlock it first; `Delete
+  Anyway` is not offered then. What PhpStorm does when a locked one is deleted was not compared.
 - `Prune` asks `Remove Git records for missing worktrees: ...?`, or says `No worktrees to prune`.
 - A repository in WSL shows the paths as `\\wsl.localhost\...`; git gets the Linux form.
 
-Not there: `Lock`/`Unlock`, `Open Review`, deleting several worktrees at once, the question to
+Not there: `Open Review`, deleting several worktrees at once, the question to
 close the project first (the open worktree is refused instead), `Create and Open Worktree`, the
 `Project name:` field, `Add Idea Settings` and the editor for `.worktreeinclude`, the setup script,
 and copying other settings of the IDE (the `GitWorktreeAdditionalConfigCopier` extension point).

@@ -1,12 +1,14 @@
 //! The `Worktrees` tab of the Git tool window: the worktrees of the repository with their
-//! branches, and what to do with them (`Add`, `Open Worktree`, `Delete`, `Prune`, `Refresh`).
+//! branches, and what to do with them (`Add`, `Open Worktree`, `Delete`, `Prune`, `Refresh`, and
+//! `Lock` or `Unlock` in the context menu).
 
 use std::path::PathBuf;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
 use phpr_vcs::{Repository, Worktree};
 
@@ -25,6 +27,8 @@ pub(crate) enum WorktreesEvent {
     Delete(PathBuf),
     /// `Prune`: the folders that are gone.
     Prune(Vec<PathBuf>),
+    /// A right click on a row: its context menu.
+    ContextMenu(Worktree, Point<Pixels>),
 }
 
 enum State {
@@ -132,6 +136,31 @@ impl WorktreesView {
         if let Some(path) = self.selected_path() {
             cx.emit(WorktreesEvent::Delete(path));
         }
+    }
+
+    /// A right click on a row: selects it and asks for its context menu.
+    fn row_menu(
+        &mut self,
+        index: usize,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tree) = self.trees.get(index).cloned() else {
+            return;
+        };
+        window.focus(&self.focus, cx);
+        self.selected = Some(index);
+        cx.emit(WorktreesEvent::ContextMenu(tree, event.position));
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn locked(&self) -> Vec<bool> {
+        self.trees
+            .iter()
+            .map(|tree| tree.locked.is_some())
+            .collect()
     }
 
     #[cfg(test)]
@@ -286,6 +315,13 @@ impl Render for WorktreesView {
                             .flex_none()
                             .px(px(8.0))
                             .whitespace_nowrap()
+                            .debug_selector(move || format!("worktree-{index}"))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    this.row_menu(index, event, window, cx);
+                                }),
+                            )
                             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                                 window.focus(&this.focus, cx);
                                 this.selected = Some(index);

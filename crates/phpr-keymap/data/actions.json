@@ -400,6 +400,18 @@
       "description": ""
     },
     {
+      "id": "Git.WorkingTrees.Open",
+      "group": "Git",
+      "text": "Open Worktree",
+      "description": "Open the worktree as a project"
+    },
+    {
+      "id": "Git.WorkingTrees.ToggleLock",
+      "group": "Git",
+      "text": "Lock",
+      "description": ""
+    },
+    {
       "id": "Git.Branches",
       "group": "Git",
       "text": "_Branches…",

@@ -179,18 +179,19 @@ impl Repository {
     /// the worktree has changes that are not committed, or files it does not know.
     ///
     /// # Errors
-    /// What git said; the main worktree and the one this repository was opened in are refused.
+    /// What git said; the main worktree, the one this repository was opened in and locked ones
+    /// are refused, also with `force`.
     pub fn remove_worktree(&self, path: &Path, force: bool) -> Result<(), GitError> {
-        let listed = self.worktrees()?;
-        let Some(target) = listed.iter().find(|tree| same_folder(&tree.path, path)) else {
-            return Err(self.refuse("This is not a worktree of the repository"));
-        };
+        let target = self.listed_worktree(path)?;
         if target.main {
             return Err(self.refuse("The main worktree cannot be deleted"));
         }
         if target.current {
             return Err(self
                 .refuse("This worktree is the open project. Open another one before deleting it"));
+        }
+        if let Some(reason) = target.locked {
+            return Err(GitError::WorktreeLocked(reason));
         }
         // The way git wrote it, so that it finds it.
         let git_path = self.git_path(&target.path);
@@ -200,6 +201,40 @@ impl Repository {
         }
         args.extend(["--", &git_path]);
         self.change(&args)
+    }
+
+    /// Locks a worktree, so that it is neither pruned nor deleted.
+    ///
+    /// # Errors
+    /// What git said, for example that it is locked already; the main worktree is refused.
+    pub fn lock_worktree(&self, path: &Path) -> Result<(), GitError> {
+        self.change_lock(path, "lock")
+    }
+
+    /// Unlocks a worktree.
+    ///
+    /// # Errors
+    /// What git said, for example that it is not locked; the main worktree is refused.
+    pub fn unlock_worktree(&self, path: &Path) -> Result<(), GitError> {
+        self.change_lock(path, "unlock")
+    }
+
+    fn change_lock(&self, path: &Path, command: &str) -> Result<(), GitError> {
+        let target = self.listed_worktree(path)?;
+        if target.main {
+            return Err(self.refuse("The main worktree cannot be locked"));
+        }
+        // The way git wrote it, so that it finds it.
+        let git_path = self.git_path(&target.path);
+        self.change(&["worktree", command, "--", &git_path])
+    }
+
+    /// The worktree in this folder, as git lists it.
+    fn listed_worktree(&self, path: &Path) -> Result<Worktree, GitError> {
+        self.worktrees()?
+            .into_iter()
+            .find(|tree| same_folder(&tree.path, path))
+            .ok_or_else(|| self.refuse("This is not a worktree of the repository"))
     }
 
     /// Removes git's records of worktrees whose folders are gone.

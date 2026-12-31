@@ -137,7 +137,7 @@ PAGES = [
          "Authors and dates next to the lines"),
         ("merge-conflict", "Merge conflicts", "A three-column resolver.",
          "The merge dialog with both sides and the result"),
-        ("worktrees", "Worktrees", "Add, open and delete linked worktrees. A "
+        ("worktrees", "Worktrees", "Add, open, lock and delete linked worktrees. A "
          "<code>Stash</code> tab is next to it.", "The Worktrees tab of the Git window"),
     ]),
     ("database", "Database and terminal", "Data sources and shells.", [
@@ -195,8 +195,8 @@ Linux, so there is none of this.</p>
 {issue(351, "Go to Implementation and the hierarchies")}. Rename is the only refactoring, and the
 Problems window does not have the inspections of PhpStorm.</li>
 <li>{issue(336, "Drop-downs for the Log filters")},
-{issue(337, "several branches in the Log tree")}, single lines in a partial commit, lock and unlock
-of worktrees, <code>Unstash Changes</code>.</li>
+{issue(337, "several branches in the Log tree")}, single lines in a partial commit,
+<code>Unstash Changes</code>.</li>
 <li>{issue(325, "Unsplit")}, resizing editor groups and
 {issue(326, "dragging tabs between them")}.</li>
 <li>The table editor is not an editor tab yet and opens one table at a time; the Database tool
