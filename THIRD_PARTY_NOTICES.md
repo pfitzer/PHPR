@@ -21,7 +21,7 @@ PHPR is not affiliated with, endorsed by or sponsored by JetBrains s.r.o. "PhpSt
 
 ## Overview of Rust crate licenses
 
-- [MIT License](#MIT) (597)
+- [MIT License](#MIT) (602)
 - [Apache License 2.0](#Apache-2.0) (48)
 - [Unicode License v3](#Unicode-3.0) (23)
 - [BSD 3-Clause "New" or "Revised" License](#BSD-3-Clause) (9)
@@ -7530,14 +7530,14 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- zbus 5.19.0
-- zbus 6.6.0
-- zbus_macros 5.19.0
-- zbus_macros 6.6.0
+- zbus 5.19.2
+- zbus 6.10.0
+- zbus_macros 5.19.2
+- zbus_macros 6.10.0
 - zbus_names 4.3.5
-- zbus_utils 6.2.0
+- zbus_utils 6.2.1
 - zbus_xml 5.2.1
-- zvariant 5.15.1
+- zvariant 5.15.2
 - zvariant_derive 5.15.1
 
 ```text
@@ -7743,7 +7743,43 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- zruntime 0.2.4
+- zocket 0.2.3
+- zocket 0.3.0
+
+```text
+Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+```
+
+### MIT License
+
+Used by:
+
+- zruntime 0.3.1
 
 ```text
 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
@@ -7772,9 +7808,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-The broadcast channel (`src/broadcast.rs`), its tests (`src/tests/broadcast.rs`) and its
-benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
-(https://github.com/smol-rs/async-broadcast), under the license above and this notice:
+The broadcast channel (`src/broadcast/` and `src/sync/broadcast.rs`), its tests
+(`src/tests/broadcast.rs`) and its benchmark (`benches/broadcast.rs`) come from the
+async-broadcast crate (https://github.com/smol-rs/async-broadcast), under the license above and
+this notice:
 
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 
@@ -9546,12 +9583,15 @@ Used by:
 - windows-future 0.3.2
 - windows-implement 0.60.2
 - windows-interface 0.59.3
+- windows-link 0.101.0
 - windows-link 0.2.1
 - windows-numerics 0.3.1
 - windows-registry 0.6.1
 - windows-result 0.4.1
 - windows-strings 0.5.1
+- windows-sys 0.101.0
 - windows-sys 0.48.0
+- windows-sys 0.52.0
 - windows-sys 0.59.0
 - windows-sys 0.61.2
 - windows-targets 0.48.5
@@ -10057,7 +10097,7 @@ Used by:
 - zbus-lockstep 0.5.2
 - zed-font-kit 0.14.1-zed
 - zmij 1.0.23
-- zvariant_utils 4.2.0
+- zvariant_utils 4.2.1
 
 ```text
 Permission is hereby granted, free of charge, to any
