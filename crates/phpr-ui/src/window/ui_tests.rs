@@ -8911,6 +8911,28 @@ fn the_welcome_screen_shows_while_nothing_is_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_missing_file_chooser_is_said_on_the_welcome_screen(cx: &mut TestAppContext) {
+    use crate::file_dialog::{ChooserError, Chosen};
+
+    let mut ui = Ui::welcome(cx, "welcome no chooser", Settings::default());
+    let window = ui.window.clone();
+    let mut answer = |chosen: Chosen| {
+        let path = ui
+            .cx
+            .update(|_, cx| window.update(cx, |this, cx| this.chosen_path(chosen, cx)));
+        ui.cx.run_until_parked();
+        let message = window.read_with(&ui.cx, |w, _| w.message.as_ref().map(|(_, t)| t.clone()));
+        (path, message, ui.cx.debug_bounds("status-bar").is_some())
+    };
+    // Cancelled: nothing to say, and the screen has no status bar.
+    assert_eq!(answer(Ok(None)), (None, None, false));
+    let (path, message, shown) = answer(Err(ChooserError::Missing));
+    assert_eq!(path, None);
+    assert!(message.is_some_and(|text| text.contains("zenity")));
+    assert!(shown);
+}
+
+#[gpui_kit::test]
 fn typing_searches_and_enter_opens_the_selected_recent_project(cx: &mut TestAppContext) {
     let base = std::env::temp_dir().join(format!("phpr-welcome-{}", std::process::id()));
     let shop = base.join("shop");
@@ -10283,22 +10305,175 @@ fn the_log_details_take_half_the_width_and_the_divider_moves_them(cx: &mut TestA
         .window
         .read_with(&ui.cx, |w, _| w.git_tabs.log_view().cloned().unwrap());
     // Half of a window 2500 px wide leaves more than 500 px for each column of the diff.
-    assert_eq!(log.read_with(&ui.cx, |l, _| l.details_share()), 0.5);
+    assert_eq!(log.read_with(&ui.cx, |l, _| l.sizes().details_share), 0.5);
     let area = Bounds::new(point(px(0.0), px(0.0)), size(px(2000.0), px(600.0)));
     ui.cx.update(|_, cx| {
         log.update(cx, |l, cx| {
             l.set_area(area);
-            l.drag_divider_to(px(1200.0), cx);
+            // 1760 px are left beside the tree and the dividers.
+            l.drag_divider_to(px(1296.0), cx);
         });
     });
-    assert!((log.read_with(&ui.cx, |l, _| l.details_share()) - 0.4).abs() < 0.001);
+    assert!((log.read_with(&ui.cx, |l, _| l.sizes().details_share) - 0.4).abs() < 0.001);
     // The share stays within bounds, so that neither part can be dragged away.
     ui.cx
         .update(|_, cx| log.update(cx, |l, cx| l.drag_divider_to(px(50.0), cx)));
-    assert_eq!(log.read_with(&ui.cx, |l, _| l.details_share()), 0.8);
+    assert_eq!(log.read_with(&ui.cx, |l, _| l.sizes().details_share), 0.8);
     ui.cx
         .update(|_, cx| log.update(cx, |l, cx| l.drag_divider_to(px(1990.0), cx)));
-    assert_eq!(log.read_with(&ui.cx, |l, _| l.details_share()), 0.2);
+    assert_eq!(log.read_with(&ui.cx, |l, _| l.sizes().details_share), 0.2);
+}
+
+/// A project with one commit, its `Log` tab open.
+fn open_log(cx: &mut TestAppContext, name: &str, settings: Settings) -> Ui {
+    let mut ui = Ui::start(cx, name, "one\n", settings, true);
+    let dir = ui.dir.clone();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "test.php"]);
+    git(&dir, &["commit", "-qm", "first"]);
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.open_file(&dir.join("test.php"), w, cx)));
+    ui.wait("the repository", |ui| {
+        ui.cx.executor().advance_clock(Duration::from_secs(11));
+        ui.window.read_with(&ui.cx, |w, _| w.repository.is_some())
+    });
+    show_log_tab(&mut ui);
+    ui
+}
+
+fn show_log_tab(ui: &mut Ui) {
+    let window = ui.window.clone();
+    ui.cx
+        .update(|w, cx| window.update(cx, |this, cx| this.show_log(w, cx)));
+    draw(ui);
+}
+
+fn log_sizes(ui: &Ui) -> phpr_settings::GitLogSettings {
+    ui.window.read_with(&ui.cx, |w, cx| {
+        w.git_tabs.log_view().unwrap().read(cx).sizes()
+    })
+}
+
+/// Presses the mouse on the divider and moves it by `x` pixels, without releasing the button.
+/// Returns where the mouse is.
+fn drag_log_divider(ui: &mut Ui, selector: &'static str, x: f32) -> Point<Pixels> {
+    let from = ui.cx.debug_bounds(selector).unwrap().center();
+    let to = point(from.x + px(x), from.y);
+    let none = Modifiers::default();
+    ui.cx.simulate_mouse_down(from, MouseButton::Left, none);
+    ui.cx.simulate_mouse_move(to, MouseButton::Left, none);
+    to
+}
+
+#[gpui_kit::test]
+fn the_sizes_of_the_log_are_saved_when_a_drag_ends_and_restored(cx: &mut TestAppContext) {
+    let mut ui = open_log(cx, "git log sizes", Settings::default());
+    let store = phpr_settings::SettingsStore::new(ui.dir.join("settings.json"));
+    let session = Session::new(Settings::default(), Some(store.clone()));
+    let window = ui.window.clone();
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, _| this.session = session));
+    let none = Modifiers::default();
+    let width = |ui: &mut Ui| ui.cx.debug_bounds("log-tree-pane").unwrap().size.width;
+    assert_eq!(width(&mut ui), px(230.0));
+
+    let to = drag_log_divider(&mut ui, "log-tree-divider", 40.0);
+    let dragged = log_sizes(&ui).tree_width;
+    assert!((dragged - 270.0).abs() <= 5.0, "{dragged}");
+    // Not on every move of the mouse.
+    assert_eq!(store.load().settings.git_log.tree_width, 230.0);
+    ui.cx.simulate_mouse_up(to, MouseButton::Left, none);
+    assert_eq!(store.load().settings.git_log.tree_width, dragged);
+    draw(&mut ui);
+    assert_eq!(width(&mut ui), px(dragged));
+
+    // Released outside of the log, the size is kept as well.
+    drag_log_divider(&mut ui, "log-divider", -40.0);
+    let share = log_sizes(&ui).details_share;
+    assert!(share > 0.5, "{share}");
+    let outside = point(px(500.0), px(3.0));
+    ui.cx.simulate_mouse_up(outside, MouseButton::Left, none);
+    assert_eq!(store.load().settings.git_log.details_share, share);
+
+    click_field(&mut ui, "log-hide-tree");
+    let saved = store.load().settings.git_log;
+    assert_eq!(saved, log_sizes(&ui));
+    assert!(!saved.tree_visible);
+
+    // A log that is made anew has the sizes.
+    ui.cx
+        .update(|_, cx| window.update(cx, |this, _| this.git_tabs.drop_log()));
+    show_log_tab(&mut ui);
+    assert_eq!(log_sizes(&ui), saved);
+}
+
+#[gpui_kit::test]
+fn the_log_starts_with_the_saved_sizes_and_the_tree_can_be_shown_again(cx: &mut TestAppContext) {
+    use crate::log_filters::Field;
+
+    let settings = Settings {
+        git_log: phpr_settings::GitLogSettings {
+            tree_visible: false,
+            tree_width: 180.0,
+            details_share: 0.3,
+        },
+        ..Settings::default()
+    };
+    let mut ui = open_log(cx, "git log restored", settings);
+    assert!(ui.cx.debug_bounds("log-tree-pane").is_none());
+    assert_eq!(log_sizes(&ui).details_share, 0.3);
+    let field = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, cx| {
+            w.git_tabs.log_view().unwrap().read(cx).focused_field()
+        })
+    };
+
+    click_field(&mut ui, "log-show-tree");
+    draw(&mut ui);
+    let tree = ui.cx.debug_bounds("log-tree-pane").unwrap();
+    assert_eq!(tree.size.width, px(180.0));
+    // `Tab` reaches the field of the tree only while it is shown.
+    ui.keys("shift-tab");
+    assert_eq!(field(&ui), Field::Branch);
+    click_field(&mut ui, "log-hide-tree");
+    assert_eq!(field(&ui), Field::Search);
+    for _ in 0..6 {
+        ui.keys("tab");
+        assert_ne!(field(&ui), Field::Branch);
+    }
+}
+
+#[gpui_kit::test]
+fn the_tree_of_the_log_stays_within_its_limits_in_a_narrow_window(cx: &mut TestAppContext) {
+    let settings = Settings {
+        git_log: phpr_settings::GitLogSettings {
+            tree_width: 600.0,
+            ..phpr_settings::GitLogSettings::default()
+        },
+        ..Settings::default()
+    };
+    let mut ui = open_log(cx, "git log narrow", settings);
+    let (width, height) = crate::metrics::WINDOW_MIN_SIZE;
+    ui.cx.simulate_resize(size(px(width), px(height)));
+    ui.cx.run_until_parked();
+    let tree = ui.cx.debug_bounds("log-tree-pane").unwrap();
+    let details = ui.cx.debug_bounds("log-divider").unwrap();
+    // The list has room, and the saved width is not changed by the window.
+    assert!(tree.size.width < px(width / 2.0), "{tree:?}");
+    assert!(details.left() > tree.right() + px(50.0), "{details:?}");
+    assert!(details.right() < px(width));
+    assert_eq!(log_sizes(&ui).tree_width, 600.0);
+
+    // Dragged far to both sides.
+    let none = Modifiers::default();
+    let to = drag_log_divider(&mut ui, "log-tree-divider", 200.0);
+    ui.cx.simulate_mouse_up(to, MouseButton::Left, none);
+    let widest = log_sizes(&ui).tree_width;
+    assert!((widest - f32::from(tree.size.width)).abs() < 1.0);
+    let to = drag_log_divider(&mut ui, "log-tree-divider", -widest);
+    ui.cx.simulate_mouse_up(to, MouseButton::Left, none);
+    assert_eq!(log_sizes(&ui).tree_width, 120.0);
 }
 
 #[gpui_kit::test]

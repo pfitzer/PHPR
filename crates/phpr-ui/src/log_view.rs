@@ -5,12 +5,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::gpui::{
-    AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, canvas, div, px, uniform_list,
+    AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, canvas, div, px, relative,
+    uniform_list,
 };
+use phpr_settings::{GIT_LOG_DETAILS_SHARES, GIT_LOG_TREE_WIDTHS, GitLogSettings};
 use phpr_syntax::SyntaxTheme;
 use phpr_vcs::{
     Branches, CommitChange, CommitRef, GraphBuilder, GraphRow, LogCommit, RefKind, Repository,
@@ -19,6 +22,7 @@ use phpr_vcs::{
 use crate::diff_view::{DiffFile, DiffView, Revisions};
 use crate::graph_view;
 use crate::history_view::date;
+use crate::icons::{SMALL_ICON_SIZE, icon};
 use crate::log_filters::{Field, Filters, Revision};
 use crate::text_field::TextField;
 use crate::theme::Theme;
@@ -28,14 +32,14 @@ use crate::window::color;
 pub(crate) const KEY_CONTEXT: &str = "Log";
 
 const ROW_HEIGHT: f32 = 24.0;
-/// The width of the tree of branches and tags.
-const TREE_WIDTH: f32 = 230.0;
+/// The largest share of the width that the tree takes, for a narrow window.
+const TREE_MAX_SHARE: f32 = 0.5;
+/// The width of the strip that is left of a hidden tree.
+const TREE_STRIP_WIDTH: f32 = 28.0;
+/// The width of a divider.
+const DIVIDER_WIDTH: f32 = 5.0;
 /// The authors offered under the `User` field.
 const AUTHOR_CHOICES: usize = 6;
-/// The share of the width the details (the changes of the commit) start with.
-const DETAILS_SHARE: f32 = 0.5;
-/// The smallest and the largest share the divider can be dragged to.
-const DETAILS_SHARES: (f32, f32) = (0.2, 0.8);
 /// Commits read at once.
 const PAGE: usize = 300;
 /// Pages that are read at most to find a commit that was asked for.
@@ -45,6 +49,18 @@ enum State {
     Loading,
     Ready,
     Failed(String),
+}
+
+/// The user changed the sizes of the view; they are kept.
+pub(crate) struct SizesChanged(pub(crate) GitLogSettings);
+
+/// What can be dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Divider {
+    /// Between the tree and the list.
+    Tree,
+    /// Between the list and the details.
+    Details,
 }
 
 /// The log of a repository.
@@ -81,15 +97,17 @@ pub(crate) struct LogView {
     selected_file: usize,
     diff: Option<Entity<DiffView>>,
     scroll: UniformListScrollHandle,
-    /// The share of the width that the details take.
-    details_share: f32,
-    /// Where the view was drawn last, for dragging the divider.
+    /// The tree (its width, whether it is shown) and the share of the details.
+    sizes: GitLogSettings,
+    /// Where the view was drawn last, for dragging a divider.
     area: Rc<Cell<Bounds<Pixels>>>,
-    /// The divider is being dragged.
-    resizing: bool,
+    /// The divider that is being dragged.
+    resizing: Option<Divider>,
     /// A commit to select as soon as it is loaded.
     reveal: Option<(String, usize)>,
 }
+
+impl EventEmitter<SizesChanged> for LogView {}
 
 impl Focusable for LogView {
     fn focus_handle(&self, _cx: &gpui_kit::gpui::App) -> FocusHandle {
@@ -102,6 +120,7 @@ impl LogView {
         theme: Theme,
         syntax: SyntaxTheme,
         repository: Repository,
+        sizes: GitLogSettings,
         cx: &mut Context<Self>,
     ) -> LogView {
         let mut view = LogView {
@@ -128,9 +147,9 @@ impl LogView {
             selected_file: 0,
             diff: None,
             scroll: UniformListScrollHandle::new(),
-            details_share: DETAILS_SHARE,
+            sizes,
             area: Rc::new(Cell::new(Bounds::default())),
-            resizing: false,
+            resizing: None,
             reveal: None,
         };
         view.reload(cx);
@@ -444,20 +463,67 @@ impl LogView {
         self.diff = Some(cx.new(|cx| DiffView::embedded(theme, syntax, repository, file, cx)));
     }
 
-    /// Moves the divider to the mouse.
-    fn drag_divider(&mut self, x: Pixels, cx: &mut Context<Self>) {
+    /// The width the tree is drawn with in a view of this width.
+    fn drawn_tree_width(&self, width: f32) -> f32 {
+        self.sizes.tree_width.min(width * TREE_MAX_SHARE)
+    }
+
+    /// Moves a divider to the mouse.
+    fn drag_divider(&mut self, divider: Divider, x: Pixels, cx: &mut Context<Self>) {
         let area = self.area.get();
         let width = f32::from(area.size.width);
-        if width > 0.0 {
-            let share = f32::from(area.right() - x) / width;
-            self.details_share = share.clamp(DETAILS_SHARES.0, DETAILS_SHARES.1);
+        if width <= 0.0 {
+            return;
+        }
+        match divider {
+            Divider::Tree => {
+                let (min, max) = GIT_LOG_TREE_WIDTHS;
+                let max = max.min(width * TREE_MAX_SHARE).max(min);
+                self.sizes.tree_width = f32::from(x - area.left()).clamp(min, max);
+            }
+            Divider::Details => {
+                let tree = if self.sizes.tree_visible {
+                    self.drawn_tree_width(width) + DIVIDER_WIDTH
+                } else {
+                    TREE_STRIP_WIDTH
+                };
+                // What the list and the details share.
+                let shared = (width - tree - DIVIDER_WIDTH).max(1.0);
+                let share = f32::from(area.right() - x) / shared;
+                let (min, max) = GIT_LOG_DETAILS_SHARES;
+                self.sizes.details_share = share.clamp(min, max);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The mouse button was released: the sizes are kept.
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.resizing.take().is_some() {
+            cx.emit(SizesChanged(self.sizes));
             cx.notify();
         }
     }
 
+    /// Shows or hides the tree.
+    fn show_tree(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.sizes.tree_visible = visible;
+        // The keyboard does not stay in a field that is not on the screen.
+        if !visible && self.filters.focused == Field::Branch {
+            self.filters.focused = Field::Search;
+        }
+        cx.emit(SizesChanged(self.sizes));
+        cx.notify();
+    }
+
     #[cfg(test)]
-    pub(crate) fn details_share(&self) -> f32 {
-        self.details_share
+    pub(crate) fn sizes(&self) -> GitLogSettings {
+        self.sizes
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focused_field(&self) -> Field {
+        self.filters.focused
     }
 
     #[cfg(test)]
@@ -467,7 +533,7 @@ impl LogView {
 
     #[cfg(test)]
     pub(crate) fn drag_divider_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        self.drag_divider(x, cx);
+        self.drag_divider(Divider::Details, x, cx);
     }
 
     /// Chooses what the tree limits the list to; choosing it again takes it back.
@@ -502,7 +568,12 @@ impl LogView {
                 self.scroll
                     .scroll_to_item(previous, gpui_kit::gpui::ScrollStrategy::Nearest);
             }
-            "tab" => self.filters.focus_next(modifiers.shift),
+            "tab" => {
+                self.filters.focus_next(modifiers.shift);
+                if !self.sizes.tree_visible && self.filters.focused == Field::Branch {
+                    self.filters.focus_next(modifiers.shift);
+                }
+            }
             // The field first, then everything that narrows the list.
             "escape" => {
                 if self.filters.clear_focused() || self.filters.clear_all() {
@@ -913,23 +984,99 @@ impl LogView {
             }
         }
         div()
-            .w(px(TREE_WIDTH))
+            .debug_selector(|| "log-tree-pane".to_owned())
+            .w(px(self.sizes.tree_width))
+            .max_w(relative(TREE_MAX_SHARE))
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(color(ui.border))
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
                     .flex_none()
                     .mx(px(6.0))
                     .my(px(4.0))
-                    .child(self.field_box(Field::Branch, "Branch or tag", window, cx)),
+                    .child(
+                        self.field_box(Field::Branch, "Branch or tag", window, cx)
+                            .flex_1(),
+                    )
+                    .child(self.tree_button("log-hide-tree", IconName::ArrowLeft, false, cx)),
             )
             .child(items)
+            .into_any_element()
+    }
+
+    /// `Hide Git Branches` and the way back.
+    fn tree_button(
+        &self,
+        id: &'static str,
+        name: IconName,
+        show: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::gpui::Stateful<gpui_kit::gpui::Div> {
+        let ui = &self.theme.ui;
+        let hover = color(ui.hover_background);
+        div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(22.0))
+            .rounded(px(4.0))
+            .hover(move |style| style.bg(hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&this.focus, cx);
+                this.show_tree(show, cx);
+            }))
+            .child(icon(name, SMALL_ICON_SIZE, color(ui.foreground)))
+    }
+
+    /// What is left of the hidden tree: the button that shows it again.
+    fn tree_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ui = &self.theme.ui;
+        let mut button = self.tree_button("log-show-tree", IconName::ArrowRight, true, cx);
+        // The list is limited to a branch that cannot be seen now.
+        if self.filters.revision.is_some() {
+            button = button.bg(color(ui.stripe_button_selected_background));
+        }
+        div()
+            .w(px(TREE_STRIP_WIDTH))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .py(px(4.0))
+            .border_r_1()
+            .border_color(color(ui.border))
+            .child(button)
+            .into_any_element()
+    }
+
+    /// A divider that is dragged with the mouse.
+    fn divider(&self, id: &'static str, divider: Divider, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .w(px(DIVIDER_WIDTH))
+            .h_full()
+            .flex_none()
+            .cursor_col_resize()
+            .border_l_1()
+            .border_color(color(self.theme.ui.border))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    this.resizing = Some(divider);
+                    cx.stop_propagation();
+                }),
+            )
             .into_any_element()
     }
 }
@@ -1046,7 +1193,15 @@ impl Render for LogView {
             }
         };
         let filter_bar = self.filter_bar(window, cx);
-        let tree = self.branch_tree(window, cx);
+        let tree = if self.sizes.tree_visible {
+            vec![
+                self.branch_tree(window, cx),
+                self.divider("log-tree-divider", Divider::Tree, cx),
+            ]
+        } else {
+            vec![self.tree_strip(cx)]
+        };
+        let details_divider = self.divider("log-divider", Divider::Details, cx);
         let details = match self.selected.and_then(|i| self.commits.get(i)) {
             None => div()
                 .p(px(8.0))
@@ -1120,7 +1275,7 @@ impl Render for LogView {
             }
         };
         let area = Rc::clone(&self.area);
-        let share = self.details_share;
+        let share = self.sizes.details_share;
         // The list and the details share the width; the divider moves the share.
         let mut list_pane = div().min_w(px(0.0)).h_full().flex().flex_col();
         list_pane.style().flex_grow = Some(1.0 - share);
@@ -1144,17 +1299,22 @@ impl Render for LogView {
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if this.resizing && event.dragging() {
-                    this.drag_divider(event.position.x, cx);
+                match this.resizing {
+                    Some(divider) if event.dragging() => {
+                        this.drag_divider(divider, event.position.x, cx);
+                    }
+                    // The button was released where it could not be seen.
+                    Some(_) => this.end_drag(cx),
+                    None => {}
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if std::mem::take(&mut this.resizing) {
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             // Where the view is, for the divider.
             .child(
@@ -1162,29 +1322,13 @@ impl Render for LogView {
                     .absolute()
                     .size_full(),
             )
-            .child(tree)
+            .children(tree)
             .child(
                 list_pane
                     .child(filter_bar)
                     .child(div().flex_1().min_h(px(0.0)).child(list)),
             )
-            .child(
-                div()
-                    .id("log-divider")
-                    .w(px(5.0))
-                    .h_full()
-                    .flex_none()
-                    .cursor_col_resize()
-                    .border_l_1()
-                    .border_color(color(ui.border))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            this.resizing = true;
-                            cx.stop_propagation();
-                        }),
-                    ),
-            )
+            .child(details_divider)
             .child(details_pane.child(details))
     }
 }

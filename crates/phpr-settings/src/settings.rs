@@ -393,6 +393,44 @@ pub struct GitSettings {
     pub projects: BTreeMap<String, String>,
 }
 
+/// The smallest and the largest width of the tree of branches in the Git log, in logical pixels.
+pub const GIT_LOG_TREE_WIDTHS: (f32, f32) = (120.0, 600.0);
+
+/// The smallest and the largest share of the width that the details of the Git log take.
+pub const GIT_LOG_DETAILS_SHARES: (f32, f32) = (0.2, 0.8);
+
+/// The sizes of the `Log` tab of the Git tool window.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitLogSettings {
+    /// Whether the tree of branches and tags is shown.
+    pub tree_visible: bool,
+    /// The width of the tree, in logical pixels.
+    pub tree_width: f32,
+    /// The share of the width beside the tree that the details of the commit take.
+    pub details_share: f32,
+}
+
+impl Default for GitLogSettings {
+    fn default() -> GitLogSettings {
+        GitLogSettings {
+            tree_visible: true,
+            tree_width: 230.0,
+            details_share: 0.5,
+        }
+    }
+}
+
+impl GitLogSettings {
+    /// Brings the sizes into their ranges.
+    fn sanitize(&mut self) {
+        let (min, max) = GIT_LOG_TREE_WIDTHS;
+        self.tree_width = self.tree_width.clamp(min, max);
+        let (min, max) = GIT_LOG_DETAILS_SHARES;
+        self.details_share = self.details_share.clamp(min, max);
+    }
+}
+
 /// A file open in an editor group, as it is restored.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -671,6 +709,8 @@ pub struct Settings {
     pub project_view: ProjectViewSettings,
     /// Git.
     pub git: GitSettings,
+    /// The `Log` tab of the Git tool window.
+    pub git_log: GitLogSettings,
     /// PHP.
     pub php: PhpSettings,
     /// The container of the projects that run their tools in Docker, by the key of the project
@@ -731,6 +771,7 @@ impl Default for Settings {
             terminal: TerminalSettings::default(),
             project_view: ProjectViewSettings::default(),
             git: GitSettings::default(),
+            git_log: GitLogSettings::default(),
             php: PhpSettings::default(),
             docker: BTreeMap::new(),
             quality_tools: BTreeMap::new(),
@@ -787,12 +828,13 @@ impl Settings {
         &self.recent_projects
     }
 
-    /// Drops values that cannot be right (a corrupt window rectangle, an over-long recent list)
-    /// so that they never reach the UI.
+    /// Corrects values that cannot be right (a corrupt window rectangle, an over-long recent
+    /// list, sizes out of range) so that they never reach the UI.
     pub fn sanitize(&mut self) {
         if self.window.is_some_and(|w| !w.is_sane()) {
             self.window = None;
         }
+        self.git_log.sanitize();
         self.recent_projects.truncate(MAX_RECENT_PROJECTS);
     }
 }
@@ -1157,6 +1199,44 @@ mod tests {
         let json = serde_json::to_string(&settings).expect("serialize");
         let back: Settings = serde_json::from_str(&json).expect("parse");
         assert_eq!(back.project_view, settings.project_view);
+    }
+
+    #[test]
+    fn the_sizes_of_the_git_log_are_kept_and_an_old_file_has_the_defaults() {
+        let settings = Settings {
+            git_log: GitLogSettings {
+                tree_visible: false,
+                tree_width: 310.0,
+                details_share: 0.35,
+            },
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&settings).expect("serialize");
+        let back: Settings = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back.git_log, settings.git_log);
+        let old: Settings = serde_json::from_str(r#"{"git":{"path":"git"}}"#).expect("parse");
+        assert_eq!(old.git_log, GitLogSettings::default());
+        let partial: Settings =
+            serde_json::from_str(r#"{"git_log":{"tree_width":300}}"#).expect("parse");
+        assert_eq!(partial.git_log.tree_width, 300.0);
+        assert!(partial.git_log.tree_visible && partial.git_log.details_share == 0.5);
+    }
+
+    #[test]
+    fn sizes_of_the_git_log_out_of_range_are_clamped() {
+        let sizes = |json: &str| {
+            let mut settings: Settings = serde_json::from_str(json).expect("parse");
+            settings.sanitize();
+            (settings.git_log.tree_width, settings.git_log.details_share)
+        };
+        assert_eq!(
+            sizes(r#"{"git_log":{"tree_width":-5,"details_share":0}}"#),
+            (120.0, 0.2)
+        );
+        assert_eq!(
+            sizes(r#"{"git_log":{"tree_width":1e300,"details_share":7}}"#),
+            (600.0, 0.8)
+        );
     }
 
     #[test]

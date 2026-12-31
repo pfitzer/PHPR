@@ -116,8 +116,9 @@ impl MainWindow {
         );
         let chosen = cx.prompt_for_new_path(&directory, Some(&suggested));
         let view = view.clone();
-        cx.spawn_in(window, async move |_this, cx| {
-            let Ok(Ok(Some(path))) = chosen.await else {
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = crate::file_dialog::chosen_new(chosen.await);
+            let Ok(Some(path)) = this.update(cx, |this, cx| this.chosen_path(chosen, cx)) else {
                 return;
             };
             let name = path

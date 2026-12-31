@@ -36,6 +36,8 @@ the features arrive.
 - Numpad keys: GPUI reports keypad keys like the main keys, so `NUMPAD*` bindings do not match yet.
 - Platform variants: the data model has a `platform` field (`windows-linux`, `macos`); only the
   `windows-linux` keymap exists. macOS needs `Mac OS X 10.5+.xml`.
+- GNOME takes some of the shortcuts before PHPR sees them: `gnome-shortcuts.md` lists them and how to
+  free them.
 - Verify each ID, text and shortcut
   against Settings | Keymap of the running IDE when a feature is implemented.
 
