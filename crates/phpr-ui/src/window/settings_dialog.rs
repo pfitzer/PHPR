@@ -555,10 +555,13 @@ impl MainWindow {
         let start = crate::file_dialog::start_folder(&current, project.as_deref());
         let chosen = crate::file_dialog::choose(window, cx, crate::file_dialog::Pick::File, start);
         cx.spawn_in(window, async move |this, cx| {
-            if let Some(path) = chosen.await {
-                this.update(cx, |this, cx| this.set_chosen_path(tool, &path, cx))
-                    .ok();
-            }
+            let chosen = chosen.await;
+            this.update(cx, |this, cx| {
+                if let Some(path) = this.chosen_path(chosen, cx) {
+                    this.set_chosen_path(tool, &path, cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }

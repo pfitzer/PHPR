@@ -9,7 +9,7 @@ use gpui_kit::gpui::{
 
 use super::{MainWindow, color};
 use crate::history_view::HistoryView;
-use crate::log_view::LogView;
+use crate::log_view::{LogView, SizesChanged};
 use crate::stash_view::StashView;
 use crate::worktrees_view::{WorktreesEvent, WorktreesView};
 
@@ -200,7 +200,16 @@ impl MainWindow {
         };
         if self.git_tabs.log.is_none() {
             let (theme, syntax) = (self.theme.clone(), self.kind.syntax_theme());
-            self.git_tabs.log = Some(cx.new(|cx| LogView::new(theme, syntax, repository, cx)));
+            let sizes = self.session.git_log();
+            let log = cx.new(|cx| LogView::new(theme, syntax, repository, sizes, cx));
+            cx.subscribe(&log, |this, _log, SizesChanged(sizes), _cx| {
+                if this.session.git_log() != *sizes {
+                    this.session.set_git_log(*sizes);
+                    this.session.save();
+                }
+            })
+            .detach();
+            self.git_tabs.log = Some(log);
         }
         self.git_tabs.log_active = true;
         self.git_tabs.stash_active = false;

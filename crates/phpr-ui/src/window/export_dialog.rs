@@ -320,11 +320,12 @@ impl MainWindow {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let path = match chosen {
-                Some(chosen) => match chosen.await {
-                    Ok(Ok(Some(path))) => Some(path),
-                    _ => {
-                        // Cancelled: the dialog stays for another try.
+                Some(chosen) => match crate::file_dialog::chosen_new(chosen.await) {
+                    Ok(Some(path)) => Some(path),
+                    other => {
+                        // Cancelled or no chooser: the dialog stays for another try.
                         this.update(cx, |this, cx| {
+                            this.chosen_path(other, cx);
                             if let Some(dialog) = &mut this.export_dialog {
                                 dialog.running = false;
                             }

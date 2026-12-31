@@ -130,6 +130,10 @@ dump, `Import Data from File`), `File | Open` and `Clone` open the chooser of th
 folder we choose: the folder of the path in the field (relative paths from the project folder),
 else the project folder, else the home folder. For a project in WSL that is the UNC path of the
 folder. The dialogs come from the `rfd` crate (MIT) because the UI library's chooser has no starting
-folder: on Windows the common item dialog, on Linux the desktop portal. `File | Open` picks a
+folder: on Windows the common item dialog, on Linux the desktop portal, else `zenity`. `File | Open` picks a
 folder, as before. Not there yet: no combined file-or-folder chooser, and the dialogs that save a
 file (`Export`, `Dump`) keep their own starting folder.
+
+If the system has no chooser (Linux without the portal and `zenity`, often in WSL), the status bar
+says so and names what to install; cancelling says nothing. The dialogs that save a file need the
+portal. Not noticed: a portal that is installed but has no backend for file choosers.
