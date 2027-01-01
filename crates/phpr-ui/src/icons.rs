@@ -23,13 +23,20 @@ icon_assets!(
         ChevronsUpDown,
         CircleAlert,
         CodeXml,
+        Container,
         Copy,
         Crosshair,
         Database,
         EllipsisVertical,
         File,
+        FileArchive,
         FileBraces,
         FileCode,
+        FileCog,
+        FileImage,
+        FileKey,
+        FileLock,
+        FileTerminal,
         FileText,
         Folder,
         GitBranch,
@@ -119,23 +126,84 @@ pub(crate) enum FileKind {
     JavaScript,
     Json,
     Markdown,
+    TypeScript,
+    Yaml,
+    Xml,
+    Sql,
+    Docker,
+    /// `.gitignore`, `.gitattributes` and the like.
+    Git,
+    /// `.env` and `.env.*`.
+    Env,
+    Image,
+    /// `composer.lock`, `package-lock.json`, `*.lock`.
+    Lock,
+    /// `.ini`, `.toml`, `.conf`, `.editorconfig`, `Caddyfile`.
+    Config,
+    Shell,
+    Archive,
     Other,
 }
 
 impl FileKind {
-    /// The kind of a file, by its extension.
+    /// The kind of a file, by its name and extension.
     pub(crate) fn of_file(path: &Path) -> FileKind {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
         let extension = path
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
+        // Files that are known by their name.
+        if name == ".env" || name.starts_with(".env.") || name.ends_with(".env") {
+            return FileKind::Env;
+        }
+        if name.starts_with("dockerfile")
+            || name.ends_with(".dockerfile")
+            || name == ".dockerignore"
+            || name.starts_with("docker-compose.")
+            || name.starts_with("compose.") && matches!(extension.as_deref(), Some("yml" | "yaml"))
+        {
+            return FileKind::Docker;
+        }
+        if matches!(
+            name.as_str(),
+            ".gitignore" | ".gitattributes" | ".gitmodules" | ".gitkeep" | ".mailmap"
+        ) {
+            return FileKind::Git;
+        }
+        if matches!(
+            name.as_str(),
+            "package-lock.json" | "npm-shrinkwrap.json" | "pnpm-lock.yaml" | "yarn.lock"
+        ) {
+            return FileKind::Lock;
+        }
+        if matches!(name.as_str(), "caddyfile" | ".editorconfig") {
+            return FileKind::Config;
+        }
         match extension.as_deref() {
             Some("php" | "phtml") => FileKind::Php,
             Some("html" | "htm" | "xhtml") => FileKind::Html,
             Some("css" | "scss" | "sass" | "less") => FileKind::Css,
-            Some("js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx") => FileKind::JavaScript,
-            Some("json" | "lock") => FileKind::Json,
+            Some("js" | "jsx" | "mjs" | "cjs") => FileKind::JavaScript,
+            Some("ts" | "tsx" | "mts" | "cts") => FileKind::TypeScript,
+            Some("json" | "jsonc" | "json5") => FileKind::Json,
+            Some("lock") => FileKind::Lock,
             Some("md" | "markdown") => FileKind::Markdown,
+            Some("yml" | "yaml") => FileKind::Yaml,
+            Some("xml" | "xsd" | "xsl" | "xslt" | "dist" | "wsdl") => FileKind::Xml,
+            Some("sql") => FileKind::Sql,
+            Some("png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "ico" | "bmp" | "avif") => {
+                FileKind::Image
+            }
+            Some("ini" | "toml" | "conf" | "cfg" | "properties") => FileKind::Config,
+            Some("sh" | "bash" | "zsh" | "fish" | "bat" | "cmd" | "ps1") => FileKind::Shell,
+            Some("zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "phar") => {
+                FileKind::Archive
+            }
             _ => FileKind::Other,
         }
     }
@@ -149,6 +217,17 @@ impl FileKind {
             FileKind::JavaScript => IconName::FileBraces,
             FileKind::Json => IconName::Braces,
             FileKind::Markdown => IconName::FileText,
+            FileKind::TypeScript => IconName::FileBraces,
+            FileKind::Yaml | FileKind::Config => IconName::FileCog,
+            FileKind::Xml => IconName::FileCode,
+            FileKind::Sql => IconName::Database,
+            FileKind::Docker => IconName::Container,
+            FileKind::Git => IconName::GitBranch,
+            FileKind::Env => IconName::FileKey,
+            FileKind::Image => IconName::FileImage,
+            FileKind::Lock => IconName::FileLock,
+            FileKind::Shell => IconName::FileTerminal,
+            FileKind::Archive => IconName::FileArchive,
             FileKind::Other => IconName::File,
         }
     }
@@ -163,6 +242,17 @@ impl FileKind {
             FileKind::JavaScript => (0x00E0_C24C, 0x0096_7A00),
             FileKind::Json => (0x00C9_A26D, 0x008A_6428),
             FileKind::Markdown => (0x006A_AB73, 0x003B_7D45),
+            FileKind::TypeScript => (0x004A_9CE6, 0x0020_6FB8),
+            FileKind::Yaml | FileKind::Config => (0x00B3_B8A1, 0x0074_7A5C),
+            FileKind::Xml => (0x0079_B8A5, 0x002F_7F6B),
+            FileKind::Sql => (0x00D0_8AC0, 0x009A_4E8A),
+            FileKind::Docker => (0x0040_9EE6, 0x0018_6CB8),
+            FileKind::Git => (0x00E0_6C55, 0x00B8_3A25),
+            FileKind::Env => (0x00D4_B05A, 0x008F_7320),
+            FileKind::Image => (0x0094_C46C, 0x0052_8A2E),
+            FileKind::Lock => (0x00C9_A26D, 0x008A_6428),
+            FileKind::Shell => (0x0088_C078, 0x0048_8A3C),
+            FileKind::Archive => (0x00C2_8B5C, 0x0085_5520),
         };
         rgb(if dark { on_dark } else { on_light })
     }
@@ -177,7 +267,7 @@ impl FileKind {
 mod tests {
     use super::*;
 
-    const KINDS: [FileKind; 8] = [
+    const KINDS: [FileKind; 20] = [
         FileKind::Folder,
         FileKind::Php,
         FileKind::Html,
@@ -185,6 +275,18 @@ mod tests {
         FileKind::JavaScript,
         FileKind::Json,
         FileKind::Markdown,
+        FileKind::TypeScript,
+        FileKind::Yaml,
+        FileKind::Xml,
+        FileKind::Sql,
+        FileKind::Docker,
+        FileKind::Git,
+        FileKind::Env,
+        FileKind::Image,
+        FileKind::Lock,
+        FileKind::Config,
+        FileKind::Shell,
+        FileKind::Archive,
         FileKind::Other,
     ];
 
@@ -230,12 +332,27 @@ mod tests {
             ("a.blade.php", FileKind::Php),
             ("a.htm", FileKind::Html),
             ("a.scss", FileKind::Css),
-            ("a.ts", FileKind::JavaScript),
+            ("a.js", FileKind::JavaScript),
+            ("a.ts", FileKind::TypeScript),
             ("composer.json", FileKind::Json),
-            ("composer.lock", FileKind::Json),
+            ("composer.lock", FileKind::Lock),
+            ("package-lock.json", FileKind::Lock),
             ("README.md", FileKind::Markdown),
             ("Makefile", FileKind::Other),
-            (".env", FileKind::Other),
+            (".env", FileKind::Env),
+            (".env.local", FileKind::Env),
+            ("config.yml", FileKind::Yaml),
+            ("phpunit.xml.dist", FileKind::Xml),
+            ("schema.SQL", FileKind::Sql),
+            ("Dockerfile", FileKind::Docker),
+            ("docker-compose.yml", FileKind::Docker),
+            (".dockerignore", FileKind::Docker),
+            (".gitignore", FileKind::Git),
+            ("logo.PNG", FileKind::Image),
+            ("Caddyfile", FileKind::Config),
+            ("php.ini", FileKind::Config),
+            ("deploy.sh", FileKind::Shell),
+            ("a/b.zip", FileKind::Archive),
         ] {
             assert_eq!(FileKind::of_file(Path::new(path)), kind, "{path}");
         }
