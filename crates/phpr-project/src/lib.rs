@@ -41,8 +41,8 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub use composer::{
     ComposerCommand, ComposerError, ComposerLaunch, ComposerManifest, ComposerProgram,
-    PackageState, composer_root, launch as composer_launch, launch_with as composer_launch_with,
-    package_state,
+    PackageState, composer_root, installed_packages, launch as composer_launch,
+    launch_with as composer_launch_with, package_state,
 };
 pub use databases::{
     DatabaseCandidate, DatabaseKind, Detection, candidates_from_compose, candidates_from_env,

@@ -144,6 +144,40 @@ impl ComposerManifest {
     }
 }
 
+/// The Composer packages installed in `vendor`: the folders `<vendor>/<package>` (two levels), as
+/// `vendor/package` names in alphabetical order. `composer` and `bin` are no packages.
+///
+/// This reads the directory tree of `vendor`, so call it off the UI thread.
+pub fn installed_packages(vendor: &Path) -> Vec<String> {
+    let mut packages = Vec::new();
+    for vendor_entry in directories(vendor) {
+        let vendor_name = vendor_entry.file_name().to_string_lossy().into_owned();
+        if vendor_name == "composer" || vendor_name == "bin" {
+            continue;
+        }
+        for package in directories(&vendor_entry.path()) {
+            packages.push(format!(
+                "{vendor_name}/{}",
+                package.file_name().to_string_lossy()
+            ));
+        }
+    }
+    packages.sort_by_key(|name| name.to_lowercase());
+    packages
+}
+
+/// The sub-folders of `dir`; nothing if it cannot be read.
+fn directories(dir: &Path) -> Vec<fs::DirEntry> {
+    fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// What the bar above `composer.json` says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageState {
@@ -400,6 +434,26 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap_or_default();
         dir
+    }
+
+    #[test]
+    fn installed_packages_are_the_two_level_folders_of_vendor() {
+        let vendor = temp("vendor");
+        for dir in [
+            "psr/log",
+            "symfony/console",
+            "Acme/tool",
+            "composer/semver",
+            "bin/x",
+        ] {
+            fs::create_dir_all(vendor.join(dir)).unwrap_or_default();
+        }
+        fs::write(vendor.join("autoload.php"), "<?php").unwrap_or_default();
+        assert_eq!(
+            installed_packages(&vendor),
+            ["Acme/tool", "psr/log", "symfony/console"]
+        );
+        assert!(installed_packages(&vendor.join("missing")).is_empty());
     }
 
     #[test]

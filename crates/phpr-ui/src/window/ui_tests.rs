@@ -8718,7 +8718,17 @@ fn is_checked(ui: &Ui, id: &str) -> bool {
 
 fn tree_names(ui: &Ui) -> Vec<String> {
     let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
-    view.read_with(&ui.cx, |v, _| v.row_names())
+    // `External Libraries` is no file of the project; its own test reads it.
+    view.read_with(&ui.cx, |v, _| {
+        let mut names = v.row_names();
+        if names
+            .last()
+            .is_some_and(|name| name == "External Libraries")
+        {
+            names.pop();
+        }
+        names
+    })
 }
 
 /// Reads the new files into the tree.
@@ -9388,6 +9398,54 @@ fn scratch_files_are_created_in_scratches_and_consoles_and_opened(cx: &mut TestA
         "{names:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui_kit::test]
+fn external_libraries_lists_the_language_level_and_the_packages_of_vendor(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "libraries", "<?php\n", Settings::default(), true);
+    let vendor = ui.dir.join("vendor");
+    std::fs::create_dir_all(vendor.join("psr/log")).unwrap();
+    std::fs::create_dir_all(vendor.join("symfony/console")).unwrap();
+    std::fs::write(
+        ui.dir.join("composer.json"),
+        r#"{"require": {"php": ">=8.2"}}"#,
+    )
+    .unwrap();
+    let libraries = crate::project_view::libraries_of(&ui.dir);
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    ui.cx
+        .update(|_, cx| view.update(cx, |view, cx| view.set_libraries(libraries, cx)));
+    ui.cx.run_until_parked();
+    // The node is closed: one row.
+    let names = view.read_with(&ui.cx, |v, _| v.row_names());
+    assert_eq!(names.last().map(String::as_str), Some("External Libraries"));
+    // Two clicks open it.
+    ui.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.clicked(std::path::Path::new("External Libraries"), 2, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    let names = view.read_with(&ui.cx, |v, _| v.row_names());
+    let tail: Vec<&str> = names.iter().rev().take(4).map(|name| name.trim()).collect();
+    assert_eq!(
+        tail,
+        [
+            "symfony/console",
+            "psr/log",
+            "< PHP >=8.2 >",
+            "External Libraries"
+        ]
+    );
+    // A row of the node is no file: no action of the project applies to it.
+    let index = names.len() - 1;
+    // The selector must live as long as the program; a test may leak it.
+    let selector: &'static str = Box::leak(format!("row-{index}").into_boxed_str());
+    let bounds = ui.cx.debug_bounds(selector).expect("the row of psr/log");
+    ui.cx.simulate_click(bounds.center(), Modifiers::default());
+    ui.cx.run_until_parked();
+    let selected = view.read_with(&ui.cx, |v, _| v.selected_path());
+    assert_eq!(selected, None);
 }
 
 #[gpui_kit::test]
