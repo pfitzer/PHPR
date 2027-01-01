@@ -5,7 +5,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::gpui::{
-    App, Canvas, ClipboardItem, KeyDownEvent, Pixels, SharedString, Styled, Window, canvas,
+    App, Canvas, ClipboardItem, Context, InteractiveElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, SharedString, Styled, Window, canvas,
+    px,
 };
 
 /// What a key press did to a field.
@@ -36,6 +38,44 @@ pub(crate) struct TextField {
 struct Measured {
     /// `boundaries[i]` is the x of the boundary before char `i`; the last one is the end.
     boundaries: Vec<f32>,
+}
+
+/// Makes the element that draws `field` (with 8 px of padding) take the pointer: a click puts the
+/// caret there, a double click selects a word, a triple click all, `Shift+Click` extends and
+/// dragging selects. `access` finds the field in the state of the view (`None` while the dialog
+/// does not take input); it runs for each mouse event. `shown` is the text as drawn.
+pub(crate) fn pointer<V: 'static, E: InteractiveElement + ParentElement>(
+    element: E,
+    field: &TextField,
+    shown: String,
+    cx: &mut Context<V>,
+    access: impl Fn(&mut V) -> Option<&mut TextField> + Clone + 'static,
+) -> E {
+    let pressed = access.clone();
+    element
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                if let Some(field) = pressed(this)
+                    && let Some(index) = field.index_at(event.position.x)
+                {
+                    field.press(index, event.click_count, event.modifiers.shift);
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_move(
+            cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                if event.pressed_button == Some(MouseButton::Left)
+                    && let Some(field) = access(this)
+                    && let Some(index) = field.index_at(event.position.x)
+                {
+                    field.drag_to(index);
+                    cx.notify();
+                }
+            }),
+        )
+        .child(field.probe(shown, px(8.0)))
 }
 
 /// The char boundary nearest to `x`, for the boundary positions `boundaries` (ascending).

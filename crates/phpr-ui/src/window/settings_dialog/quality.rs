@@ -713,6 +713,12 @@ impl MainWindow {
                 }
                 dialog.focus = Focus::Page;
             },
+            move |dialog| {
+                dialog
+                    .quality
+                    .as_mut()
+                    .and_then(|form| form.field_mut(tool, control))
+            },
         )
     }
 }

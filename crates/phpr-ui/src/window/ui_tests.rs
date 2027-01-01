@@ -9326,6 +9326,26 @@ fn the_clone_dialog_names_the_directory_after_the_url_and_closes_with_escape(
 }
 
 #[gpui_kit::test]
+fn a_click_into_the_url_of_the_clone_dialog_puts_the_caret_there(cx: &mut TestAppContext) {
+    let mut ui = Ui::welcome(cx, "clone caret", Settings::default());
+    ui.cx.simulate_resize(size(px(1200.0), px(800.0)));
+    open_clone_dialog(&mut ui);
+    ui.type_text("abc");
+    let bounds = ui
+        .cx
+        .debug_bounds("clone-field-URL:")
+        .expect("the URL field");
+    ui.cx.simulate_click(
+        point(bounds.left() + px(9.0), bounds.center().y),
+        Modifiers::default(),
+    );
+    ui.cx.run_until_parked();
+    ui.type_text("X");
+    let (url, _, _, _) = clone_state(&ui).unwrap();
+    assert_eq!(url, "Xabc");
+}
+
+#[gpui_kit::test]
 fn the_clone_dialog_refuses_what_cannot_work_and_stays_open(cx: &mut TestAppContext) {
     let mut ui = Ui::welcome(cx, "clone refuses", Settings::default());
     open_clone_dialog(&mut ui);

@@ -16,7 +16,7 @@ use phpr_vcs::{CloneProgress, GitError, clone_repository, repository_name, valid
 
 use super::{MainWindow, color};
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer};
 
 /// The key context of the window while the dialog is open (`Tab` moves between the fields).
 pub(crate) const KEY_CONTEXT: &str = "CloneDialog";
@@ -371,6 +371,7 @@ impl MainWindow {
         };
         let mut input = div()
             .id(label)
+            .debug_selector(move || format!("clone-field-{label}"))
             .flex()
             .flex_row()
             .items_center()
@@ -391,8 +392,17 @@ impl MainWindow {
                         cx.notify();
                     }
                 }),
-            )
-            .child(SharedString::from(before));
+            );
+        input = pointer(input, field, field.text(), cx, move |this| {
+            this.clone_dialog
+                .as_mut()
+                .filter(|dialog| dialog.running.is_none())
+                .map(|dialog| match which {
+                    Field::Url => &mut dialog.url,
+                    Field::Directory => &mut dialog.directory,
+                })
+        })
+        .child(SharedString::from(before));
         if !selected.is_empty() {
             input = input.child(
                 div()

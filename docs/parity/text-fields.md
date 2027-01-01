@@ -15,4 +15,6 @@ Implementation: `TextField::probe` records the x of each char boundary while the
 `TextField::index_at` maps the pointer to a char, `press`/`drag_to` change caret and selection. The
 probe measures the text as drawn, so a password field (dots) works too.
 
-Done: Data Source dialog. Open: the other dialog fields that draw a `TextField` (#439).
+Done: Data Source, Clone Repository, Rename/Move/Copy, Stash, Composer, New Worktree and the text
+fields of Settings (via `text_field::pointer`). Open: the fields that only split the text at the caret
+(`split()`: Find, Evaluate, Create, Remote path, Tool, branch menu, table and log filters, ...).

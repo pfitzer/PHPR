@@ -28,7 +28,7 @@ use phpr_vcs::Git;
 use super::{MainWindow, color};
 use crate::metrics;
 use crate::session::Tool;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer};
 
 /// The key context of the window while the dialog is open (`Tab` moves between the controls).
 pub(crate) const KEY_CONTEXT: &str = "SettingsDialog";
@@ -718,6 +718,10 @@ impl MainWindow {
 
     /// A text field that takes the keyboard when it is clicked: `focus` says what that means for
     /// the dialog (which field has the keyboard).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the field, where it is, and what a click does"
+    )]
     pub(super) fn settings_input(
         &self,
         id: &'static str,
@@ -726,8 +730,9 @@ impl MainWindow {
         placeholder: &str,
         cx: &mut Context<Self>,
         focus: impl Fn(&mut SettingsDialog) + 'static,
+        field_of: impl Fn(&mut SettingsDialog) -> Option<&mut TextField> + Clone + 'static,
     ) -> AnyElement {
-        div()
+        let input = div()
             .id(id)
             .flex()
             .flex_1()
@@ -741,8 +746,11 @@ impl MainWindow {
                     }
                 }),
             )
-            .child(self.settings_field(field, active, placeholder))
-            .into_any_element()
+            .child(self.settings_field(field, active, placeholder));
+        pointer(input, field, field.text(), cx, move |this| {
+            this.settings_dialog.as_mut().and_then(&field_of)
+        })
+        .into_any_element()
     }
 
     /// A text field of the dialog: the text with a caret while it has the keyboard.
@@ -954,6 +962,7 @@ impl MainWindow {
                     &format!("empty: {} as it is found", tool_name(tool)),
                     cx,
                     |dialog| dialog.focus = Focus::Page,
+                    move |dialog| Some(dialog.executable(tool).field_mut()),
                 ))
                 .child(
                     self.settings_button("settings-browse", "...", false, true)
@@ -1119,6 +1128,7 @@ impl MainWindow {
                         "Search",
                         cx,
                         |dialog| dialog.focus = Focus::Search,
+                        |dialog| Some(&mut dialog.search),
                     )),
             )
             .child(tree);
