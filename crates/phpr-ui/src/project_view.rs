@@ -67,6 +67,9 @@ const EXPAND_LIMIT: usize = 400;
 
 /// The folder of the scratch files inside `Scratches and Consoles`.
 pub(crate) const SCRATCHES_FOLDER: &str = "scratches";
+/// The name of the node `External Libraries`. Its rows have virtual, relative paths below it, so
+/// they never equal the row of the same folder in the project tree.
+const LIBRARIES_NODE: &str = "External Libraries";
 
 /// The folder of the consoles inside `Scratches and Consoles`.
 const CONSOLES_FOLDER: &str = "consoles";
@@ -218,6 +221,103 @@ pub(crate) struct ProjectView {
     search: Option<String>,
     /// `Scratches and Consoles`: a second tree below the project, outside of it.
     scratches: Option<Project>,
+    /// `External Libraries`: the language level and the Composer packages of the project.
+    libraries: Option<Libraries>,
+}
+
+/// What the node `External Libraries` shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Libraries {
+    /// The `vendor` folder.
+    pub(crate) vendor: PathBuf,
+    /// The constraint of `require.php` in `composer.json`, shown as `< PHP … >`.
+    pub(crate) php: Option<String>,
+    /// The installed packages as `vendor/package`.
+    pub(crate) packages: Vec<String>,
+    /// Whether the node is open.
+    open: bool,
+}
+
+impl Libraries {
+    /// The content of the node; it starts closed, as in PhpStorm.
+    pub(crate) fn new(vendor: PathBuf, php: Option<String>, packages: Vec<String>) -> Libraries {
+        Libraries {
+            vendor,
+            php,
+            packages,
+            open: false,
+        }
+    }
+
+    /// The rows of the node: the node itself, then the language level and the packages.
+    fn rows(&self) -> Vec<Row> {
+        let row =
+            |path: PathBuf, name: String, depth: usize, kind: EntryKind, expanded: bool| Row {
+                path,
+                name,
+                depth,
+                kind,
+                expanded,
+                ignored: false,
+                error: None,
+                size: 0,
+                modified: None,
+            };
+        let mut rows = vec![row(
+            PathBuf::from(LIBRARIES_NODE),
+            LIBRARIES_NODE.to_owned(),
+            0,
+            EntryKind::Directory,
+            self.open,
+        )];
+        if self.open {
+            if let Some(php) = &self.php {
+                rows.push(row(
+                    Path::new(LIBRARIES_NODE).join("<php>"),
+                    format!("< PHP {php} >"),
+                    1,
+                    EntryKind::File,
+                    false,
+                ));
+            }
+            rows.extend(self.packages.iter().map(|package| {
+                row(
+                    Path::new(LIBRARIES_NODE).join(package),
+                    package.clone(),
+                    1,
+                    EntryKind::Directory,
+                    false,
+                )
+            }));
+        }
+        rows
+    }
+}
+
+/// Reads what `External Libraries` shows for the project `root`: the PHP constraint of
+/// `composer.json` and the packages in its `vendor` folder. It reads the disk.
+pub(crate) fn libraries_of(root: &Path) -> Libraries {
+    let manifest = match phpr_project::ComposerManifest::read(root) {
+        Ok(manifest) => manifest,
+        Err(err) => {
+            tracing::warn!(%err, "composer.json cannot be read for External Libraries");
+            None
+        }
+    };
+    let vendor_dir = manifest
+        .as_ref()
+        .map(|manifest| manifest.vendor_dir.as_str())
+        .filter(|dir| !dir.is_empty())
+        .unwrap_or("vendor");
+    let vendor = root.join(vendor_dir);
+    let php = manifest.and_then(|manifest| manifest.require.get("php").cloned());
+    let packages = phpr_project::installed_packages(&vendor);
+    Libraries::new(vendor, php, packages)
+}
+
+/// Whether the path belongs to a row of `External Libraries` (no file of the disk).
+fn is_virtual(path: &Path) -> bool {
+    path.starts_with(LIBRARIES_NODE)
 }
 
 impl EventEmitter<ProjectViewEvent> for ProjectView {}
@@ -246,6 +346,7 @@ impl ProjectView {
             behavior: ProjectViewSettings::default(),
             search: None,
             scratches: None,
+            libraries: None,
         };
         view.start_polling(cx);
         view
@@ -278,6 +379,29 @@ impl ProjectView {
             }
             Err(err) => tracing::warn!(%err, "cannot show the scratch files"),
         }
+    }
+
+    /// Shows `External Libraries` below the project.
+    pub(crate) fn set_libraries(&mut self, libraries: Libraries, cx: &mut Context<Self>) {
+        let open = self.libraries.as_ref().is_some_and(|old| old.open);
+        self.libraries = Some(Libraries { open, ..libraries });
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// The row of a library package is a node of the project tree: the folder is shown there.
+    fn show_library(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(libraries) = &self.libraries else {
+            return;
+        };
+        let Ok(package) = path.strip_prefix(LIBRARIES_NODE) else {
+            return;
+        };
+        if package == Path::new("<php>") {
+            return;
+        }
+        let target = libraries.vendor.join(package);
+        self.reveal(&target, cx);
     }
 
     /// The folder for new scratch files, if `Scratches and Consoles` is shown.
@@ -480,7 +604,13 @@ impl ProjectView {
 
     /// The file or folder under the caret of the selection.
     pub(crate) fn selected_path(&self) -> Option<PathBuf> {
-        self.selected.clone()
+        self.real_selected()
+    }
+
+    /// The selected row, unless it is a row of `External Libraries`: the actions of the project
+    /// (rename, delete, paste, the menu) do not apply to it.
+    fn real_selected(&self) -> Option<PathBuf> {
+        self.selected.clone().filter(|path| !is_virtual(path))
     }
 
     /// What an action takes of the selection: all selected files and folders in the order of the
@@ -489,7 +619,7 @@ impl ProjectView {
         if self.marked.len() > 1 {
             crate::tree_selection::top_most(&self.rows, &self.marked)
         } else {
-            self.selected.iter().cloned().collect()
+            self.real_selected().into_iter().collect()
         }
     }
 
@@ -587,6 +717,9 @@ impl ProjectView {
             return;
         };
         self.rows = project.rows();
+        if let Some(libraries) = &self.libraries {
+            self.rows.extend(libraries.rows());
+        }
         if let Some(scratches) = &self.scratches {
             let root = scratches.root().to_owned();
             self.rows
@@ -644,6 +777,18 @@ impl ProjectView {
     }
 
     fn toggle(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if is_virtual(path) {
+            if path == Path::new(LIBRARIES_NODE) {
+                if let Some(libraries) = &mut self.libraries {
+                    libraries.open = !libraries.open;
+                }
+                self.rebuild();
+                cx.notify();
+            } else {
+                self.show_library(path, cx);
+            }
+            return;
+        }
         if let Some(tree) = self.tree_of(path) {
             tree.toggle(path);
         }
@@ -654,6 +799,14 @@ impl ProjectView {
     /// A click on a row. Two clicks open for good; one click opens only with the single click
     /// options, a file as a preview.
     pub(crate) fn clicked(&mut self, path: &Path, clicks: usize, cx: &mut Context<Self>) {
+        if is_virtual(path) {
+            // The first click of a single click folder opened it already.
+            let single = self.behavior.open_directories_with_single_click;
+            if (single && clicks < 2) || (!single && clicks >= 2) {
+                self.toggle(path, cx);
+            }
+            return;
+        }
         let is_dir = self.tree_of(path).is_some_and(|p| p.is_directory(path));
         let single_dir = is_dir && self.behavior.open_directories_with_single_click;
         if clicks >= 2 {
@@ -748,6 +901,10 @@ impl ProjectView {
     }
 
     fn activate(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if is_virtual(path) {
+            self.toggle(path, cx);
+            return;
+        }
         let is_dir = self.tree_of(path).is_some_and(|p| p.is_directory(path));
         if is_dir {
             self.toggle(path, cx);
@@ -771,7 +928,7 @@ impl ProjectView {
         let menu_key = (event.keystroke.key == "menu" && !m.modified())
             || (event.keystroke.key == "f10" && m.shift && !m.control && !m.alt);
         if menu_key {
-            if let (Some(path), Some(at)) = (self.selected.clone(), self.selected_at.get()) {
+            if let (Some(path), Some(at)) = (self.real_selected(), self.selected_at.get()) {
                 cx.emit(ProjectViewEvent::ContextMenu(path, at));
             }
             return true;
@@ -788,7 +945,7 @@ impl ProjectView {
                 ("x", false) if !paths.is_empty() => Some(ProjectViewEvent::Cut(paths)),
                 ("c", false) if !paths.is_empty() => Some(ProjectViewEvent::Copy(paths)),
                 ("c", true) if !paths.is_empty() => Some(ProjectViewEvent::CopyPath(paths)),
-                ("v", false) => self.selected.clone().map(ProjectViewEvent::Paste),
+                ("v", false) => self.real_selected().map(ProjectViewEvent::Paste),
                 _ => None,
             };
             if let Some(event) = event {
@@ -799,7 +956,7 @@ impl ProjectView {
         // `Rename...` and `Move...`, the keys of the refactorings.
         if event.keystroke.key == "f6" && !m.control && !m.alt && !m.platform {
             if m.shift {
-                if let Some(path) = self.selected.clone() {
+                if let Some(path) = self.real_selected() {
                     cx.emit(ProjectViewEvent::Rename(path));
                 }
             } else {
@@ -925,7 +1082,10 @@ impl ProjectView {
         let menu_path = row.path.clone();
         let chevron_path = row.path.clone();
         let mut label = row.name.clone();
-        if row.depth == 0 && self.scratches.as_ref().is_none_or(|s| s.root() != row.path) {
+        if row.depth == 0
+            && !is_virtual(&row.path)
+            && self.scratches.as_ref().is_none_or(|s| s.root() != row.path)
+        {
             label = format!(
                 "{label}   {}",
                 root_location(&row.path, home_directory().as_deref())
@@ -952,10 +1112,12 @@ impl ProjectView {
                     } else {
                         this.selected = Some(menu_path.clone());
                     }
-                    cx.emit(ProjectViewEvent::ContextMenu(
-                        menu_path.clone(),
-                        event.position,
-                    ));
+                    if !is_virtual(&menu_path) {
+                        cx.emit(ProjectViewEvent::ContextMenu(
+                            menu_path.clone(),
+                            event.position,
+                        ));
+                    }
                     cx.notify();
                 }),
             )

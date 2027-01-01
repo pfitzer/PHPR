@@ -1308,6 +1308,7 @@ impl MainWindow {
             self.project_view
                 .update(cx, |view, cx| view.set_scratch_root(&scratches, cx));
         }
+        self.start_libraries(PathBuf::from(&root), cx);
         self.start_file_index(PathBuf::from(&root), cx);
         self.start_intelligence(Path::new(&root), cx);
         self.start_git(Path::new(&root), cx);
@@ -1328,6 +1329,27 @@ impl MainWindow {
         self.update_window_title(window, cx);
         self.restore_editors(Path::new(&root), window, cx);
         cx.notify();
+    }
+
+    /// Reads `composer.json` and the folder `vendor` in the background and shows them as
+    /// `External Libraries` in the Project view.
+    fn start_libraries(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let scanned = root.clone();
+            let libraries = cx
+                .background_executor()
+                .spawn(async move { crate::project_view::libraries_of(&scanned) })
+                .await;
+            this.update(cx, |this, cx| {
+                // A project that was opened in the meantime has its own scan.
+                if this.project_view.read(cx).project_root().as_deref() == Some(root.as_path()) {
+                    this.project_view
+                        .update(cx, |view, cx| view.set_libraries(libraries, cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Starts indexing the project's files in the background; an open Go to File popup refreshes
