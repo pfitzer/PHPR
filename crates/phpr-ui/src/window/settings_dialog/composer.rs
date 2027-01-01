@@ -229,6 +229,10 @@ impl ComposerForm {
         self.texts.get(&control)
     }
 
+    fn field_mut(&mut self, control: Control) -> Option<&mut TextField> {
+        self.texts.get_mut(&control)
+    }
+
     /// The `composer.json` the path names (the one of the project if none).
     pub(in crate::window) fn manifest_path(&self) -> std::path::PathBuf {
         let typed = self
@@ -655,6 +659,12 @@ impl MainWindow {
                     form.focus(control);
                 }
                 dialog.focus = Focus::Page;
+            },
+            move |dialog| {
+                dialog
+                    .composer
+                    .as_mut()
+                    .and_then(|form| form.field_mut(control))
             },
         )
     }

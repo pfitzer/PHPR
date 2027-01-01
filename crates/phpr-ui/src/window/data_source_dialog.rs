@@ -14,7 +14,7 @@ use phpr_db::{DataSource, DbError, Kind, Password, SchemaSelection};
 use super::{MainWindow, color};
 use crate::database_view::SchemaRequest;
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer, text_children};
 
 /// What a background read of the database found.
 enum Loaded {
@@ -880,8 +880,20 @@ impl MainWindow {
                         cx.notify();
                     }
                 }),
-            )
-            .child(SharedString::from(hide(before)));
+            );
+        input = pointer(
+            input,
+            dialog.field(field),
+            hide(dialog.field(field).text()),
+            cx,
+            move |this| {
+                this.data_source_dialog
+                    .as_mut()
+                    .filter(|dialog| !dialog.testing)
+                    .map(|dialog| dialog.field_mut(field))
+            },
+        )
+        .child(SharedString::from(hide(before)));
         if !selected.is_empty() {
             input = input.child(
                 div()
@@ -950,7 +962,6 @@ impl MainWindow {
     fn data_source_schemas(&self, dialog: &DataSourceDialog, cx: &mut Context<Self>) -> AnyElement {
         let ui = &self.theme.ui;
         let hover = color(ui.hover_background);
-        let (before, after) = dialog.schema_filter.split();
         let search = div()
             .flex()
             .flex_row()
@@ -960,10 +971,19 @@ impl MainWindow {
             .py(px(3.0))
             .rounded(px(4.0))
             .border_1()
-            .border_color(color(ui.tab_selected_underline))
-            .child(SharedString::from(before))
-            .child(div().w(px(1.0)).h(px(15.0)).bg(color(ui.foreground)))
-            .child(SharedString::from(after));
+            .border_color(color(ui.tab_selected_underline));
+        let search = pointer(
+            search,
+            &dialog.schema_filter,
+            dialog.schema_filter.text(),
+            cx,
+            |this| {
+                this.data_source_dialog
+                    .as_mut()
+                    .map(|dialog| &mut dialog.schema_filter)
+            },
+        );
+        let search = text_children(search, &dialog.schema_filter, ui, Some(px(15.0)));
         let toolbar = div()
             .flex()
             .flex_row()

@@ -13,7 +13,7 @@ use phpr_vcs::{NewWorktree, WORKTREE_INCLUDE, copy_worktree_include};
 
 use super::{MainWindow, color};
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer};
 
 /// The key context of the window while the dialog is open.
 pub(crate) const KEY_CONTEXT: &str = "WorktreeDialog";
@@ -630,8 +630,31 @@ impl MainWindow {
                 ui.tab_selected_underline
             } else {
                 ui.popup_border
-            }))
-            .child(SharedString::from(before));
+            }));
+        input = pointer(
+            input,
+            field,
+            field.text(),
+            cx,
+            move |this| match &mut this.worktree_dialog {
+                Some(WorktreeDialog {
+                    mode:
+                        Mode::New {
+                            branch,
+                            start,
+                            path,
+                            ..
+                        },
+                    ..
+                }) => Some(match which {
+                    Field::Branch => branch,
+                    Field::Start => start,
+                    Field::Path => path,
+                }),
+                _ => None,
+            },
+        )
+        .child(SharedString::from(before));
         if !selected.is_empty() {
             input = input.child(
                 div()

@@ -11,7 +11,7 @@ use phpr_project::SearchQuery;
 
 use crate::editor_view::{EditorView, MAX_MATCHES};
 use crate::find_dialog::KEY_CONTEXT;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer, text_children};
 use crate::theme::Theme;
 use crate::window::color;
 
@@ -236,7 +236,6 @@ impl SearchBar {
             Field::Find => &self.find,
             Field::Replace => &self.replace,
         };
-        let (before, after) = text.split();
         let mut content = div()
             .flex()
             .flex_row()
@@ -261,12 +260,14 @@ impl SearchBar {
                     this.focused = field;
                     cx.notify();
                 }),
-            )
-            .child(before);
-        if focused {
-            content = content.child(div().w(px(1.0)).h(px(16.0)).bg(color(ui.foreground)));
-        }
-        content.child(after)
+            );
+        content = pointer(content, text, text.text(), cx, move |this| {
+            Some(match field {
+                Field::Find => &mut this.find,
+                Field::Replace => &mut this.replace,
+            })
+        });
+        text_children(content, text, ui, focused.then_some(px(16.0)))
     }
 
     fn button(

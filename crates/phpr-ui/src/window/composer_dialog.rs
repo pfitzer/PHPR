@@ -12,7 +12,7 @@ use phpr_project::{ComposerCommand, ComposerManifest, composer_root, project_key
 
 use super::{MainWindow, color};
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer};
 
 /// The key context of the window while the dialog is open.
 pub(crate) const KEY_CONTEXT: &str = "ComposerDialog";
@@ -299,8 +299,11 @@ impl MainWindow {
             .py(px(3.0))
             .rounded(px(4.0))
             .border_1()
-            .border_color(color(ui.tab_selected_underline))
-            .child(SharedString::from(before));
+            .border_color(color(ui.tab_selected_underline));
+        input = pointer(input, &dialog.field, dialog.field.text(), cx, |this| {
+            this.composer_dialog.as_mut().map(|d| &mut d.field)
+        })
+        .child(SharedString::from(before));
         if !selected.is_empty() {
             input = input.child(
                 div()

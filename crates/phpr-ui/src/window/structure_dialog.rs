@@ -6,15 +6,15 @@ use std::sync::Arc;
 
 use gpui_kit::gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_db::{Kind, Object, StructureChange};
 
 use super::{MainWindow, color};
 use crate::database_view::StructureAction;
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer, text_children};
 
 /// Which control has the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,7 +382,6 @@ impl MainWindow {
             panel = panel.child(div().child(warning));
         }
         if dialog.takes_name() {
-            let (before, after) = dialog.name.split();
             let focused = dialog.focus == Control::Name;
             panel = panel.child(
                 div()
@@ -400,25 +399,44 @@ impl MainWindow {
                                 "New name:"
                             }),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .flex_1()
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(color(if focused {
-                                ui.tab_selected_underline
-                            } else {
-                                ui.popup_border
-                            }))
-                            .child(SharedString::from(before))
-                            .child(div().w(px(1.0)).h(px(15.0)).bg(color(ui.foreground)))
-                            .child(SharedString::from(after)),
-                    ),
+                    .child(text_children(
+                        pointer(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .flex_1()
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(color(if focused {
+                                    ui.tab_selected_underline
+                                } else {
+                                    ui.popup_border
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                        if let Some(dialog) = &mut this.structure_dialog {
+                                            dialog.focus = Control::Name;
+                                            cx.notify();
+                                        }
+                                    }),
+                                ),
+                            &dialog.name,
+                            dialog.name.text(),
+                            cx,
+                            |this| {
+                                this.structure_dialog
+                                    .as_mut()
+                                    .map(|dialog| &mut dialog.name)
+                            },
+                        ),
+                        &dialog.name,
+                        ui,
+                        Some(px(15.0)),
+                    )),
             );
         }
         // The SQL that will run.

@@ -15,7 +15,7 @@ use phpr_settings::{Bookmark, Breakpoint};
 use super::{MainWindow, color};
 use crate::editor_view::EditorView;
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer};
 
 /// What the dialog does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -533,8 +533,11 @@ impl MainWindow {
             .py(px(3.0))
             .rounded(px(4.0))
             .border_1()
-            .border_color(color(ui.tab_selected_underline))
-            .child(SharedString::from(before));
+            .border_color(color(ui.tab_selected_underline));
+        input = pointer(input, &dialog.field, dialog.field.text(), cx, |this| {
+            this.file_op_dialog.as_mut().map(|d| &mut d.field)
+        })
+        .child(SharedString::from(before));
         if !selected.is_empty() {
             input = input.child(
                 div()

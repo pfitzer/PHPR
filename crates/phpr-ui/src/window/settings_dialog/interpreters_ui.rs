@@ -812,11 +812,25 @@ impl MainWindow {
         which: CliField,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.settings_input(id, field, active, placeholder, cx, move |dialog| {
-            if let Some(cli) = &mut dialog.interp.cli {
-                cli.field = which;
-            }
-        })
+        self.settings_input(
+            id,
+            field,
+            active,
+            placeholder,
+            cx,
+            move |dialog| {
+                if let Some(cli) = &mut dialog.interp.cli {
+                    cli.field = which;
+                }
+            },
+            move |dialog| {
+                let cli = dialog.interp.cli.as_mut()?;
+                Some(match which {
+                    CliField::Name => &mut cli.name,
+                    CliField::Path => &mut cli.path,
+                })
+            },
+        )
     }
 
     /// `Configure Remote PHP Interpreter`.

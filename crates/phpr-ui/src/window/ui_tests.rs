@@ -8,8 +8,9 @@ use crate::database_view::StructureAction;
 use gpui_kit::gpui::Context as ViewContext;
 use gpui_kit::gpui::Entity as ViewEntity;
 use gpui_kit::gpui::{
-    AppContext as _, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels,
-    Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size,
+    AppContext as _, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, Pixels, Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions,
+    point, px, size,
 };
 use phpr_settings::Settings;
 
@@ -2249,6 +2250,52 @@ fn a_click_into_a_field_of_the_data_source_dialog_focuses_it(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_click_into_a_dialog_field_puts_the_caret_there_and_a_double_click_selects_a_word(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::open(cx, "data source caret", "<?php\n");
+    ui.cx.simulate_resize(size(px(1200.0), px(800.0)));
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::MariaDb, w, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    let bounds = ui
+        .cx
+        .debug_bounds("data-source-field-User")
+        .expect("the field");
+    ui.cx.simulate_click(bounds.center(), Modifiers::default());
+    ui.cx.run_until_parked();
+    ui.type_text("foo bar");
+    let user = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.data_source_dialog.as_ref().map(|d| d.text_of("user"))
+        })
+    };
+    assert_eq!(user(&ui).as_deref(), Some("foo bar"));
+    // A click at the left end of the text (the field has 8 px of padding) puts the caret in
+    // front of it.
+    let at = |x: f32| point(bounds.left() + px(x), bounds.center().y);
+    ui.cx.simulate_click(at(9.0), Modifiers::default());
+    ui.cx.run_until_parked();
+    ui.type_text("X");
+    assert_eq!(user(&ui).as_deref(), Some("Xfoo bar"));
+    // A double click on the first word selects it, and typing replaces it.
+    ui.cx.simulate_event(MouseDownEvent {
+        position: at(10.0),
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    ui.cx.run_until_parked();
+    ui.type_text("Z");
+    assert_eq!(user(&ui).as_deref(), Some("Z bar"));
+}
+
+#[gpui_kit::test]
 fn a_test_runs_with_its_runner_as_a_tree_and_failed_tests_run_again(cx: &mut TestAppContext) {
     let (settings, dir) = test_project("tests-run");
     let mut ui = Ui::start(cx, "tests-run", "<?php\n", settings, true);
@@ -3637,6 +3684,21 @@ fn the_project_menu_opens_by_keyboard_and_searches_the_folder(cx: &mut TestAppCo
         w.find_dialog.as_ref().map(|d| d.read(cx).file_mask())
     });
     assert_eq!(mask.as_deref(), Some("src/**"));
+    // A click at the left end of the file mask puts the caret in front of the text.
+    let field = ui
+        .cx
+        .debug_bounds("find-field-2")
+        .expect("the file mask field");
+    ui.cx.simulate_click(
+        point(field.left() + px(9.0), field.center().y),
+        Modifiers::default(),
+    );
+    ui.cx.run_until_parked();
+    ui.type_text("X");
+    let mask = ui.window.read_with(&ui.cx, |w, cx| {
+        w.find_dialog.as_ref().map(|d| d.read(cx).file_mask())
+    });
+    assert_eq!(mask.as_deref(), Some("Xsrc/**"));
 }
 
 #[gpui_kit::test]
@@ -9280,6 +9342,26 @@ fn the_clone_dialog_names_the_directory_after_the_url_and_closes_with_escape(
     assert_eq!(directory, "/somewhere/mine");
     ui.keys("escape");
     assert!(clone_state(&ui).is_none());
+}
+
+#[gpui_kit::test]
+fn a_click_into_the_url_of_the_clone_dialog_puts_the_caret_there(cx: &mut TestAppContext) {
+    let mut ui = Ui::welcome(cx, "clone caret", Settings::default());
+    ui.cx.simulate_resize(size(px(1200.0), px(800.0)));
+    open_clone_dialog(&mut ui);
+    ui.type_text("abc");
+    let bounds = ui
+        .cx
+        .debug_bounds("clone-field-URL:")
+        .expect("the URL field");
+    ui.cx.simulate_click(
+        point(bounds.left() + px(9.0), bounds.center().y),
+        Modifiers::default(),
+    );
+    ui.cx.run_until_parked();
+    ui.type_text("X");
+    let (url, _, _, _) = clone_state(&ui).unwrap();
+    assert_eq!(url, "Xabc");
 }
 
 #[gpui_kit::test]

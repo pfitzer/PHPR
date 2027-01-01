@@ -13,7 +13,7 @@ use phpr_project::{Docker, DockerTarget, RemoteEntry};
 use super::settings_dialog::ComposerControl;
 use super::{MainWindow, color};
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer, text_children};
 
 /// Where the keyboard is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -332,9 +332,8 @@ impl MainWindow {
         let ui = &self.theme.ui;
         let hover = color(ui.hover_background);
         let muted = color(ui.menu_disabled_foreground);
-        let (before, after) = dialog.path.split();
         let path_focused = dialog.spot == Spot::Path;
-        let mut input = div()
+        let input = div()
             .id("remote-path")
             .flex()
             .flex_row()
@@ -360,12 +359,11 @@ impl MainWindow {
                         cx.notify();
                     }
                 }),
-            )
-            .child(SharedString::from(before));
-        if path_focused {
-            input = input.child(div().w(px(1.0)).h(px(14.0)).bg(color(ui.foreground)));
-        }
-        let input = input.child(SharedString::from(after));
+            );
+        let input = pointer(input, &dialog.path, dialog.path.text(), cx, |this| {
+            this.remote_dialog.as_mut().map(|dialog| &mut dialog.path)
+        });
+        let input = text_children(input, &dialog.path, ui, path_focused.then_some(px(14.0)));
 
         let mut list = div()
             .id("remote-list")

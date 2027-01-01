@@ -338,6 +338,7 @@ impl MainWindow {
                         "e.g. /app",
                         cx,
                         |dialog| dialog.focus = super::Focus::Page,
+                        |dialog| Some(dialog.docker.workdir_field()),
                     ))
                     .child(
                         self.settings_button("docker-detect", "Detect", false, ready)

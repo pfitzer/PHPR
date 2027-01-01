@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
 use phpr_project::SearchQuery;
 
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer, text_children};
 use crate::theme::Theme;
 use crate::window::color;
 
@@ -160,13 +160,14 @@ impl FindDialog {
     fn field_row(&self, index: usize, label: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.theme.ui;
         let focused = self.focused == index;
-        let (before, after) = self.fields[index].split();
         let border = if focused {
             rgba(ui.tab_selected_underline.to_rgba_u32())
         } else {
             rgba(ui.popup_border.to_rgba_u32())
         };
+        let selector = format!("find-field-{index}");
         let mut content = div()
+            .debug_selector(move || selector)
             .flex()
             .flex_row()
             .items_center()
@@ -183,11 +184,20 @@ impl FindDialog {
                     this.focused = index;
                     cx.notify();
                 }),
-            )
-            .child(before);
-        if focused {
-            content = content.child(div().w(px(1.0)).h(px(16.0)).bg(color(ui.foreground)));
-        }
+            );
+        content = pointer(
+            content,
+            &self.fields[index],
+            self.fields[index].text(),
+            cx,
+            move |this| this.fields.get_mut(index),
+        );
+        content = text_children(
+            content,
+            &self.fields[index],
+            ui,
+            focused.then_some(px(16.0)),
+        );
         div()
             .flex()
             .flex_row()
@@ -200,7 +210,7 @@ impl FindDialog {
                     .text_color(color(ui.menu_disabled_foreground))
                     .child(label.to_owned()),
             )
-            .child(content.child(after))
+            .child(content)
     }
 
     fn toggle(
