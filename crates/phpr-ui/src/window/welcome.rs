@@ -111,7 +111,7 @@ fn folder_name(path: &str) -> String {
 }
 
 /// The path with the home folder shortened to `~`.
-pub(super) fn shorten_home(path: &str, home: Option<&Path>) -> String {
+pub(crate) fn shorten_home(path: &str, home: Option<&Path>) -> String {
     let Some(home) = home else {
         return path.to_owned();
     };

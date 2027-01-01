@@ -22,7 +22,7 @@ use phpr_settings::{ProjectSort, ProjectViewSettings};
 use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
 use crate::theme::Theme;
-use crate::window::{FileStatuses, color};
+use crate::window::{FileStatuses, color, home_directory, shorten_home};
 
 /// How often the watcher is polled for changes.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -91,6 +91,17 @@ fn size_text(bytes: u64) -> String {
         unit += 1;
     }
     format!("{value:.1} {}", UNITS[unit])
+}
+
+/// The path after the name of the root row: the whole path of the project in the form of the
+/// platform, with the home folder as `~`.
+fn root_location(path: &Path, home: Option<&Path>) -> String {
+    let text = shorten_home(&path.to_string_lossy(), home);
+    if cfg!(windows) {
+        text.replace('/', "\\")
+    } else {
+        text
+    }
 }
 
 /// The text after the name of an entry with `File Details`: the size of a file, and the date of
@@ -840,10 +851,11 @@ impl ProjectView {
         let menu_path = row.path.clone();
         let chevron_path = row.path.clone();
         let mut label = row.name.clone();
-        if row.depth == 0
-            && let Some(parent) = row.path.parent()
-        {
-            label = format!("{label}   {}", parent.display());
+        if row.depth == 0 {
+            label = format!(
+                "{label}   {}",
+                root_location(&row.path, home_directory().as_deref())
+            );
         }
         let mut element = div()
             .id(SharedString::from(format!("row-{index}")))
@@ -1166,6 +1178,28 @@ mod tests {
             Vec::<usize>::new(),
             "nothing typed, nothing found"
         );
+    }
+
+    #[test]
+    fn the_root_row_shows_the_whole_path_in_the_form_of_the_platform() {
+        let home = Path::new(if cfg!(windows) {
+            "C:\\Users\\me"
+        } else {
+            "/home/me"
+        });
+        let sep = std::path::MAIN_SEPARATOR;
+        let inside = home.join("work").join("app");
+        assert_eq!(
+            root_location(&inside, Some(home)),
+            format!("~{sep}work{sep}app")
+        );
+        let (outside, expected) = if cfg!(windows) {
+            (Path::new("C:/Users/Public/app"), "C:\\Users\\Public\\app")
+        } else {
+            (Path::new("/srv/app"), "/srv/app")
+        };
+        assert_eq!(root_location(outside, Some(home)), expected);
+        assert_eq!(root_location(outside, None), expected);
     }
 
     #[test]

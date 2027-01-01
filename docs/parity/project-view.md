@@ -13,7 +13,8 @@ Reference: PhpStorm 2026.3 Project tool window (`Alt+1`), `File | Open...`. Impl
 | Tree | Root row with project name and path, folders first, then files, case-insensitive | same |
 | Loading | Children are read when a folder is expanded | same (lazy); a folder that cannot be read shows no children |
 | Ignored files | `.gitignore`d entries are shown dimmed | same: root `.gitignore`, `.git/info/exclude` and nested `.gitignore` files; negations work; everything below an ignored folder is dimmed |
-| Hidden entries | `.git` is not shown, `.idea` is | same |
+| Hidden entries | `.git` and `.idea` are not shown | same (#471); search still finds files in `.idea` |
+| Root row | `<name>  <full path>`, path in the form of the OS, home folder as `~` | same (#471) |
 | Mouse | Click selects, double click opens a file or toggles a folder, chevron toggles | same |
 | Keyboard | Up/Down, Home/End, Page Up/Down, Left (collapse or parent), Right (expand or first child), Enter (open/toggle) | same |
 | Opening a file | A tab; opening an open file activates its tab | same; the file is revealed in the tree |
