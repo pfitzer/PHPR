@@ -9802,6 +9802,11 @@ fn a_file_without_included_blocks_is_not_committed(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx, "git parts none", "1\n", Settings::default(), true);
     let dir = ui.dir.clone();
     git(&dir, &["init", "-q", "-b", "main"]);
+    // The commit of the window runs without the `-c` options of `git`, and CI has no identity.
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(&dir, &["config", key, value]);
+    }
+    git(&dir, &["config", "commit.gpgsign", "false"]);
     std::fs::write(dir.join("other.php"), "1\n").unwrap();
     git(&dir, &["add", "test.php", "other.php"]);
     git(&dir, &["commit", "-qm", "first"]);
