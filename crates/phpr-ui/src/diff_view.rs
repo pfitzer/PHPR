@@ -266,6 +266,13 @@ impl DiffView {
         self.included = self.included_for_shown();
     }
 
+    /// Includes all blocks of a file again.
+    pub(crate) fn include_all(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.parts.remove(name);
+        self.included = self.included_for_shown();
+        cx.notify();
+    }
+
     /// The included blocks of the shown file; all of them unless it was chosen otherwise.
     fn included_for_shown(&self) -> Vec<bool> {
         let blocks = self.starts().len();
@@ -275,6 +282,24 @@ impl DiffView {
             .filter(|chosen| chosen.len() == blocks)
             .cloned()
             .unwrap_or_else(|| vec![true; blocks])
+    }
+
+    /// Forgets the choice for the shown file if its blocks are others now: all are shown as
+    /// included, so all have to be.
+    fn drop_outdated_choice(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.files.get(self.index) else {
+            return;
+        };
+        let outdated = self.parts_enabled()
+            && self
+                .parts
+                .get(&file.name)
+                .is_some_and(|chosen| chosen.len() != self.included.len());
+        if outdated {
+            let name = file.name.clone();
+            self.parts.remove(&name);
+            cx.emit(DiffViewEvent::Parts(name, None));
+        }
     }
 
     /// The first rows of the blocks of what is shown.
@@ -341,6 +366,7 @@ impl DiffView {
                     Err(problem) => State::Failed(problem),
                 };
                 this.included = this.included_for_shown();
+                this.drop_outdated_choice(cx);
                 this.jump(0);
                 cx.notify();
             })

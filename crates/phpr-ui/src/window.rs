@@ -558,6 +558,13 @@ impl MainWindow {
                 CommitViewEvent::RecentMessages => this.load_recent_messages(window, cx),
                 CommitViewEvent::Open(path) => this.open_file(path, window, cx),
                 CommitViewEvent::ShowDiff(path) => this.show_diff(path, window, cx),
+                CommitViewEvent::IncludeAllBlocks(path) => {
+                    this.partial_commits.remove(path);
+                    if let Some(diff) = &this.diff {
+                        diff.update(cx, |view, cx| view.include_all(path, cx));
+                    }
+                    this.sync_partial_commits(cx);
+                }
                 CommitViewEvent::AcceptConflict { path, side } => {
                     this.accept_conflict(path.clone(), *side, cx);
                 }
@@ -2566,6 +2573,7 @@ impl MainWindow {
                         Some(chosen) => this.partial_commits.insert(name.clone(), chosen.clone()),
                         None => this.partial_commits.remove(name),
                     };
+                    this.sync_partial_commits(cx);
                 }
             },
         )
