@@ -11,7 +11,7 @@ use phpr_debug::Property;
 use crate::debug_view::{Node, ValueColors, spans_element};
 use crate::find_dialog::KEY_CONTEXT;
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer, text_children};
 use crate::theme::Theme;
 use crate::window::color;
 
@@ -143,7 +143,6 @@ impl Render for EvaluateDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = self.theme.ui.clone();
         let editor = self.theme.editor.clone();
-        let (before, after) = self.field.split();
         let title = match self.mode {
             EvaluateMode::Evaluate => "Evaluate",
             EvaluateMode::AddWatch => "Add Watch",
@@ -158,10 +157,15 @@ impl Render for EvaluateDialog {
             .border_1()
             .border_color(rgba(ui.tab_selected_underline.to_rgba_u32()))
             .bg(color(ui.tree_background))
-            .font_family("JetBrains Mono")
-            .child(before)
-            .child(div().w(px(1.0)).h(px(16.0)).bg(color(ui.foreground)))
-            .child(after);
+            .font_family("JetBrains Mono");
+        let field = pointer(
+            field,
+            &self.field,
+            self.field.text(),
+            cx,
+            |this: &mut EvaluateDialog| Some(&mut this.field),
+        );
+        let field = text_children(field, &self.field, &ui, Some(px(16.0)));
         let mut dialog = div()
             .id("evaluate-dialog")
             .key_context(KEY_CONTEXT)

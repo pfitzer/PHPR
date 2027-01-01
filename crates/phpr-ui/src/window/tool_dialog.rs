@@ -16,7 +16,7 @@ use phpr_project::PhpInterpreter;
 
 use super::{MainWindow, color};
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer, text_children};
 
 /// Where the keyboard is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,8 +311,7 @@ impl MainWindow {
             Spot::File => &dialog.file,
             _ => &dialog.extra,
         };
-        let (before, after) = field.split();
-        let mut input = div()
+        let input = div()
             .id(SharedString::from(format!("tool-field-{label}")))
             .flex()
             .flex_row()
@@ -338,11 +337,16 @@ impl MainWindow {
                         cx.notify();
                     }
                 }),
-            )
-            .child(SharedString::from(before));
-        if focused {
-            input = input.child(div().w(px(1.0)).h(px(14.0)).bg(color(ui.foreground)));
-        }
+            );
+        let input = pointer(input, field, field.text(), cx, move |this| {
+            this.tool_dialog.as_mut().map(|dialog| match spot {
+                Spot::Executable => &mut dialog.executable,
+                Spot::Database => &mut dialog.database,
+                Spot::File => &mut dialog.file,
+                _ => &mut dialog.extra,
+            })
+        });
+        let input = text_children(input, field, ui, focused.then_some(px(14.0)));
         let mut line = div()
             .flex()
             .flex_row()
@@ -354,7 +358,7 @@ impl MainWindow {
                     .text_color(color(ui.menu_disabled_foreground))
                     .child(label),
             )
-            .child(input.child(SharedString::from(after)));
+            .child(input);
         if browse {
             line = line.child(
                 div()

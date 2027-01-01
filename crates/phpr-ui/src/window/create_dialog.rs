@@ -13,7 +13,7 @@ use phpr_db::{ColumnDef, Creation, IndexDef, Kind};
 
 use super::{MainWindow, color};
 use crate::metrics;
-use crate::text_field::{FieldKey, TextField};
+use crate::text_field::{FieldKey, TextField, pointer, text_children};
 
 /// What the dialog creates; the table of a column or an index is the one it is opened for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -528,8 +528,7 @@ impl MainWindow {
     ) -> AnyElement {
         let ui = &self.theme.ui;
         let focused = dialog.spot == spot;
-        let (before, after) = text.split();
-        let mut input = div()
+        let input = div()
             .id(SharedString::from(format!("create-field-{label}")))
             .flex()
             .flex_row()
@@ -552,11 +551,13 @@ impl MainWindow {
                         cx.notify();
                     }
                 }),
-            )
-            .child(SharedString::from(before));
-        if focused {
-            input = input.child(caret(ui));
-        }
+            );
+        let input = pointer(input, text, text.text(), cx, move |this| {
+            this.create_dialog
+                .as_mut()
+                .and_then(|dialog| dialog.text_at(spot))
+        });
+        let input = text_children(input, text, ui, focused.then_some(px(14.0)));
         div()
             .flex()
             .flex_row()
@@ -568,7 +569,7 @@ impl MainWindow {
                     .text_color(color(ui.menu_disabled_foreground))
                     .child(label),
             )
-            .child(input.child(SharedString::from(after)))
+            .child(input)
             .into_any_element()
     }
 

@@ -11,7 +11,7 @@ use phpr_project::{Template, create};
 use super::{MainWindow, color};
 use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
-use crate::text_field::TextField;
+use crate::text_field::{TextField, pointer, text_children};
 
 /// The action id of the context menu entry of each template.
 pub(super) const TEMPLATE_ACTIONS: [(&str, Template); 11] = [
@@ -217,7 +217,6 @@ impl MainWindow {
     pub(super) fn new_element_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let popup = self.new_element.as_ref()?;
         let ui = &self.theme.ui;
-        let (before, after) = popup.field.split();
         let hint = match popup.stage {
             Stage::Choose { .. } => "Search file type",
             Stage::Name(_) => "Name",
@@ -230,10 +229,11 @@ impl MainWindow {
             .py(px(3.0))
             .rounded(px(4.0))
             .border_1()
-            .border_color(color(ui.tab_selected_underline))
-            .child(SharedString::from(before))
-            .child(div().w(px(1.0)).h(px(15.0)).bg(color(ui.foreground)))
-            .child(SharedString::from(after));
+            .border_color(color(ui.tab_selected_underline));
+        input = pointer(input, &popup.field, popup.field.text(), cx, |this| {
+            this.new_element.as_mut().map(|popup| &mut popup.field)
+        });
+        input = text_children(input, &popup.field, ui, Some(px(15.0)));
         if popup.field.text().is_empty() {
             input = input.child(
                 div()

@@ -78,6 +78,33 @@ pub(crate) fn pointer<V: 'static, E: InteractiveElement + ParentElement>(
         .child(field.probe(shown, px(8.0)))
 }
 
+/// Adds the text of `field` to `element`: the chars before the selection, the selection in the
+/// selection colors, the caret (`caret` is its height, `None` for a field without the keyboard) and
+/// the rest.
+pub(crate) fn text_children<E: ParentElement>(
+    element: E,
+    field: &TextField,
+    ui: &crate::theme::UiColors,
+    caret: Option<Pixels>,
+) -> E {
+    use crate::window::color;
+    use gpui_kit::gpui::div;
+    let (before, selected, after) = field.split3();
+    let mut element = element.child(SharedString::from(before));
+    if !selected.is_empty() {
+        element = element.child(
+            div()
+                .bg(color(ui.selection_background))
+                .text_color(color(ui.selection_foreground))
+                .child(SharedString::from(selected)),
+        );
+    }
+    if let Some(height) = caret {
+        element = element.child(div().w(px(1.0)).h(height).bg(color(ui.foreground)));
+    }
+    element.child(SharedString::from(after))
+}
+
 /// The char boundary nearest to `x`, for the boundary positions `boundaries` (ascending).
 pub(crate) fn nearest_boundary(boundaries: &[f32], x: f32) -> usize {
     let mut best = 0;

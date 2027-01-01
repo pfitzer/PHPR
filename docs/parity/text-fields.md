@@ -15,6 +15,8 @@ Implementation: `TextField::probe` records the x of each char boundary while the
 `TextField::index_at` maps the pointer to a char, `press`/`drag_to` change caret and selection. The
 probe measures the text as drawn, so a password field (dots) works too.
 
-Done: Data Source, Clone Repository, Rename/Move/Copy, Stash, Composer, New Worktree and the text
-fields of Settings (via `text_field::pointer`). Open: the fields that only split the text at the caret
-(`split()`: Find, Evaluate, Create, Remote path, Tool, branch menu, table and log filters, ...).
+Done: Data Source (also the schema filter), Clone Repository, Rename/Move/Copy, Stash, Composer,
+New Worktree, Settings fields, Find in Files, Remote path, Tool, Create (names), Structure, New
+element, Evaluate and the Find/Replace bar (via `text_field::pointer` and `text_children`, which also
+draws the selection). Not done on purpose: the cells of the Create table, list filters, the
+Search Everywhere/popup field and inline renames.

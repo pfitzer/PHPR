@@ -3680,6 +3680,21 @@ fn the_project_menu_opens_by_keyboard_and_searches_the_folder(cx: &mut TestAppCo
         w.find_dialog.as_ref().map(|d| d.read(cx).file_mask())
     });
     assert_eq!(mask.as_deref(), Some("src/**"));
+    // A click at the left end of the file mask puts the caret in front of the text.
+    let field = ui
+        .cx
+        .debug_bounds("find-field-2")
+        .expect("the file mask field");
+    ui.cx.simulate_click(
+        point(field.left() + px(9.0), field.center().y),
+        Modifiers::default(),
+    );
+    ui.cx.run_until_parked();
+    ui.type_text("X");
+    let mask = ui.window.read_with(&ui.cx, |w, cx| {
+        w.find_dialog.as_ref().map(|d| d.read(cx).file_mask())
+    });
+    assert_eq!(mask.as_deref(), Some("Xsrc/**"));
 }
 
 #[gpui_kit::test]
