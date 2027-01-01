@@ -105,7 +105,7 @@ use crate::console_view::ConsoleView;
 use crate::database_view::{DatabaseEvent, DatabaseView};
 use crate::debug_view::DebugView;
 use crate::diagram_view::DiagramView;
-use crate::diff_view::{DiffView, DiffViewEvent};
+use crate::diff_view::{Blocks, DiffView, DiffViewEvent};
 use crate::editor_groups::{EditorGroups, GroupId, Layout};
 use crate::editor_view::{EDITOR_ACTIONS, EditorView, EditorViewEvent};
 use crate::evaluate_dialog::EvaluateDialog;
@@ -559,6 +559,7 @@ impl MainWindow {
                 CommitViewEvent::RecentMessages => this.load_recent_messages(window, cx),
                 CommitViewEvent::Open(path) => this.open_file(path, window, cx),
                 CommitViewEvent::ShowDiff(path) => this.show_diff(path, window, cx),
+                CommitViewEvent::Checked => this.sync_partial_commits(cx),
                 CommitViewEvent::AcceptConflict { path, side } => {
                     this.accept_conflict(path.clone(), *side, cx);
                 }
@@ -2543,16 +2544,7 @@ impl MainWindow {
         self.save_all_now(cx);
         let theme = self.theme.clone();
         let syntax = self.kind.syntax_theme();
-        let chosen: HashMap<String, Vec<bool>> = self
-            .partial_commits
-            .iter()
-            .map(|(name, (included, _))| (name.clone(), included.clone()))
-            .collect();
-        let diff = cx.new(|cx| {
-            let mut view = DiffView::new(theme, syntax, repository, files, index, cx);
-            view.restore_parts(chosen);
-            view
-        });
+        let diff = cx.new(|cx| DiffView::new(theme, syntax, repository, files, index, cx));
         cx.subscribe_in(
             &diff,
             window,
@@ -2562,16 +2554,23 @@ impl MainWindow {
                     this.pending_goto = Some((path.clone(), *line, None));
                     this.open_file(path, window, cx);
                 }
-                DiffViewEvent::Parts(name, chosen) => {
-                    match chosen {
-                        Some(chosen) => this.partial_commits.insert(name.clone(), chosen.clone()),
-                        None => this.partial_commits.remove(name),
+                DiffViewEvent::Blocks(name, blocks) => {
+                    match blocks {
+                        Blocks::Some(included, text) => this
+                            .partial_commits
+                            .insert(name.clone(), (included.clone(), text.clone())),
+                        Blocks::All | Blocks::None => this.partial_commits.remove(name),
                     };
+                    let on = !matches!(blocks, Blocks::None);
+                    this.commit
+                        .update(cx, |view, cx| view.set_checked(name, on, cx));
+                    this.sync_partial_commits(cx);
                 }
             },
         )
         .detach();
         self.diff = Some(diff);
+        self.sync_partial_commits(cx);
         self.table = None;
         self.sql_console = None;
         self.diagram = None;

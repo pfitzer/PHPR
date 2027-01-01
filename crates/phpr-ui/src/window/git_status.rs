@@ -159,6 +159,8 @@ impl MainWindow {
         self.git_tabs.drop_log();
         self.sync_git_view(cx);
         self.set_git_state(GitState::default(), cx);
+        self.partial_commits.clear();
+        self.sync_partial_commits(cx);
         self.clear_bases(cx);
     }
 
@@ -358,6 +360,7 @@ impl MainWindow {
                         for name in &committed_names {
                             this.partial_commits.remove(name);
                         }
+                        this.sync_partial_commits(cx);
                         if let Some((state, _)) = read {
                             this.set_git_state(state, cx);
                         }
@@ -460,6 +463,26 @@ impl MainWindow {
         }
     }
 
+    /// Drops the chosen blocks of files that are not checked, and tells the Commit window and the
+    /// open diff what goes into the commit; call it after every change of `partial_commits` or of
+    /// the checked files.
+    pub(super) fn sync_partial_commits(&mut self, cx: &mut Context<Self>) {
+        let checked = self.commit.read(cx).checked().clone();
+        self.partial_commits
+            .retain(|name, _| checked.contains(name));
+        let names = self.partial_commits.keys().cloned().collect();
+        self.commit
+            .update(cx, |view, cx| view.set_partial(names, cx));
+        if let Some(diff) = &self.diff {
+            let parts = self
+                .partial_commits
+                .iter()
+                .map(|(name, (included, _))| (name.clone(), included.clone()))
+                .collect();
+            diff.update(cx, |view, cx| view.set_included(checked, parts, cx));
+        }
+    }
+
     fn set_git_state(&mut self, state: GitState, cx: &mut Context<Self>) {
         if self.git == state {
             return;
@@ -469,6 +492,8 @@ impl MainWindow {
         self.git = state;
         self.commit
             .update(cx, |view, cx| view.set_changes(changes, cx));
+        // Files that are gone from the changes are not checked any more.
+        self.sync_partial_commits(cx);
         self.project_view
             .update(cx, |view, cx| view.set_file_statuses(files, cx));
         cx.notify();

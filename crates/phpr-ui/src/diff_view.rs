@@ -1,6 +1,6 @@
 //! The diff of a changed file: the last commit beside the current version, or in one column.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -56,10 +56,17 @@ pub(crate) enum DiffViewEvent {
     Close,
     /// Open the file at this line (from 0).
     Edit(PathBuf, usize),
-    /// The blocks of a file that are to be committed changed: its name (path from the root of
-    /// the repository) and, unless all blocks are included, which blocks and the text of the
-    /// file they were chosen in.
-    Parts(String, Option<(Vec<bool>, String)>),
+    /// The blocks of a file that are to be committed changed; with its name (path from the root
+    /// of the repository).
+    Blocks(String, Blocks),
+}
+
+/// Which blocks of a file go into the commit.
+pub(crate) enum Blocks {
+    All,
+    None,
+    /// Which ones, and the text of the file they were chosen in.
+    Some(Vec<bool>, String),
 }
 
 /// One side of the comparison with its colors.
@@ -203,7 +210,9 @@ pub(crate) struct DiffView {
     scroll: UniformListScrollHandle,
     /// Identifies the latest load.
     revision: u64,
-    /// The blocks left out of the commit, per file name; files not in it are included whole.
+    /// The names of the files that go into the commit.
+    checked: HashSet<String>,
+    /// The included blocks per file name, of the checked files that are not included whole.
     parts: HashMap<String, Vec<bool>>,
     /// Which blocks of the shown file are included.
     included: Vec<bool>,
@@ -240,6 +249,7 @@ impl DiffView {
             column: 0,
             scroll: UniformListScrollHandle::new(),
             revision: 0,
+            checked: HashSet::new(),
             parts: HashMap::new(),
             included: Vec::new(),
         };
@@ -260,21 +270,55 @@ impl DiffView {
         view
     }
 
-    /// Takes over the blocks chosen earlier (file name to included blocks).
-    pub(crate) fn restore_parts(&mut self, parts: HashMap<String, Vec<bool>>) {
-        self.parts = parts;
-        self.included = self.included_for_shown();
+    /// Takes what goes into the commit: the checked files, and the chosen blocks of those that
+    /// are not included whole (file name to included blocks).
+    pub(crate) fn set_included(
+        &mut self,
+        checked: HashSet<String>,
+        parts: HashMap<String, Vec<bool>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.checked != checked || self.parts != parts {
+            self.checked = checked;
+            self.parts = parts;
+            self.included = self.included_for_shown();
+            cx.notify();
+        }
     }
 
-    /// The included blocks of the shown file; all of them unless it was chosen otherwise.
+    /// The included blocks of the shown file: none if it is not checked, else the chosen ones,
+    /// else all.
     fn included_for_shown(&self) -> Vec<bool> {
         let blocks = self.starts().len();
-        self.files
-            .get(self.index)
-            .and_then(|file| self.parts.get(&file.name))
+        let Some(file) = self.files.get(self.index) else {
+            return Vec::new();
+        };
+        if !self.checked.contains(&file.name) {
+            return vec![false; blocks];
+        }
+        self.parts
+            .get(&file.name)
             .filter(|chosen| chosen.len() == blocks)
             .cloned()
             .unwrap_or_else(|| vec![true; blocks])
+    }
+
+    /// Forgets the choice for the shown file if its blocks are others now: all are shown as
+    /// included, so all have to be.
+    fn drop_outdated_choice(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.files.get(self.index) else {
+            return;
+        };
+        let outdated = self.parts_enabled()
+            && self
+                .parts
+                .get(&file.name)
+                .is_some_and(|chosen| chosen.len() != self.included.len());
+        if outdated {
+            let name = file.name.clone();
+            self.parts.remove(&name);
+            cx.emit(DiffViewEvent::Blocks(name, Blocks::All));
+        }
     }
 
     /// The first rows of the blocks of what is shown.
@@ -301,14 +345,15 @@ impl DiffView {
         }
         self.included[block] = !self.included[block];
         let name = file.name.clone();
-        let chosen = if self.included.iter().all(|&on| on) {
-            self.parts.remove(&name);
-            None
+        let blocks = if self.included.iter().all(|&on| on) {
+            Blocks::All
+        } else if self.included.contains(&true) {
+            Blocks::Some(self.included.clone(), content.new_text.clone())
         } else {
-            self.parts.insert(name.clone(), self.included.clone());
-            Some((self.included.clone(), content.new_text.clone()))
+            Blocks::None
         };
-        cx.emit(DiffViewEvent::Parts(name, chosen));
+        // The window answers with `set_included`.
+        cx.emit(DiffViewEvent::Blocks(name, blocks));
         cx.notify();
     }
 
@@ -341,6 +386,7 @@ impl DiffView {
                     Err(problem) => State::Failed(problem),
                 };
                 this.included = this.included_for_shown();
+                this.drop_outdated_choice(cx);
                 this.jump(0);
                 cx.notify();
             })

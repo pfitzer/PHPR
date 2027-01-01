@@ -16,7 +16,7 @@ use phpr_vcs::CommitFile;
 use crate::icons::{FileKind, SMALL_ICON_SIZE, icon};
 use crate::metrics;
 use crate::text_field::TextField;
-use crate::theme::Theme;
+use crate::theme::{Color, Theme};
 use crate::window::{FileStatus, color};
 
 /// One file that differs.
@@ -47,6 +47,8 @@ pub(crate) enum CommitViewEvent {
     Open(PathBuf),
     /// Show the diff of the file with this path in the repository (double click, `Ctrl+D`).
     ShowDiff(String),
+    /// Files were checked or unchecked: all or none of their blocks go into the commit.
+    Checked,
     /// `Accept Yours` or `Accept Theirs` for a file in conflict.
     AcceptConflict { path: String, side: phpr_vcs::Side },
     /// `Merge...` for a file in conflict.
@@ -59,6 +61,25 @@ pub(crate) enum CommitViewEvent {
     },
 }
 
+/// What the box of a file or a group shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckState {
+    Unchecked,
+    /// Only a part of it goes into the commit.
+    Partial,
+    Checked,
+}
+
+impl From<bool> for CheckState {
+    fn from(checked: bool) -> CheckState {
+        if checked {
+            CheckState::Checked
+        } else {
+            CheckState::Unchecked
+        }
+    }
+}
+
 /// The content of the tool window.
 pub(crate) struct CommitView {
     theme: Theme,
@@ -66,6 +87,8 @@ pub(crate) struct CommitView {
     changes: Vec<Change>,
     /// The checked files, by their path in the repository.
     checked: HashSet<String>,
+    /// The checked files with blocks left out of the commit, as the window knows them.
+    partial: HashSet<String>,
     /// The file under the selection.
     selected: Option<String>,
     message: Entity<TextareaState>,
@@ -116,6 +139,7 @@ impl CommitView {
             focus: cx.focus_handle(),
             changes: Vec::new(),
             checked: HashSet::new(),
+            partial: HashSet::new(),
             selected: None,
             message,
             busy: false,
@@ -135,6 +159,58 @@ impl CommitView {
             .retain(|path| changes.iter().any(|change| &change.file.path == path));
         self.changes = changes;
         cx.notify();
+    }
+
+    /// Takes the files with blocks left out of the commit.
+    pub(crate) fn set_partial(&mut self, partial: HashSet<String>, cx: &mut Context<Self>) {
+        if self.partial != partial {
+            self.partial = partial;
+            cx.notify();
+        }
+    }
+
+    /// The checked files, by their path in the repository.
+    pub(crate) fn checked(&self) -> &HashSet<String> {
+        &self.checked
+    }
+
+    /// Checks or unchecks a file because of the blocks chosen in its diff.
+    pub(crate) fn set_checked(&mut self, path: &str, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            self.checked.remove(path);
+        } else if self.is_committable(path) {
+            self.checked.insert(path.to_owned());
+        }
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Whether the file is listed and not in conflict.
+    fn is_committable(&self, path: &str) -> bool {
+        self.change(path)
+            .is_some_and(|change| change.status != FileStatus::Conflict)
+    }
+
+    /// The box of a file.
+    pub(crate) fn file_state(&self, path: &str) -> CheckState {
+        if self.checked.contains(path) && self.partial.contains(path) {
+            CheckState::Partial
+        } else {
+            self.checked.contains(path).into()
+        }
+    }
+
+    /// The box of a group: partial unless all its files are alike.
+    pub(crate) fn group_state(&self, unversioned: bool) -> CheckState {
+        let mut states = self
+            .group(unversioned)
+            .map(|change| self.file_state(&change.file.path));
+        let first = states.next().unwrap_or(CheckState::Unchecked);
+        if states.all(|state| state == first) {
+            first
+        } else {
+            CheckState::Partial
+        }
     }
 
     /// The listed files as a diff shows them.
@@ -235,15 +311,9 @@ impl CommitView {
 
     /// Checks or unchecks one file. Conflicts cannot be committed.
     pub(crate) fn toggle(&mut self, path: &str, cx: &mut Context<Self>) {
-        let committable = self
-            .changes
-            .iter()
-            .any(|c| c.file.path == path && c.status != FileStatus::Conflict);
-        if !self.checked.remove(path) && committable {
-            self.checked.insert(path.to_owned());
-        }
-        self.problem = None;
-        cx.notify();
+        let on = !self.checked.contains(path);
+        self.set_checked(path, on, cx);
+        cx.emit(CommitViewEvent::Checked);
     }
 
     /// The header box of a group: checks all its files, or none if all are checked.
@@ -309,6 +379,7 @@ impl CommitView {
             self.checked.extend(paths);
         }
         self.problem = None;
+        cx.emit(CommitViewEvent::Checked);
         cx.notify();
     }
 
@@ -485,6 +556,7 @@ impl CommitView {
                 self.amend = false;
                 self.before_amend = None;
                 self.checked.clear();
+                cx.emit(CommitViewEvent::Checked);
                 self.message
                     .update(cx, |message, cx| message.set_value("", window, cx));
             }
@@ -493,7 +565,21 @@ impl CommitView {
         cx.notify();
     }
 
-    fn checkbox(&self, checked: bool) -> impl IntoElement {
+    /// A check box; `fill` is the color of the partial mark.
+    fn checkbox(&self, state: CheckState, fill: Color) -> impl IntoElement {
+        let mark = match state {
+            CheckState::Unchecked => None,
+            CheckState::Partial => Some(
+                div()
+                    .debug_selector(|| "partial-check".to_owned())
+                    .w(px(8.0))
+                    .h(px(8.0))
+                    .rounded(px(1.0))
+                    .bg(color(fill))
+                    .into_any_element(),
+            ),
+            CheckState::Checked => Some("\u{2713}".into_any_element()),
+        };
         div()
             .flex()
             .flex_none()
@@ -504,7 +590,7 @@ impl CommitView {
             .rounded(px(3.0))
             .border_1()
             .border_color(color(self.theme.ui.popup_border))
-            .child(if checked { "\u{2713}" } else { "" })
+            .children(mark)
     }
 
     /// The list of recent messages above the message field.
@@ -746,7 +832,6 @@ impl CommitView {
             return Vec::new();
         }
         let hover = color(ui.hover_background);
-        let all = files.iter().all(|c| self.checked.contains(&c.file.path));
         let title = if unversioned {
             "Unversioned Files"
         } else {
@@ -769,7 +854,7 @@ impl CommitView {
                 .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                     this.toggle_group(unversioned, cx);
                 }))
-                .child(self.checkbox(all))
+                .child(self.checkbox(self.group_state(unversioned), ui.tree_foreground))
                 .child(title)
                 .child(
                     div()
@@ -819,7 +904,14 @@ impl CommitView {
                 .child(
                     div()
                         .id(SharedString::from(format!("check-{}", change.file.path)))
-                        .child(self.checkbox(self.checked.contains(&change.file.path)))
+                        .child(self.checkbox(
+                            self.file_state(&change.file.path),
+                            if is_selected {
+                                ui.selection_foreground
+                            } else {
+                                ui.tree_foreground
+                            },
+                        ))
                         .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                             cx.stop_propagation();
                             this.toggle(&toggled, cx);
@@ -933,7 +1025,7 @@ impl Render for CommitView {
                     .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
                         this.toggle_amend(window, cx);
                     }))
-                    .child(self.checkbox(self.amend))
+                    .child(self.checkbox(self.amend.into(), ui.tree_foreground))
                     .child("Amend")
                     .child(
                         div()

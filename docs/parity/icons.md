@@ -33,8 +33,19 @@ License of every icon below: ISC (Lucide); icons derived from Feather are MIT. B
 | PHP                       | `file-code`             | `#B09CE0` / `#664DA8`  |
 | HTML                      | `code-xml`              | `#E88D67` / `#C25A2B`  |
 | CSS, SCSS, Less           | `hash`                  | `#56A8F5` / `#1F6FC4`  |
-| JavaScript, TypeScript    | `file-braces`           | `#E0C24C` / `#967A00`  |
-| JSON, `.lock`             | `braces`                | `#C9A26D` / `#8A6428`  |
+| JavaScript                | `file-braces`           | `#E0C24C` / `#967A00`  |
+| TypeScript                | `file-braces`           | `#4A9CE6` / `#206FB8`  |
+| JSON                      | `braces`                | `#C9A26D` / `#8A6428`  |
+| Lock files (`*.lock`, `package-lock.json`, ...) | `file-lock` | `#C9A26D` / `#8A6428` |
+| YAML, ini, toml, conf, `Caddyfile`, `.editorconfig` | `file-cog` | `#B3B8A1` / `#747A5C` |
+| XML (`.xml`, `.xsd`, `.xml.dist`, ...) | `file-code` | `#79B8A5` / `#2F7F6B` |
+| SQL                       | `database`              | `#D08AC0` / `#9A4E8A`  |
+| Docker (`Dockerfile`, `docker-compose.*`, `.dockerignore`) | `container` | `#409EE6` / `#186CB8` |
+| Git (`.gitignore`, `.gitattributes`, ...) | `git-branch` | `#E06C55` / `#B83A25` |
+| `.env`, `.env.*`          | `file-key`              | `#D4B05A` / `#8F7320`  |
+| Images (png, jpg, gif, svg, webp, ico, ...) | `file-image` | `#94C46C` / `#528A2E` |
+| Shell scripts             | `file-terminal`         | `#88C078` / `#488A3C`  |
+| Archives, `.phar`         | `file-archive`          | `#C28B5C` / `#855520`  |
 | Markdown                  | `file-text`             | `#6AAB73` / `#3B7D45`  |
 | Other files               | `file`                  | `#AFB1B3` / `#6E6E6E`  |
 

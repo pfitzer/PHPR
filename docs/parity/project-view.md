@@ -35,7 +35,7 @@ Reference: PhpStorm 2026.3 Project tool window (`Alt+1`), `File | Open...`. Impl
 
 ## Known gaps
 
-- Placeholder look: chevrons are letters (`v`/`>`) and there are no file type icons (icon set).
+- File type icons are a Lucide selection tinted per type, not the JetBrains icons (`docs/parity/icons.md`).
 - No Open Recent menu, no Welcome screen (the menu entry `File | Open Recent` is generated at
   runtime in PhpStorm and still empty here).
 - Expanded folders and the selection are not remembered between starts.
