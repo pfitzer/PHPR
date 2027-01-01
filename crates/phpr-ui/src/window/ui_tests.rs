@@ -2619,6 +2619,10 @@ fn the_terminal_starts_in_the_project_and_gets_the_keys(cx: &mut TestAppContext)
     ui.keys("enter");
     let marker = ui.dir.join("marker.txt");
     ui.wait("the shell to create the marker file", |_| marker.is_file());
+    // The file can exist before the terminal has processed the echo of the typed command.
+    ui.wait("the terminal to show the typed command", |ui| {
+        terminal_text(ui).contains("marker.txt")
+    });
 
     // Ctrl+W and the like are the shell's, Alt+F12 stays the IDE's.
     ui.keys("ctrl-w alt-f12");
