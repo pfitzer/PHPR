@@ -8,8 +8,9 @@ use crate::database_view::StructureAction;
 use gpui_kit::gpui::Context as ViewContext;
 use gpui_kit::gpui::Entity as ViewEntity;
 use gpui_kit::gpui::{
-    AppContext as _, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels,
-    Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size,
+    AppContext as _, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, Pixels, Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions,
+    point, px, size,
 };
 use phpr_settings::Settings;
 
@@ -2246,6 +2247,52 @@ fn a_click_into_a_field_of_the_data_source_dialog_focuses_it(cx: &mut TestAppCon
         w.data_source_dialog.as_ref().map(|d| d.text_of("user"))
     });
     assert_eq!(typed.as_deref(), Some("dbadmin"));
+}
+
+#[gpui_kit::test]
+fn a_click_into_a_dialog_field_puts_the_caret_there_and_a_double_click_selects_a_word(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::open(cx, "data source caret", "<?php\n");
+    ui.cx.simulate_resize(size(px(1200.0), px(800.0)));
+    let window = ui.window.clone();
+    ui.cx.update(|w, cx| {
+        window.update(cx, |this, cx| {
+            this.new_data_source(phpr_db::Kind::MariaDb, w, cx);
+        });
+    });
+    ui.cx.run_until_parked();
+    let bounds = ui
+        .cx
+        .debug_bounds("data-source-field-User")
+        .expect("the field");
+    ui.cx.simulate_click(bounds.center(), Modifiers::default());
+    ui.cx.run_until_parked();
+    ui.type_text("foo bar");
+    let user = |ui: &Ui| {
+        ui.window.read_with(&ui.cx, |w, _| {
+            w.data_source_dialog.as_ref().map(|d| d.text_of("user"))
+        })
+    };
+    assert_eq!(user(&ui).as_deref(), Some("foo bar"));
+    // A click at the left end of the text (the field has 8 px of padding) puts the caret in
+    // front of it.
+    let at = |x: f32| point(bounds.left() + px(x), bounds.center().y);
+    ui.cx.simulate_click(at(9.0), Modifiers::default());
+    ui.cx.run_until_parked();
+    ui.type_text("X");
+    assert_eq!(user(&ui).as_deref(), Some("Xfoo bar"));
+    // A double click on the first word selects it, and typing replaces it.
+    ui.cx.simulate_event(MouseDownEvent {
+        position: at(10.0),
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    ui.cx.run_until_parked();
+    ui.type_text("Z");
+    assert_eq!(user(&ui).as_deref(), Some("Z bar"));
 }
 
 #[gpui_kit::test]

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui_kit::gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use phpr_db::{DataSource, DbError, Kind, Password, SchemaSelection};
 
@@ -869,17 +869,41 @@ impl MainWindow {
             } else {
                 ui.popup_border
             }))
-            // A click moves the focus here, as `Tab` does.
+            // A click moves the focus here, as `Tab` does, and puts the caret where it hit.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, _window, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
                     if let Some(dialog) = &mut this.data_source_dialog
                         && !dialog.testing
                     {
                         dialog.focused = field;
+                        let field = dialog.field_mut(field);
+                        if let Some(index) = field.index_at(event.position.x) {
+                            field.press(index, event.click_count, event.modifiers.shift);
+                        }
                         cx.notify();
                     }
                 }),
+            )
+            // Dragging with the button down selects.
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                    if event.pressed_button == Some(MouseButton::Left)
+                        && let Some(dialog) = &mut this.data_source_dialog
+                        && dialog.focused == field
+                    {
+                        let field = dialog.field_mut(field);
+                        if let Some(index) = field.index_at(event.position.x) {
+                            field.drag_to(index);
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
+            .child(
+                dialog
+                    .field(field)
+                    .probe(hide(dialog.field(field).text()), px(8.0)),
             )
             .child(SharedString::from(hide(before)));
         if !selected.is_empty() {
