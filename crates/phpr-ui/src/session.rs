@@ -13,6 +13,9 @@ use phpr_settings::{
 /// Minimum time between two saves triggered by window moves and resizes.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// The name of the folder (next to the settings file) that holds the scratch files and consoles.
+pub(crate) const SCRATCH_DIR: &str = "scratches-and-consoles";
+
 /// The settings of the running session and where they are saved.
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -366,6 +369,13 @@ impl Session {
         } else {
             self.settings.favorite_branches.insert(project, branches);
         }
+    }
+
+    /// The folder of the scratch files and consoles, next to the settings file. `None` without a
+    /// settings file.
+    pub(crate) fn scratch_dir(&self) -> Option<std::path::PathBuf> {
+        let store = self.store.as_ref()?;
+        Some(store.path().parent()?.join(SCRATCH_DIR))
     }
 
     pub(crate) fn set_log_dir(&mut self, dir: Option<std::path::PathBuf>) {

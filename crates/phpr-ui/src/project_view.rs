@@ -65,6 +65,12 @@ pub(crate) enum ProjectViewEvent {
 /// How many folders `Expand Selected` lists at most.
 const EXPAND_LIMIT: usize = 400;
 
+/// The folder of the scratch files inside `Scratches and Consoles`.
+pub(crate) const SCRATCHES_FOLDER: &str = "scratches";
+
+/// The folder of the consoles inside `Scratches and Consoles`.
+const CONSOLES_FOLDER: &str = "consoles";
+
 /// The order of the tree that the options ask for.
 fn sorting_of(options: &ProjectViewSettings) -> Sorting {
     Sorting {
@@ -210,6 +216,8 @@ pub(crate) struct ProjectView {
     behavior: ProjectViewSettings,
     /// The text of the speed search, while there is one.
     search: Option<String>,
+    /// `Scratches and Consoles`: a second tree below the project, outside of it.
+    scratches: Option<Project>,
 }
 
 impl EventEmitter<ProjectViewEvent> for ProjectView {}
@@ -237,6 +245,7 @@ impl ProjectView {
             selected_at: Rc::default(),
             behavior: ProjectViewSettings::default(),
             search: None,
+            scratches: None,
         };
         view.start_polling(cx);
         view
@@ -249,6 +258,58 @@ impl ProjectView {
             project.set_sorting(sorting_of(&behavior));
         }
         self.rebuild();
+    }
+
+    /// Shows `Scratches and Consoles` below the project: the tree of `root`, which holds the
+    /// folders `scratches` and `consoles`. It is created if it is missing and starts closed.
+    pub(crate) fn set_scratch_root(&mut self, root: &Path, cx: &mut Context<Self>) {
+        if let Err(err) = std::fs::create_dir_all(root.join(SCRATCHES_FOLDER)) {
+            tracing::warn!(%err, "cannot create the folder of the scratch files");
+            return;
+        }
+        match Project::open(root) {
+            Ok(mut scratches) => {
+                scratches.set_sorting(sorting_of(&self.behavior));
+                // The node starts closed, as in PhpStorm.
+                scratches.toggle(root);
+                self.scratches = Some(scratches);
+                self.rebuild();
+                cx.notify();
+            }
+            Err(err) => tracing::warn!(%err, "cannot show the scratch files"),
+        }
+    }
+
+    /// The folder for new scratch files, if `Scratches and Consoles` is shown.
+    pub(crate) fn scratch_files_dir(&self) -> Option<PathBuf> {
+        self.scratches
+            .as_ref()
+            .map(|scratches| scratches.root().join(SCRATCHES_FOLDER))
+    }
+
+    /// Reads the scratch folder again (after a file was added) and shows the new file.
+    pub(crate) fn scratch_added(&mut self, file: &Path, cx: &mut Context<Self>) {
+        if let Some(scratches) = &mut self.scratches {
+            if let Some(parent) = file.parent() {
+                scratches.refresh(parent);
+            }
+            scratches.reveal(file);
+        }
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// The tree that shows `path`: the scratch files or the project.
+    fn tree_of(&mut self, path: &Path) -> Option<&mut Project> {
+        let in_scratches = self
+            .scratches
+            .as_ref()
+            .is_some_and(|scratches| path.starts_with(scratches.root()));
+        if in_scratches {
+            self.scratches.as_mut()
+        } else {
+            self.project.as_mut()
+        }
     }
 
     /// `Expand Selected`: opens the selected folder and everything below it (the project folder if
@@ -399,7 +460,7 @@ impl ProjectView {
         self.rows
             .iter()
             .skip(1)
-            .map(|row| format!("{}{}", "  ".repeat(row.depth - 1), row.name))
+            .map(|row| format!("{}{}", "  ".repeat(row.depth.saturating_sub(1)), row.name))
             .collect()
     }
 
@@ -526,6 +587,19 @@ impl ProjectView {
             return;
         };
         self.rows = project.rows();
+        if let Some(scratches) = &self.scratches {
+            let root = scratches.root().to_owned();
+            self.rows
+                .extend(scratches.rows().into_iter().map(|mut row| {
+                    row.name = match row.path.as_path() {
+                        path if path == root => "Scratches and Consoles".to_owned(),
+                        path if path == root.join(SCRATCHES_FOLDER) => "Scratches".to_owned(),
+                        path if path == root.join(CONSOLES_FOLDER) => "Consoles".to_owned(),
+                        _ => row.name,
+                    };
+                    row
+                }));
+        }
         if let Some(watcher) = &mut self.watcher {
             watcher.set_directories(&project.expanded_directories());
         }
@@ -570,8 +644,8 @@ impl ProjectView {
     }
 
     fn toggle(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if let Some(project) = &mut self.project {
-            project.toggle(path);
+        if let Some(tree) = self.tree_of(path) {
+            tree.toggle(path);
         }
         self.rebuild();
         cx.notify();
@@ -580,7 +654,7 @@ impl ProjectView {
     /// A click on a row. Two clicks open for good; one click opens only with the single click
     /// options, a file as a preview.
     pub(crate) fn clicked(&mut self, path: &Path, clicks: usize, cx: &mut Context<Self>) {
-        let is_dir = self.project.as_ref().is_some_and(|p| p.is_directory(path));
+        let is_dir = self.tree_of(path).is_some_and(|p| p.is_directory(path));
         let single_dir = is_dir && self.behavior.open_directories_with_single_click;
         if clicks >= 2 {
             // The first click of a folder opened it already; the second must not close it again.
@@ -674,7 +748,7 @@ impl ProjectView {
     }
 
     fn activate(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let is_dir = self.project.as_ref().is_some_and(|p| p.is_directory(path));
+        let is_dir = self.tree_of(path).is_some_and(|p| p.is_directory(path));
         if is_dir {
             self.toggle(path, cx);
         } else {
@@ -851,7 +925,7 @@ impl ProjectView {
         let menu_path = row.path.clone();
         let chevron_path = row.path.clone();
         let mut label = row.name.clone();
-        if row.depth == 0 {
+        if row.depth == 0 && self.scratches.as_ref().is_none_or(|s| s.root() != row.path) {
             label = format!(
                 "{label}   {}",
                 root_location(&row.path, home_directory().as_deref())
