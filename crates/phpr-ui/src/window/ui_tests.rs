@@ -9346,6 +9346,51 @@ fn the_clone_dialog_names_the_directory_after_the_url_and_closes_with_escape(
 }
 
 #[gpui_kit::test]
+fn scratch_files_are_created_in_scratches_and_consoles_and_opened(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx, "scratches", "<?php\n", Settings::default(), true);
+    let root = ui.dir.join("..").join("phpr-scratches-test");
+    let _ = std::fs::remove_dir_all(&root);
+    let view = ui.window.read_with(&ui.cx, |w, _| w.project_view.clone());
+    let at = root.clone();
+    ui.cx
+        .update(|_, cx| view.update(cx, |view, cx| view.set_scratch_root(&at, cx)));
+    ui.cx.run_until_parked();
+    // The node is the last row and starts closed.
+    let names = view.read_with(&ui.cx, |v, _| v.row_names());
+    assert_eq!(
+        names.last().map(String::as_str),
+        Some("Scratches and Consoles")
+    );
+    assert!(!names.iter().any(|name| name.trim() == "Scratches"));
+    // `New Scratch File` in PHP creates `scratch.php`, a second one `scratch_1.php`.
+    let window = ui.window.clone();
+    for _ in 0..2 {
+        ui.cx.update(|w, cx| {
+            window.update(cx, |this, cx| {
+                this.create_scratch(super::scratch::LANGUAGES[0], w, cx);
+            });
+        });
+        ui.cx.run_until_parked();
+    }
+    let folder = root.join("scratches");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("scratch.php")).unwrap(),
+        "<?php\n\n"
+    );
+    assert!(folder.join("scratch_1.php").is_file());
+    let names = view.read_with(&ui.cx, |v, _| v.row_names());
+    assert!(
+        names.iter().any(|name| name.trim() == "Scratches"),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name.trim() == "scratch_1.php"),
+        "{names:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui_kit::test]
 fn a_click_into_the_url_of_the_clone_dialog_puts_the_caret_there(cx: &mut TestAppContext) {
     let mut ui = Ui::welcome(cx, "clone caret", Settings::default());
     ui.cx.simulate_resize(size(px(1200.0), px(800.0)));

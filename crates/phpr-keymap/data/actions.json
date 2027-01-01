@@ -22,6 +22,12 @@
       ]
     },
     {
+      "id": "NewScratchFile",
+      "group": "File",
+      "text": "_Scratch File…",
+      "description": "Create a new scratch file with the chosen language"
+    },
+    {
       "id": "ShowSettings",
       "group": "File",
       "text": "Se_ttings…",

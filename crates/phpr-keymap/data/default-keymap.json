@@ -63,6 +63,12 @@
       ]
     },
     {
+      "action": "NewScratchFile",
+      "shortcuts": [
+        "control alt shift INSERT"
+      ]
+    },
+    {
       "action": "ShowSettings",
       "shortcuts": [
         "control alt S"

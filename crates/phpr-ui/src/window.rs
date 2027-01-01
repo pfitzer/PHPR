@@ -73,6 +73,7 @@ mod structure_dialog;
 mod table_editor;
 mod tool_dialog;
 use running::composer_command;
+mod scratch;
 mod search;
 mod search_everywhere;
 mod settings_dialog;
@@ -1303,6 +1304,10 @@ impl MainWindow {
         }
         self.project_view
             .update(cx, |view, cx| view.set_project(project, cx));
+        if let Some(scratches) = self.session.scratch_dir() {
+            self.project_view
+                .update(cx, |view, cx| view.set_scratch_root(&scratches, cx));
+        }
         self.start_file_index(PathBuf::from(&root), cx);
         self.start_intelligence(Path::new(&root), cx);
         self.start_git(Path::new(&root), cx);
@@ -2098,6 +2103,7 @@ impl MainWindow {
                 "Vcs.UpdateProject" => self.update_project(cx),
                 "Vcs.ShowTabbedFileHistory" => self.show_history_of_active_file(window, cx),
                 "Annotate" => self.toggle_annotation(cx),
+                "NewScratchFile" => self.open_new_scratch(window, cx),
                 "NewElement" => {
                     if let Some(folder) = self.new_element_folder(cx) {
                         self.open_new_element(folder, window, cx);

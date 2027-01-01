@@ -218,7 +218,7 @@ of the installed PhpStorm 2026.3 (groups `ProjectView.ToolWindow.Behavior.Action
 - Every option is saved in the settings file when it is chosen.
 
 Deviations: `Appearance` has only `File Details`; `Show Modules`, `Members`, `Excluded Files`,
-`Visibility Icons`, `Libraries`, `Scratches`, `Compact Directories`, `File Nesting` and so on need
+`Visibility Icons`, `Libraries`, `Compact Directories`, `File Nesting` and so on need
 features PHPR does not have. `Sort By` lacks `Manual Order`. Left out as the ticket says: `Edit
 Scopes...`, `Group Tabs`, `View Mode`, `Move to`, `Resize`, `Remove from Sidebar` and `Help`. The
 header has no `Select Opened File` button (the option `Always Select Opened File` does that). The

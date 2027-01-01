@@ -39,6 +39,11 @@ pub(super) enum PlacePopup {
         all: Vec<(ProjectChoice, PopupItem)>,
         shown: Vec<ProjectChoice>,
     },
+    /// `New Scratch File`: the languages to choose from.
+    Scratch {
+        all: Vec<(super::scratch::ScratchLanguage, PopupItem)>,
+        shown: Vec<super::scratch::ScratchLanguage>,
+    },
 }
 
 /// What a row of the project popup does.
@@ -164,7 +169,7 @@ impl MainWindow {
         }
     }
 
-    fn open_place_popup(
+    pub(super) fn open_place_popup(
         &mut self,
         kind: PlacePopup,
         title: &str,
@@ -496,6 +501,16 @@ impl MainWindow {
                 *shown = choices;
                 (items, "Nothing to show")
             }
+            Some(PlacePopup::Scratch { all, shown }) => {
+                let query = query.to_lowercase();
+                let (languages, items): (Vec<_>, Vec<PopupItem>) = all
+                    .iter()
+                    .filter(|(_, item)| item.title.to_lowercase().contains(&query))
+                    .cloned()
+                    .unzip();
+                *shown = languages;
+                (items, "Nothing to show")
+            }
             None => return,
         };
         popup.update(cx, |popup, cx| {
@@ -556,6 +571,11 @@ impl MainWindow {
                 Some(ProjectChoice::Clone) => self.open_clone_dialog(window, cx),
                 None => {}
             },
+            Some(PlacePopup::Scratch { shown, .. }) => {
+                if let Some(language) = shown.get(index).copied() {
+                    self.create_scratch(language, window, cx);
+                }
+            }
             None => {}
         }
     }
