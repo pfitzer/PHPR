@@ -101,17 +101,18 @@ side by side.
   against the file on disk. The choice is kept for the file as it was then: if it changes before
   the commit, the commit says so and the diff has to be opened again.
 - `Amend` and a merge in progress refuse parts of a file.
-- The Commit window shows a checked file with blocks left out with a partially filled checkbox. The
-  mark goes away when all blocks are included again, when the commit used up the choice and when the
-  file is no longer changed. An unchecked file has an empty checkbox (nothing of it is committed);
-  checked again it is partial again. With `Amend` the mark stays, as the choice does.
-- With no block included the file counts as unchecked: its checkbox is empty and `Commit` and
-  `Rollback` leave it out. Including a block brings it back; its checkbox (or that of the group)
-  includes all blocks again.
+- The checkbox of a file and those of its blocks belong together: checking the file includes all its
+  blocks, unchecking it none, also in the open diff. A block included in an unchecked file checks
+  the file in part; without its last block the file is unchecked. The diff of an unchecked file
+  shows no block as included.
+- The Commit window shows a file with blocks left out with a partially filled checkbox. The mark goes
+  away when all blocks are included again, when the commit used up the choice and when the file is
+  no longer changed. A click on it unchecks the file, which drops the choice. With `Amend` the mark
+  stays, as the choice does.
 - The checkbox of a group is partially filled if a file in it is, or if only some of its files are
   checked.
-- The documentation does not describe the checkbox of a partially included file, so these rules are
-  not compared with PhpStorm.
+- Checked in PhpStorm: the checkbox of the file checks and unchecks the boxes in its diff. The
+  documentation does not describe it; the other rules are not compared.
 
 Not there: choosing single lines, and parts of new files.
 

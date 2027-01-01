@@ -12,7 +12,6 @@ use phpr_vcs::{
 };
 
 use super::MainWindow;
-use crate::commit_view::CheckState;
 
 /// The pause between two reads.
 const INTERVAL: Duration = Duration::from_secs(2);
@@ -464,23 +463,24 @@ impl MainWindow {
         }
     }
 
-    /// Tells the Commit window which files have blocks left out; call it after every change of
-    /// `partial_commits`.
-    pub(super) fn sync_partial_commits(&self, cx: &mut Context<Self>) {
-        let partial = self
-            .partial_commits
-            .iter()
-            .map(|(name, (included, _))| {
-                let state = if included.contains(&true) {
-                    CheckState::Partial
-                } else {
-                    CheckState::Unchecked
-                };
-                (name.clone(), state)
-            })
-            .collect();
+    /// Drops the chosen blocks of files that are not checked, and tells the Commit window and the
+    /// open diff what goes into the commit; call it after every change of `partial_commits` or of
+    /// the checked files.
+    pub(super) fn sync_partial_commits(&mut self, cx: &mut Context<Self>) {
+        let checked = self.commit.read(cx).checked().clone();
+        self.partial_commits
+            .retain(|name, _| checked.contains(name));
+        let names = self.partial_commits.keys().cloned().collect();
         self.commit
-            .update(cx, |view, cx| view.set_partial(partial, cx));
+            .update(cx, |view, cx| view.set_partial(names, cx));
+        if let Some(diff) = &self.diff {
+            let parts = self
+                .partial_commits
+                .iter()
+                .map(|(name, (included, _))| (name.clone(), included.clone()))
+                .collect();
+            diff.update(cx, |view, cx| view.set_included(checked, parts, cx));
+        }
     }
 
     fn set_git_state(&mut self, state: GitState, cx: &mut Context<Self>) {
@@ -490,14 +490,10 @@ impl MainWindow {
         let files = Arc::clone(&state.files);
         let changes = state.changes.clone();
         self.git = state;
-        // A failed read (no repository) does not mean that the files are gone.
-        if self.repository.is_some() {
-            self.partial_commits
-                .retain(|name, _| changes.iter().any(|change| &change.file.path == name));
-            self.sync_partial_commits(cx);
-        }
         self.commit
             .update(cx, |view, cx| view.set_changes(changes, cx));
+        // Files that are gone from the changes are not checked any more.
+        self.sync_partial_commits(cx);
         self.project_view
             .update(cx, |view, cx| view.set_file_statuses(files, cx));
         cx.notify();
