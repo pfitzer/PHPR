@@ -11,8 +11,9 @@ use crate::ignore_rules::IgnoreRules;
 use crate::location::Location;
 use crate::vfs::{DirEntry, EntryKind, OsFs, Vfs};
 
-/// Directory names that never show up in the tree (version control internals).
-const HIDDEN_NAMES: [&str; 1] = [".git"];
+/// Directory names that never show up in the tree: version control internals and the project
+/// files of the JetBrains IDEs, which PhpStorm hides in the Project view as well.
+const HIDDEN_NAMES: [&str; 2] = [".git", ".idea"];
 
 /// A visible row of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -692,13 +693,13 @@ mod tests {
     }
 
     #[test]
-    fn git_internals_are_hidden_but_idea_is_shown() {
+    fn git_internals_and_idea_are_hidden() {
         let dir = TempDir::new("hidden");
         dir.file(".git/HEAD", "");
         dir.file(".idea/workspace.xml", "");
         dir.file("a.php", "");
         let project = Project::open(&dir.0).expect("open");
-        assert_eq!(names(&project), [".idea", "a.php"]);
+        assert_eq!(names(&project), ["a.php"]);
     }
 
     #[test]

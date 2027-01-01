@@ -83,6 +83,7 @@ mod tab_bar;
 mod terminal_tabs;
 mod trust_dialog;
 mod welcome;
+pub(crate) use welcome::shorten_home;
 mod worktree_dialog;
 
 pub(crate) use clone_dialog::KEY_CONTEXT as CLONE_CONTEXT;
@@ -379,7 +380,7 @@ pub struct MainWindow {
 }
 
 /// The user's home directory.
-fn home_directory() -> Option<PathBuf> {
+pub(crate) fn home_directory() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(name).map(PathBuf::from)
 }
