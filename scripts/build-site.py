@@ -172,7 +172,7 @@ height="780" alt="PHPR with the Project view and a PHP class"></a></figure>
 
 <h2 id="get">Get PHPR</h2>
 <p>The <a href="{REPOSITORY}/releases">releases</a> have builds for <strong>Windows 10/11
-x64</strong> (installer and ZIP) and <strong>Linux x86_64</strong> (archive and AppImage).
+x64</strong> (installer and ZIP) and <strong>Linux x86_64</strong> (<code>.deb</code>, <code>.rpm</code>, AppImage and archive).
 Windows is the platform PHPR is developed and tested on; Linux is less tested. macOS is not
 supported yet. See <a href="{REPOSITORY}#get-phpr">how to install</a>.</p>
 <h3>Build from source</h3>

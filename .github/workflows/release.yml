@@ -15,6 +15,7 @@ on:
       - scripts/package-windows.sh
       - scripts/package-linux.sh
       - scripts/test-package-linux.sh
+      - scripts/smoke-test-linux-package.sh
       - scripts/release-version.sh
       - packaging/windows/**
       - packaging/linux/**
@@ -94,7 +95,11 @@ jobs:
         run: cargo build --release --locked -p phpr-app
       - name: Install the TypeScript server
         run: scripts/typescript.sh install
+      - name: Install the tools for the .rpm
+        run: sudo apt-get install -y rpm cpio
       - name: Test the packaging scripts
+        env:
+          PHPR_TEST_ALL_PACKAGES: 1
         run: scripts/test-package-linux.sh
       # The AppImage tool and the runtime it embeds, in the versions that were checked (#405). A
       # file with another checksum stops the job.
@@ -152,6 +157,36 @@ jobs:
           path: target/package-linux/dist/*
           if-no-files-found: error
 
+  # Installs the .deb and the .rpm on clean distributions, starts the programs and removes them.
+  linux-install:
+    name: Install on ${{ matrix.image }}
+    needs: [version, linux-package]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:stable-slim", format: deb }
+          - { image: "ubuntu:22.04", format: deb }
+          - { image: "fedora:latest", format: rpm }
+          - { image: "opensuse/tumbleweed:latest", format: rpm }
+    steps:
+      - uses: actions/checkout@v7
+      # See the job `linux` (#381).
+      - name: Docker without a stale login
+        run: docker logout || true; rm -f "$HOME/.docker/config.json"
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-packages
+          path: dist
+      - name: Install, start and remove the package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker run --rm -v "$PWD:/phpr:ro" "${{ matrix.image }}" \
+              /phpr/scripts/smoke-test-linux-package.sh \
+              "/phpr/dist/PHPR-$VERSION-linux-x86_64.${{ matrix.format }}" "$VERSION"
+
   windows:
     name: Windows packages
     needs: [version, linux]
@@ -189,7 +224,7 @@ jobs:
     name: Publish
     # Only for a tag; a manual run stops at the artifacts.
     if: github.ref_type == 'tag'
-    needs: [version, windows, linux-package]
+    needs: [version, windows, linux-package, linux-install]
     runs-on: ubuntu-latest
     permissions:
       contents: write

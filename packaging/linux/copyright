@@ -1,0 +1,12 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: PHPR
+Source: https://github.com/pfitzer/PHPR
+
+Files: *
+Copyright: The PHPR contributors
+License: Apache-2.0
+Comment: The full text of the license is in /usr/lib/phpr/LICENSE. The notices of the bundled
+ language servers and libraries are in /usr/lib/phpr/THIRD_PARTY_NOTICES.md.
+
+License: Apache-2.0
+ The license is also in /usr/share/common-licenses/Apache-2.0 on Debian systems.

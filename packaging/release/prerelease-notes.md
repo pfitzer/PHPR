@@ -40,8 +40,8 @@ Projects in WSL work with an x86_64 distribution; the language servers for them 
 Unpack `PHPR-<version>-linux-x86_64.tar.gz` and run `./install.sh` in the folder (per user,
 without administrator rights; `./install.sh --uninstall` removes it again). PHPR then starts with
 `phpr` or from the application menu. It needs the libraries of its UI toolkit, on Debian and
-Ubuntu: `sudo apt-get install libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libx11-xcb1
-libxcb1 libfontconfig1 libvulkan1`, and a Vulkan driver for your GPU. The file choosers need
+Ubuntu: `sudo apt-get install libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1
+libfontconfig1 libdbus-1-3 libvulkan1`, and a Vulkan driver for your GPU. The file choosers need
 `xdg-desktop-portal` or `zenity`, which a WSL distribution may not have. Linux is less tested than
 Windows. Check the file with `sha256sum -c` against the checksums below.
 
@@ -50,5 +50,11 @@ and run it. It needs the same libraries and Vulkan driver, and `libfuse2` (on De
 `sudo apt-get install libfuse2`; without it run it with `--appimage-extract-and-run`). It is not
 sandboxed: the terminal, PHP, Composer, Docker and Git of your system work as they do for the
 archive. There is no automatic update.
+
+Or install the package of your distribution with its libraries: on Debian 12 and Ubuntu 22.04 or
+newer `sudo apt install ./PHPR-<version>-linux-x86_64.deb`, on Fedora
+`sudo dnf install ./PHPR-<version>-linux-x86_64.rpm`, on openSUSE
+`sudo zypper install --allow-unsigned-rpm ./PHPR-<version>-linux-x86_64.rpm`. The packages are not
+signed. To upgrade, install the file of the newer version.
 
 ## Changes

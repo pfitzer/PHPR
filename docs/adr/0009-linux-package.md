@@ -56,3 +56,16 @@ PHPR-<version>/
 - Snap, AppImage, `.deb` and `.rpm` can be added next to the archive from the same staged folder.
 - The archive was tried in CI on the runner that builds it and in WSL (Ubuntu 24.04) with stand-in
   files; a start on a clean desktop with a GPU is not part of CI.
+
+## Addition: .deb and .rpm
+
+- Both hold the payload of the archive in `/usr/lib/phpr`, a link in `/usr/bin`, the
+  desktop entry and the icon. They are attached to the release; there is no repository.
+- They are made by `dpkg-deb` and `rpmbuild`, which the runner has or installs. `cargo-deb` and
+  `cargo-generate-rpm` expect the files of a Cargo build rather than a finished tree, and
+  `cargo-generate-rpm` 0.21.1 fails for folders, which would be left behind on removal.
+- The dependencies are one list, `packaging/linux/libraries.txt`. The `.rpm` requires the library
+  names (`libxcb.so.1()(64bit)`), which are the same on Fedora and openSUSE. It is written by hand
+  because Vulkan and Wayland are loaded at run time, which no tool finds.
+- Packaging fails if a program is linked to a library that is not listed, and the glibc version is
+  read from the programs.

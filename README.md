@@ -46,6 +46,8 @@ against the checksums in the notes of the release.
 | System | Package | How |
 |---|---|---|
 | Windows 10/11, x64 | `PHPR-<version>-windows-x64.msi` or `.zip` | Run the installer (per user, no administrator rights) or unpack the ZIP and start `phpr.exe`. SmartScreen warns about an unsigned program: *More info*, then *Run anyway*. |
+| Debian 12+, Ubuntu 22.04+ | `PHPR-<version>-linux-x86_64.deb` | `sudo apt install ./PHPR-<version>-linux-x86_64.deb`, which also installs the libraries; install a newer file to upgrade, `sudo apt remove phpr` removes it. Needs a Vulkan driver. |
+| Fedora, openSUSE | `PHPR-<version>-linux-x86_64.rpm` | `sudo dnf install ./PHPR-<version>-linux-x86_64.rpm` or `sudo zypper install --allow-unsigned-rpm ./PHPR-<version>-linux-x86_64.rpm` (the package is not signed), which also installs the libraries; `sudo dnf remove phpr` or `sudo zypper remove phpr` removes it. Needs a Vulkan driver. |
 | Linux, x86_64 | `PHPR-<version>-linux-x86_64.tar.gz` | Unpack it and run `./install.sh` (per user; `--uninstall` removes it). Needs the [libraries of the UI toolkit](docs/development.md#system-libraries) and a Vulkan driver. |
 | Linux, x86_64 | `PHPR-<version>-linux-x86_64.AppImage` | `chmod +x` it and run it: nothing to install, no administrator rights, no sandbox (the terminal, `php`, Composer, Docker and Git of the host work unchanged). Needs `libfuse2` (or run it with `--appimage-extract-and-run`) and the same libraries and Vulkan driver as the archive. `Tools \| Create Desktop Entry` points the entry at the AppImage file. |
 | Windows with projects in WSL | the Windows package | The language servers for the distribution are in the package. |
@@ -138,7 +140,7 @@ PHPR is a Cargo workspace:
 
 Design decisions are recorded as [ADRs](docs/adr/), PhpStorm reference behavior in
 [docs/parity](docs/parity/), and performance numbers in [docs/benchmarks](docs/benchmarks/).
-Releases (a Windows installer, a ZIP, and a Linux `tar.gz` and AppImage from every version tag) are described in
+Releases (a Windows installer, a ZIP, and a Linux `tar.gz`, AppImage, `.deb` and `.rpm` from every version tag) are described in
 [docs/releasing.md](docs/releasing.md); the changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing

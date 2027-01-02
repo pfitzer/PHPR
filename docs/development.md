@@ -99,8 +99,9 @@ sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev lib
 ```
 
 The Linux archive of a release needs the same libraries on the machine that runs it (the packages
-without `-dev`: `libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libx11-xcb1 libxcb1
-libfontconfig1 libvulkan1`, and a Vulkan driver for the GPU); the release notes say so.
+without `-dev`: `libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libfontconfig1
+libdbus-1-3 libvulkan1`, and a Vulkan driver for the GPU); the release notes say so. The `.deb` and
+the `.rpm` install them: a library that PHPR starts to need goes into `packaging/linux/libraries.txt`.
 
 The file and folder choosers come from the desktop: `xdg-desktop-portal` with a backend (for example
 `xdg-desktop-portal-gtk`), or `zenity` for the choosers that open something. Desktops have the portal;
