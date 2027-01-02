@@ -176,5 +176,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Test the release scripts (the archive and the install script are made from stand-ins)
+      - name: Install the tools for the .rpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm cpio
+      - name: Test the release scripts (the packages and the install script are made from stand-ins)
+        env:
+          PHPR_TEST_ALL_PACKAGES: 1
         run: scripts/test-package-linux.sh

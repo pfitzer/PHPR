@@ -52,6 +52,14 @@ The workflow fails if the tag is not `v` plus the version in `Cargo.toml`.
   `appimagetool` 1.9.1 with the type2 runtime 20251108, both MIT licensed and downloaded with a
   pinned SHA-256 (the job stops if a file differs; to update them, change the URLs and checksums
   in the `Download appimagetool` step). It needs FUSE only to run, not to be built.
+  The same files go into `PHPR-<version>-linux-x86_64.deb` (made by `dpkg-deb`) and `.rpm` (made by
+  `rpmbuild`), in `/usr/lib/phpr` with a link in `/usr/bin`. What
+  they depend on is listed in `packaging/linux/libraries.txt`; packaging stops if a program needs a
+  library that is not listed. A pre-release gets the version `0.1.0~alpha.1`, which sorts before
+  `0.1.0`.
+- **Install on ...**: `scripts/smoke-test-linux-package.sh` installs the `.deb` on Debian and Ubuntu
+  22.04 and the `.rpm` on Fedora and openSUSE in containers, starts the programs and removes the
+  package. Nothing is published if that fails.
 - **Windows packages** on `windows-latest`: `cargo build --release`, `scripts/backend.sh install`,
   `scripts/typescript.sh install` and `linux`, then `scripts/package-windows.sh`. It stages all of
   it with the notices and the license, and makes
@@ -85,7 +93,7 @@ For the Linux package (on Linux, or in WSL):
 cargo build --release --locked -p phpr-app
 scripts/backend.sh linux            # Docker, for the static language server
 scripts/typescript.sh install
-scripts/package-linux.sh            # target/package-linux/dist
+scripts/package-linux.sh            # target/package-linux/dist (the .deb needs dpkg-deb, the .rpm rpmbuild)
 scripts/test-package-linux.sh       # the scripts with stand-in files, as CI runs it
 ```
 
@@ -93,5 +101,5 @@ scripts/test-package-linux.sh       # the scripts with stand-in files, as CI run
 
 - Code signing (#266): the installer is unsigned, so SmartScreen warns ("More info", then "Run
   anyway"). Say so in the notes of a pre-release (#231).
-- Auto-update, other Linux formats (Snap, AppImage, `.deb`, `.rpm`: ADR 0009) and macOS builds.
+- Auto-update, other Linux formats (Snap, Flatpak: ADR 0009), an apt or yum repository, signed Linux packages and macOS builds.
 - The application icon in `phpr.exe` itself; the shortcut and the installer have it.

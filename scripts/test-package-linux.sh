@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Tests the Linux packaging (tickets #149 and #405) with stand-ins for the big files: the archive,
-# the AppDir and the call of appimagetool, the checksums, the install script (install, install again, uninstall) and the desktop entry it writes.
+# the AppDir and the call of appimagetool, the .deb and the .rpm, the checksums, the install script (install, install again, uninstall) and the desktop entry it writes.
+# The .deb needs `dpkg-deb`, the .rpm `rpm`, `rpmbuild` and `cpio`; without them that part is
+# skipped, or an error if PHPR_TEST_ALL_PACKAGES is set.
 # Linux only (tar --sort, a shell for the stand-in program).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -80,7 +82,7 @@ image="$dist/$name.AppImage"
 [ -x "$image" ] || fail "the AppImage was not made or is not executable"
 grep -q "^1 x86_64 --runtime-file $work/runtime $work/package/PHPR.AppDir $image$" "$work/fake.log"     || fail "the tool was called with: $(cat "$work/fake.log")"
 (cd "$dist" && sha256sum --check --quiet SHA256SUMS-linux.txt) || fail "the checksums do not match"
-[ "$(wc -l < "$dist/SHA256SUMS-linux.txt")" = 2 ] || fail "the checksums are not those of the archive and the AppImage"
+[ "$(wc -l < "$dist/SHA256SUMS-linux.txt")" = "$(find "$dist" -name 'PHPR-*' | wc -l)" ] || fail "not every package has a checksum"
 grep -q "$name.AppImage" "$dist/SHA256SUMS-linux.txt" || fail "the AppImage has no checksum"
 # A tool that makes nothing is an error.
 printf '#!/bin/sh
@@ -90,6 +92,78 @@ if PHPR_APPIMAGETOOL="$fake" "$root/scripts/package-linux.sh" --version 3.4.5-al
     fail "a tool that made no AppImage was accepted"
 fi
 "$root/scripts/package-linux.sh" --version 3.4.5-alpha.2 >/dev/null 2>&1 || fail "packaging failed again"
+
+# --- the .deb and the .rpm
+skip() {
+    [ -z "${PHPR_TEST_ALL_PACKAGES:-}" ] || fail "$*"
+    echo "skipped: $*" >&2
+}
+packages() { "$root/scripts/package-linux.sh" --version "$1" 2>"$work/err"; }
+chmod 755 "$release/typescript/tsc"
+# The same tree, whatever the format.
+check_tree() {
+    for file in usr/lib/phpr/phpantom_lsp usr/lib/phpr/typescript/lib/lib.d.ts usr/lib/phpr/LICENSE \
+        usr/lib/phpr/THIRD_PARTY_NOTICES.md usr/share/doc/phpr/copyright \
+        usr/share/applications/io.github.pfitzer.PHPR.desktop \
+        usr/share/icons/hicolor/scalable/apps/io.github.pfitzer.PHPR.svg; do
+        [ -f "$1/$file" ] || fail "$file is not in the $2"
+    done
+    [ "$(readlink "$1/usr/bin/phpr")" = ../lib/phpr/phpr ] || fail "phpr is not in usr/bin in the $2"
+    for file in usr/lib/phpr/phpr usr/lib/phpr/phpantom_lsp usr/lib/phpr/typescript/tsc; do
+        [ "$(stat -c %a "$1/$file")" = 755 ] || fail "$file is not executable in the $2"
+    done
+    [ "$(stat -c %a "$1/usr/lib/phpr/LICENSE")" = 644 ] || fail "the license has the wrong mode in the $2"
+    [ ! -e "$1/usr/lib/phpr/install.sh" ] || fail "install.sh is in the $2"
+}
+
+if command -v dpkg-deb >/dev/null; then
+    (umask 077 && packages 3.4.5-alpha.2 >/dev/null) || fail "packaging the .deb failed: $(cat "$work/err")"
+    deb="$dist/$name.deb"
+    [ "$(dpkg-deb --field "$deb" Package Version Architecture | paste -sd' ')" \
+        = "Package: phpr Version: 3.4.5~alpha.2 Architecture: amd64" ] || fail "the .deb has the wrong fields"
+    dpkg-deb --field "$deb" Depends | grep -q "libvulkan1" || fail "the .deb does not depend on Vulkan"
+    dpkg-deb --extract "$deb" "$work/deb"
+    check_tree "$work/deb" .deb
+    ! dpkg-deb --contents "$deb" | grep -qv " root/root " || fail "a file of the .deb is not owned by root"
+    cp "$deb" "$work/first.deb"
+    packages 3.4.5-alpha.2 >/dev/null
+    cmp "$work/first.deb" "$deb" || fail "the .deb is not reproducible"
+    packages 3.4.5 >/dev/null
+    [ "$(dpkg-deb --field "$dist/PHPR-3.4.5-linux-x86_64.deb" Version)" = 3.4.5 ] || fail "a release has the wrong version"
+else
+    skip "dpkg-deb is not installed"
+fi
+
+# A program linked to a library that is not in libraries.txt (bash: libtinfo) is refused by name.
+if readelf --dynamic /bin/bash 2>/dev/null | grep -q 'NEEDED.*libtinfo'; then
+    cp "$release/phpr" "$work/phpr-stand-in"
+    cp /bin/bash "$release/phpr"
+    if packages 3.4.5-alpha.2 >/dev/null; then fail "an unlisted library was accepted"; fi
+    grep -q "needs libtinfo" "$work/err" || fail "the unlisted library is not named"
+    cp "$work/phpr-stand-in" "$release/phpr"
+else
+    skip "/bin/bash is not linked to libtinfo"
+fi
+
+if command -v rpmbuild >/dev/null && command -v rpm2cpio >/dev/null && command -v cpio >/dev/null; then
+    packages 3.4.5-alpha.2 >/dev/null || fail "packaging the .rpm failed: $(cat "$work/err")"
+    rpm="$dist/$name.rpm"
+    grep -q "$name.rpm" "$dist/SHA256SUMS-linux.txt" || fail "the .rpm has no checksum"
+    query() { rpm --dbpath "$work/rpmdb" --query --package --nosignature "$@" "$rpm"; }
+    [ "$(query --queryformat '%{NAME} %{VERSION} %{RELEASE} %{ARCH}')" = "phpr 3.4.5~alpha.2 1 x86_64" ] \
+        || fail "the .rpm has the wrong fields"
+    query --requires | grep -qxF "libvulkan.so.1()(64bit)" || fail "the .rpm does not require Vulkan"
+    query --list | grep -qx "/usr/lib/phpr/typescript" || fail "the .rpm does not own its folders"
+    mkdir "$work/rpm"
+    rpm2cpio "$rpm" | (cd "$work/rpm" && cpio --extract --make-directories --quiet)
+    check_tree "$work/rpm" .rpm
+    cp "$rpm" "$work/first.rpm"
+    packages 3.4.5-alpha.2 >/dev/null
+    cmp "$work/first.rpm" "$rpm" || fail "the .rpm is not reproducible"
+else
+    skip "rpmbuild, rpm2cpio or cpio is not installed"
+fi
+packages 3.4.5-alpha.2 >/dev/null || fail "packaging failed again"
 
 # --- installing from the unpacked archive
 mkdir "$work/unpacked"
