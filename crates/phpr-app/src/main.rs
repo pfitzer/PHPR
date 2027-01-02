@@ -9,9 +9,15 @@ mod log_file;
 mod logging;
 mod startup;
 
+use std::io::Write as _;
+
 use anyhow::{Context as _, Result};
 
 fn main() -> Result<()> {
+    if cli::asks_for_version(std::env::args().skip(1)) {
+        writeln!(std::io::stdout(), "phpr {}", env!("CARGO_PKG_VERSION"))?;
+        return Ok(());
+    }
     let log_dir = logging::init()?;
     let result = run(log_dir);
     // A start that fails must leave a trace in the log file too.

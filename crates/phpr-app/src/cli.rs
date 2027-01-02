@@ -18,6 +18,11 @@ pub(crate) struct CliOptions {
     pub(crate) file: Option<PathBuf>,
 }
 
+/// Whether the only argument is `--version`, which prints the version instead of starting.
+pub(crate) fn asks_for_version(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().eq(["--version"])
+}
+
 /// Parses `--theme <name>` / `--theme=<name>` (the environment value is the fallback) and an
 /// optional file to open.
 pub(crate) fn parse(
@@ -36,7 +41,7 @@ pub(crate) fn parse(
                     .ok_or_else(|| anyhow!("--theme needs a value"))?,
             );
         } else if arg.starts_with('-') {
-            bail!("unknown argument {arg:?}; supported: --theme <darcula|light> [file]");
+            bail!("unknown argument {arg:?}; supported: --version, --theme <darcula|light> [file]");
         } else if file.replace(PathBuf::from(&arg)).is_some() {
             bail!("only one file can be opened; got another: {arg:?}");
         }
@@ -86,6 +91,15 @@ mod tests {
         assert_eq!(options.file, Some(PathBuf::from("src/index.php")));
         assert_eq!(parse_args(&[], None).unwrap().file, None);
         assert!(parse_args(&["a.php", "b.php"], None).is_err());
+    }
+
+    #[test]
+    fn the_version_is_asked_for_alone() {
+        let asks = |args: &[&str]| asks_for_version(args.iter().map(|a| (*a).to_owned()));
+        assert!(asks(&["--version"]));
+        assert!(!asks(&[]));
+        assert!(!asks(&["--version", "a.php"]));
+        assert!(!asks(&["a.php"]));
     }
 
     #[test]
